@@ -1,0 +1,159 @@
+<?php
+/**
+ * سربرگ مشترک تمام صفحات (باید بعد از require شدن auth.php و پس از requireLogin() فراخوانی شود)
+ * متغیر اختیاری $pageTitle قبل از include تعریف شود.
+ */
+$__user = currentUser();
+$__pdo = getDb();
+$__projects = $__user ? accessibleProjects($__pdo, $__user) : [];
+$__currentProjectId = $__user ? getCurrentProjectId($__pdo, $__user) : null;
+$pageTitle = $pageTitle ?? APP_NAME;
+
+// لوگوی شرکت مرتبط با پروژه جاری (یا شرکت کاربر در صورت نبود پروژه انتخاب‌شده) برای نمایش در نوار کناری
+$__companyLogo = null;
+if ($__currentProjectId) {
+    $__logoStmt = $__pdo->prepare('SELECT c.logo_path FROM projects p JOIN companies c ON c.id = p.company_id WHERE p.id = :pid');
+    $__logoStmt->execute([':pid' => $__currentProjectId]);
+    $__companyLogo = $__logoStmt->fetchColumn() ?: null;
+} elseif ($__user && !empty($__user['company_id'])) {
+    $__logoStmt = $__pdo->prepare('SELECT logo_path FROM companies WHERE id = :cid');
+    $__logoStmt->execute([':cid' => $__user['company_id']]);
+    $__companyLogo = $__logoStmt->fetchColumn() ?: null;
+}
+
+$roleLabels = [
+    'super_admin' => 'سوپر ادمین',
+    'project_manager' => 'مدیر پروژه',
+    'accountant' => 'محاسب',
+    'viewer' => 'ناظر',
+];
+$currentRoute = basename($_SERVER['SCRIPT_NAME']);
+$currentDir = basename(dirname($_SERVER['SCRIPT_NAME']));
+function navActive(string $dir, string $wantDir): string
+{
+    return $dir === $wantDir ? 'active' : '';
+}
+?>
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title><?= e($pageTitle) ?> | <?= e(APP_NAME) ?></title>
+<link rel="stylesheet" href="<?= BASE_URL ?>/assets/vendor/bootstrap/css/bootstrap.rtl.min.css">
+<link rel="stylesheet" href="<?= BASE_URL ?>/assets/vendor/fontawesome/css/all.min.css">
+<link rel="stylesheet" href="<?= BASE_URL ?>/assets/css/fonts.css?v=<?= e(APP_VERSION) ?>">
+<link rel="stylesheet" href="<?= BASE_URL ?>/assets/css/style.css?v=<?= e(APP_VERSION) ?>">
+</head>
+<body>
+<script>
+// اعمال فوری وضعیت پنهان/نمایان بودن نوار کناری (پیش از رسم صفحه) تا از چشمک زدن جلوگیری شود
+(function () {
+    try {
+        if (localStorage.getItem('ccs_sidebar_collapsed') === '1') {
+            document.body.classList.add('sidebar-collapsed');
+        }
+    } catch (e) {}
+})();
+</script>
+<div class="app-wrapper">
+    <?php if ($__user): ?>
+    <aside class="sidebar" id="sidebar">
+        <div class="brand">
+            <?php if ($__companyLogo): ?>
+            <img src="<?= BASE_URL ?>/company_logos/<?= e($__companyLogo) ?>" alt="لوگو" style="height:28px;max-width:110px;object-fit:contain;vertical-align:middle;margin-left:6px;border-radius:3px;background:#fff">
+            <?php else: ?>
+            <i class="fa-solid fa-building"></i>
+            <?php endif; ?>
+            <?= e(APP_NAME) ?>
+        </div>
+        <nav class="nav flex-column py-2">
+            <a class="nav-link <?= navActive($currentRoute,'index.php') === 'active' && $currentDir==='ccs' ? 'active':'' ?>" href="<?= BASE_URL ?>/index.php"><i class="fa-solid fa-gauge"></i> داشبورد</a>
+
+            <?php if (canManageCompanies($__user)): ?>
+            <div class="nav-section-title">مدیریت سیستم</div>
+            <a class="nav-link <?= navActive($currentDir,'companies') ?>" href="<?= BASE_URL ?>/companies/list.php"><i class="fa-solid fa-city"></i> مشخصات شرکت</a>
+            <?php endif; ?>
+
+            <?php if (canManageProjects($__user)): ?>
+            <a class="nav-link <?= navActive($currentDir,'projects') ?>" href="<?= BASE_URL ?>/projects/list.php"><i class="fa-solid fa-diagram-project"></i> پروژه‌ها</a>
+            <?php endif; ?>
+
+            <?php if (canManageUsers($__user)): ?>
+            <a class="nav-link <?= navActive($currentDir,'users') ?>" href="<?= BASE_URL ?>/users/list.php"><i class="fa-solid fa-users-gear"></i> کاربران</a>
+            <?php endif; ?>
+
+            <?php if (!empty($__projects)): ?>
+            <div class="nav-section-title">پروژه جاری</div>
+            <a class="nav-link <?= navActive($currentDir,'kahta') ?>" href="<?= BASE_URL ?>/kahta/list.php"><i class="fa-solid fa-people-group"></i> کهاته‌ها</a>
+            <a class="nav-link <?= navActive($currentDir,'receipts') ?>" href="<?= BASE_URL ?>/receipts/list.php"><i class="fa-solid fa-money-bill-transfer"></i> رسیدات پول</a>
+            <a class="nav-link <?= navActive($currentDir,'expenses') ?>" href="<?= BASE_URL ?>/expenses/list.php"><i class="fa-solid fa-file-invoice-dollar"></i> مصارف</a>
+            <a class="nav-link <?= navActive($currentDir,'revenue') ?>" href="<?= BASE_URL ?>/revenue/list.php"><i class="fa-solid fa-vault"></i> عواید تسلیم به صرافی</a>
+            <a class="nav-link <?= navActive($currentDir,'reports') ?>" href="<?= BASE_URL ?>/reports/project_report.php"><i class="fa-solid fa-chart-column"></i> راپور پروژه</a>
+
+            <div class="nav-section-title">مدیریت پروژه</div>
+            <a class="nav-link <?= navActive($currentDir,'customers') ?>" href="<?= BASE_URL ?>/customers/list.php"><i class="fa-solid fa-address-book"></i> مشتریان</a>
+            <a class="nav-link <?= navActive($currentDir,'contracts') ?>" href="<?= BASE_URL ?>/contracts/list.php"><i class="fa-solid fa-file-signature"></i> قراردادها</a>
+            <a class="nav-link <?= navActive($currentDir,'settlements') ?>" href="<?= BASE_URL ?>/settlements/list.php"><i class="fa-solid fa-scale-balanced"></i> تسویه قراردادی‌ها</a>
+            <a class="nav-link <?= navActive($currentDir,'machinery') ?>" href="<?= BASE_URL ?>/machinery/list.php"><i class="fa-solid fa-truck"></i> ماشین‌آلات</a>
+            <a class="nav-link <?= navActive($currentDir,'machinery') && ($currentRoute ?? '') === 'logbook.php' ?>" href="<?= BASE_URL ?>/machinery/logbook.php"><i class="fa-solid fa-book"></i> لاگ‌بوک ماشین‌آلات</a>
+            <a class="nav-link <?= navActive($currentDir,'employees') ?>" href="<?= BASE_URL ?>/employees/list.php"><i class="fa-solid fa-users-line"></i> منابع بشری</a>
+            <a class="nav-link <?= navActive($currentDir,'attendance') ?>" href="<?= BASE_URL ?>/attendance/daily.php"><i class="fa-solid fa-calendar-check"></i> حاضری روزانه</a>
+            <a class="nav-link <?= navActive($currentDir,'payroll') ?>" href="<?= BASE_URL ?>/payroll/list.php"><i class="fa-solid fa-sack-dollar"></i> معاشات کارمندان</a>
+            <a class="nav-link <?= navActive($currentDir,'leaves') ?>" href="<?= BASE_URL ?>/leaves/list.php"><i class="fa-solid fa-plane-departure"></i> مرخصی‌ها</a>
+            <?php endif; ?>
+
+            <?php if (canManageProjects($__user)): ?>
+            <div class="nav-section-title">تنظیمات</div>
+            <a class="nav-link <?= navActive($currentDir,'settings') ?>" href="<?= BASE_URL ?>/settings/categories.php"><i class="fa-solid fa-sliders"></i> کتگوری‌های مصرف</a>
+            <a class="nav-link <?= navActive($currentDir,'settings') && ($_GET['p'] ?? '')==='sarafi' ?>" href="<?= BASE_URL ?>/settings/sarafi.php"><i class="fa-solid fa-money-bill-wave"></i> شرکت‌های صرافی</a>
+            <?php endif; ?>
+            <?php if ($__user['role_key'] === 'super_admin'): ?>
+            <a class="nav-link <?= navActive($currentDir,'audit') ?>" href="<?= BASE_URL ?>/audit/list.php"><i class="fa-solid fa-clock-rotate-left"></i> ثبت فعالیت‌ها</a>
+            <?php endif; ?>
+        </nav>
+    </aside>
+    <?php endif; ?>
+
+    <div class="main-content">
+        <?php if ($__user): ?>
+        <div class="topbar">
+            <div class="d-flex align-items-center gap-2">
+                <button class="btn btn-sm btn-outline-secondary d-md-none no-print" onclick="document.getElementById('sidebar').classList.toggle('show')"><i class="fa-solid fa-bars"></i></button>
+                <button class="btn btn-sm btn-outline-secondary d-none d-md-inline-block no-print" id="sidebarToggleBtn" title="پنهان/نمایان کردن نوار کناری" onclick="toggleSidebarCollapse()"><i class="fa-solid fa-bars"></i></button>
+                <h5 class="mb-0"><?= e($pageTitle) ?></h5>
+            </div>
+            <div class="d-flex align-items-center gap-2 no-print">
+                <?php if (!empty($__projects)): ?>
+                <form method="get" class="d-flex align-items-center gap-1">
+                    <?php foreach ($_GET as $k => $v) { if ($k !== 'project_id') echo '<input type="hidden" name="'.e($k).'" value="'.e($v).'">'; } ?>
+                    <select name="project_id" class="form-select form-select-sm" onchange="this.form.submit()" style="min-width:180px">
+                        <?php foreach ($__projects as $p): ?>
+                        <option value="<?= (int)$p['id'] ?>" <?= (int)$p['id'] === (int)$__currentProjectId ? 'selected' : '' ?>>
+                            <?= e($p['company_name']) ?> - <?= e($p['name']) ?>
+                        </option>
+                        <?php endforeach; ?>
+                    </select>
+                </form>
+                <?php endif; ?>
+                <div class="dropdown">
+                    <button class="btn btn-sm btn-light dropdown-toggle" data-bs-toggle="dropdown">
+                        <i class="fa-solid fa-user-circle"></i> <?= e($__user['full_name']) ?>
+                        <span class="badge bg-secondary badge-role"><?= e($roleLabels[$__user['role_key']] ?? $__user['role_key']) ?></span>
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end">
+                        <li><a class="dropdown-item" href="<?= BASE_URL ?>/profile.php"><i class="fa-solid fa-id-badge"></i> مشخصات من</a></li>
+                        <li><hr class="dropdown-divider"></li>
+                        <li><a class="dropdown-item text-danger" href="<?= BASE_URL ?>/logout.php"><i class="fa-solid fa-right-from-bracket"></i> خروج</a></li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+        <?php endif; ?>
+        <div class="page-body">
+            <?php foreach (getFlashes() as $f): ?>
+            <div class="alert alert-<?= e($f['type']) ?> alert-dismissible fade show no-print" role="alert">
+                <?= e($f['message']) ?>
+                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            </div>
+            <?php endforeach; ?>

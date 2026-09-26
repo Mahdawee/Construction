@@ -1,0 +1,291 @@
+/* سیستم مدیریت مالی پروژه‌های ساختمانی - استایل عمومی (نسخه مدرن/مینیمال) */
+:root {
+    --sidebar-width: 252px;
+    --brand-color: #0f5b84;
+    --brand-color-dark: #0a3a56;
+    --brand-accent: #ffc857;
+    --bg-app: #edf1f6;
+    --bg-card: #ffffff;
+    --border-soft: #e6ebf1;
+    --text-main: #1f2d3d;
+    --text-muted: #6b7a8d;
+    --radius: 14px;
+    --shadow-sm: 0 1px 2px rgba(16, 42, 67, .06), 0 4px 14px rgba(16, 42, 67, .06);
+    --shadow-md: 0 2px 4px rgba(16, 42, 67, .07), 0 10px 28px rgba(16, 42, 67, .10);
+    --ring: 0 0 0 .22rem rgba(15, 91, 132, .16);
+}
+
+/* خودِ صفحه (html/body) دیگر اسکرول نمی‌شود؛ در عوض بخش اصلی محتوا (page-body) به‌صورت
+   مستقل اسکرول می‌شود تا اسکرول‌بار آن دقیقاً در مرز بین نوار کناری و بخش اصلی
+   (یعنی بلافاصله بعد از سمت چپ نوار کناری) قرار گیرد - نه در لبه بیرونی پنجره مرورگر. */
+html, body {
+    height: 100%;
+}
+
+body {
+    overflow: hidden;
+    direction: rtl;
+    /* AppFont: گلیف فارسی/عربی از وزیرمتن، گلیف لاتین/ارقام از Poppins (تعریف در fonts.css) */
+    font-family: 'AppFont', 'Vazirmatn', 'Poppins', Tahoma, Arial, sans-serif;
+    background-color: var(--bg-app);
+    color: var(--text-main);
+    font-size: 14.5px;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+}
+
+::selection { background: rgba(15, 91, 132, .18); }
+
+/* ---- چیدمان اصلی ---- */
+.app-wrapper { display: flex; height: 100vh; }
+
+.sidebar {
+    /* direction: ltr در اینجا باعث می‌شود اسکرول‌بار داخلی نوار کناری (وقتی محتوای آن از
+       ارتفاع صفحه بیشتر شود) در سمت راست خودِ نوار کناری قرار گیرد، نه در مرز بین آن و
+       بخش اصلی صفحه. جهت راست‌به‌چپ محتوای داخل آن با قانون زیر (.sidebar > *) بازگردانده می‌شود. */
+    direction: ltr;
+    width: var(--sidebar-width);
+    background: linear-gradient(180deg, #082c44 0%, var(--brand-color-dark) 38%, var(--brand-color) 100%);
+    color: #fff;
+    min-height: 100vh;
+    flex-shrink: 0;
+    position: sticky;
+    top: 0;
+    align-self: flex-start;
+    max-height: 100vh;
+    overflow-y: auto;
+    transition: width .22s ease;
+    box-shadow: -8px 0 24px rgba(8, 44, 68, .18);
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, .28) transparent;
+}
+.sidebar::-webkit-scrollbar { width: 6px; }
+.sidebar::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .25); border-radius: 8px; }
+.sidebar::-webkit-scrollbar-track { background: transparent; }
+.sidebar > * {
+    direction: rtl;
+}
+.sidebar .brand {
+    /* هنگام اسکرول کردن فهرست نوار کناری، این بخش (لوگو/نام سیستم) همیشه در بالا ثابت بماند */
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: rgba(8, 44, 68, .72);
+    backdrop-filter: blur(6px);
+    padding: 18px 16px;
+    font-weight: 700;
+    font-size: 15.5px;
+    letter-spacing: 0;
+    border-bottom: 1px solid rgba(255, 255, 255, .12);
+}
+.sidebar .brand img { box-shadow: 0 2px 8px rgba(0, 0, 0, .25); }
+.sidebar .nav { padding: 10px 12px 18px !important; }
+.sidebar .nav-link {
+    color: rgba(255, 255, 255, .82);
+    padding: 9px 14px;
+    margin: 1px 0;
+    border-right: none;
+    border-radius: 10px;
+    font-weight: 500;
+    transition: background .15s ease, color .15s ease, transform .15s ease;
+    position: relative;
+}
+.sidebar .nav-link:hover {
+    background: rgba(255, 255, 255, .10);
+    color: #fff;
+}
+.sidebar .nav-link.active {
+    background: rgba(255, 255, 255, .14);
+    color: #fff;
+    font-weight: 700;
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .10);
+}
+.sidebar .nav-link.active::before {
+    content: "";
+    position: absolute;
+    right: -12px;
+    top: 8px;
+    bottom: 8px;
+    width: 4px;
+    border-radius: 4px;
+    background: var(--brand-accent);
+}
+.sidebar .nav-link i { width: 24px; display: inline-block; text-align: center; opacity: .92; }
+.sidebar .nav-section-title {
+    padding: 14px 14px 5px;
+    font-size: 11px;
+    font-weight: 700;
+    color: rgba(255, 255, 255, .52);
+    text-transform: uppercase;
+    letter-spacing: 1px;
+}
+
+.main-content {
+    flex-grow: 1;
+    min-width: 0;
+    min-height: 0;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+}
+
+.topbar {
+    background: rgba(255, 255, 255, .92);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border-soft);
+    box-shadow: 0 1px 10px rgba(16, 42, 67, .05);
+    padding: 10px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    flex-shrink: 0;
+}
+
+/* page-body تنها بخشی از صفحه است که واقعاً اسکرول می‌شود. direction: ltr روی خودِ آن باعث
+   می‌شود اسکرول‌بارش در سمت راستِ خودش (یعنی مرز مشترک با نوار کناری) رسم شود؛ جهت
+   راست‌به‌چپ محتوای داخل آن با قانون بعدی (.page-body > *) دوباره برقرار می‌شود. */
+.page-body {
+    flex-grow: 1;
+    min-height: 0;
+    overflow-y: auto;
+    direction: ltr;
+    padding: 22px;
+    scrollbar-width: thin;
+    scrollbar-color: #b9c4d0 transparent;
+}
+.page-body::-webkit-scrollbar { width: 8px; }
+.page-body::-webkit-scrollbar-thumb { background: #b9c4d0; border-radius: 8px; }
+.page-body::-webkit-scrollbar-track { background: transparent; }
+.page-body > * {
+    direction: rtl;
+}
+
+/* ---- کارت‌ها ---- */
+.card {
+    border: 1px solid var(--border-soft);
+    box-shadow: var(--shadow-sm);
+    border-radius: var(--radius);
+    transition: box-shadow .18s ease;
+}
+.card-header {
+    background: #fff;
+    border-bottom: 1px solid var(--border-soft);
+    font-weight: 700;
+    font-size: 15px;
+    padding: 12px 18px;
+    border-radius: var(--radius) var(--radius) 0 0 !important;
+}
+.card-body { padding: 18px; }
+
+/* ---- کارت‌های آماری داشبورد ---- */
+.stat-card {
+    border-radius: var(--radius);
+    color: #fff;
+    padding: 18px;
+    position: relative;
+    overflow: hidden;
+    border: none;
+    box-shadow: var(--shadow-md);
+    transition: transform .18s ease, box-shadow .18s ease;
+}
+.stat-card:hover { transform: translateY(-2px); }
+.stat-card::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(180deg, rgba(255, 255, 255, .14), rgba(255, 255, 255, 0) 55%);
+    pointer-events: none;
+}
+.stat-card .stat-icon { font-size: 34px; opacity: .32; position: absolute; left: 16px; top: 14px; }
+.stat-card .stat-value { font-size: 23px; font-weight: 700; }
+.stat-card .stat-label { font-size: 13px; opacity: .92; }
+.bg-afn { background: linear-gradient(135deg, #177245, #2aa866); }
+.bg-usd { background: linear-gradient(135deg, #11567f, #2090d8); }
+.bg-expense { background: linear-gradient(135deg, #9c2718, #d8492f); }
+.bg-balance { background: linear-gradient(135deg, #6246ad, #8d72d8); }
+
+/* ---- جدول‌ها ---- */
+.table { --bs-table-bg: transparent; }
+.table thead th {
+    background: #f2f5f9;
+    white-space: nowrap;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #42536a;
+    border-bottom: 1px solid var(--border-soft);
+    padding: 10px 12px;
+}
+.table td, .table th { vertical-align: middle; }
+.table tbody tr { transition: background .12s ease; }
+.table-hover tbody tr:hover { background: rgba(15, 91, 132, .045); }
+.table-responsive { border-radius: 0 0 var(--radius) var(--radius); }
+.badge { border-radius: 8px; font-weight: 500; padding: 5px 10px; }
+.badge-role { font-size: 11px; }
+
+/* ---- دکمه‌ها (روکش مینیمال روی بوت‌استرپ) ---- */
+.btn { border-radius: 10px; font-weight: 500; transition: transform .12s ease, box-shadow .12s ease, background .12s ease; }
+.btn:active { transform: translateY(1px); }
+.btn-primary {
+    background: linear-gradient(180deg, #14709f, var(--brand-color));
+    border-color: #0d5177;
+    box-shadow: 0 2px 8px rgba(15, 91, 132, .28);
+}
+.btn-primary:hover { background: linear-gradient(180deg, #11648f, #0d5177); border-color: #0b4566; }
+.btn-sm { border-radius: 8px; }
+
+/* ---- فرم‌ها ---- */
+.form-control, .form-select {
+    border-radius: 10px;
+    border-color: #d7dee7;
+    background-color: #fbfcfe;
+}
+.form-control:focus, .form-select:focus {
+    border-color: var(--brand-color);
+    background-color: #fff;
+    box-shadow: var(--ring);
+}
+.form-label { font-weight: 500; color: #33465c; margin-bottom: 5px; }
+.input-group .form-control:not(:last-child) { border-radius: 0 10px 10px 0; }
+
+footer.app-footer { text-align: center; padding: 14px; color: var(--text-muted); font-size: 12.5px; }
+
+/* فرم‌ها */
+.required::after { content: " *"; color: #d1442f; }
+
+/* چاپ رسید / بل */
+.print-only { display: none; }
+@media print {
+    .no-print { display: none !important; }
+    .print-only { display: block !important; }
+    .sidebar { display: none !important; }
+    html, body { height: auto; overflow: visible; }
+    body { background: #fff; }
+    .app-wrapper { height: auto; }
+    .main-content { height: auto; }
+    .page-body {
+        overflow: visible;
+        height: auto;
+        padding: 0;
+        direction: rtl; /* در حالت چاپ نیازی به جابجایی اسکرول‌بار نیست */
+    }
+    .voucher-box { border: 1px solid #333; padding: 20px; }
+}
+
+@media (max-width: 900px) {
+    .sidebar { position: fixed; right: -260px; z-index: 1050; transition: right .2s; height: 100vh; }
+    .sidebar.show { right: 0; }
+    .app-wrapper { flex-direction: column; }
+    .page-body { padding: 14px; }
+}
+
+/* پنهان/نمایان کردن نوار کناری در حالت دسکتاپ (دکمه پنهان‌سازی در نوار بالا) */
+@media (min-width: 901px) {
+    body.sidebar-collapsed .sidebar {
+        width: 0;
+        min-width: 0;
+        overflow: hidden;
+        white-space: nowrap;
+    }
+}
