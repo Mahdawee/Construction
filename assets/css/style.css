@@ -273,19 +273,135 @@ footer.app-footer { text-align: center; padding: 14px; color: var(--text-muted);
     .voucher-box { border: 1px solid #333; padding: 20px; }
 }
 
-@media (max-width: 900px) {
-    .sidebar { position: fixed; right: -260px; z-index: 1050; transition: right .2s; height: 100vh; }
-    .sidebar.show { right: 0; }
-    .app-wrapper { flex-direction: column; }
-    .page-body { padding: 14px; }
+/* =========================================================================
+   ۱) نوار کناری کشویی در موبایل/تبلت + پردهٔ پشت آن
+   نقطهٔ شکست با کلاس‌های بوت‌استرپ (lg = 992px) هماهنگ شده است تا دکمهٔ منو
+   دقیقاً در همان اندازه‌ای ظاهر شود که نوار کناری کشویی می‌شود.
+   ========================================================================= */
+.sidebar-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(8, 44, 68, .45);
+    -webkit-backdrop-filter: blur(2px);
+    backdrop-filter: blur(2px);
+    z-index: 1040;
+    opacity: 0;
+    visibility: hidden;
+    transition: opacity .22s ease, visibility .22s ease;
+    /* روی دسکتاپ هرگز دیده نمی‌شود */
+    display: none;
 }
 
+@media (max-width: 991.98px) {
+    .app-wrapper { flex-direction: row; height: 100vh; height: 100dvh; }
+    .main-content { width: 100%; height: 100vh; height: 100dvh; }
+
+    .sidebar {
+        position: fixed;
+        top: 0;
+        bottom: 0;
+        right: 0;
+        left: auto;
+        height: 100%;
+        max-height: none;
+        width: min(84vw, 300px);
+        z-index: 1045;
+        transform: translateX(105%);
+        transition: transform .25s ease;
+        box-shadow: none;
+        overscroll-behavior: contain;
+    }
+    body.sidebar-open .sidebar,
+    .sidebar.show {
+        transform: translateX(0);
+        box-shadow: -10px 0 30px rgba(8, 44, 68, .35);
+    }
+
+    .sidebar-backdrop { display: block; }
+    body.sidebar-open .sidebar-backdrop { opacity: 1; visibility: visible; }
+    /* هنگام باز بودن منو، صفحه پشت آن اسکرول نشود */
+    body.sidebar-open .page-body { overflow: hidden; }
+
+    .topbar { padding: 8px 12px; }
+    .topbar .page-title {
+        font-size: 15px;
+        max-width: 42vw;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    .page-body { padding: 14px; }
+    .card-body { padding: 14px; }
+    .stat-card { padding: 14px; }
+    .stat-card .stat-value { font-size: 19px; }
+    .stat-card .stat-icon { font-size: 26px; }
+}
+
+/* موبایل‌های کوچک */
+@media (max-width: 575.98px) {
+    body { font-size: 14px; }
+    .topbar { gap: 6px; padding: 8px 10px; }
+    .topbar .page-title { max-width: 38vw; font-size: 14.5px; }
+    .topbar .user-name { display: none; }
+    .project-picker select { max-width: 40vw; }
+    .page-body { padding: 10px; }
+    .card-body { padding: 12px; }
+    .card-header { padding: 10px 12px; font-size: 14px; }
+    /* دکمه‌های کنار هم در فرم‌های فیلتر، در موبایل خوانا و قابل لمس بمانند */
+    .card-body form .btn { margin-top: 4px; }
+    .table thead th, .table td { padding: 8px 10px; font-size: 12.5px; }
+    .btn-sm { padding: .3rem .55rem; }
+    .stat-card .stat-icon { display: none; }
+}
+
+/* اندازهٔ استاندارد فهرست انتخاب پروژه در نوار بالا (جایگزین استایل درون‌خطی قبلی) */
+.project-picker select { min-width: 180px; }
+@media (max-width: 991.98px) { .project-picker select { min-width: 130px; } }
+
 /* پنهان/نمایان کردن نوار کناری در حالت دسکتاپ (دکمه پنهان‌سازی در نوار بالا) */
-@media (min-width: 901px) {
+@media (min-width: 992px) {
     body.sidebar-collapsed .sidebar {
         width: 0;
         min-width: 0;
         overflow: hidden;
         white-space: nowrap;
     }
+}
+
+/* عناصری که در همهٔ اندازه‌ها نباید از صفحه بیرون بزنند */
+.page-body { overflow-x: hidden; }
+.table-responsive { -webkit-overflow-scrolling: touch; }
+img, canvas, svg { max-width: 100%; }
+
+/* منوی انتخاب زبان */
+.lang-switch .dropdown-item.active,
+.lang-switch .dropdown-item:active { background-color: var(--brand-color); color: #fff; }
+.lang-switch-inline { margin-top: 10px; font-size: 13px; }
+.lang-switch-inline .lang-link { color: #6b7a8d; text-decoration: none; padding: 0 6px; }
+.lang-switch-inline .lang-link:hover { color: var(--brand-color); text-decoration: underline; }
+.lang-switch-inline .lang-link.active { color: var(--brand-color); font-weight: 700; }
+.lang-switch-inline .lang-sep { color: #ccd5de; }
+
+/* =========================================================================
+   ۲) حالت چپ‌به‌راست (زبان انگلیسی) - قرینه‌سازی چیدمان راست‌به‌چپ
+   ========================================================================= */
+html[dir="ltr"] body { direction: ltr; }
+html[dir="ltr"] .sidebar { direction: rtl; box-shadow: 8px 0 24px rgba(8, 44, 68, .18); }
+html[dir="ltr"] .sidebar > * { direction: ltr; }
+html[dir="ltr"] .page-body,
+html[dir="ltr"] .page-body > * { direction: ltr; }
+html[dir="ltr"] .sidebar .nav-link.active::before { right: auto; left: -12px; }
+html[dir="ltr"] .sidebar .brand img { margin-left: 0 !important; margin-right: 6px !important; }
+html[dir="ltr"] .stat-card .stat-icon { left: auto; right: 16px; }
+html[dir="ltr"] .input-group .form-control:not(:last-child) { border-radius: 10px 0 0 10px; }
+html[dir="ltr"] .required::after { content: " *"; }
+
+@media (max-width: 991.98px) {
+    html[dir="ltr"] .sidebar { right: auto; left: 0; transform: translateX(-105%); }
+    html[dir="ltr"] body.sidebar-open .sidebar,
+    html[dir="ltr"] .sidebar.show { transform: translateX(0); box-shadow: 10px 0 30px rgba(8, 44, 68, .35); }
+}
+
+@media print {
+    html[dir="ltr"] .page-body { direction: ltr; }
 }

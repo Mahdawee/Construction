@@ -41,12 +41,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 }
 ?>
 <!DOCTYPE html>
-<html lang="fa" dir="rtl">
+<html lang="<?= e(currentLang()) ?>" dir="<?= e(langDir()) ?>">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>ورود به سیستم | <?= e(APP_NAME) ?></title>
-<link rel="stylesheet" href="<?= BASE_URL ?>/assets/vendor/bootstrap/css/bootstrap.rtl.min.css">
+<link rel="stylesheet" href="<?= i18nBootstrapCss() ?>">
 <link rel="stylesheet" href="<?= BASE_URL ?>/assets/vendor/fontawesome/css/all.min.css">
 <link rel="stylesheet" href="<?= BASE_URL ?>/assets/css/fonts.css?v=<?= e(APP_VERSION) ?>">
 <link rel="stylesheet" href="<?= BASE_URL ?>/assets/css/style.css">
@@ -78,6 +78,7 @@ body { background: linear-gradient(135deg,#082c44,#0f5b84); min-height:100vh; di
             </div>
             <button type="submit" class="btn btn-primary w-100"><i class="fa-solid fa-right-to-bracket"></i> ورود</button>
         </form>
+        <?= i18nLanguageSwitcher('inline') ?>
     </div>
 </div>
 </body>

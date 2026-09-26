@@ -1,0 +1,21 @@
+# --- تنظیمات محلی هر کامپیوتر (رمز دیتابیس، APP_DEBUG و ...) ---
+config/config.local.php
+
+# --- فایل‌های آپلودشدهٔ کاربران (نباید در گیت ذخیره شوند) ---
+uploads/*
+!uploads/.htaccess
+company_logos/*
+!company_logos/.htaccess
+
+# --- فایل‌های موقت و سیستمی ---
+*.log
+*.bak
+*.tmp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- ابزارهای ویرایشگر ---
+.vscode/
+.idea/
+*.sublime-*

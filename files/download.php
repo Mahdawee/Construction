@@ -37,6 +37,9 @@ if (!is_file($fullPath)) {
 $displayName = $row['attachment_name'] ?: basename($fullPath);
 $mime = function_exists('mime_content_type') ? (mime_content_type($fullPath) ?: 'application/octet-stream') : 'application/octet-stream';
 
+// خروجی این صفحه یک فایل باینری است؛ فیلتر ترجمهٔ چندزبانه نباید روی آن اجرا شود
+i18nDisable();
+
 header('Content-Type: ' . $mime);
 header('Content-Disposition: inline; filename="' . rawurlencode($displayName) . '"');
 header('Content-Length: ' . filesize($fullPath));
