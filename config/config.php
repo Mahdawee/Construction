@@ -24,7 +24,7 @@ if (!defined('DB_CHARSET')) { define('DB_CHARSET', 'utf8mb4'); }
 // --- مسیر پایه برنامه (در صورت قرار گرفتن در پوشه فرعی تغییر دهید، مثلا /Construction-Company-System) ---
 $scriptDir = str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? ''));
 // حذف مسیرهای زیرپوشه‌ای ماژول‌ها (مثل /companies، /projects و ...) برای رسیدن به ریشه برنامه
-$knownModules = ['companies','projects','users','kahta','receipts','expenses','revenue','advances','reports','audit','settings','export','customers','contracts','employees','attendance','leaves','files','machinery','settlements','payroll'];
+$knownModules = ['companies','projects','users','kahta','receipts','expenses','revenue','advances','reports','audit','settings','export','customers','contracts','employees','attendance','leaves','files','machinery','settlements','payroll','materials','balances'];
 $parts = array_values(array_filter(explode('/', trim($scriptDir, '/')), static fn($p) => $p !== ''));
 if (!empty($parts) && in_array(end($parts), $knownModules, true)) {
     array_pop($parts);
@@ -34,7 +34,7 @@ if (!empty($parts) && in_array(end($parts), $knownModules, true)) {
 define('BASE_URL', $parts ? '/' . implode('/', $parts) : '');
 
 define('APP_NAME', 'سیستم مدیریت مالی پروژه‌های ساختمانی');
-define('APP_VERSION', '2.1.0');
+define('APP_VERSION', '2.2.0');
 
 // --- منطقه زمانی ---
 date_default_timezone_set('Asia/Kabul');

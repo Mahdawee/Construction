@@ -269,6 +269,54 @@ switch ($module) {
         xlsFooter();
         break;
 
+    case 'materials':
+        $where = ['m.project_id = :pid']; $params = [':pid' => $projectId];
+        $search = trim($_GET['q'] ?? '');
+        if ($search !== '') { $where[] = '(m.name LIKE :q OR m.unit LIKE :q OR m.category LIKE :q)'; $params[':q'] = "%$search%"; }
+        $stmt = $pdo->prepare("SELECT m.*, cur.name_fa AS cur_name,
+                COALESCE((SELECT SUM(mp.quantity) FROM material_purchases mp WHERE mp.material_id = m.id),0) AS qty_total,
+                COALESCE((SELECT SUM(mp.total_amount) FROM material_purchases mp WHERE mp.material_id = m.id AND mp.currency_id = 1),0) AS buy_afn,
+                COALESCE((SELECT SUM(mp.paid_amount) FROM material_purchases mp WHERE mp.material_id = m.id AND mp.currency_id = 1),0) AS paid_afn,
+                COALESCE((SELECT SUM(mp.total_amount) FROM material_purchases mp WHERE mp.material_id = m.id AND mp.currency_id = 2),0) AS buy_usd,
+                COALESCE((SELECT SUM(mp.paid_amount) FROM material_purchases mp WHERE mp.material_id = m.id AND mp.currency_id = 2),0) AS paid_usd
+                FROM materials m LEFT JOIN currencies cur ON cur.id = m.currency_id
+                WHERE " . implode(' AND ', $where) . ' ORDER BY m.category, m.name');
+        $stmt->execute($params);
+        $data = $stmt->fetchAll();
+        xlsHeader('materials_' . date('Ymd'));
+        tbl(['نام ماده', 'واحد', 'دسته', 'نرخ پیش‌فرض', 'واحد پولی', 'مقدار خریداری‌شده', 'مجموع خرید (AFN)', 'پرداخت‌شده (AFN)', 'باقی‌مانده (AFN)', 'مجموع خرید (USD)', 'پرداخت‌شده (USD)', 'باقی‌مانده (USD)', 'وضعیت', 'ملاحظات'],
+            array_map(fn($r) => [$r['name'], $r['unit'], $r['category'], $r['default_price'], $r['cur_name'], $r['qty_total'],
+                $r['buy_afn'], $r['paid_afn'], $r['buy_afn'] - $r['paid_afn'],
+                $r['buy_usd'], $r['paid_usd'], $r['buy_usd'] - $r['paid_usd'],
+                $r['is_active'] ? 'فعال' : 'غیرفعال', $r['notes']], $data));
+        xlsFooter();
+        break;
+
+    case 'material_purchases':
+        $where = ['p.project_id = :pid']; $params = [':pid' => $projectId];
+        $search = trim($_GET['q'] ?? '');
+        $materialId = (int)($_GET['material_id'] ?? 0);
+        $dateFrom = sanitizeDate($_GET['from'] ?? null); $dateTo = sanitizeDate($_GET['to'] ?? null);
+        if ($search !== '') { $where[] = '(m.name LIKE :q OR p.supplier_name LIKE :q OR p.bill_no LIKE :q OR p.notes LIKE :q)'; $params[':q'] = "%$search%"; }
+        if ($materialId) { $where[] = 'p.material_id = :mid'; $params[':mid'] = $materialId; }
+        if ($dateFrom) { $where[] = 'p.purchase_date >= :from'; $params[':from'] = $dateFrom; }
+        if ($dateTo) { $where[] = 'p.purchase_date <= :to'; $params[':to'] = $dateTo; }
+        $stmt = $pdo->prepare('SELECT p.*, m.name AS material_name, k.code AS kahta_code, k.name AS kahta_name, cur.name_fa AS cur_name
+                FROM material_purchases p
+                JOIN materials m ON m.id = p.material_id
+                LEFT JOIN kahta_accounts k ON k.id = p.supplier_kahta_id
+                LEFT JOIN currencies cur ON cur.id = p.currency_id
+                WHERE ' . implode(' AND ', $where) . ' ORDER BY p.purchase_date DESC, p.id DESC');
+        $stmt->execute($params);
+        $data = $stmt->fetchAll();
+        xlsHeader('material_purchases_' . date('Ymd'));
+        tbl(['تاریخ', 'تاریخ شمسی', 'ماده', 'مقدار', 'واحد', 'نرخ فی واحد', 'مبلغ کل', 'پرداخت‌شده', 'باقی‌مانده', 'واحد پولی', 'فروشنده', 'نمبر بل', 'ملاحظات'],
+            array_map(fn($r) => [$r['purchase_date'], $r['purchase_date_shamsi'], $r['material_name'], $r['quantity'], $r['unit'],
+                $r['unit_price'], $r['total_amount'], $r['paid_amount'], $r['total_amount'] - $r['paid_amount'], $r['cur_name'],
+                $r['kahta_code'] ? $r['kahta_code'] . ' - ' . $r['kahta_name'] : $r['supplier_name'], $r['bill_no'], $r['notes']], $data));
+        xlsFooter();
+        break;
+
     default:
         die('نوع خروجی نامعتبر است.');
 }

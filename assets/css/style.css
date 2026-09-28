@@ -130,6 +130,11 @@ body {
 }
 
 .topbar {
+    /* position + z-index لازم است؛ در غیر این صورت منوهای بازشدنی نوار بالا (زبان، کاربر)
+       زیر کارت‌های صفحه می‌روند، چون .card و .stat-card خودشان position: relative دارند
+       و بعد از نوار بالا رسم می‌شوند. */
+    position: relative;
+    z-index: 1035;
     background: rgba(255, 255, 255, .92);
     backdrop-filter: blur(8px);
     border-bottom: 1px solid var(--border-soft);

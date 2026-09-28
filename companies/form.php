@@ -113,7 +113,8 @@ include __DIR__ . '/../includes/header.php';
                 <label class="form-check-label" for="is_active">فعال</label>
             </div>
             <button type="submit" class="btn btn-primary"><i class="fa-solid fa-save"></i> ذخیره</button>
-            <a href="list.php" class="btn btn-secondary">انصراف</a>
+            <?php /* این سیستم تک‌شرکتی است و list.php دوباره به همین فرم برمی‌گردد؛ پس انصراف به داشبورد می‌رود */ ?>
+            <a href="<?= BASE_URL ?>/index.php" class="btn btn-secondary">انصراف</a>
         </form>
     </div>
 </div>

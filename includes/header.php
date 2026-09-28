@@ -90,6 +90,7 @@ function navActive(string $dir, string $wantDir): string
             <a class="nav-link <?= navActive($currentDir,'expenses') ?>" href="<?= BASE_URL ?>/expenses/list.php"><i class="fa-solid fa-file-invoice-dollar"></i> مصارف</a>
             <a class="nav-link <?= navActive($currentDir,'revenue') ?>" href="<?= BASE_URL ?>/revenue/list.php"><i class="fa-solid fa-vault"></i> عواید تسلیم به صرافی</a>
             <a class="nav-link <?= navActive($currentDir,'reports') ?>" href="<?= BASE_URL ?>/reports/project_report.php"><i class="fa-solid fa-chart-column"></i> راپور پروژه</a>
+            <a class="nav-link <?= navActive($currentDir,'balances') ?>" href="<?= BASE_URL ?>/balances/list.php"><i class="fa-solid fa-scale-unbalanced"></i> بیلانس و صورت‌حساب‌ها</a>
 
             <div class="nav-section-title">مدیریت پروژه</div>
             <a class="nav-link <?= navActive($currentDir,'customers') ?>" href="<?= BASE_URL ?>/customers/list.php"><i class="fa-solid fa-address-book"></i> مشتریان</a>
@@ -97,6 +98,8 @@ function navActive(string $dir, string $wantDir): string
             <a class="nav-link <?= navActive($currentDir,'settlements') ?>" href="<?= BASE_URL ?>/settlements/list.php"><i class="fa-solid fa-scale-balanced"></i> تسویه قراردادی‌ها</a>
             <a class="nav-link <?= $currentDir === 'machinery' && $currentRoute !== 'logbook.php' ? 'active' : '' ?>" href="<?= BASE_URL ?>/machinery/list.php"><i class="fa-solid fa-truck"></i> ماشین‌آلات</a>
             <a class="nav-link <?= $currentDir === 'machinery' && $currentRoute === 'logbook.php' ? 'active' : '' ?>" href="<?= BASE_URL ?>/machinery/logbook.php"><i class="fa-solid fa-book"></i> لاگ‌بوک ماشین‌آلات</a>
+            <a class="nav-link <?= $currentDir === 'materials' && $currentRoute !== 'purchases.php' ? 'active' : '' ?>" href="<?= BASE_URL ?>/materials/list.php"><i class="fa-solid fa-cubes"></i> مواد ساختمانی</a>
+            <a class="nav-link <?= $currentDir === 'materials' && $currentRoute === 'purchases.php' ? 'active' : '' ?>" href="<?= BASE_URL ?>/materials/purchases.php"><i class="fa-solid fa-truck-ramp-box"></i> خرید مواد</a>
             <a class="nav-link <?= navActive($currentDir,'employees') ?>" href="<?= BASE_URL ?>/employees/list.php"><i class="fa-solid fa-users-line"></i> منابع بشری</a>
             <a class="nav-link <?= navActive($currentDir,'attendance') ?>" href="<?= BASE_URL ?>/attendance/daily.php"><i class="fa-solid fa-calendar-check"></i> حاضری روزانه</a>
             <a class="nav-link <?= navActive($currentDir,'payroll') ?>" href="<?= BASE_URL ?>/payroll/list.php"><i class="fa-solid fa-sack-dollar"></i> معاشات کارمندان</a>
@@ -132,9 +135,9 @@ function navActive(string $dir, string $wantDir): string
                 <form method="get" class="d-flex align-items-center gap-1 project-picker">
                     <?php foreach ($_GET as $k => $v) { if ($k !== 'project_id' && !is_array($v)) echo '<input type="hidden" name="'.e($k).'" value="'.e($v).'">'; } ?>
                     <select name="project_id" class="form-select form-select-sm" onchange="this.form.submit()" aria-label="انتخاب پروژه جاری">
-                        <?php foreach ($__projects as $p): ?>
-                        <option value="<?= (int)$p['id'] ?>" <?= (int)$p['id'] === (int)$__currentProjectId ? 'selected' : '' ?>>
-                            <?= e($p['company_name']) ?> - <?= e($p['name']) ?>
+                        <?php foreach ($__projects as $__p): ?>
+                        <option value="<?= (int)$__p['id'] ?>" <?= (int)$__p['id'] === (int)$__currentProjectId ? 'selected' : '' ?>>
+                            <?= e($__p['company_name']) ?> - <?= e($__p['name']) ?>
                         </option>
                         <?php endforeach; ?>
                     </select>
