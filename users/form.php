@@ -143,6 +143,7 @@ include __DIR__ . '/../includes/header.php';
             </div>
             <div class="mb-3">
                 <label class="form-label">دسترسی به پروژه‌ها (برای مدیر پروژه، محاسب و ناظر)</label>
+                <div class="alert alert-info py-2 small mb-2"><span>اگر هیچ پروژه‌ای را تیک نزنید، این کاربر به</span> <strong>همهٔ پروژه‌های شرکت</strong> <span>دسترسی خواهد داشت (در حد اختیارات نقشش). تیک‌زدن پروژه‌ها فقط برای زمانی است که می‌خواهید کاربر را به چند پروژهٔ مشخص محدود کنید.</span></div>
                 <div class="border rounded p-2" style="max-height:220px; overflow-y:auto">
                     <?php if (empty($projects)): ?>
                         <span class="text-muted">پروژه‌ای یافت نشد</span>

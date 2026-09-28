@@ -10,13 +10,15 @@
  *  • متن‌ها دقیقاً همان‌گونه که در صفحه‌ها نوشته شده‌اند کلید شده‌اند (با نیم‌فاصله «‌»).
  *  • ترتیب: عبارت‌های بلندتر در بالا (برای خوانایی بهتر هنگام ویرایش).
  *
- * تعداد عبارت‌ها: 994
+ * تعداد عبارت‌ها: 1004
  */
 
 return [
+    'تا وقتی مدیر سیستم یک پروژه نسازد، این بخش‌ها قابل استفاده نیستند. اگر پروژه‌ها ساخته شده‌اند ولی شما آن‌ها را نمی‌بینید، از مدیر سیستم بخواهید در فرم کاربر دسترسی شما به پروژه‌ها را بررسی کند.' => 'Until the system administrator creates a project, these sections cannot be used. If projects exist but you cannot see them, ask the administrator to check your project access in the user form.',
     'با یک کلیک یک «پروژهٔ ساختگی کامل» ساخته می‌شود تا بتوانید همهٔ بخش‌های برنامه را با داده‌های واقع‌نما امتحان کنید؛ بدون اینکه لازم باشد چیزی را دستی وارد کنید.' => 'With one click a complete demo project is created so you can try every part of the program with realistic data, without entering anything by hand.',
     'دیتای نمونه نصب شد. پروژهٔ «پروژهٔ نمونه (آزمایشی)» ساخته و انتخاب شد؛ حالا می‌توانید همهٔ بخش‌های برنامه را با داده‌های آماده آزمایش کنید.' => 'Sample data installed. The project "Sample project (test)" was created and selected; you can now try every part of the program with ready-made data.',
     'فایل‌های نسخهٔ جدید برنامه نصب شده‌اند، اما جدول‌های زیر هنوز در دیتابیس شما وجود ندارند و برنامه هم نتوانست آن‌ها را به‌طور خودکار بسازد' => 'The new program files are installed, but the tables below do not exist in your database yet and the program could not create them automatically',
+    'دسترسی خواهد داشت (در حد اختیارات نقشش). تیک‌زدن پروژه‌ها فقط برای زمانی است که می‌خواهید کاربر را به چند پروژهٔ مشخص محدود کنید.' => 'within the limits of their role. Ticking projects is only for when you want to restrict the user to a few specific projects.',
     'نرخ تبدیل واحد پولی مبلغ پروژه به واحد پولی معادل؛ با درج آن، مبلغ معادل به‌صورت خودکار محاسبه می‌شود (قابل ویرایش دستی نیز هست' => 'Rate for converting the project currency into the equivalent currency; entering it calculates the equivalent amount automatically (it can still be edited manually',
     'داده‌ها در یک پروژهٔ جداگانه به نام «پروژهٔ نمونه (آزمایشی)» ثبت می‌شوند و با پروژه‌های واقعی شما قاطی نمی‌شوند.' => 'The data is stored in a separate project called "Sample project (test)", so it never mixes with your real projects.',
     'در صورت نیاز می‌توانید چند ماشین را همزمان برای یک قرارداد انتخاب کنید (مثلاً یک قرارداد برای چند کامیون' => 'If needed you may select several machines for one contract (for example one contract for several trucks',
@@ -31,6 +33,7 @@ return [
     'حذف شرکت مجاز نیست. این سیستم بر مبنای یک شرکت با چندین پروژه طراحی شده است' => 'Deleting the company is not allowed. This system is designed for one company with several projects',
     'اضافه‌شده = ارزش خرید، تسویه = پرداخت‌شده، باقیمانده = بدهی ما به فروشنده' => 'Charged = purchase value, settled = amount paid, balance = our debt to the supplier',
     'آیا از حذف این پروژه مطمئن هستید؟ تمام اطلاعات مالی آن نیز حذف خواهد شد' => 'Are you sure you want to delete this project? All of its financial data will also be deleted',
+    'برای شروع کار، اول یک پروژه بسازید؛ بعد از آن همهٔ بخش‌ها فعال می‌شوند.' => 'To get started, create a project first; after that all sections become active.',
     'برای این ماه معاشی تولید نشده است. از دکمه «تولید خودکار» استفاده کنید' => 'No payroll has been generated for this month. Use the "Auto generate" button',
     'با وارد کردن مقدار و نرخ، مبلغ خودکار محاسبه می‌شود (قابل ویرایش دستی' => 'Entering quantity and rate calculates the amount automatically (still editable manually',
     'سه کاربر آزمایشی هم ساخته می‌شود: manager، accountant و viewer با رمز' => 'Three test users are also created: manager, accountant and viewer with the password',
@@ -53,6 +56,7 @@ return [
     'مصرف ویرایش شد و برای تائید مجدد به سوپر ادمین ارسال شد' => 'Expense updated and sent to the super admin for re-approval',
     'هم ثبت شود (در کتگوری مواد ساختمانی، در انتظار تائید' => 'also be recorded (in the construction materials category, pending approval',
     'ثبت‌شده به نامش، باقیمانده = پولی که هنوز نزد اوست' => 'recorded in his name, balance = money still held by him',
+    'دسترسی به پروژه‌ها (برای مدیر پروژه، محاسب و ناظر)' => 'Project access (for project manager, accountant and viewer)',
     'فقط برای پیشنهاد خودکار در فرم خرید استفاده می‌شود' => 'Used only to pre-fill the purchase form',
     'دسترسی به پروژه‌ها (برای مدیر پروژه، محاسب و ناظر' => 'Project access (for project manager, accountant and viewer',
     'مصرف جدید ثبت شد و در انتظار تائید سوپر ادمین است' => 'New expense saved and is awaiting super admin approval',
@@ -70,6 +74,7 @@ return [
     'شما نمی‌توانید حساب کاربری خودتان را حذف کنید' => 'You cannot delete your own account',
     'فایل ضمیمه (جواز سیر، سند مالکیت/کرایه و غیره' => 'Attachment (route licence, ownership/rental document, etc.',
     'امکان ایجاد پوشه ذخیره‌سازی لوگو وجود ندارد' => 'The logo storage folder could not be created',
+    'اگر هیچ پروژه‌ای را تیک نزنید، این کاربر به' => 'If you tick no project, this user will have access to',
     'پس از ایجاد، نوع و کد کهاته قابل تغییر نیست' => 'After creation the kahta type and code cannot be changed',
     'انتخاب پیمانکار/فروشنده (کهاته) الزامی است' => 'Selecting a contractor/vendor (kahta) is required',
     'تاریخ شروع نمی‌تواند بعد از تاریخ ختم باشد' => 'The start date cannot be after the end date',
@@ -85,6 +90,7 @@ return [
     'ثبت/به‌روزرسانی حاضری روزانه برای تاریخ' => 'Save/update daily attendance for date',
     'رمز عبور جدید باید حداقل ۶ کاراکتر باشد' => 'The new password must be at least 6 characters',
     'مبلغ بنام پروژه باید بزرگتر از صفر باشد' => 'The project amount must be greater than zero',
+    'هنوز هیچ پروژه‌ای در سیستم ثبت نشده است' => 'No project has been registered in the system yet',
     'آیا از حذف این رکورد معاش مطمئن هستید؟' => 'Are you sure you want to delete this payroll record?',
     'آیا از حذف این پیش‌پرداخت مطمئن هستید؟' => 'Are you sure you want to delete this advance?',
     'امکان ایجاد پوشه ذخیره‌سازی وجود ندارد' => 'The storage folder could not be created',
@@ -363,6 +369,7 @@ return [
     'نام ماده الزامی است' => 'The material name is required',
     'نام کامل الزامی است' => 'Full name is required',
     'نرخ پیش‌فرض هر واحد' => 'Default price per unit',
+    'همهٔ پروژه‌های شرکت' => 'all projects of the company',
     'ویرایش مرخصی کارمند' => 'Edit employee leave',
     'پروژه جدید ایجاد شد' => 'New project created',
     'پول باقیمانده/موجود' => 'Remaining/available money',
@@ -379,6 +386,7 @@ return [
     'تیل مصرف‌شده (لیتر' => 'Fuel consumed (litre',
     'حاضر / قابل پرداخت' => 'Present / payable',
     'خرید مواد ساختمانی' => 'Construction material purchases',
+    'دسترسی به پروژه‌ها' => 'Project access',
     'راپور ماهانه حاضری' => 'Monthly attendance report',
     'راپور ماهانه ماشین' => 'Monthly machine report',
     'روزهای قابل پرداخت' => 'Payable days',
@@ -470,6 +478,7 @@ return [
     'رفتن به داشبورد' => 'Go to dashboard',
     'رکورد ویرایش شد' => 'Record updated',
     'رکوردی یافت نشد' => 'No record found',
+    'ساخت پروژه جدید' => 'Create new project',
     'فروشندهٔ نامشخص' => 'Unknown supplier',
     'قراردادی (کهاته' => 'Contractor (kahta',
     'مبلغ بنام پروژه' => 'Amount for the project',
@@ -578,6 +587,7 @@ return [
     'مواد ساختمانی' => 'Construction materials',
     'نرخ تبدیل ارز' => 'Exchange rate',
     'همه قراردادها' => 'All contracts',
+    'همهٔ پروژه‌ها' => 'All projects',
     'ورود به سیستم' => 'Sign in',
     'ویرایش کارمند' => 'Edit employee',
     'پیش‌پرداخت‌ها' => 'Advances',

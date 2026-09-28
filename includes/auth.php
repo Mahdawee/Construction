@@ -72,25 +72,67 @@ function canManageUsers(array $user): bool
     return $user['role_key'] === 'super_admin';
 }
 
-/** آیا کاربر سوپر ادمین است (برای تائید/رد مصارف و سایر عملیات حساس) */
+/** آیا کاربر سوپر ادمین است (برای عملیات حساس سیستمی) */
 function isSuperAdmin(array $user): bool
 {
     return $user['role_key'] === 'super_admin';
 }
 
+/** آیا کاربر می‌تواند مصارف را تائید/رد/بازبینی کند (سوپر ادمین و مدیر پروژه) */
+function canApproveExpenses(array $user): bool
+{
+    return in_array($user['role_key'], ['super_admin', 'project_manager'], true);
+}
+
+/** آیا کاربر می‌تواند کتگوری‌های مصرف را مدیریت کند (سوپر ادمین و مدیر پروژه) */
+function canManageCategories(array $user): bool
+{
+    return in_array($user['role_key'], ['super_admin', 'project_manager'], true);
+}
+
 /**
  * لیست شناسه پروژه‌هایی که کاربر جاری به آن‌ها دسترسی دارد
+ *
+ * قاعده:
+ *   ۱) سوپر ادمین  → همهٔ پروژه‌ها.
+ *   ۲) کاربری که در فرم کاربر برایش پروژه‌های مشخصی تیک خورده → فقط همان پروژه‌ها.
+ *   ۳) کاربری که هیچ پروژه‌ای برایش تیک نخورده → همهٔ پروژه‌های شرکت خودش
+ *      (و اگر شرکتی برایش ثبت نشده باشد، همهٔ پروژه‌ها).
+ *
+ * مورد (۳) از این وضعیت جلوگیری می‌کند که کاربر تازه‌ساخته‌شده (مثلاً مدیر پروژه یا محاسب)
+ * هیچ منویی نبیند و فقط داشبورد برایش باز شود. محدودکردن کاربر به چند پروژهٔ مشخص
+ * اختیاری است، نه پیش‌فرض؛ سطح دسترسی واقعی کاربر را «نقش» او تعیین می‌کند.
  */
 function accessibleProjectIds(PDO $pdo, array $user): array
 {
+    static $cache = [];
+    $key = (int)($user['id'] ?? 0) . '|' . ($user['role_key'] ?? '');
+    if (isset($cache[$key])) {
+        return $cache[$key];
+    }
+
     if ($user['role_key'] === 'super_admin') {
         $rows = $pdo->query('SELECT id FROM projects ORDER BY id')->fetchAll();
-    } else {
-        $stmt = $pdo->prepare('SELECT project_id AS id FROM user_projects WHERE user_id = :uid');
-        $stmt->execute([':uid' => $user['id']]);
-        $rows = $stmt->fetchAll();
+        return $cache[$key] = array_map(static fn($r) => (int)$r['id'], $rows);
     }
-    return array_map(static fn($r) => (int)$r['id'], $rows);
+
+    $stmt = $pdo->prepare('SELECT project_id AS id FROM user_projects WHERE user_id = :uid');
+    $stmt->execute([':uid' => $user['id']]);
+    $rows = $stmt->fetchAll();
+
+    if (!$rows) {
+        // هیچ پروژه‌ای برای این کاربر مشخص نشده → طبق نقشش به پروژه‌های شرکت خودش دسترسی دارد
+        if (!empty($user['company_id'])) {
+            $stmt = $pdo->prepare('SELECT id FROM projects WHERE company_id = :cid ORDER BY id');
+            $stmt->execute([':cid' => (int)$user['company_id']]);
+            $rows = $stmt->fetchAll();
+        }
+        if (!$rows) {
+            $rows = $pdo->query('SELECT id FROM projects ORDER BY id')->fetchAll();
+        }
+    }
+
+    return $cache[$key] = array_map(static fn($r) => (int)$r['id'], $rows);
 }
 
 /**

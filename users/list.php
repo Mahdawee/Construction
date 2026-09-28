@@ -12,6 +12,12 @@ $sql = "SELECT u.*, r.name_fa AS role_name, r.role_key, c.name AS company_name F
 $stmt = $pdo->query($sql);
 $users = $stmt->fetchAll();
 
+// پروژه‌های انتساب‌یافته به هر کاربر (اگر خالی باشد یعنی «همهٔ پروژه‌ها»)
+$assigned = [];
+foreach ($pdo->query('SELECT up.user_id, p.name FROM user_projects up JOIN projects p ON p.id = up.project_id ORDER BY p.name') as $row) {
+    $assigned[(int)$row['user_id']][] = $row['name'];
+}
+
 include __DIR__ . '/../includes/header.php';
 ?>
 <div class="card">
@@ -21,7 +27,7 @@ include __DIR__ . '/../includes/header.php';
     </div>
     <div class="table-responsive">
         <table class="table table-hover mb-0">
-            <thead><tr><th>#</th><th>نام کامل</th><th>یوزرنیم</th><th>نقش</th><th>شرکت</th><th>وضعیت</th><th>آخرین ورود</th><th>عملیات</th></tr></thead>
+            <thead><tr><th>#</th><th>نام کامل</th><th>یوزرنیم</th><th>نقش</th><th>شرکت</th><th>دسترسی به پروژه‌ها</th><th>وضعیت</th><th>آخرین ورود</th><th>عملیات</th></tr></thead>
             <tbody>
             <?php foreach ($users as $i => $u): ?>
                 <tr>
@@ -30,6 +36,15 @@ include __DIR__ . '/../includes/header.php';
                     <td><?= e($u['username']) ?></td>
                     <td><span class="badge bg-primary badge-role"><?= e($u['role_name']) ?></span></td>
                     <td><?= e($u['company_name'] ?? '-') ?></td>
+                    <td>
+                        <?php if ($u['role_key'] === 'super_admin'): ?>
+                            <span class="badge bg-success">همهٔ پروژه‌ها</span>
+                        <?php elseif (empty($assigned[(int)$u['id']])): ?>
+                            <span class="badge bg-success">همهٔ پروژه‌ها</span>
+                        <?php else: ?>
+                            <span class="badge bg-info text-dark" title="<?= e(implode('، ', $assigned[(int)$u['id']])) ?>"><?= count($assigned[(int)$u['id']]) ?> پروژه</span>
+                        <?php endif; ?>
+                    </td>
                     <td><?= $u['is_active'] ? '<span class="badge bg-success">فعال</span>' : '<span class="badge bg-secondary">غیرفعال</span>' ?></td>
                     <td><?= $u['last_login'] ? e($u['last_login']) : '-' ?></td>
                     <td>

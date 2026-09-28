@@ -133,7 +133,7 @@ include __DIR__ . '/../includes/header.php';
                     <td><span class="badge bg-<?= $stColor ?>"><?= $stLabel ?></span></td>
                     <td class="text-nowrap">
                         <a href="print.php?id=<?= (int)$ex['id'] ?>" target="_blank" class="btn btn-sm btn-outline-secondary"><i class="fa-solid fa-print"></i></a>
-                        <?php if (isSuperAdmin($user)): ?>
+                        <?php if (canApproveExpenses($user)): ?>
                         <a href="approve.php?id=<?= (int)$ex['id'] ?>&project_id=<?= $projectId ?>" class="btn btn-sm btn-outline-success" title="تائید/رد/بازبینی"><i class="fa-solid fa-stamp"></i></a>
                         <?php endif; ?>
                         <?php if (canEditData($user)): ?>

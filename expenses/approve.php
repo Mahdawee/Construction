@@ -5,7 +5,7 @@ require_once __DIR__ . '/../includes/auth.php';
 $user = requireLogin();
 $pdo = getDb();
 $projectId = requireCurrentProject($pdo, $user);
-if (!isSuperAdmin($user)) { http_response_code(403); include __DIR__ . '/../403.php'; exit; }
+if (!canApproveExpenses($user)) { http_response_code(403); include __DIR__ . '/../403.php'; exit; }
 
 $id = (int)($_GET['id'] ?? $_POST['id'] ?? 0);
 $stmt = $pdo->prepare("SELECT ex.*, c.code AS cur_code, cat.name_fa AS category_name

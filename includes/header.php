@@ -106,9 +106,11 @@ function navActive(string $dir, string $wantDir): string
             <a class="nav-link <?= navActive($currentDir,'leaves') ?>" href="<?= BASE_URL ?>/leaves/list.php"><i class="fa-solid fa-plane-departure"></i> مرخصی‌ها</a>
             <?php endif; ?>
 
-            <?php if (canManageProjects($__user)): ?>
+            <?php if (canManageCategories($__user)): ?>
             <div class="nav-section-title">تنظیمات</div>
             <a class="nav-link <?= $currentDir === 'settings' && $currentRoute === 'categories.php' ? 'active' : '' ?>" href="<?= BASE_URL ?>/settings/categories.php"><i class="fa-solid fa-sliders"></i> کتگوری‌های مصرف</a>
+            <?php endif; ?>
+            <?php if (canManageProjects($__user)): ?>
             <a class="nav-link <?= $currentDir === 'settings' && $currentRoute === 'sarafi.php' ? 'active' : '' ?>" href="<?= BASE_URL ?>/settings/sarafi.php"><i class="fa-solid fa-money-bill-wave"></i> شرکت‌های صرافی</a>
             <?php endif; ?>
             <?php if ($__user['role_key'] === 'super_admin'): ?>
