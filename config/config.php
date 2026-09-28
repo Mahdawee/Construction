@@ -24,7 +24,7 @@ if (!defined('DB_CHARSET')) { define('DB_CHARSET', 'utf8mb4'); }
 // --- مسیر پایه برنامه (در صورت قرار گرفتن در پوشه فرعی تغییر دهید، مثلا /Construction-Company-System) ---
 $scriptDir = str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? ''));
 // حذف مسیرهای زیرپوشه‌ای ماژول‌ها (مثل /companies، /projects و ...) برای رسیدن به ریشه برنامه
-$knownModules = ['companies','projects','users','kahta','receipts','expenses','revenue','advances','reports','audit','settings','export','customers','contracts','employees','attendance','leaves','files','machinery','settlements','payroll','materials','balances'];
+$knownModules = ['companies','projects','users','kahta','receipts','expenses','revenue','advances','reports','audit','settings','export','customers','contracts','employees','attendance','leaves','files','machinery','settlements','payroll','materials','balances','database'];
 $parts = array_values(array_filter(explode('/', trim($scriptDir, '/')), static fn($p) => $p !== ''));
 if (!empty($parts) && in_array(end($parts), $knownModules, true)) {
     array_pop($parts);
@@ -38,6 +38,14 @@ define('APP_VERSION', '2.2.0');
 
 // --- منطقه زمانی ---
 date_default_timezone_set('Asia/Kabul');
+
+/* --- بافر خروجی ---
+   تمام خروجی صفحه در یک بافر جمع می‌شود و در پایان یک‌جا فرستاده می‌شود. با این کار اگر
+   جایی یک اخطار PHP یا فاصلهٔ اضافی چاپ شود، دستورهای header (مثل هدایت بعد از ثبت
+   موفق یا دانلود فایل) همچنان درست کار می‌کنند و پیام‌های موفقیت از بین نمی‌روند. */
+if (!ob_get_level()) {
+    ob_start();
+}
 
 // --- نشست (Session) ---
 if (session_status() === PHP_SESSION_NONE) {

@@ -12,7 +12,19 @@ function e(?string $value): string
 /** انتقال به یک آدرس دیگر و توقف اجرا */
 function redirect(string $url): void
 {
-    header('Location: ' . $url);
+    if (!headers_sent()) {
+        header('Location: ' . $url);
+        exit;
+    }
+
+    /* اگر به هر دلیلی خروجی زودتر ارسال شده باشد (مثلاً یک اخطار PHP یا فاصلهٔ اضافی در
+       یکی از فایل‌ها)، دستور header دیگر کار نمی‌کند. در این حالت با HTML/JS هدایت می‌کنیم
+       تا کاربر حتماً به صفحهٔ مقصد برسد و پیام موفقیت را ببیند. */
+    $safe = htmlspecialchars($url, ENT_QUOTES, 'UTF-8');
+    echo '<meta http-equiv="refresh" content="0;url=' . $safe . '">';
+    echo '<script>window.location.replace(' . json_encode($url, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . ');</script>';
+    echo '<noscript><p style="font-family:Tahoma,sans-serif;direction:rtl">در حال انتقال... '
+        . '<a href="' . $safe . '">اگر منتقل نشدید اینجا کلیک کنید</a></p></noscript>';
     exit;
 }
 

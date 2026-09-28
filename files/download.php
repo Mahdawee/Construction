@@ -40,6 +40,10 @@ $mime = function_exists('mime_content_type') ? (mime_content_type($fullPath) ?: 
 // خروجی این صفحه یک فایل باینری است؛ فیلتر ترجمهٔ چندزبانه نباید روی آن اجرا شود
 i18nDisable();
 
+// بافر خروجی را خالی می‌کنیم تا فایل باینری سالم و بدون کاراکتر اضافه ارسال شود
+while (ob_get_level() > 0) {
+    ob_end_clean();
+}
 header('Content-Type: ' . $mime);
 header('Content-Disposition: inline; filename="' . rawurlencode($displayName) . '"');
 header('Content-Length: ' . filesize($fullPath));

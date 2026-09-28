@@ -25,6 +25,10 @@ function dateFragNamed(string $col, ?string $from, ?string $to, array &$params):
 
 function xlsHeader(string $filename): void
 {
+    // خالی‌کردن بافر تا فایل اکسل بدون خروجی اضافی ساخته شود
+    while (ob_get_level() > 0) {
+        ob_end_clean();
+    }
     header('Content-Type: application/vnd.ms-excel; charset=utf-8');
     header('Content-Disposition: attachment; filename="' . $filename . '.xls"');
     echo "\xEF\xBB\xBF"; // BOM برای نمایش صحیح یونیکد
