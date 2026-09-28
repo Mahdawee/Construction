@@ -9,7 +9,26 @@ require_once __DIR__ . '/../includes/auth.php';
 $user = requireLogin();
 $pdo = getDb();
 $projectId = requireCurrentProject($pdo, $user);
+require_once __DIR__ . '/../includes/schema.php';
+schemaRequireTables($pdo, ['materials', 'material_purchases'], 'migrate_v2_2_materials.sql', 'مواد ساختمانی');
 $pageTitle = 'مواد ساختمانی';
+
+// افزودن فهرست آمادهٔ مواد پرکاربرد (برای پروژه‌های تازه که هنوز ماده‌ای ندارند)
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'seed_defaults') {
+    verifyCsrf();
+    if (!canEditData($user)) { http_response_code(403); include __DIR__ . '/../403.php'; exit; }
+    $added = seedDefaultMaterials($pdo, $projectId, (int)$user['id']);
+    auditLog('create', 'materials', null, 'افزودن فهرست پیش‌فرض مواد ساختمانی: ' . $added . ' مورد');
+    flash($added ? 'success' : 'info', $added
+        ? ($added . ' ماده به فهرست اضافه شد.')
+        : 'همهٔ مواد پیش‌فرض از قبل موجود بودند.');
+    redirect('list.php?project_id=' . $projectId);
+}
+
+// آیا این پروژه اصلاً ماده‌ای دارد؟ (برای نمایش دکمهٔ فهرست پیش‌فرض)
+$countStmt = $pdo->prepare('SELECT COUNT(*) FROM materials WHERE project_id = :pid');
+$countStmt->execute([':pid' => $projectId]);
+$hasAnyMaterial = (int)$countStmt->fetchColumn() > 0;
 
 $search       = trim($_GET['q'] ?? '');
 $categoryFilter = trim($_GET['category'] ?? '');
@@ -112,7 +131,21 @@ include __DIR__ . '/../includes/header.php';
             </tr></thead>
             <tbody>
             <?php if (empty($materials)): ?>
-                <tr><td colspan="11" class="text-center text-muted py-3">هیچ ماده‌ای ثبت نشده است</td></tr>
+                <tr><td colspan="11" class="text-center text-muted py-3">
+                    هیچ ماده‌ای ثبت نشده است
+                    <?php if (!$hasAnyMaterial && canEditData($user)): ?>
+                    <div class="mt-3">
+                        <form method="post" class="d-inline">
+                            <input type="hidden" name="csrf_token" value="<?= e(csrfToken()) ?>">
+                            <input type="hidden" name="action" value="seed_defaults">
+                            <button type="submit" class="btn btn-outline-primary btn-sm">
+                                <i class="fa-solid fa-wand-magic-sparkles"></i> افزودن فهرست آمادهٔ مواد پرکاربرد
+                            </button>
+                        </form>
+                        <div class="small text-muted mt-2">سمنت، سیخ گول، کرش، ریگ، جغل و ... ـ بعداً می‌توانید آن‌ها را ویرایش یا حذف کنید.</div>
+                    </div>
+                    <?php endif; ?>
+                </td></tr>
             <?php endif; ?>
             <?php foreach ($materials as $i => $m):
                 $balAfn = (float)$m['buy_afn'] - (float)$m['paid_afn'];

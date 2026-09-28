@@ -8,6 +8,8 @@ require_once __DIR__ . '/../includes/auth.php';
 $user = requireLogin();
 $pdo = getDb();
 $projectId = requireCurrentProject($pdo, $user);
+require_once __DIR__ . '/../includes/schema.php';
+schemaRequireTables($pdo, ['materials', 'material_purchases'], 'migrate_v2_2_materials.sql', 'مواد ساختمانی');
 
 $id = (int)($_GET['id'] ?? 0);
 $stmt = $pdo->prepare('SELECT m.*, c.code AS cur_code FROM materials m

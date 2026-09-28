@@ -4,6 +4,7 @@
  */
 require_once __DIR__ . '/../config/config.php';
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/schema.php';
 
 $user = requireLogin();
 $pdo = getDb();
@@ -270,6 +271,7 @@ switch ($module) {
         break;
 
     case 'materials':
+        schemaRequireTables($pdo, ['materials', 'material_purchases'], 'migrate_v2_2_materials.sql', 'مواد ساختمانی');
         $where = ['m.project_id = :pid']; $params = [':pid' => $projectId];
         $search = trim($_GET['q'] ?? '');
         if ($search !== '') { $where[] = '(m.name LIKE :q OR m.unit LIKE :q OR m.category LIKE :q)'; $params[':q'] = "%$search%"; }
@@ -293,6 +295,7 @@ switch ($module) {
         break;
 
     case 'material_purchases':
+        schemaRequireTables($pdo, ['materials', 'material_purchases'], 'migrate_v2_2_materials.sql', 'مواد ساختمانی');
         $where = ['p.project_id = :pid']; $params = [':pid' => $projectId];
         $search = trim($_GET['q'] ?? '');
         $materialId = (int)($_GET['material_id'] ?? 0);

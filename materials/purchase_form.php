@@ -9,6 +9,8 @@ require_once __DIR__ . '/../includes/auth.php';
 $user = requireLogin();
 $pdo = getDb();
 $projectId = requireCurrentProject($pdo, $user);
+require_once __DIR__ . '/../includes/schema.php';
+schemaRequireTables($pdo, ['materials', 'material_purchases'], 'migrate_v2_2_materials.sql', 'خرید مواد');
 if (!canEditData($user)) { http_response_code(403); include __DIR__ . '/../403.php'; exit; }
 
 $id = isset($_GET['id']) ? (int)$_GET['id'] : null;

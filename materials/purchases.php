@@ -8,6 +8,8 @@ require_once __DIR__ . '/../includes/auth.php';
 $user = requireLogin();
 $pdo = getDb();
 $projectId = requireCurrentProject($pdo, $user);
+require_once __DIR__ . '/../includes/schema.php';
+schemaRequireTables($pdo, ['materials', 'material_purchases'], 'migrate_v2_2_materials.sql', 'خرید مواد');
 $pageTitle = 'خرید مواد ساختمانی';
 
 $search     = trim($_GET['q'] ?? '');

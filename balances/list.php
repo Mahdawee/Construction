@@ -20,6 +20,8 @@ require_once __DIR__ . '/../includes/auth.php';
 $user = requireLogin();
 $pdo = getDb();
 $projectId = requireCurrentProject($pdo, $user);
+require_once __DIR__ . '/../includes/schema.php';
+schemaRequireTables($pdo, ['materials', 'material_purchases'], 'migrate_v2_2_materials.sql', 'بیلانس و صورت‌حساب‌ها');
 $pageTitle = 'بیلانس و صورت‌حساب‌ها';
 
 $search   = trim($_GET['q'] ?? '');
