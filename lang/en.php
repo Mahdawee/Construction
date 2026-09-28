@@ -10,15 +10,15 @@
  *  • متن‌ها دقیقاً همان‌گونه که در صفحه‌ها نوشته شده‌اند کلید شده‌اند (با نیم‌فاصله «‌»).
  *  • ترتیب: عبارت‌های بلندتر در بالا (برای خوانایی بهتر هنگام ویرایش).
  *
- * تعداد عبارت‌ها: 1004
+ * تعداد عبارت‌ها: 1001
  */
 
 return [
     'تا وقتی مدیر سیستم یک پروژه نسازد، این بخش‌ها قابل استفاده نیستند. اگر پروژه‌ها ساخته شده‌اند ولی شما آن‌ها را نمی‌بینید، از مدیر سیستم بخواهید در فرم کاربر دسترسی شما به پروژه‌ها را بررسی کند.' => 'Until the system administrator creates a project, these sections cannot be used. If projects exist but you cannot see them, ask the administrator to check your project access in the user form.',
     'با یک کلیک یک «پروژهٔ ساختگی کامل» ساخته می‌شود تا بتوانید همهٔ بخش‌های برنامه را با داده‌های واقع‌نما امتحان کنید؛ بدون اینکه لازم باشد چیزی را دستی وارد کنید.' => 'With one click a complete demo project is created so you can try every part of the program with realistic data, without entering anything by hand.',
+    'اگر هیچ پروژه‌ای تیک نخورد، این کاربر به همهٔ پروژه‌های شرکت دسترسی دارد (در حد اختیارات نقشش)؛ تیک‌زدن فقط برای محدودکردن او به چند پروژهٔ مشخص است.' => 'If no project is ticked, this user has access to all projects of the company, within the limits of their role; ticking is only for restricting them to a few specific projects.',
     'دیتای نمونه نصب شد. پروژهٔ «پروژهٔ نمونه (آزمایشی)» ساخته و انتخاب شد؛ حالا می‌توانید همهٔ بخش‌های برنامه را با داده‌های آماده آزمایش کنید.' => 'Sample data installed. The project "Sample project (test)" was created and selected; you can now try every part of the program with ready-made data.',
     'فایل‌های نسخهٔ جدید برنامه نصب شده‌اند، اما جدول‌های زیر هنوز در دیتابیس شما وجود ندارند و برنامه هم نتوانست آن‌ها را به‌طور خودکار بسازد' => 'The new program files are installed, but the tables below do not exist in your database yet and the program could not create them automatically',
-    'دسترسی خواهد داشت (در حد اختیارات نقشش). تیک‌زدن پروژه‌ها فقط برای زمانی است که می‌خواهید کاربر را به چند پروژهٔ مشخص محدود کنید.' => 'within the limits of their role. Ticking projects is only for when you want to restrict the user to a few specific projects.',
     'نرخ تبدیل واحد پولی مبلغ پروژه به واحد پولی معادل؛ با درج آن، مبلغ معادل به‌صورت خودکار محاسبه می‌شود (قابل ویرایش دستی نیز هست' => 'Rate for converting the project currency into the equivalent currency; entering it calculates the equivalent amount automatically (it can still be edited manually',
     'داده‌ها در یک پروژهٔ جداگانه به نام «پروژهٔ نمونه (آزمایشی)» ثبت می‌شوند و با پروژه‌های واقعی شما قاطی نمی‌شوند.' => 'The data is stored in a separate project called "Sample project (test)", so it never mixes with your real projects.',
     'در صورت نیاز می‌توانید چند ماشین را همزمان برای یک قرارداد انتخاب کنید (مثلاً یک قرارداد برای چند کامیون' => 'If needed you may select several machines for one contract (for example one contract for several trucks',
@@ -56,7 +56,6 @@ return [
     'مصرف ویرایش شد و برای تائید مجدد به سوپر ادمین ارسال شد' => 'Expense updated and sent to the super admin for re-approval',
     'هم ثبت شود (در کتگوری مواد ساختمانی، در انتظار تائید' => 'also be recorded (in the construction materials category, pending approval',
     'ثبت‌شده به نامش، باقیمانده = پولی که هنوز نزد اوست' => 'recorded in his name, balance = money still held by him',
-    'دسترسی به پروژه‌ها (برای مدیر پروژه، محاسب و ناظر)' => 'Project access (for project manager, accountant and viewer)',
     'فقط برای پیشنهاد خودکار در فرم خرید استفاده می‌شود' => 'Used only to pre-fill the purchase form',
     'دسترسی به پروژه‌ها (برای مدیر پروژه، محاسب و ناظر' => 'Project access (for project manager, accountant and viewer',
     'مصرف جدید ثبت شد و در انتظار تائید سوپر ادمین است' => 'New expense saved and is awaiting super admin approval',
@@ -74,7 +73,6 @@ return [
     'شما نمی‌توانید حساب کاربری خودتان را حذف کنید' => 'You cannot delete your own account',
     'فایل ضمیمه (جواز سیر، سند مالکیت/کرایه و غیره' => 'Attachment (route licence, ownership/rental document, etc.',
     'امکان ایجاد پوشه ذخیره‌سازی لوگو وجود ندارد' => 'The logo storage folder could not be created',
-    'اگر هیچ پروژه‌ای را تیک نزنید، این کاربر به' => 'If you tick no project, this user will have access to',
     'پس از ایجاد، نوع و کد کهاته قابل تغییر نیست' => 'After creation the kahta type and code cannot be changed',
     'انتخاب پیمانکار/فروشنده (کهاته) الزامی است' => 'Selecting a contractor/vendor (kahta) is required',
     'تاریخ شروع نمی‌تواند بعد از تاریخ ختم باشد' => 'The start date cannot be after the end date',
@@ -369,7 +367,6 @@ return [
     'نام ماده الزامی است' => 'The material name is required',
     'نام کامل الزامی است' => 'Full name is required',
     'نرخ پیش‌فرض هر واحد' => 'Default price per unit',
-    'همهٔ پروژه‌های شرکت' => 'all projects of the company',
     'ویرایش مرخصی کارمند' => 'Edit employee leave',
     'پروژه جدید ایجاد شد' => 'New project created',
     'پول باقیمانده/موجود' => 'Remaining/available money',
