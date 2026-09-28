@@ -637,7 +637,7 @@ Collation دیتابیس باید `utf8mb4_unicode_ci` باشد. اگر دیتا
 | `database/migrate_v2_2_materials.sql` | افزودن جدول‌های مواد (خودکار هم اجرا می‌شود) |
 | `database/sample_data.sql` | نصب دیتای نمونه |
 | `database/sample_data_remove.sql` | حذف دیتای نمونه |
-| `database/sample_data.php` | صفحهٔ نصب/حذف دیتای نمونه با یک کلیک (سوپر ادمین) |
+| `settings/sample_data.php` | صفحهٔ نصب/حذف دیتای نمونه با یک کلیک (سوپر ادمین) |
 | `database/upgrade_needed.php` | صفحهٔ راهنمای دری وقتی ساخت خودکار جدول ممکن نیست |
 | `database/migrate_v1_*.sql`، `migrate_v2_0_*.sql` | ارتقاهای نسخه‌های قبلی |
 

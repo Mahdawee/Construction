@@ -115,7 +115,7 @@ function navActive(string $dir, string $wantDir): string
             <?php endif; ?>
             <?php if ($__user['role_key'] === 'super_admin'): ?>
             <a class="nav-link <?= navActive($currentDir,'audit') ?>" href="<?= BASE_URL ?>/audit/list.php"><i class="fa-solid fa-clock-rotate-left"></i> ثبت فعالیت‌ها</a>
-            <a class="nav-link <?= $currentDir === 'database' && $currentRoute === 'sample_data.php' ? 'active' : '' ?>" href="<?= BASE_URL ?>/database/sample_data.php"><i class="fa-solid fa-flask"></i> دیتای نمونه (آزمایشی)</a>
+            <a class="nav-link <?= $currentDir === 'settings' && $currentRoute === 'sample_data.php' ? 'active' : '' ?>" href="<?= BASE_URL ?>/settings/sample_data.php"><i class="fa-solid fa-flask"></i> دیتای نمونه (آزمایشی)</a>
             <?php endif; ?>
         </nav>
     </aside>

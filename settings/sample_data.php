@@ -2,6 +2,10 @@
 /**
  * نصب و حذف «دیتای نمونه» با یک کلیک (فقط سوپر ادمین)
  *
+ * نکته: این صفحه عمداً در پوشهٔ settings است، نه در پوشهٔ database؛ چون router.php
+ * (حالت اجرا روی یک پورت با start.bat / start.sh) کل پوشهٔ database را می‌بندد.
+ * فایل‌های SQL همچنان در پوشهٔ database می‌مانند و فقط از سمت سرور خوانده می‌شوند.
+ *
  * این صفحه فایل‌های database/sample_data.sql و database/sample_data_remove.sql را
  * از داخل خود برنامه اجرا می‌کند تا کاربر برای آزمایش سیستم مجبور نشود با
  * phpMyAdmin کار کند. همهٔ رکوردهای نمونه شناسهٔ ۹۰۰۰ به بالا دارند، بنابراین
@@ -15,8 +19,8 @@ $user = requireRole(['super_admin']);
 $pdo = getDb();
 $pageTitle = 'دیتای نمونه (آزمایشی)';
 
-$sampleFile = __DIR__ . '/sample_data.sql';
-$removeFile = __DIR__ . '/sample_data_remove.sql';
+$sampleFile = __DIR__ . '/../database/sample_data.sql';
+$removeFile = __DIR__ . '/../database/sample_data_remove.sql';
 
 /** شناسهٔ پروژهٔ نمونه (همان مقداری که در sample_data.sql ثبت می‌شود) */
 const SAMPLE_PROJECT_ID = 9000;
