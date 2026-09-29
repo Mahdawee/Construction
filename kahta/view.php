@@ -10,6 +10,7 @@
  */
 require_once __DIR__ . '/../config/config.php';
 require_once __DIR__ . '/../includes/auth.php';
+require_once __DIR__ . '/../includes/schema.php';
 
 $user = requireLogin();
 $pdo = getDb();
@@ -79,6 +80,35 @@ foreach ($expStmt->fetchAll() as $ex) {
         'status' => $stLabel, 'status_color' => $stColor,
         'edit' => BASE_URL . '/expenses/form.php?id=' . (int)$ex['id'] . '&project_id=' . $projectId,
     ];
+}
+
+// ------------------------------------------------- معاشات پرداخت‌شده (کهاتهٔ پرسونل)
+// معاش، «پول در دست» نیست؛ بنابراین در باقیماندهٔ کهاته حساب نمی‌شود و جدول جدا دارد.
+$payrolls = [];
+if (schemaTableExists($pdo, 'payrolls')) {
+    $pr = $pdo->prepare("SELECT pr.*, em.full_name, c.code AS cur_code
+        FROM payrolls pr JOIN employees em ON em.id = pr.employee_id
+        LEFT JOIN currencies c ON c.id = pr.currency_id
+        WHERE em.kahta_account_id = :id ORDER BY pr.pay_month DESC, pr.id DESC");
+    $pr->execute([':id' => $id]);
+    $payrolls = $pr->fetchAll();
+}
+
+// ------------------------------------------ خرید مواد از این فروشنده (کهاتهٔ V)
+$purchases = [];
+$purchaseTotals = [];
+if (schemaTableExists($pdo, 'material_purchases')) {
+    $pu = $pdo->prepare("SELECT mp.*, m.name AS material_name, c.code AS cur_code
+        FROM material_purchases mp LEFT JOIN materials m ON m.id = mp.material_id
+        LEFT JOIN currencies c ON c.id = mp.currency_id
+        WHERE mp.supplier_kahta_id = :id ORDER BY mp.purchase_date, mp.id");
+    $pu->execute([':id' => $id]);
+    $purchases = $pu->fetchAll();
+    foreach ($purchases as $row) {
+        $cur = $row['cur_code'] ?? '-';
+        $purchaseTotals[$cur]['total'] = ($purchaseTotals[$cur]['total'] ?? 0) + (float)$row['total_amount'];
+        $purchaseTotals[$cur]['paid']  = ($purchaseTotals[$cur]['paid'] ?? 0) + (float)$row['paid_amount'];
+    }
 }
 
 // مرتب‌سازی زمانی (ملاک محاسبهٔ باقیماندهٔ لحظه‌ای)
@@ -241,4 +271,72 @@ include __DIR__ . '/../includes/header.php';
         </div>
     </div>
 <?php endforeach; ?>
+
+<?php if (!empty($purchases)): ?>
+<!-- خرید مواد از این فروشنده -->
+<div class="row g-2 mb-3">
+    <?php foreach ($purchaseTotals as $cur => $t): ?>
+    <div class="col-lg-3 col-md-4 col-6"><div class="stat-card bg-afn"><div class="stat-label">خرید مواد (<?= e(currencyLabel($cur)) ?>)</div><div class="stat-value"><?= formatMoney($t['total']) ?></div></div></div>
+    <div class="col-lg-3 col-md-4 col-6"><div class="stat-card bg-expense"><div class="stat-label">پرداخت‌شده (<?= e(currencyLabel($cur)) ?>)</div><div class="stat-value"><?= formatMoney($t['paid']) ?></div></div></div>
+    <div class="col-lg-3 col-md-4 col-6"><div class="stat-card bg-balance"><div class="stat-label">بدهی ما به او (<?= e(currencyLabel($cur)) ?>)</div><div class="stat-value"><?= formatMoney($t['total'] - $t['paid']) ?></div></div></div>
+    <?php endforeach; ?>
+</div>
+<div class="card mb-3">
+    <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <span><i class="fa-solid fa-truck-ramp-box"></i> خرید مواد از این فروشنده (<?= count($purchases) ?> بل)</span>
+        <a href="../materials/purchases.php?project_id=<?= $projectId ?>&supplier_kahta_id=<?= (int)$kahta['id'] ?>" class="btn btn-sm btn-outline-secondary">مشاهده در بخش خرید مواد</a>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-sm table-hover mb-0 align-middle">
+            <thead><tr><th>#</th><th>تاریخ</th><th>شمسی</th><th>ماده</th><th>مقدار</th><th>نرخ</th><th>مبلغ کل</th><th>پرداخت‌شده</th><th>باقی</th><th>بل</th></tr></thead>
+            <tbody>
+            <?php $runDebt = 0; foreach ($purchases as $i => $pu): $runDebt += (float)$pu['total_amount'] - (float)$pu['paid_amount']; ?>
+                <tr>
+                    <td><?= $i + 1 ?></td>
+                    <td class="text-nowrap"><?= e($pu['purchase_date']) ?></td>
+                    <td class="text-nowrap"><?= e($pu['purchase_date_shamsi'] ?: toJalali($pu['purchase_date'])) ?></td>
+                    <td><?= e($pu['material_name'] ?? '-') ?></td>
+                    <td><?= formatMoney($pu['quantity'], 2) ?> <small class="text-muted"><?= e($pu['unit']) ?></small></td>
+                    <td><?= formatMoney($pu['unit_price']) ?></td>
+                    <td class="fw-bold"><?= formatMoney($pu['total_amount']) ?></td>
+                    <td class="text-success"><?= formatMoney($pu['paid_amount']) ?></td>
+                    <td class="text-danger"><?= formatMoney((float)$pu['total_amount'] - (float)$pu['paid_amount']) ?></td>
+                    <td><small><?= e($pu['bill_no'] ?: '-') ?></small></td>
+                </tr>
+            <?php endforeach; ?>
+            </tbody>
+        </table>
+    </div>
+</div>
+<?php endif; ?>
+
+<?php if (!empty($payrolls)): ?>
+<!-- معاشات پرداخت‌شده به این کارمند -->
+<div class="card mb-3">
+    <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+        <span><i class="fa-solid fa-sack-dollar"></i> معاشات این کارمند (<?= count($payrolls) ?> ماه)</span>
+        <small class="text-muted">معاش «پول در دست» نیست، برای همین در باقیماندهٔ بالا حساب نمی‌شود.</small>
+    </div>
+    <div class="table-responsive">
+        <table class="table table-sm table-hover mb-0 align-middle">
+            <thead><tr><th>#</th><th>ماه</th><th>روز حاضر</th><th>معاش ماهوار</th><th>کسرات</th><th>پیش‌پرداخت</th><th>معاش خالص</th><th>واحد</th><th></th></tr></thead>
+            <tbody>
+            <?php foreach ($payrolls as $i => $pr): ?>
+                <tr>
+                    <td><?= $i + 1 ?></td>
+                    <td class="text-nowrap"><?= e($pr['pay_month']) ?></td>
+                    <td><?= (int)$pr['present_days'] ?></td>
+                    <td><?= formatMoney($pr['monthly_salary']) ?></td>
+                    <td class="text-danger"><?= formatMoney($pr['deductions']) ?></td>
+                    <td class="text-danger"><?= formatMoney($pr['advance_amount']) ?></td>
+                    <td class="fw-bold text-success"><?= formatMoney($pr['net_salary']) ?></td>
+                    <td><?= e(currencyLabel($pr['cur_code'])) ?></td>
+                    <td><a href="../payroll/payslip.php?id=<?= (int)$pr['id'] ?>&project_id=<?= $projectId ?>" target="_blank" class="btn btn-sm btn-outline-secondary py-0" title="فیش معاش"><i class="fa-solid fa-print"></i></a></td>
+                </tr>
+            <?php endforeach; ?>
+            </tbody>
+        </table>
+    </div>
+</div>
+<?php endif; ?>
 <?php include __DIR__ . '/../includes/footer.php'; ?>

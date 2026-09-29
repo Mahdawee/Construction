@@ -100,6 +100,7 @@ include __DIR__ . '/../includes/header.php';
             <a href="statement.php?contract_id=<?= $contractId ?>&project_id=<?= $projectId ?>&month=<?= e($month) ?>&print=1" target="_blank" class="btn btn-sm btn-outline-secondary"><i class="fa-solid fa-print"></i> صورت‌حساب</a>
             <?php endif; ?>
             <?php if (canEditData($user)): ?>
+            <a href="<?= BASE_URL ?>/contracts/list.php?project_id=<?= $projectId ?>" class="btn btn-sm btn-outline-secondary"><i class="fa-solid fa-arrow-right"></i> بازگشت به قراردادها</a>
             <a href="form.php?project_id=<?= $projectId ?>&contract_id=<?= $contractId ?>" class="btn btn-sm btn-primary"><i class="fa-solid fa-plus"></i> ثبت جدید</a>
             <?php endif; ?>
         </div>

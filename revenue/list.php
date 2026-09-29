@@ -37,6 +37,7 @@ include __DIR__ . '/../includes/header.php';
     <div class="card-header d-flex justify-content-between align-items-center">
         <span>لیست عواید/پول‌های تسلیم‌شده به صرافی</span>
         <div class="d-flex gap-2">
+            <a href="<?= BASE_URL ?>/sarafi/statement.php?project_id=<?= $projectId ?>" class="btn btn-sm btn-outline-secondary"><i class="fa-solid fa-arrow-right"></i> حساب صرافی</a>
             <a href="<?= BASE_URL ?>/export/export.php?<?= http_build_query(array_merge($_GET, ['module' => 'revenue'])) ?>" class="btn btn-sm btn-success"><i class="fa-solid fa-file-excel"></i> اکسل</a>
             <?php if (canEditData($user)): ?>
             <a href="form.php?project_id=<?= $projectId ?>" class="btn btn-sm btn-primary"><i class="fa-solid fa-plus"></i> ثبت جدید</a>

@@ -89,14 +89,12 @@ function navActive(string $dir, string $wantDir): string
             <a class="nav-link <?= navActive($currentDir,'receipts') ?>" href="<?= BASE_URL ?>/receipts/list.php"><i class="fa-solid fa-money-bill-transfer"></i> رسیدات پول</a>
             <a class="nav-link <?= navActive($currentDir,'expenses') ?>" href="<?= BASE_URL ?>/expenses/list.php"><i class="fa-solid fa-file-invoice-dollar"></i> مصارف</a>
             <a class="nav-link <?= navActive($currentDir,'advances') ?>" href="<?= BASE_URL ?>/advances/list.php"><i class="fa-solid fa-hand-holding-dollar"></i> پیش‌پرداخت‌ها</a>
-            <a class="nav-link <?= navActive($currentDir,'revenue') ?>" href="<?= BASE_URL ?>/revenue/list.php"><i class="fa-solid fa-vault"></i> عواید تسلیم به صرافی</a>
-            <a class="nav-link <?= navActive($currentDir,'sarafi') ?>" href="<?= BASE_URL ?>/sarafi/statement.php"><i class="fa-solid fa-building-columns"></i> حساب صرافی</a>
+            <a class="nav-link <?= (navActive($currentDir,'sarafi') ?: navActive($currentDir,'revenue')) ?>" href="<?= BASE_URL ?>/sarafi/statement.php"><i class="fa-solid fa-building-columns"></i> حساب صرافی</a>
             <a class="nav-link <?= navActive($currentDir,'reports') ?>" href="<?= BASE_URL ?>/reports/project_report.php"><i class="fa-solid fa-chart-column"></i> راپور پروژه</a>
 
             <div class="nav-section-title">مدیریت پروژه</div>
             <a class="nav-link <?= navActive($currentDir,'customers') ?>" href="<?= BASE_URL ?>/customers/list.php"><i class="fa-solid fa-address-book"></i> مشتریان</a>
-            <a class="nav-link <?= navActive($currentDir,'contracts') ?>" href="<?= BASE_URL ?>/contracts/list.php"><i class="fa-solid fa-file-signature"></i> قراردادها</a>
-            <a class="nav-link <?= navActive($currentDir,'settlements') ?>" href="<?= BASE_URL ?>/settlements/list.php"><i class="fa-solid fa-scale-balanced"></i> تسویه قراردادی‌ها</a>
+            <a class="nav-link <?= (navActive($currentDir,'contracts') ?: navActive($currentDir,'settlements')) ?>" href="<?= BASE_URL ?>/contracts/list.php"><i class="fa-solid fa-file-signature"></i> قراردادها و تسویه</a>
             <a class="nav-link <?= $currentDir === 'machinery' && $currentRoute !== 'logbook.php' ? 'active' : '' ?>" href="<?= BASE_URL ?>/machinery/list.php"><i class="fa-solid fa-truck"></i> ماشین‌آلات</a>
             <a class="nav-link <?= $currentDir === 'machinery' && $currentRoute === 'logbook.php' ? 'active' : '' ?>" href="<?= BASE_URL ?>/machinery/logbook.php"><i class="fa-solid fa-book"></i> لاگ‌بوک ماشین‌آلات</a>
             <a class="nav-link <?= $currentDir === 'materials' && $currentRoute !== 'purchases.php' ? 'active' : '' ?>" href="<?= BASE_URL ?>/materials/list.php"><i class="fa-solid fa-cubes"></i> مواد ساختمانی</a>

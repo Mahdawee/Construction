@@ -644,6 +644,7 @@ Collation دیتابیس باید `utf8mb4_unicode_ci` باشد. اگر دیتا
 | فایل | کاربرد |
 |------|--------|
 | `database/install.sql` | نصب کامل و تازه (همهٔ جدول‌ها + داده‌های اولیه) |
+| `database/migrate_v2_3_sarafi.sql` | جدول صورت‌حساب‌های دولت + کهاتهٔ ماشین‌آلات (خودکار اجرا می‌شود) |
 | `database/migrate_v2_2_materials.sql` | افزودن جدول‌های مواد (خودکار هم اجرا می‌شود) |
 | `database/sample_data.sql` | نصب دیتای نمونه |
 | `database/sample_data_remove.sql` | حذف دیتای نمونه |

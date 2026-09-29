@@ -39,6 +39,7 @@ include __DIR__ . '/../includes/header.php';
             </select>
         </form>
         <div class="d-flex gap-2">
+            <a href="<?= BASE_URL ?>/settlements/list.php?project_id=<?= $projectId ?>" class="btn btn-sm btn-outline-primary"><i class="fa-solid fa-scale-balanced"></i> تسویه قراردادی‌ها</a>
             <a href="<?= BASE_URL ?>/export/export.php?module=contracts&project_id=<?= $projectId ?>" class="btn btn-sm btn-success"><i class="fa-solid fa-file-excel"></i> اکسل</a>
             <?php if (canEditData($user)): ?>
             <a href="form.php?project_id=<?= $projectId ?>" class="btn btn-sm btn-primary"><i class="fa-solid fa-plus"></i> قرارداد جدید</a>
@@ -76,6 +77,7 @@ include __DIR__ . '/../includes/header.php';
                     <td><?php if ($ct['attachment_path']): ?><a href="<?= BASE_URL ?>/files/download.php?module=contracts&id=<?= (int)$ct['id'] ?>" target="_blank" class="btn btn-sm btn-outline-secondary"><i class="fa-solid fa-paperclip"></i></a><?php else: ?>-<?php endif; ?></td>
                     <td class="text-nowrap">
                         <?php if (canEditData($user)): ?>
+                        <a href="<?= BASE_URL ?>/settlements/list.php?project_id=<?= $projectId ?>&contract_id=<?= (int)$ct['id'] ?>" class="btn btn-sm btn-outline-info" title="تسویه‌حساب این قرارداد"><i class="fa-solid fa-scale-balanced"></i></a>
                         <a href="form.php?id=<?= (int)$ct['id'] ?>&project_id=<?= $projectId ?>" class="btn btn-sm btn-outline-primary"><i class="fa-solid fa-pen"></i></a>
                         <?php endif; ?>
                         <?php if (canDeleteData($user)): ?>

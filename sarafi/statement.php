@@ -121,6 +121,26 @@ $invSum = $pdo->prepare("SELECT c.code AS cur, SUM(i.amount) AS total, SUM(i.col
 $invSum->execute([':pid' => $projectId]);
 $invoiceTotals = $invSum->fetchAll();
 
+// ----------------------------------------- معادل افغانی کل (تقریبی، با آخرین نرخ ثبت‌شده)
+$rateStmt = $pdo->prepare("SELECT exchange_rate, receipt_date FROM money_receipts
+    WHERE project_id = :pid AND exchange_rate IS NOT NULL AND exchange_rate > 0
+    ORDER BY receipt_date DESC, id DESC LIMIT 1");
+$rateStmt->execute([':pid' => $projectId]);
+$rateRow = $rateStmt->fetch();
+$usdRate = $rateRow ? (float)$rateRow['exchange_rate'] : 0.0;
+$rateDate = $rateRow['receipt_date'] ?? null;
+
+$afnCode = $curCodes[1] ?? 'AFN';
+$usdCode = $curCodes[2] ?? 'USD';
+$totalEquivalent = null;
+if ($usdRate > 0) {
+    $totalEquivalent = 0.0;
+    foreach ($byCur as $cur => $g) {
+        $bal = $g['in'] - $g['out'];
+        $totalEquivalent += ($cur === $usdCode) ? $bal * $usdRate : $bal;
+    }
+}
+
 $hasFilter = $from || $to || $search !== '' || $kind !== '' || $curOnly !== '';
 include __DIR__ . '/../includes/header.php';
 ?>
@@ -132,6 +152,8 @@ include __DIR__ . '/../includes/header.php';
     </div>
     <div class="d-flex gap-2 flex-wrap">
         <a href="invoices.php?project_id=<?= $projectId ?>" class="btn btn-sm btn-outline-primary"><i class="fa-solid fa-file-invoice"></i> صورت‌حساب‌های دولت</a>
+        <a href="../revenue/list.php?project_id=<?= $projectId ?>" class="btn btn-sm btn-outline-secondary"><i class="fa-solid fa-vault"></i> فهرست تسلیمی‌ها</a>
+        <a href="../receipts/list.php?project_id=<?= $projectId ?>" class="btn btn-sm btn-outline-secondary"><i class="fa-solid fa-money-bill-transfer"></i> فهرست رسیدات</a>
         <?php if (canEditData($user)): ?>
         <a href="../receipts/form.php?project_id=<?= $projectId ?>" class="btn btn-sm btn-outline-danger"><i class="fa-solid fa-arrow-down"></i> رسید جدید (دریافت)</a>
         <a href="../revenue/form.php?project_id=<?= $projectId ?>" class="btn btn-sm btn-outline-success"><i class="fa-solid fa-arrow-up"></i> تسلیمی جدید</a>
@@ -149,6 +171,10 @@ include __DIR__ . '/../includes/header.php';
     <div class="col-lg-3 col-md-4 col-6"><div class="stat-card bg-balance"><div class="stat-label">بیلانس با صرافی (<?= e(currencyLabel($cur)) ?>)</div><div class="stat-value"><?= formatMoney($bal) ?></div>
         <div class="stat-sub"><?= $bal > 0 ? 'پول ما نزد صرافی' : ($bal < 0 ? 'ما به صرافی بدهکاریم' : 'تسویه') ?></div></div></div>
     <?php endforeach; ?>
+    <?php if ($totalEquivalent !== null): ?>
+    <div class="col-lg-3 col-md-4 col-6"><div class="stat-card bg-neutral"><div class="stat-label">بیلانس کل (معادل <?= e(currencyLabel($afnCode)) ?>)</div><div class="stat-value"><?= formatMoney($totalEquivalent) ?></div>
+        <div class="stat-sub">نرخ <?= formatMoney($usdRate, 2) ?> از رسید <?= e($rateDate) ?> — تقریبی</div></div></div>
+    <?php endif; ?>
     <?php foreach ($invoiceTotals as $it): $remain = (float)$it['total'] - (float)$it['collected']; if ($remain <= 0) continue; ?>
     <div class="col-lg-3 col-md-4 col-6"><div class="stat-card bg-neutral"><div class="stat-label">انوایس وصول‌نشده (<?= e(currencyLabel($it['cur'])) ?>)</div><div class="stat-value"><?= formatMoney($remain) ?></div><div class="stat-sub">طلب ما از کارفرما</div></div></div>
     <?php endforeach; ?>
@@ -236,6 +262,7 @@ include __DIR__ . '/../includes/header.php';
             <li><strong>به صرافی (+):</strong> پولی که پروژه به صرافی تسلیم کرده + پول صورت‌حساب‌های دولت که به صرافی واریز شده.</li>
             <li><strong>از صرافی (−):</strong> رسیداتی که پروژه از صرافی گرفته است.</li>
             <li><strong>بیلانس مثبت</strong> = پول ما نزد صرافی مانده &nbsp;|&nbsp; <strong>بیلانس منفی</strong> = بیشتر از صرافی گرفته‌ایم و باید جبران شود.</li>
+            <li><strong>بیلانس کل (معادل افغانی):</strong> جمع همهٔ ارزها با آخرین «نرخ تبدیل» ثبت‌شده در رسیدات محاسبه می‌شود و فقط برای نمای کلی است؛ ملاک دقیق، بیلانس هر ارز به‌صورت جداگانه است.</li>
         </ul>
     </div>
 </div>
