@@ -37,7 +37,7 @@ foreach ($logs as $l) { $totAdded += (float)($l['fuel_added'] ?? 0); $totUsed +=
 <link rel="stylesheet" href="<?= BASE_URL ?>/assets/css/fonts.css?v=<?= e(APP_VERSION) ?>">
 <link rel="stylesheet" href="<?= BASE_URL ?>/assets/css/style.css">
 </head>
-<body onload="window.print()">
+<body<?= !empty($_GET['print']) ? ' onload="window.print()"' : '' ?>>
 <div class="container py-4">
     <div class="voucher-box">
         <div class="text-center mb-3">

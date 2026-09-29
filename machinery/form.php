@@ -2,11 +2,13 @@
 require_once __DIR__ . '/../config/config.php';
 require_once __DIR__ . '/../includes/auth.php';
 require_once __DIR__ . '/../includes/upload.php';
+require_once __DIR__ . '/../includes/schema.php';
 
 $user = requireLogin();
 $pdo = getDb();
 $projectId = requireCurrentProject($pdo, $user);
 if (!canEditData($user)) { http_response_code(403); include __DIR__ . '/../403.php'; exit; }
+schemaRequireSchema($pdo, [], ['machinery' => ['kahta_account_id']], 'migrate_v2_3_sarafi.sql', 'ماشین‌آلات');
 
 $id = isset($_GET['id']) ? (int)$_GET['id'] : null;
 $m = [
@@ -81,8 +83,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt = $pdo->prepare('INSERT INTO machinery (project_id, name, machine_type, plate_or_serial_no, model, ownership_type, owner_name, rental_type, daily_rate, monthly_rate, currency_id, status, notes, attachment_path, attachment_name, created_by) VALUES (:pid,:name,:mt,:plate,:model,:ot,:on,:rt,:dr,:mr,:cur,:st,:notes,:ap,:an,:cb)');
             $stmt->execute($paramsArr);
             $newId = (int)$pdo->lastInsertId();
+            // کهاتهٔ ماشین (نوع M) خودکار ساخته می‌شود تا مصارف/کرایهٔ آن در یک حساب جمع شود
+            $label = $name . ($plateNo ? ' (' . $plateNo . ')' : '');
+            $autoKahtaId = createAutoKahtaAccount($pdo, $projectId, 'M', $label, null, 'ایجاد خودکار به همراه ماشین: ' . $name);
+            if ($autoKahtaId) {
+                $pdo->prepare('UPDATE machinery SET kahta_account_id = :kid WHERE id = :id')->execute([':kid' => $autoKahtaId, ':id' => $newId]);
+                auditLog('create', 'kahta_accounts', $autoKahtaId, 'ایجاد خودکار کهاته برای ماشین: ' . $name);
+            }
             auditLog('create', 'machinery', $newId, "ثبت ماشین جدید: $name");
-            flash('success', 'ماشین جدید ثبت شد.');
+            flash('success', 'ماشین جدید ثبت شد' . ($autoKahtaId ? ' و کهاتهٔ آن خودکار ساخته شد.' : '.'));
         }
         redirect('list.php?project_id=' . $projectId);
     }

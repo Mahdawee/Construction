@@ -19,6 +19,18 @@ $pageTitle = $id ? 'ویرایش کهاته' : 'کهاته جدید';
 $errors = [];
 $types = $pdo->query('SELECT * FROM kahta_types ORDER BY id')->fetchAll();
 
+/**
+ * انواعی که بخش اختصاصی خودشان را دارند و کهاتهٔ آن‌ها خودکار ساخته می‌شود؛
+ * ثبت دستی آن‌ها از این فرم مجاز نیست تا مشخصات کامل‌شان از دست نرود.
+ */
+$managedTypes = [
+    'S' => ['label' => 'پرسونل (کارمندان)', 'section' => 'منابع بشری', 'url' => BASE_URL . '/employees/form.php?project_id=' . $projectId],
+    'M' => ['label' => 'ماشین‌آلات',        'section' => 'ماشین‌آلات',  'url' => BASE_URL . '/machinery/form.php?project_id=' . $projectId],
+    'C' => ['label' => 'قراردادی‌های بزرگ', 'section' => 'قراردادها',   'url' => BASE_URL . '/contracts/form.php?project_id=' . $projectId],
+    'U' => ['label' => 'مشتریان',           'section' => 'مشتریان',     'url' => BASE_URL . '/customers/form.php?project_id=' . $projectId],
+];
+$manualTypes = array_values(array_filter($types, static fn($t) => !isset($managedTypes[$t['code']])));
+
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verifyCsrf();
     $typeId = (int)($_POST['kahta_type_id'] ?? 0);
@@ -31,6 +43,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     foreach ($types as $t) { if ((int)$t['id'] === $typeId) { $typeRow = $t; break; } }
     if (!$typeRow) { $errors[] = 'نوع کهاته را انتخاب کنید.'; }
     if ($name === '') { $errors[] = 'نام کهاته الزامی است.'; }
+    // ثبت دستی انواعی که بخش اختصاصی دارند مجاز نیست (فقط هنگام ایجاد؛ ویرایش قدیمی‌ها آزاد است)
+    if (!$id && $typeRow && isset($managedTypes[$typeRow['code']])) {
+        $mt = $managedTypes[$typeRow['code']];
+        $errors[] = 'کهاتهٔ «' . $mt['label'] . '» از این‌جا ساخته نمی‌شود؛ لطفاً از بخش «' . $mt['section'] . '» ثبت کنید تا کهاته خودکار و با مشخصات کامل ساخته شود.';
+    }
 
     if (empty($errors)) {
         if ($id) {
@@ -57,13 +74,24 @@ include __DIR__ . '/../includes/header.php';
     <div class="card-header"><?= e($pageTitle) ?> <?= $id ? '<span class="badge bg-dark">' . e($kahta['code']) . '</span>' : '' ?></div>
     <div class="card-body">
         <?php foreach ($errors as $err): ?><div class="alert alert-danger py-2"><?= e($err) ?></div><?php endforeach; ?>
+        <?php if (!$id): ?>
+        <div class="alert alert-info py-2 small">
+            <div class="mb-1"><i class="fa-solid fa-circle-info"></i> <strong>این فرم فقط برای کهاته‌هایی است که بخش اختصاصی ندارند</strong> (بخش‌های داخلی و فروشنده‌ها).</div>
+            <div>برای موارد زیر از بخش خودشان ثبت کنید تا مشخصات کامل ثبت شود و کهاته <strong>خودکار</strong> ساخته شود:</div>
+            <div class="mt-1 d-flex gap-1 flex-wrap">
+                <?php foreach ($managedTypes as $code => $mt): ?>
+                <a href="<?= e($mt['url']) ?>" class="btn btn-sm btn-outline-primary py-0"><?= e($mt['section']) ?></a>
+                <?php endforeach; ?>
+            </div>
+        </div>
+        <?php endif; ?>
         <form method="post">
             <input type="hidden" name="csrf_token" value="<?= e(csrfToken()) ?>">
             <div class="mb-3">
                 <label class="form-label required">نوع کهاته</label>
                 <select name="kahta_type_id" class="form-select" required <?= $id ? 'disabled' : '' ?>>
                     <option value="">-- انتخاب کنید --</option>
-                    <?php foreach ($types as $t): ?>
+                    <?php foreach (($id ? $types : $manualTypes) as $t): ?>
                     <option value="<?= (int)$t['id'] ?>" <?= (int)$kahta['kahta_type_id'] === (int)$t['id'] ? 'selected' : '' ?>><?= e($t['code']) ?> - <?= e($t['name_fa']) ?></option>
                     <?php endforeach; ?>
                 </select>

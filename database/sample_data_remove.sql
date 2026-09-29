@@ -27,6 +27,7 @@ DELETE FROM contractor_settlements WHERE id >= 9000;
 DELETE FROM contracts              WHERE id >= 9000;
 DELETE FROM customers              WHERE id >= 9000;
 
+DELETE FROM project_invoices       WHERE id >= 9000;
 DELETE FROM revenue_to_sarafi      WHERE id >= 9000;
 DELETE FROM expenses               WHERE id >= 9000;
 DELETE FROM kahta_advances         WHERE id >= 9000;

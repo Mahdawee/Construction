@@ -172,6 +172,126 @@ function schemaRequireTables(PDO $pdo, array $tables, string $migration, string 
     exit;
 }
 
+/**
+ * آیا ستون موردنظر در جدول وجود دارد؟ (روش قابل حمل: خواندن صفر سطر از همان ستون)
+ */
+function schemaColumnExists(PDO $pdo, string $table, string $column, bool $refresh = false): bool
+{
+    static $cache = [];
+    $key = $table . '.' . $column;
+    if (!$refresh && isset($cache[$key])) {
+        return $cache[$key];
+    }
+    try {
+        $pdo->query('SELECT `' . $column . '` FROM `' . $table . '` LIMIT 0');
+        return $cache[$key] = true;
+    } catch (Throwable $e) {
+        return $cache[$key] = false;
+    }
+}
+
+/**
+ * اطمینان از وجود جدول‌ها و ستون‌های یک نسخه؛ در صورت نبود، فایل مهاجرت اجرا می‌شود.
+ * $columns به شکل ['machinery' => ['kahta_account_id']] داده می‌شود.
+ */
+function schemaEnsureSchema(PDO $pdo, array $tables, array $columns, string $migration, string $cacheKey = ''): array
+{
+    $result = ['ok' => true, 'created' => false, 'missing' => [], 'error' => ''];
+    $cacheKey = $cacheKey ?: md5($migration . serialize($columns));
+    if (!empty($_SESSION['__schema_ok'][$cacheKey])) {
+        return $result;
+    }
+
+    $missing = [];
+    foreach ($tables as $table) {
+        if (!schemaTableExists($pdo, $table)) { $missing[] = $table; }
+    }
+    foreach ($columns as $table => $cols) {
+        if (!schemaTableExists($pdo, $table)) { continue; }
+        foreach ((array)$cols as $col) {
+            if (!schemaColumnExists($pdo, $table, $col)) { $missing[] = $table . '.' . $col; }
+        }
+    }
+    if (!$missing) {
+        $_SESSION['__schema_ok'][$cacheKey] = true;
+        return $result;
+    }
+
+    $result['missing'] = $missing;
+    try {
+        schemaRunSqlFile($pdo, __DIR__ . '/../database/' . $migration);
+        foreach ($tables as $table) {
+            if (!schemaTableExists($pdo, $table, true)) {
+                throw new RuntimeException('جدول «' . $table . '» ساخته نشد.');
+            }
+        }
+        foreach ($columns as $table => $cols) {
+            foreach ((array)$cols as $col) {
+                if (!schemaColumnExists($pdo, $table, $col, true)) {
+                    throw new RuntimeException('ستون «' . $table . '.' . $col . '» ساخته نشد.');
+                }
+            }
+        }
+        $result['created'] = true;
+        $_SESSION['__schema_ok'][$cacheKey] = true;
+        if (function_exists('auditLog')) {
+            auditLog('update', 'database', null, 'به‌روزرسانی خودکار دیتابیس: ' . implode('، ', $missing));
+        }
+    } catch (Throwable $e) {
+        $result['ok'] = false;
+        $result['error'] = $e->getMessage();
+    }
+    return $result;
+}
+
+/** نگهبان صفحه‌ها برای جدول‌ها + ستون‌ها (نسخهٔ کامل‌تر schemaRequireTables) */
+function schemaRequireSchema(PDO $pdo, array $tables, array $columns, string $migration, string $sectionTitle = ''): void
+{
+    $status = schemaEnsureSchema($pdo, $tables, $columns, $migration);
+    if ($status['ok']) {
+        if ($status['created'] && function_exists('flash')) {
+            flash('info', 'دیتابیس برای این بخش به‌طور خودکار به‌روزرسانی شد.');
+        }
+        return;
+    }
+    $GLOBALS['__schema_error']   = $status;
+    $GLOBALS['__schema_file']    = $migration;
+    $GLOBALS['__schema_section'] = $sectionTitle;
+    include __DIR__ . '/../database/upgrade_needed.php';
+    exit;
+}
+
+/**
+ * ساخت کهاتهٔ خودکار (نوع M) برای ماشین‌هایی که هنوز کهاته ندارند.
+ * هزینهٔ اجرا ناچیز است و نتیجه در نشست کش می‌شود.
+ */
+function backfillMachineryKahtas(PDO $pdo, int $projectId): int
+{
+    if (!schemaColumnExists($pdo, 'machinery', 'kahta_account_id')) {
+        return 0;
+    }
+    $stmt = $pdo->prepare('SELECT id, name, plate_or_serial_no FROM machinery WHERE project_id = :pid AND (kahta_account_id IS NULL OR kahta_account_id = 0)');
+    $stmt->execute([':pid' => $projectId]);
+    $rows = $stmt->fetchAll();
+    if (!$rows) {
+        return 0;
+    }
+    $added = 0;
+    $upd = $pdo->prepare('UPDATE machinery SET kahta_account_id = :kid WHERE id = :id');
+    foreach ($rows as $m) {
+        $label = $m['name'] . ($m['plate_or_serial_no'] ? ' (' . $m['plate_or_serial_no'] . ')' : '');
+        $kid = createAutoKahtaAccount($pdo, $projectId, 'M', $label, null, 'ایجاد خودکار به همراه ماشین: ' . $m['name']);
+        if ($kid) {
+            $upd->execute([':kid' => $kid, ':id' => (int)$m['id']]);
+            $added++;
+        }
+    }
+    if ($added && function_exists('auditLog')) {
+        auditLog('create', 'kahta_accounts', null, 'ایجاد خودکار کهاته برای ' . $added . ' ماشین');
+    }
+    return $added;
+}
+
 /** فهرست آمادهٔ مواد پرکاربرد (برای دکمهٔ «افزودن فهرست پیش‌فرض») */
 function defaultMaterialsList(): array
 {

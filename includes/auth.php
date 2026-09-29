@@ -94,14 +94,10 @@ function canManageCategories(array $user): bool
  * لیست شناسه پروژه‌هایی که کاربر جاری به آن‌ها دسترسی دارد
  *
  * قاعده:
- *   ۱) سوپر ادمین  → همهٔ پروژه‌ها.
- *   ۲) کاربری که در فرم کاربر برایش پروژه‌های مشخصی تیک خورده → فقط همان پروژه‌ها.
- *   ۳) کاربری که هیچ پروژه‌ای برایش تیک نخورده → همهٔ پروژه‌های شرکت خودش
- *      (و اگر شرکتی برایش ثبت نشده باشد، همهٔ پروژه‌ها).
- *
- * مورد (۳) از این وضعیت جلوگیری می‌کند که کاربر تازه‌ساخته‌شده (مثلاً مدیر پروژه یا محاسب)
- * هیچ منویی نبیند و فقط داشبورد برایش باز شود. محدودکردن کاربر به چند پروژهٔ مشخص
- * اختیاری است، نه پیش‌فرض؛ سطح دسترسی واقعی کاربر را «نقش» او تعیین می‌کند.
+ *   ۱) سوپر ادمین → همهٔ پروژه‌ها.
+ *   ۲) سایر کاربران → فقط پروژه‌هایی که در فرم کاربر برایشان تیک خورده است.
+ *   ۳) اگر هیچ پروژه‌ای برای کاربر تیک نخورده باشد، به هیچ پروژه‌ای دسترسی ندارد و
+ *      فقط داشبورد (با معلومات کلی) را می‌بیند.
  */
 function accessibleProjectIds(PDO $pdo, array $user): array
 {
@@ -110,28 +106,13 @@ function accessibleProjectIds(PDO $pdo, array $user): array
     if (isset($cache[$key])) {
         return $cache[$key];
     }
-
-    if ($user['role_key'] === 'super_admin') {
+    if (($user['role_key'] ?? '') === 'super_admin') {
         $rows = $pdo->query('SELECT id FROM projects ORDER BY id')->fetchAll();
-        return $cache[$key] = array_map(static fn($r) => (int)$r['id'], $rows);
+    } else {
+        $stmt = $pdo->prepare('SELECT project_id AS id FROM user_projects WHERE user_id = :uid');
+        $stmt->execute([':uid' => $user['id']]);
+        $rows = $stmt->fetchAll();
     }
-
-    $stmt = $pdo->prepare('SELECT project_id AS id FROM user_projects WHERE user_id = :uid');
-    $stmt->execute([':uid' => $user['id']]);
-    $rows = $stmt->fetchAll();
-
-    if (!$rows) {
-        // هیچ پروژه‌ای برای این کاربر مشخص نشده → طبق نقشش به پروژه‌های شرکت خودش دسترسی دارد
-        if (!empty($user['company_id'])) {
-            $stmt = $pdo->prepare('SELECT id FROM projects WHERE company_id = :cid ORDER BY id');
-            $stmt->execute([':cid' => (int)$user['company_id']]);
-            $rows = $stmt->fetchAll();
-        }
-        if (!$rows) {
-            $rows = $pdo->query('SELECT id FROM projects ORDER BY id')->fetchAll();
-        }
-    }
-
     return $cache[$key] = array_map(static fn($r) => (int)$r['id'], $rows);
 }
 

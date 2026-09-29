@@ -40,7 +40,7 @@ include __DIR__ . '/../includes/header.php';
                         <?php if ($u['role_key'] === 'super_admin'): ?>
                             <span class="badge bg-success">همهٔ پروژه‌ها</span>
                         <?php elseif (empty($assigned[(int)$u['id']])): ?>
-                            <span class="badge bg-success">همهٔ پروژه‌ها</span>
+                            <span class="badge bg-warning text-dark" title="این کاربر فقط داشبورد را می‌بیند">بدون پروژه</span>
                         <?php else: ?>
                             <span class="badge bg-info text-dark" title="<?= e(implode('، ', $assigned[(int)$u['id']])) ?>"><?= count($assigned[(int)$u['id']]) ?> پروژه</span>
                         <?php endif; ?>

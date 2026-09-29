@@ -26,7 +26,19 @@ $pageTitle = $id ? 'ویرایش مصرف' : 'ثبت مصرف جدید';
 $errors = [];
 $currencies = $pdo->query('SELECT * FROM currencies ORDER BY id')->fetchAll();
 $categories = $pdo->query('SELECT * FROM expense_categories ORDER BY name_fa')->fetchAll();
-$kahtaStmt = $pdo->prepare("SELECT k.id, k.code, k.name FROM kahta_accounts k WHERE k.project_id = :pid AND k.is_active = 1 ORDER BY k.code");
+require_once __DIR__ . '/../includes/schema.php';
+$hasMachineKahta = schemaColumnExists($pdo, 'machinery', 'kahta_account_id');
+$machineJoin = $hasMachineKahta
+    ? "LEFT JOIN machinery mc ON mc.kahta_account_id = k.id AND mc.project_id = k.project_id"
+    : "LEFT JOIN machinery mc ON 1 = 0";
+$kahtaStmt = $pdo->prepare("SELECT k.id, k.code, k.name, t.code AS type_code,
+        mc.daily_rate, mc.monthly_rate, mc.rental_type, mc.currency_id AS machine_cur,
+        em.salary_amount, em.salary_currency_id
+    FROM kahta_accounts k
+    JOIN kahta_types t ON t.id = k.kahta_type_id
+    $machineJoin
+    LEFT JOIN employees em ON em.kahta_account_id = k.id AND em.project_id = k.project_id
+    WHERE k.project_id = :pid AND k.is_active = 1 ORDER BY k.code");
 $kahtaStmt->execute([':pid' => $projectId]);
 $kahtas = $kahtaStmt->fetchAll();
 
@@ -107,7 +119,14 @@ include __DIR__ . '/../includes/header.php';
                     <select name="kahta_account_id" class="form-select">
                         <option value="">-- بدون کهاته --</option>
                         <?php foreach ($kahtas as $k): ?>
-                        <option value="<?= (int)$k['id'] ?>" <?= (int)$ex['kahta_account_id'] === (int)$k['id'] ? 'selected' : '' ?>><?= e($k['code']) ?> - <?= e($k['name']) ?></option>
+                        <option value="<?= (int)$k['id'] ?>" <?= (int)$ex['kahta_account_id'] === (int)$k['id'] ? 'selected' : '' ?>
+                            data-kind="<?= $k['type_code'] === 'M' && ($k['daily_rate'] || $k['monthly_rate']) ? 'machine' : ($k['type_code'] === 'S' && $k['salary_amount'] > 0 ? 'employee' : '') ?>"
+                            data-daily="<?= e((string)($k['daily_rate'] ?? '')) ?>"
+                            data-monthly="<?= e((string)($k['monthly_rate'] ?? '')) ?>"
+                            data-rental="<?= e((string)($k['rental_type'] ?? 'daily')) ?>"
+                            data-salary="<?= e((string)($k['salary_amount'] ?? '')) ?>"
+                            data-cur="<?= (int)($k['machine_cur'] ?: $k['salary_currency_id'] ?: 0) ?>"
+                        ><?= e($k['code']) ?> - <?= e($k['name']) ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
@@ -143,10 +162,41 @@ include __DIR__ . '/../includes/header.php';
                     </select>
                 </div>
             </div>
+            <!-- محاسبهٔ خودکار: فقط وقتی کهاتهٔ ماشین‌آلات یا پرسونل انتخاب شود ظاهر می‌شود -->
+            <div class="card border-primary mb-3 d-none" id="autoCalcBox">
+                <div class="card-body py-2">
+                    <div class="d-flex align-items-center justify-content-between mb-2 flex-wrap gap-2">
+                        <strong class="small"><i class="fa-solid fa-calculator"></i> <span id="acTitle">محاسبهٔ خودکار</span></strong>
+                        <small class="text-muted">این محاسبه فقط کمکی است؛ می‌توانید مبلغ را دستی هم بنویسید.</small>
+                    </div>
+                    <div class="row g-2 align-items-end">
+                        <div class="col-md-3">
+                            <label class="form-label mb-1 small">واحد محاسبه</label>
+                            <select id="acUnit" class="form-select form-select-sm">
+                                <option value="day">روزانه</option>
+                                <option value="month">ماهانه</option>
+                            </select>
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label mb-1 small" id="acCountLabel">تعداد روز</label>
+                            <input type="number" step="0.5" min="0" id="acCount" class="form-control form-control-sm" placeholder="مثلاً: 12">
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label mb-1 small">نرخ هر واحد</label>
+                            <input type="number" step="0.01" min="0" id="acRate" class="form-control form-control-sm">
+                        </div>
+                        <div class="col-md-3">
+                            <button type="button" class="btn btn-sm btn-primary w-100" id="acApply"><i class="fa-solid fa-equals"></i> محاسبه و درج در مبلغ</button>
+                        </div>
+                    </div>
+                    <div class="small mt-2" id="acResult"></div>
+                </div>
+            </div>
             <div class="row">
                 <div class="col-md-3 mb-3">
                     <label class="form-label required">مبلغ</label>
-                    <input type="number" step="0.01" name="amount" class="form-control" required value="<?= e((string)$ex['amount']) ?>">
+                    <input type="number" step="0.01" name="amount" id="expenseAmount" class="form-control" required value="<?= e((string)$ex['amount']) ?>">
+                    <div class="form-text">ورود دستی همیشه ممکن است.</div>
                 </div>
             </div>
             <div class="mb-3">
@@ -162,4 +212,82 @@ include __DIR__ . '/../includes/header.php';
         </form>
     </div>
 </div>
+
+<script>
+(function () {
+    var sel   = document.querySelector('select[name="kahta_account_id"]');
+    var box   = document.getElementById('autoCalcBox');
+    if (!sel || !box) { return; }
+    var unit  = document.getElementById('acUnit');
+    var count = document.getElementById('acCount');
+    var rate  = document.getElementById('acRate');
+    var title = document.getElementById('acTitle');
+    var label = document.getElementById('acCountLabel');
+    var out   = document.getElementById('acResult');
+    var amount = document.getElementById('expenseAmount');
+    var curSel = document.querySelector('select[name="currency_id"]');
+    var detail = document.querySelector('textarea[name="details"]');
+
+    function current() { return sel.options[sel.selectedIndex] || null; }
+
+    function refresh() {
+        var o = current();
+        var kind = o ? (o.dataset.kind || '') : '';
+        if (!kind) { box.classList.add('d-none'); return; }
+        box.classList.remove('d-none');
+        if (kind === 'machine') {
+            title.textContent = 'محاسبهٔ خودکار کرایهٔ ماشین';
+            unit.value = (o.dataset.rental === 'monthly') ? 'month' : 'day';
+        } else {
+            title.textContent = 'محاسبهٔ خودکار معاش پرسونل';
+            unit.value = 'month';
+        }
+        syncRate();
+    }
+
+    function syncRate() {
+        var o = current();
+        if (!o) { return; }
+        var kind = o.dataset.kind || '';
+        var v = '';
+        if (kind === 'machine') {
+            v = unit.value === 'month' ? (o.dataset.monthly || '') : (o.dataset.daily || '');
+        } else if (kind === 'employee') {
+            var salary = parseFloat(o.dataset.salary || '0') || 0;
+            v = unit.value === 'month' ? salary : (salary / 30).toFixed(2);
+        }
+        rate.value = v;
+        label.textContent = unit.value === 'month' ? 'تعداد ماه' : 'تعداد روز';
+        if (o.dataset.cur && o.dataset.cur !== '0' && curSel) { curSel.value = o.dataset.cur; }
+        calc();
+    }
+
+    function calc() {
+        var c = parseFloat(count.value || '0') || 0;
+        var r = parseFloat(rate.value || '0') || 0;
+        var total = Math.round(c * r * 100) / 100;
+        out.innerHTML = c && r
+            ? '<span class="text-muted">' + c + ' × ' + r.toLocaleString() + ' = </span><strong>' + total.toLocaleString() + '</strong>'
+            : '<span class="text-muted">تعداد و نرخ را وارد کنید.</span>';
+        return total;
+    }
+
+    sel.addEventListener('change', refresh);
+    unit.addEventListener('change', syncRate);
+    count.addEventListener('input', calc);
+    rate.addEventListener('input', calc);
+    document.getElementById('acApply').addEventListener('click', function () {
+        var total = calc();
+        if (total > 0) {
+            amount.value = total;
+            var o = current();
+            if (detail && !detail.value.trim() && o) {
+                detail.value = (o.dataset.kind === 'machine' ? 'کرایهٔ ' : 'معاش ') + o.text.split(' - ').slice(1).join(' - ')
+                    + ' — ' + count.value + (unit.value === 'month' ? ' ماه' : ' روز');
+            }
+        }
+    });
+    refresh();
+})();
+</script>
 <?php include __DIR__ . '/../includes/footer.php'; ?>

@@ -515,6 +515,7 @@ CREATE TABLE IF NOT EXISTS machinery (
     monthly_rate DECIMAL(18,2) DEFAULT NULL,
     currency_id INT DEFAULT NULL,
     status ENUM('active','maintenance','inactive') NOT NULL DEFAULT 'active',
+    kahta_account_id INT DEFAULT NULL,     -- کهاتهٔ خودکار این ماشین (نوع M)
     notes TEXT DEFAULT NULL,
     attachment_path VARCHAR(255) DEFAULT NULL,
     attachment_name VARCHAR(255) DEFAULT NULL,
@@ -724,5 +725,35 @@ JOIN (
 WHERE NOT EXISTS (
     SELECT 1 FROM materials m WHERE m.project_id = p.id AND m.name = d.name
 );
+
+-- ---------------------------------------------------------------------------
+-- نسخه ۲.۳ — صورت‌حساب‌های (انوایس) پروژه به دولت/کارفرما
+-- پول وصول‌شدهٔ هر صورت‌حساب به حساب صرافی پروژه اضافه می‌شود.
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS project_invoices (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    project_id INT NOT NULL,
+    invoice_no VARCHAR(60) DEFAULT NULL,
+    invoice_date DATE NOT NULL,
+    invoice_date_shamsi VARCHAR(20) DEFAULT NULL,
+    title VARCHAR(200) DEFAULT NULL,
+    payer VARCHAR(150) DEFAULT NULL,
+    amount DECIMAL(18,2) NOT NULL DEFAULT 0,
+    currency_id INT NOT NULL DEFAULT 1,
+    collected_amount DECIMAL(18,2) NOT NULL DEFAULT 0,
+    collected_date DATE DEFAULT NULL,
+    sarafi_company_id INT DEFAULT NULL,
+    status ENUM('pending','partial','collected') NOT NULL DEFAULT 'pending',
+    notes TEXT DEFAULT NULL,
+    created_by INT DEFAULT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_invoice_project (project_id),
+    INDEX idx_invoice_date (invoice_date),
+    FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE,
+    FOREIGN KEY (currency_id) REFERENCES currencies(id),
+    FOREIGN KEY (sarafi_company_id) REFERENCES sarafi_companies(id) ON DELETE SET NULL,
+    FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 SET FOREIGN_KEY_CHECKS = 1;

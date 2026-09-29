@@ -5,6 +5,9 @@ require_once __DIR__ . '/../includes/auth.php';
 $user = requireLogin();
 $pdo = getDb();
 $projectId = requireCurrentProject($pdo, $user);
+require_once __DIR__ . '/../includes/schema.php';
+schemaRequireSchema($pdo, [], ['machinery' => ['kahta_account_id']], 'migrate_v2_3_sarafi.sql', 'ماشین‌آلات');
+backfillMachineryKahtas($pdo, $projectId);   // ماشین‌های قدیمی هم کهاته می‌گیرند
 $pageTitle = 'ماشین‌آلات';
 
 $search = trim($_GET['q'] ?? '');

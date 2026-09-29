@@ -44,6 +44,7 @@ $sampleTables = [
     'payrolls'               => 'معاشات کارمندان',
     'materials'              => 'مواد ساختمانی',
     'material_purchases'     => 'خرید مواد',
+    'project_invoices'       => 'صورت‌حساب‌های دولت',
     'users'                  => 'کاربران نمونه',
 ];
 
@@ -57,6 +58,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $ensure = schemaEnsureTables($pdo, ['materials', 'material_purchases'], 'migrate_v2_2_materials.sql');
             if (!$ensure['ok']) {
                 throw new RuntimeException($ensure['error']);
+            }
+            // جدول‌ها و ستون‌های نسخه ۲.۳ (حساب صرافی و کهاتهٔ ماشین‌آلات)
+            $ensure23 = schemaEnsureSchema($pdo, ['project_invoices'], ['machinery' => ['kahta_account_id']], 'migrate_v2_3_sarafi.sql');
+            if (!$ensure23['ok']) {
+                throw new RuntimeException($ensure23['error']);
             }
             $count = schemaRunSqlFile($pdo, $sampleFile);
             // پروژهٔ جاری را روی پروژهٔ نمونه بگذار تا کاربر بلافاصله داده‌ها را ببیند

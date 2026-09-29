@@ -85,12 +85,13 @@ function navActive(string $dir, string $wantDir): string
 
             <?php if (!empty($__projects)): ?>
             <div class="nav-section-title">پروژه جاری</div>
-            <a class="nav-link <?= navActive($currentDir,'kahta') ?>" href="<?= BASE_URL ?>/kahta/list.php"><i class="fa-solid fa-people-group"></i> کهاته‌ها</a>
+            <a class="nav-link <?= navActive($currentDir,'kahta') ?>" href="<?= BASE_URL ?>/kahta/list.php"><i class="fa-solid fa-people-group"></i> کهاته‌ها و بیلانس‌ها</a>
             <a class="nav-link <?= navActive($currentDir,'receipts') ?>" href="<?= BASE_URL ?>/receipts/list.php"><i class="fa-solid fa-money-bill-transfer"></i> رسیدات پول</a>
             <a class="nav-link <?= navActive($currentDir,'expenses') ?>" href="<?= BASE_URL ?>/expenses/list.php"><i class="fa-solid fa-file-invoice-dollar"></i> مصارف</a>
+            <a class="nav-link <?= navActive($currentDir,'advances') ?>" href="<?= BASE_URL ?>/advances/list.php"><i class="fa-solid fa-hand-holding-dollar"></i> پیش‌پرداخت‌ها</a>
             <a class="nav-link <?= navActive($currentDir,'revenue') ?>" href="<?= BASE_URL ?>/revenue/list.php"><i class="fa-solid fa-vault"></i> عواید تسلیم به صرافی</a>
+            <a class="nav-link <?= navActive($currentDir,'sarafi') ?>" href="<?= BASE_URL ?>/sarafi/statement.php"><i class="fa-solid fa-building-columns"></i> حساب صرافی</a>
             <a class="nav-link <?= navActive($currentDir,'reports') ?>" href="<?= BASE_URL ?>/reports/project_report.php"><i class="fa-solid fa-chart-column"></i> راپور پروژه</a>
-            <a class="nav-link <?= navActive($currentDir,'balances') ?>" href="<?= BASE_URL ?>/balances/list.php"><i class="fa-solid fa-scale-unbalanced"></i> بیلانس و صورت‌حساب‌ها</a>
 
             <div class="nav-section-title">مدیریت پروژه</div>
             <a class="nav-link <?= navActive($currentDir,'customers') ?>" href="<?= BASE_URL ?>/customers/list.php"><i class="fa-solid fa-address-book"></i> مشتریان</a>

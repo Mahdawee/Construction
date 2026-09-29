@@ -143,7 +143,7 @@ include __DIR__ . '/../includes/header.php';
             </div>
             <div class="mb-3">
                 <label class="form-label">دسترسی به پروژه‌ها</label>
-                <div class="form-text mb-2">اگر هیچ پروژه‌ای تیک نخورد، این کاربر به همهٔ پروژه‌های شرکت دسترسی دارد (در حد اختیارات نقشش)؛ تیک‌زدن فقط برای محدودکردن او به چند پروژهٔ مشخص است.</div>
+                <div class="form-text mb-2">دست‌کم یک پروژه را تیک بزنید؛ اگر هیچ پروژه‌ای تیک نخورد این کاربر به هیچ بخشی دسترسی نخواهد داشت و فقط صفحهٔ داشبورد را می‌بیند.</div>
                 <div class="border rounded p-2" style="max-height:220px; overflow-y:auto">
                     <?php if (empty($projects)): ?>
                         <span class="text-muted">پروژه‌ای یافت نشد</span>
