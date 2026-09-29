@@ -29,7 +29,7 @@ if ($machine) {
         $__deps = countDependents($pdo, [['kahta_advances','kahta_account_id','پیش‌پرداخت'],['expenses','kahta_account_id','مصرف']], $__kid);
         if (!$__deps) {
             $pdo->prepare('DELETE FROM kahta_accounts WHERE id = :k')->execute([':k' => $__kid]);
-            auditLog('delete', 'kahta_accounts', $__kid, 'حذف کهاتهٔ خودکار بدون گردش');
+            auditLog('delete', 'kahta_accounts', $__kid, 'حذف کهاتهٔ خودکار بدون گردش', $machine);
         }
     }
     deleteUploadedFile($machine['attachment_path']);

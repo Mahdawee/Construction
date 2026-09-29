@@ -10,11 +10,12 @@ if ($_SERVER['REQUEST_METHOD'] !== 'POST') { redirect('list.php?project_id=' . $
 verifyCsrf();
 
 $id = (int)($_POST['id'] ?? 0);
-$stmt = $pdo->prepare('SELECT id FROM employee_leaves WHERE id = :id AND project_id = :pid');
+$stmt = $pdo->prepare('SELECT * FROM employee_leaves WHERE id = :id AND project_id = :pid');
 $stmt->execute([':id' => $id, ':pid' => $projectId]);
-if ($stmt->fetch()) {
+$lv = $stmt->fetch();
+if ($lv) {
     $pdo->prepare('DELETE FROM employee_leaves WHERE id = :id')->execute([':id' => $id]);
-    auditLog('delete', 'employee_leaves', $id, 'حذف رکورد مرخصی');
+    auditLog('delete', 'employee_leaves', $id, 'حذف رکورد مرخصی', $lv);
     flash('success', 'رکورد مرخصی حذف شد.');
 } else {
     flash('danger', 'رکورد یافت نشد.');

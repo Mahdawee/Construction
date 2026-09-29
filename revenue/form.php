@@ -37,6 +37,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (!$entryDate) { $errors[] = 'تاریخ الزامی و باید معتبر باشد.'; }
     if ($amount <= 0) { $errors[] = 'مبلغ باید بزرگتر از صفر باشد.'; }
+    if ($lockErr = periodLockError($pdo, $projectId, $entryDate, $user)) { $errors[] = $lockErr; }
 
     if (empty($errors)) {
         if ($id) {

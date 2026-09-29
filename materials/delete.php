@@ -34,6 +34,6 @@ if ($purchaseCount > 0) {
 }
 
 $pdo->prepare('DELETE FROM materials WHERE id = :id AND project_id = :pid')->execute([':id' => $id, ':pid' => $projectId]);
-auditLog('delete', 'materials', $id, 'حذف ماده ساختمانی: ' . $material['name']);
+auditLog('delete', 'materials', $id, 'حذف ماده ساختمانی: ' . $material['name'], $material);
 flash('success', 'ماده ساختمانی حذف شد.');
 redirect('list.php?project_id=' . $projectId);

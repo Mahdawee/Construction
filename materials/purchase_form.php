@@ -62,6 +62,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (!$materialId)   { $errors[] = 'انتخاب ماده الزامی است.'; }
     if (!$purchaseDate) { $errors[] = 'تاریخ خرید الزامی و باید معتبر باشد.'; }
+    if ($lockErr = periodLockError($pdo, $projectId, $purchaseDate, $user)) { $errors[] = $lockErr; }
     if ($quantity <= 0) { $errors[] = 'مقدار باید بزرگتر از صفر باشد.'; }
     if ($totalAmount < 0) { $errors[] = 'مبلغ کل نمی‌تواند منفی باشد.'; }
     if ($paidAmount < 0)  { $errors[] = 'مبلغ پرداخت‌شده نمی‌تواند منفی باشد.'; }

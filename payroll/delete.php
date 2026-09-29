@@ -16,7 +16,7 @@ $row = $stmt->fetch();
 $returnUrl = 'list.php?project_id=' . $projectId . ($row ? '&month=' . $row['pay_month'] : '');
 if ($row) {
     $pdo->prepare('DELETE FROM payrolls WHERE id = :id')->execute([':id' => $id]);
-    auditLog('delete', 'payrolls', $id, 'حذف رکورد معاش');
+    auditLog('delete', 'payrolls', $id, 'حذف رکورد معاش', $row);
     flash('success', 'رکورد حذف شد.');
 } else {
     flash('danger', 'رکورد یافت نشد.');

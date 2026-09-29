@@ -55,12 +55,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $billNo = limitLen($_POST['bill_no'] ?? '', 60);
     $paidFrom = trim($_POST['paid_from'] ?? '');
     $categoryId = (int)($_POST['category_id'] ?? 0) ?: null;
+    // کتگوری اجباری است؛ اگر انتخاب نشد، «متفرقه» به‌طور خودکار استفاده می‌شود
+    if (!$categoryId) {
+        $categoryId = ensureMiscCategory($pdo);
+    }
     $amount = (float)str_replace(',', '', $_POST['amount'] ?? 0);
     $currencyId = (int)($_POST['currency_id'] ?? 1);
     $notes = trim($_POST['notes'] ?? '');
 
     if (!$expenseDate) { $errors[] = 'تاریخ مصرف الزامی و باید معتبر باشد.'; }
     if ($amount <= 0) { $errors[] = 'مبلغ باید بزرگتر از صفر باشد.'; }
+    if ($lockErr = periodLockError($pdo, $projectId, $expenseDate, $user)) { $errors[] = $lockErr; }
     if ($kahtaId && !belongsToProject($pdo, 'kahta_accounts', $kahtaId, $projectId)) {
         $errors[] = 'کهاتهٔ انتخاب‌شده به این پروژه تعلق ندارد.';
     }
@@ -180,7 +185,7 @@ include __DIR__ . '/../includes/header.php';
                 </div>
                 <div class="col-md-3 mb-3">
                     <label class="form-label">کتگوری</label>
-                    <select name="category_id" class="form-select">
+                    <select name="category_id" class="form-select" required>
                         <option value="">-- انتخاب کنید --</option>
                         <?php foreach ($categories as $c): ?>
                         <option value="<?= (int)$c['id'] ?>" <?= (int)$ex['category_id'] === (int)$c['id'] ? 'selected' : '' ?>><?= e($c['name_fa']) ?></option>

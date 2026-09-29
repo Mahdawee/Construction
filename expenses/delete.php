@@ -15,7 +15,7 @@ $stmt->execute([':id' => $id, ':pid' => $projectId]);
 $exp = $stmt->fetch();
 if ($exp) {
     $pdo->prepare('DELETE FROM expenses WHERE id = :id')->execute([':id' => $id]);
-    auditLog('delete', 'expenses', $id, 'حذف مصرف');
+    auditLog('delete', 'expenses', $id, 'حذف مصرف', $exp);
     flash('success', 'مصرف حذف شد.');
 } else {
     flash('danger', 'مصرف یافت نشد.');

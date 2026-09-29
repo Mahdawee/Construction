@@ -16,7 +16,7 @@ $row = $stmt->fetch();
 $returnUrl = 'logbook.php?project_id=' . $projectId . ($row ? '&machinery_id=' . (int)$row['machinery_id'] : '');
 if ($row) {
     $pdo->prepare('DELETE FROM machinery_logs WHERE id = :id')->execute([':id' => $id]);
-    auditLog('delete', 'machinery_logs', $id, 'حذف ثبت لاگ‌بوک ماشین');
+    auditLog('delete', 'machinery_logs', $id, 'حذف ثبت لاگ‌بوک ماشین', $row);
     flash('success', 'رکورد حذف شد.');
 } else {
     flash('danger', 'رکورد یافت نشد.');

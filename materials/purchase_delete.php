@@ -24,7 +24,7 @@ $purchase = $stmt->fetch();
 
 if ($purchase) {
     $pdo->prepare('DELETE FROM material_purchases WHERE id = :id AND project_id = :pid')->execute([':id' => $id, ':pid' => $projectId]);
-    auditLog('delete', 'material_purchases', $id, 'حذف خرید مواد: ' . $purchase['material_name']);
+    auditLog('delete', 'material_purchases', $id, 'حذف خرید مواد: ' . $purchase['material_name'], $purchase);
     flash('success', 'خرید مواد حذف شد.' . (!empty($purchase['expense_id']) ? ' (مصرف مرتبط با آن حذف نشد)' : ''));
 } else {
     flash('danger', 'رکورد خرید یافت نشد.');

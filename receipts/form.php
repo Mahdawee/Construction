@@ -47,6 +47,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (!$receiptDate) { $errors[] = 'تاریخ حصول الزامی و باید معتبر باشد.'; }
     if ($amountProject <= 0) { $errors[] = 'مبلغ بنام پروژه باید بزرگتر از صفر باشد.'; }
+    if ($lockErr = periodLockError($pdo, $projectId, $receiptDate, $user)) { $errors[] = $lockErr; }
     if ($amountSarafi > 0 && !$currency2Id) { $errors[] = 'در صورت ثبت مبلغ معادل (تبدیل ارز)، انتخاب واحد پولی آن الزامی است.'; }
     // --- هشدار ناهماهنگی نرخ تبدیل با مبلغ معادل ---
     $warnings = [];

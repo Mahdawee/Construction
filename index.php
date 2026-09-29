@@ -141,8 +141,81 @@ if (!empty($projectIds)) {
 $balanceAfn = $totals['receipts']['AFN'] - $totals['expenses']['AFN'];
 $balanceUsd = $totals['receipts']['USD'] - $totals['expenses']['USD'];
 
+// ---------------------------------------------------------------------------
+// کارتابل: کارهایی که منتظر اقدام‌اند (فقط برای پروژهٔ جاری)
+// ---------------------------------------------------------------------------
+require_once __DIR__ . '/includes/schema.php';
+$todo = [];
+if ($currentProjectId) {
+    $one = function (string $sql, array $params = []) use ($pdo) {
+        try { $st = $pdo->prepare($sql); $st->execute($params); return $st->fetch(); }
+        catch (Throwable $e) { return null; }
+    };
+    $r = $one("SELECT COUNT(*) AS n, COALESCE(SUM(amount),0) AS s FROM expenses
+               WHERE project_id = :pid AND approval_status IN ('pending','recheck')", [':pid' => $currentProjectId]);
+    if ($r && $r['n'] > 0) {
+        $todo[] = ['icon' => 'fa-stamp', 'color' => 'warning',
+            'text' => $r['n'] . ' مصرف در انتظار تائید (' . formatMoney($r['s']) . ')',
+            'url' => BASE_URL . '/expenses/list.php?project_id=' . $currentProjectId . '&status=pending'];
+    }
+    if (schemaTableExists($pdo, 'project_invoices')) {
+        $r = $one("SELECT COUNT(*) AS n, COALESCE(SUM(amount - collected_amount),0) AS s FROM project_invoices
+                   WHERE project_id = :pid AND collected_amount < amount", [':pid' => $currentProjectId]);
+        if ($r && $r['n'] > 0) {
+            $todo[] = ['icon' => 'fa-file-invoice', 'color' => 'primary',
+                'text' => $r['n'] . ' صورت‌حساب وصول‌نشده (' . formatMoney($r['s']) . ')',
+                'url' => BASE_URL . '/sarafi/invoices.php?project_id=' . $currentProjectId . '&status=pending'];
+        }
+    }
+    $r = $one("SELECT COUNT(*) AS n, COALESCE(SUM(bal),0) AS s FROM (
+                 SELECT (COALESCE((SELECT SUM(a.amount) FROM kahta_advances a WHERE a.kahta_account_id = k.id AND a.currency_id = 1),0)
+                       - COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.kahta_account_id = k.id AND e.currency_id = 1 AND e.approval_status = 'approved'),0)) AS bal
+                 FROM kahta_accounts k WHERE k.project_id = :pid) t WHERE bal > 100000", [':pid' => $currentProjectId]);
+    if ($r && $r['n'] > 0) {
+        $todo[] = ['icon' => 'fa-people-group', 'color' => 'danger',
+            'text' => $r['n'] . ' کهاته با باقیماندهٔ بالای ۱۰۰,۰۰۰ (جمعاً ' . formatMoney($r['s']) . ')',
+            'url' => BASE_URL . '/kahta/list.php?project_id=' . $currentProjectId . '&open=1&sort=balance'];
+    }
+    if (schemaTableExists($pdo, 'material_purchases')) {
+        $r = $one("SELECT COUNT(*) AS n, COALESCE(SUM(total_amount - paid_amount),0) AS s FROM material_purchases
+                   WHERE project_id = :pid AND paid_amount < total_amount", [':pid' => $currentProjectId]);
+        if ($r && $r['n'] > 0) {
+            $todo[] = ['icon' => 'fa-truck-ramp-box', 'color' => 'secondary',
+                'text' => $r['n'] . ' بل خرید مواد پرداخت‌نشده (' . formatMoney($r['s']) . ')',
+                'url' => BASE_URL . '/materials/purchases.php?project_id=' . $currentProjectId . '&open=1'];
+        }
+    }
+    $r = $one("SELECT COUNT(*) AS n FROM employee_leaves WHERE project_id = :pid AND status = 'pending'", [':pid' => $currentProjectId]);
+    if ($r && $r['n'] > 0) {
+        $todo[] = ['icon' => 'fa-plane-departure', 'color' => 'info',
+            'text' => $r['n'] . ' درخواست مرخصی در انتظار',
+            'url' => BASE_URL . '/leaves/list.php?project_id=' . $currentProjectId];
+    }
+    $r = $one("SELECT COUNT(*) AS n FROM employee_attendance WHERE project_id = :pid AND attendance_date = :today", [':pid' => $currentProjectId, ':today' => date('Y-m-d')]);
+    $emp = $one("SELECT COUNT(*) AS n FROM employees WHERE project_id = :pid AND status = 'active'", [':pid' => $currentProjectId]);
+    if ($emp && $emp['n'] > 0 && (!$r || (int)$r['n'] === 0)) {
+        $todo[] = ['icon' => 'fa-calendar-check', 'color' => 'warning',
+            'text' => 'حاضری امروز هنوز ثبت نشده است (' . $emp['n'] . ' کارمند فعال)',
+            'url' => BASE_URL . '/attendance/daily.php?project_id=' . $currentProjectId];
+    }
+}
+
 include __DIR__ . '/includes/header.php';
 ?>
+<?php if (!empty($todo)): ?>
+<div class="card mb-3 no-print">
+    <div class="card-header py-2"><i class="fa-solid fa-list-check"></i> کارهای در انتظار اقدام <span class="badge bg-danger"><?= count($todo) ?></span></div>
+    <div class="list-group list-group-flush">
+        <?php foreach ($todo as $item): ?>
+        <a href="<?= e($item['url']) ?>" class="list-group-item list-group-item-action py-2 d-flex align-items-center gap-2">
+            <i class="fa-solid <?= e($item['icon']) ?> text-<?= e($item['color']) ?>"></i>
+            <span class="flex-grow-1"><?= e($item['text']) ?></span>
+            <i class="fa-solid fa-chevron-left text-muted small"></i>
+        </a>
+        <?php endforeach; ?>
+    </div>
+</div>
+<?php endif; ?>
 <div class="card mb-3 no-print">
     <div class="card-body py-2">
         <form method="get" class="row g-2 align-items-end">

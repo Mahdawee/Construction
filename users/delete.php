@@ -25,6 +25,6 @@ if (!$target) {
 
 $del = $pdo->prepare('DELETE FROM users WHERE id = :id');
 $del->execute([':id' => $id]);
-auditLog('delete', 'users', $id, 'حذف کاربر: ' . $target['username']);
+auditLog('delete', 'users', $id, 'حذف کاربر: ' . $target['username'], $target);
 flash('success', 'کاربر حذف شد.');
 redirect('list.php');

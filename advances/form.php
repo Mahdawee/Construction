@@ -39,6 +39,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $errors[] = 'کهاتهٔ انتخاب‌شده به این پروژه تعلق ندارد.';
     }
     if ($amount <= 0) { $errors[] = 'مبلغ باید بزرگتر از صفر باشد.'; }
+    if ($lockErr = periodLockError($pdo, $projectId, $advanceDate, $user)) { $errors[] = $lockErr; }
     if (!$advanceDate) { $errors[] = 'تاریخ الزامی و باید معتبر باشد.'; }
 
     if (empty($errors)) {

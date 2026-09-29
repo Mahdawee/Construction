@@ -16,7 +16,7 @@ $row = $stmt->fetch();
 $returnUrl = 'list.php?project_id=' . $projectId . ($row ? '&contract_id=' . (int)$row['contract_id'] : '');
 if ($row) {
     $pdo->prepare('DELETE FROM contractor_settlements WHERE id = :id')->execute([':id' => $id]);
-    auditLog('delete', 'contractor_settlements', $id, 'حذف رکورد تسویه‌حساب قراردادی');
+    auditLog('delete', 'contractor_settlements', $id, 'حذف رکورد تسویه‌حساب قراردادی', $row);
     flash('success', 'رکورد حذف شد.');
 } else {
     flash('danger', 'رکورد یافت نشد.');

@@ -48,10 +48,10 @@ include __DIR__ . '/../includes/header.php';
 <div class="card">
     <div class="table-responsive">
         <table class="table table-hover mb-0">
-            <thead><tr><th>#</th><th>تاریخ/ساعت</th><th>کاربر</th><th>عملیات</th><th>ماژول</th><th>شرح</th><th>IP</th></tr></thead>
+            <thead><tr><th>#</th><th>تاریخ/ساعت</th><th>کاربر</th><th>عملیات</th><th>ماژول</th><th>شرح</th><th>IP</th><th>بازگردانی</th></tr></thead>
             <tbody>
             <?php if (empty($logs)): ?>
-                <tr><td colspan="7" class="text-center text-muted py-3">رکوردی یافت نشد</td></tr>
+                <tr><td colspan="8" class="text-center text-muted py-3">رکوردی یافت نشد</td></tr>
             <?php endif; ?>
             <?php foreach ($logs as $l): ?>
                 <tr>
@@ -62,6 +62,15 @@ include __DIR__ . '/../includes/header.php';
                     <td><?= e($l['module']) ?></td>
                     <td><?= e($l['description']) ?></td>
                     <td><?= e($l['ip_address']) ?></td>
+                    <td>
+                        <?php if ($l['action'] === 'delete' && !empty($l['old_data'])): ?>
+                        <form action="restore.php" method="post" class="d-inline">
+                            <input type="hidden" name="csrf_token" value="<?= e(csrfToken()) ?>">
+                            <input type="hidden" name="log_id" value="<?= (int)$l['id'] ?>">
+                            <button class="btn btn-sm btn-outline-success py-0" data-confirm="این رکورد حذف‌شده دوباره ساخته شود؟"><i class="fa-solid fa-rotate-left"></i> بازگرداندن</button>
+                        </form>
+                        <?php endif; ?>
+                    </td>
                 </tr>
             <?php endforeach; ?>
             </tbody>

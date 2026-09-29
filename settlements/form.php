@@ -55,6 +55,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!$validContract) { $errors[] = 'قرارداد معتبر انتخاب کنید.'; }
     if (!$entryDate) { $errors[] = 'تاریخ الزامی و باید معتبر باشد.'; }
     if ($amount <= 0) { $errors[] = 'مبلغ باید بزرگتر از صفر باشد.'; }
+    if ($lockErr = periodLockError($pdo, $projectId, $entryDate, $user)) { $errors[] = $lockErr; }
     if ($qty !== null && $qty < 0) { $errors[] = 'مقدار کار نمی‌تواند منفی باشد.'; }
     if ($contractId && !belongsToProject($pdo, 'contracts', $contractId, $projectId)) {
         $errors[] = 'قرارداد انتخاب‌شده به این پروژه تعلق ندارد.';

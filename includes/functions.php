@@ -187,6 +187,78 @@ function payMonthToDate(?string $payMonth): string
 }
 
 /**
+ * ---------------------------------------------------------------------------
+ * قفل دورهٔ مالی
+ * ---------------------------------------------------------------------------
+ * برای هر پروژه می‌توان یک «تاریخ بستن دفتر» تعیین کرد. پس از آن، ثبت/ویرایش/حذف
+ * سندهایی که تاریخشان تا آن روز است فقط برای سوپر ادمین ممکن می‌ماند.
+ * مقدار در جدول settings با کلید period_lock_<project_id> نگهداری می‌شود.
+ */
+function periodLockDate(PDO $pdo, int $projectId, bool $refresh = false): ?string
+{
+    static $cache = [];
+    if (!$refresh && array_key_exists($projectId, $cache)) { return $cache[$projectId]; }
+    try {
+        $stmt = $pdo->prepare('SELECT setting_value FROM settings WHERE setting_key = :k');
+        $stmt->execute([':k' => 'period_lock_' . $projectId]);
+        $v = $stmt->fetchColumn();
+    } catch (Throwable $e) {
+        $v = null;
+    }
+    $v = $v && preg_match('/^\d{4}-\d{2}-\d{2}$/', (string)$v) ? (string)$v : null;
+    return $cache[$projectId] = $v;
+}
+
+/** ذخیرهٔ تاریخ قفل دوره (null یعنی باز کردن کامل) */
+function setPeriodLockDate(PDO $pdo, int $projectId, ?string $date): void
+{
+    $key = 'period_lock_' . $projectId;
+    if ($date === null || $date === '') {
+        $pdo->prepare('DELETE FROM settings WHERE setting_key = :k')->execute([':k' => $key]);
+    } else {
+        $pdo->prepare('DELETE FROM settings WHERE setting_key = :k')->execute([':k' => $key]);
+        $pdo->prepare('INSERT INTO settings (setting_key, setting_value) VALUES (:k, :v)')
+            ->execute([':k' => $key, ':v' => $date]);
+    }
+    periodLockDate($pdo, $projectId, true);
+}
+
+/**
+ * اگر تاریخ سند داخل دورهٔ بسته‌شده باشد، پیام خطا برمی‌گرداند؛ در غیر این‌صورت null.
+ * سوپر ادمین محدود نمی‌شود.
+ */
+function periodLockError(PDO $pdo, int $projectId, ?string $date, array $user): ?string
+{
+    if (($user['role_key'] ?? '') === 'super_admin' || !$date) { return null; }
+    $lock = periodLockDate($pdo, $projectId);
+    if ($lock && $date <= $lock) {
+        return 'دفتر مالی تا تاریخ ' . $lock . ' (' . toJalali($lock) . ') بسته شده است؛ '
+             . 'ثبت یا تغییر سند با تاریخ ' . $date . ' ممکن نیست. برای اصلاح با سوپر ادمین تماس بگیرید.';
+    }
+    return null;
+}
+
+/**
+ * شناسهٔ کتگوری «متفرقه» (اگر نبود ساخته می‌شود)
+ * برای اینکه هیچ مصرفی بدون کتگوری نماند و از نمودارها و گزارش‌ها جا نیفتد.
+ */
+function ensureMiscCategory(PDO $pdo): ?int
+{
+    static $id = null;
+    if ($id !== null) { return $id; }
+    $stmt = $pdo->prepare("SELECT id FROM expense_categories WHERE name_fa = 'متفرقه' LIMIT 1");
+    $stmt->execute();
+    $found = $stmt->fetchColumn();
+    if ($found) { return $id = (int)$found; }
+    try {
+        $pdo->prepare("INSERT INTO expense_categories (name_fa) VALUES ('متفرقه')")->execute();
+        return $id = (int)$pdo->lastInsertId();
+    } catch (Throwable $e) {
+        return null;
+    }
+}
+
+/**
  * آیا رکورد موردنظر واقعاً متعلق به همین پروژه است؟
  * جلوی «نشت بین‌پروژه‌ای» را می‌گیرد: مثلاً ثبت مصرف پروژهٔ A روی کهاتهٔ پروژهٔ B.
  * $table باید از فهرست سفید باشد (نام جدول مستقیماً در SQL می‌رود).
