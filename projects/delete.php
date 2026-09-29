@@ -17,8 +17,14 @@ if (!$project) {
     redirect('list.php');
 }
 
+// جلوگیری از حذف رکورد دارای گردش مالی (برای حفظ تاریخچه)
+$deps = countDependents($pdo, [['expenses','project_id','مصرف'],['money_receipts','project_id','رسید'],['kahta_accounts','project_id','کهاته'],['employees','project_id','کارمند'],['contracts','project_id','قرارداد'],['machinery','project_id','ماشین']], $id);
+if ($deps) {
+    flash('danger', dependentsMessage($deps, 'پروژه', 'وضعیت آن را به «تکمیل‌شده» یا «معلق» تغییر دهید.'));
+    redirect('list.php');
+}
 $del = $pdo->prepare('DELETE FROM projects WHERE id = :id');
 $del->execute([':id' => $id]);
-auditLog('delete', 'projects', $id, 'حذف پروژه: ' . $project['name']);
+auditLog('delete', 'projects', $id, 'حذف پروژه: ' . $project['name'], $project);
 flash('success', 'پروژه حذف شد.');
 redirect('list.php');

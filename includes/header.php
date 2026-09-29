@@ -21,6 +21,19 @@ if ($__currentProjectId) {
     $__companyLogo = $__logoStmt->fetchColumn() ?: null;
 }
 
+// هشدار: پروژهٔ جاری تکمیل یا معلق است ولی هنوز رکورد تازه پذیرفته می‌شود
+$projectStatusWarning = null;
+if ($__currentProjectId) {
+    $__st = $__pdo->prepare('SELECT status, name FROM projects WHERE id = :pid');
+    $__st->execute([':pid' => $__currentProjectId]);
+    $__row = $__st->fetch();
+    if ($__row && in_array($__row['status'], ['completed', 'suspended'], true)) {
+        $projectStatusWarning = 'پروژهٔ «' . $__row['name'] . '» '
+            . ($__row['status'] === 'completed' ? 'تکمیل‌شده' : 'معلق')
+            . ' است؛ ثبت رکورد تازه در آن معمولاً لازم نیست.';
+    }
+}
+
 $roleLabels = [
     'super_admin' => 'سوپر ادمین',
     'project_manager' => 'مدیر پروژه',
@@ -161,6 +174,11 @@ function navActive(string $dir, string $wantDir): string
         </div>
         <?php endif; ?>
         <div class="page-body">
+            <?php if (!empty($projectStatusWarning)): ?>
+            <div class="alert alert-warning py-2 no-print" role="alert">
+                <i class="fa-solid fa-triangle-exclamation"></i> <?= e($projectStatusWarning) ?>
+            </div>
+            <?php endif; ?>
             <?php foreach (getFlashes() as $f): ?>
             <div class="alert alert-<?= e($f['type']) ?> alert-dismissible fade show no-print" role="alert">
                 <?= e($f['message']) ?>

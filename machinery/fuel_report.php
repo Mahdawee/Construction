@@ -4,6 +4,8 @@ require_once __DIR__ . '/../includes/auth.php';
 
 $user = requireLogin();
 $pdo = getDb();
+// سند فقط از پروژهٔ جاری کاربر قابل چاپ است (جلوگیری از دیدن اسناد پروژهٔ دیگر)
+$projectId = requireCurrentProject($pdo, $user);
 $machineryId = (int)($_GET['machinery_id'] ?? 0);
 $month = $_GET['month'] ?? '';
 if ($machineryId <= 0 || !preg_match('/^\d{4}-\d{2}$/', $month)) {
@@ -13,8 +15,8 @@ if ($machineryId <= 0 || !preg_match('/^\d{4}-\d{2}$/', $month)) {
 $stmt = $pdo->prepare("SELECT m.*, p.name AS project_name, comp.name AS company_name, comp.logo_path AS company_logo
     FROM machinery m JOIN projects p ON p.id = m.project_id
     JOIN companies comp ON comp.id = p.company_id
-    WHERE m.id = :mid");
-$stmt->execute([':mid' => $machineryId]);
+    WHERE m.id = :mid AND m.project_id = :pid");
+$stmt->execute([':mid' => $machineryId, ':pid' => $projectId]);
 $mach = $stmt->fetch();
 if (!$mach || !hasProjectAccess($pdo, $user, (int)$mach['project_id'])) {
     die('دسترسی ندارید یا ماشین یافت نشد.');

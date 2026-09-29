@@ -4,7 +4,14 @@ require_once __DIR__ . '/includes/auth.php';
 
 $user = requireLogin();
 $pdo = getDb();
-$projectIds = accessibleProjectIds($pdo, $user);
+
+/* دامنهٔ داشبورد: پیش‌فرض «فقط پروژهٔ جاری» تا اعداد آن با بقیهٔ صفحه‌ها یکی باشد.
+   با ?scope=all جمع کل شرکت (همهٔ پروژه‌های قابل دسترس) نشان داده می‌شود. */
+$allProjectIds = accessibleProjectIds($pdo, $user);
+$scope = ($_GET['scope'] ?? '') === 'all' ? 'all' : 'current';
+$currentProjectId = getCurrentProjectId($pdo, $user);
+$projectIds = ($scope === 'all' || !$currentProjectId) ? $allProjectIds : [$currentProjectId];
+$scopeLabel = $scope === 'all' ? 'همهٔ پروژه‌ها (جمع کل شرکت)' : 'فقط پروژهٔ جاری';
 $pageTitle = 'داشبورد';
 
 /** ساخت بخش شرطی تاریخ برای یک کوئری + پارامترهای positional آن (به ترتیب ظهور) */
@@ -143,8 +150,15 @@ include __DIR__ . '/includes/header.php';
                 <label class="form-label mb-1 d-block">گزارش سریع</label>
                 <div class="btn-group btn-group-sm" role="group">
                     <?php foreach (['today' => 'امروز', 'yesterday' => 'دیروز', 'last7' => '۷ روز اخیر', 'this_month' => 'این ماه', 'this_year' => 'امسال', 'all' => 'همه'] as $key => $label): ?>
-                    <a href="?preset=<?= $key ?>" class="btn <?= $activePreset === $key ? 'btn-primary' : 'btn-outline-secondary' ?>"><?= $label ?></a>
+                    <a href="?preset=<?= $key ?><?= $scope === 'all' ? '&scope=all' : '' ?>" class="btn <?= $activePreset === $key ? 'btn-primary' : 'btn-outline-secondary' ?>"><?= $label ?></a>
                     <?php endforeach; ?>
+                </div>
+            </div>
+            <div class="col-md-auto">
+                <label class="form-label mb-1 d-block">دامنهٔ اعداد</label>
+                <div class="btn-group btn-group-sm" role="group">
+                    <a href="?preset=<?= e($activePreset) ?>" class="btn <?= $scope === 'current' ? 'btn-primary' : 'btn-outline-secondary' ?>"><i class="fa-solid fa-diagram-project"></i> پروژهٔ جاری</a>
+                    <a href="?preset=<?= e($activePreset) ?>&scope=all" class="btn <?= $scope === 'all' ? 'btn-primary' : 'btn-outline-secondary' ?>"><i class="fa-solid fa-city"></i> همهٔ پروژه‌ها</a>
                 </div>
             </div>
             <div class="col-md-2">

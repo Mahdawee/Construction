@@ -48,6 +48,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     foreach ($machines as $m) { if ((int)$m['id'] === $machineryId) { $validMachine = true; break; } }
     if (!$validMachine) { $errors[] = 'ماشین معتبر انتخاب کنید.'; }
     if (!$logDate) { $errors[] = 'تاریخ الزامی و باید معتبر باشد.'; }
+    if ($kmOut !== null && $kmIn !== null && $kmIn < $kmOut) {
+        $errors[] = 'کیلومتر هنگام ورود نمی‌تواند از کیلومتر هنگام خروج کمتر باشد.';
+    }
     if (($timeOut !== '' && !preg_match('/^\d{2}:\d{2}$/', $timeOut)) || ($timeIn !== '' && !preg_match('/^\d{2}:\d{2}$/', $timeIn))) {
         $errors[] = 'قالب ساعت باید HH:MM باشد.';
     }

@@ -22,7 +22,7 @@ require_once __DIR__ . '/../includes/schema.php';
 $user = requireLogin();
 $pdo = getDb();
 $projectId = requireCurrentProject($pdo, $user);
-schemaRequireSchema($pdo, ['project_invoices'], [], 'migrate_v2_3_sarafi.sql', 'حساب صرافی');
+schemaRequireSchema($pdo, ['project_invoices'], ['revenue_to_sarafi' => ['sarafi_company_id'], 'money_receipts' => ['sarafi_company_id']], 'migrate_v2_3_sarafi.sql', 'حساب صرافی');
 $pageTitle = 'حساب صرافی';
 
 $from   = sanitizeDate($_GET['from'] ?? null);

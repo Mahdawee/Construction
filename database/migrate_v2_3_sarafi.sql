@@ -35,3 +35,7 @@ CREATE TABLE IF NOT EXISTS project_invoices (
     FOREIGN KEY (sarafi_company_id) REFERENCES sarafi_companies(id) ON DELETE SET NULL,
     FOREIGN KEY (created_by) REFERENCES users(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ۳) ثبت اینکه هر «تسلیمی» به کدام صرافی داده شده (تا با تعویض صرافیِ پروژه، تاریخچه قاطی نشود)
+ALTER TABLE revenue_to_sarafi ADD COLUMN IF NOT EXISTS sarafi_company_id INT DEFAULT NULL;
+ALTER TABLE money_receipts    ADD COLUMN IF NOT EXISTS sarafi_company_id INT DEFAULT NULL;

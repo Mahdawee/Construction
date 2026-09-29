@@ -16,9 +16,15 @@ $stmt->execute([':id' => $id, ':pid' => $projectId]);
 $contract = $stmt->fetch();
 
 if ($contract) {
+    // جلوگیری از حذف رکورد دارای گردش مالی (برای حفظ تاریخچه)
+    $deps = countDependents($pdo, [['contractor_settlements','contract_id','سطر تسویه']], $id);
+    if ($deps) {
+        flash('danger', dependentsMessage($deps, 'قرارداد', 'وضعیت آن را به «فسخ‌شده» یا «تکمیل‌شده» تغییر دهید.'));
+        redirect('list.php?project_id=' . $projectId);
+    }
     $pdo->prepare('DELETE FROM contracts WHERE id = :id')->execute([':id' => $id]);
     deleteUploadedFile($contract['attachment_path']);
-    auditLog('delete', 'contracts', $id, 'حذف قرارداد: ' . $contract['title']);
+    auditLog('delete', 'contracts', $id, 'حذف قرارداد: ' . $contract['title'], $contract);
     flash('success', 'قرارداد حذف شد.');
 } else {
     flash('danger', 'قرارداد یافت نشد.');

@@ -15,9 +15,15 @@ $stmt->execute([':id' => $id, ':pid' => $projectId]);
 $kahta = $stmt->fetch();
 
 if ($kahta) {
+    // جلوگیری از حذف رکورد دارای گردش مالی (برای حفظ تاریخچه)
+    $deps = countDependents($pdo, [['kahta_advances','kahta_account_id','پیش‌پرداخت'],['expenses','kahta_account_id','مصرف'],['material_purchases','supplier_kahta_id','خرید مواد'],['contracts','kahta_account_id','قرارداد'],['employees','kahta_account_id','کارمند'],['customers','kahta_account_id','مشتری'],['machinery','kahta_account_id','ماشین']], $id);
+    if ($deps) {
+        flash('danger', dependentsMessage($deps, 'کهاته', 'آن را «غیرفعال» کنید (دکمهٔ ویرایش ← برداشتن تیک فعال).'));
+        redirect('list.php?project_id=' . $projectId);
+    }
     $del = $pdo->prepare('DELETE FROM kahta_accounts WHERE id = :id');
     $del->execute([':id' => $id]);
-    auditLog('delete', 'kahta_accounts', $id, 'حذف کهاته: ' . $kahta['name']);
+    auditLog('delete', 'kahta_accounts', $id, 'حذف کهاته: ' . $kahta['name'], $kahta);
     flash('success', 'کهاته حذف شد.');
 } else {
     flash('danger', 'کهاته یافت نشد.');

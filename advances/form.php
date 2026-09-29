@@ -35,6 +35,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $notes = trim($_POST['notes'] ?? '');
 
     if (!$kahtaId) { $errors[] = 'انتخاب کهاته الزامی است.'; }
+    elseif (!belongsToProject($pdo, 'kahta_accounts', $kahtaId, $projectId)) {
+        $errors[] = 'کهاتهٔ انتخاب‌شده به این پروژه تعلق ندارد.';
+    }
     if ($amount <= 0) { $errors[] = 'مبلغ باید بزرگتر از صفر باشد.'; }
     if (!$advanceDate) { $errors[] = 'تاریخ الزامی و باید معتبر باشد.'; }
 

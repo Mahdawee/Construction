@@ -35,6 +35,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $notes = trim($_POST['notes'] ?? '');
 
     if (!$employeeId) { $errors[] = 'انتخاب کارمند الزامی است.'; }
+    elseif (!belongsToProject($pdo, 'employees', $employeeId, $projectId)) {
+        $errors[] = 'کارمند انتخاب‌شده به این پروژه تعلق ندارد.';
+    }
     if (!$startDate || !$endDate) { $errors[] = 'تاریخ شروع و ختم مرخصی الزامی و باید معتبر باشد.'; }
     if ($startDate && $endDate && $startDate > $endDate) { $errors[] = 'تاریخ شروع نمی‌تواند بعد از تاریخ ختم باشد.'; }
 

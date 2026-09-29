@@ -167,6 +167,88 @@ function createAutoKahtaAccount(PDO $pdo, int $projectId, string $typeCode, stri
 }
 
 /**
+ * تبدیل «۱۴۰۵/۰۶» (ماه معاش) به یک تاریخ میلادی تقریبی برای مرتب‌سازی زمانی
+ * اگر قالب شناخته نشود، تاریخ امروز برگردانده می‌شود.
+ */
+function payMonthToDate(?string $payMonth): string
+{
+    if (!$payMonth || !preg_match('/^(\d{4})[\/-](\d{1,2})$/', trim($payMonth), $m)) {
+        return date('Y-m-d');
+    }
+    $jy = (int)$m[1]; $jm = (int)$m[2];
+    if ($jy > 1500) {           // اگر میلادی داده شده باشد
+        return sprintf('%04d-%02d-28', $jy, min(12, max(1, $jm)));
+    }
+    // تقریب: ماه شمسی n از حدود (n+2) میلادی سال (jy+621) شروع می‌شود
+    $gYear = $jy + 621;
+    $gMonth = $jm + 2;
+    if ($gMonth > 12) { $gMonth -= 12; $gYear++; }
+    return sprintf('%04d-%02d-20', $gYear, $gMonth);
+}
+
+/**
+ * آیا رکورد موردنظر واقعاً متعلق به همین پروژه است؟
+ * جلوی «نشت بین‌پروژه‌ای» را می‌گیرد: مثلاً ثبت مصرف پروژهٔ A روی کهاتهٔ پروژهٔ B.
+ * $table باید از فهرست سفید باشد (نام جدول مستقیماً در SQL می‌رود).
+ */
+function belongsToProject(PDO $pdo, string $table, $id, int $projectId): bool
+{
+    $allowed = [
+        'kahta_accounts', 'expenses', 'money_receipts', 'kahta_advances', 'revenue_to_sarafi',
+        'customers', 'contracts', 'contractor_settlements', 'machinery', 'machinery_logs',
+        'employees', 'employee_attendance', 'employee_leaves', 'payrolls',
+        'materials', 'material_purchases', 'project_invoices',
+    ];
+    $id = (int)$id;
+    if ($id <= 0 || !in_array($table, $allowed, true)) {
+        return false;
+    }
+    $stmt = $pdo->prepare('SELECT COUNT(*) FROM `' . $table . '` WHERE id = :id AND project_id = :pid');
+    $stmt->execute([':id' => $id, ':pid' => $projectId]);
+    return (int)$stmt->fetchColumn() > 0;
+}
+
+/**
+ * کوتاه‌کردن امن یک رشته تا حداکثر طول ستون دیتابیس (جلوگیری از خطای MySQL در حالت strict)
+ */
+function limitLen(?string $value, int $max): ?string
+{
+    if ($value === null) { return null; }
+    $value = trim($value);
+    return mb_substr($value, 0, $max, 'UTF-8');
+}
+
+/**
+ * آیا رکوردهای وابسته وجود دارند؟ (برای جلوگیری از حذف رکورد دارای گردش مالی)
+ * خروجی: آرایهٔ ['عنوان فارسی' => تعداد] فقط برای مواردی که تعدادشان بیشتر از صفر است.
+ * $deps به شکل [['جدول', 'ستون', 'برچسب فارسی'], ...]
+ */
+function countDependents(PDO $pdo, array $deps, int $id): array
+{
+    $found = [];
+    foreach ($deps as [$table, $column, $label]) {
+        try {
+            $stmt = $pdo->prepare('SELECT COUNT(*) FROM `' . $table . '` WHERE `' . $column . '` = :id');
+            $stmt->execute([':id' => $id]);
+            $n = (int)$stmt->fetchColumn();
+            if ($n > 0) { $found[$label] = $n; }
+        } catch (Throwable $e) {
+            // جدول هنوز ساخته نشده — نادیده گرفته می‌شود
+        }
+    }
+    return $found;
+}
+
+/** متن فارسی «این رکورد حذف نمی‌شود چون ...» از خروجی countDependents() */
+function dependentsMessage(array $found, string $what, string $instead): string
+{
+    $parts = [];
+    foreach ($found as $label => $n) { $parts[] = $n . ' ' . $label; }
+    return 'این ' . $what . ' حذف نشد چون در سیستم گردش دارد (' . implode('، ', $parts) . '). '
+         . 'برای حفظ تاریخچهٔ مالی، به‌جای حذف ' . $instead;
+}
+
+/**
  * تبدیل تاریخ میلادی (Y-m-d) به تاریخ شمسی/هجری خورشیدی
  * خروجی نمونه: ۱۴۰۵/۰۷/۰۶ (با ارقام فارسی) یا 1405/07/06
  */

@@ -10,7 +10,7 @@
  *  • متن‌ها دقیقاً همان‌گونه که در صفحه‌ها نوشته شده‌اند کلید شده‌اند (با نیم‌فاصله «‌»).
  *  • ترتیب: عبارت‌های بلندتر در بالا (برای خوانایی بهتر هنگام ویرایش).
  *
- * تعداد عبارت‌ها: 1054
+ * تعداد عبارت‌ها: 1065
  */
 
 return [
@@ -26,6 +26,7 @@ return [
     'حداکثر ۲ مگابایت. این لوگو در نوار کناری، لیست شرکت‌ها و اسناد چاپی (رسید/بل/راپور) نمایش داده می‌شود' => 'Maximum 2 MB. This logo appears in the sidebar, the company list and printed documents (receipt/bill/report)',
     'در صورت انتخاب‌نکردن، یک کهاته پرسونل جدید به‌طور خودکار برای این کارمند ایجاد و لینک می‌شود' => 'If not selected, a new personnel kahta is created and linked to this employee automatically',
     'دیتای نمونه نصب شد. حالا می‌توانید همهٔ بخش‌های برنامه را با داده‌های آماده آزمایش کنید.' => 'Sample data installed. You can now try every part of the program with ready-made data.',
+    'شما این سند را خودتان ثبت کرده‌اید؛ تائید آن باید توسط شخص دیگری (سوپر ادمین) انجام شود.' => 'You registered this document yourself; it must be approved by someone else (a super admin).',
     'این فایل هیچ داده یا جدول موجودی را حذف یا تغییر نمی‌دهد و اجرای دوبارهٔ آن بی‌خطر است' => 'This file does not delete or change any existing data or table, and running it again is safe',
     'همهٔ رکوردهای نمونه شناسهٔ ۹۰۰۰ به بالا دارند و هر وقت بخواهید با یک کلیک پاک می‌شوند.' => 'All sample records have an ID of 9000 or higher and can be removed with one click whenever you want.',
     'سمنت، سیخ گول، کرش، ریگ، جغل و ... ـ بعداً می‌توانید آن‌ها را ویرایش یا حذف کنید' => 'Cement, rebar, crush, sand, gravel and more; you can edit or delete them later',
@@ -47,6 +48,7 @@ return [
     'لیست پیش‌پرداخت‌ها (حواله به کهاته‌ها از منابع داخلی/ساحه/مرکز' => 'List of advances (transfers to kahtas from internal sources/site/head office',
     'دیتای نمونه پاک شد و داده‌های واقعی شما دست‌نخورده باقی ماند.' => 'The sample data was removed and your real data remained untouched.',
     'معاش همه کارمندان فعال پروژه برای ماه انتخاب‌شده تولید می‌شود' => 'Payroll will be generated for all active employees of the project for the selected month',
+    'کیلومتر هنگام ورود نمی‌تواند از کیلومتر هنگام خروج کمتر باشد.' => 'The kilometre at return cannot be lower than at departure.',
     'این محاسبه فقط کمکی است؛ می‌توانید مبلغ را دستی هم بنویسید.' => 'This calculation is only a helper; you can still type the amount manually.',
     'اگر از لیست بالا انتخاب کنید، این فیلد نادیده گرفته می‌شود' => 'If you select from the list above, this field is ignored',
     'تاریخ شروع/ختم را برای محاسبهٔ خودکار مبلغ کرایه وارد کنید' => 'Enter start/end dates to calculate the rent amount automatically',
@@ -75,11 +77,15 @@ return [
     'شما نمی‌توانید حساب کاربری خودتان را حذف کنید' => 'You cannot delete your own account',
     'فایل ضمیمه (جواز سیر، سند مالکیت/کرایه و غیره' => 'Attachment (route licence, ownership/rental document, etc.',
     'امکان ایجاد پوشه ذخیره‌سازی لوگو وجود ندارد' => 'The logo storage folder could not be created',
+    'قرارداد انتخاب‌شده به این پروژه تعلق ندارد.' => 'The selected contract does not belong to this project.',
     'پس از ایجاد، نوع و کد کهاته قابل تغییر نیست' => 'After creation the kahta type and code cannot be changed',
     'انتخاب پیمانکار/فروشنده (کهاته) الزامی است' => 'Selecting a contractor/vendor (kahta) is required',
     'تاریخ شروع نمی‌تواند بعد از تاریخ ختم باشد' => 'The start date cannot be after the end date',
     'خطا در اتصال به پایگاه داده. لطفاً تنظیمات' => 'Database connection error. Please check the settings',
     'فایل یافت نشد یا شما دسترسی لازم را ندارید' => 'File not found or you do not have the required access',
+    'پیش‌پرداخت تسویه‌نشده در کهاتهٔ این کارمند' => 'Outstanding advance in this employee account',
+    'کارمند انتخاب‌شده به این پروژه تعلق ندارد.' => 'The selected employee does not belong to this project.',
+    'کهاتهٔ انتخاب‌شده به این پروژه تعلق ندارد.' => 'The selected account does not belong to this project.',
     'حجم فایل بیشتر از حد مجاز (۸ مگابایت) است' => 'The file is larger than the allowed size (8 MB)',
     'خطا در آپلود فایل. لطفاً دوباره تلاش کنید' => 'File upload error. Please try again',
     'خطا در آپلود لوگو. لطفاً دوباره تلاش کنید' => 'Logo upload error. Please try again',
@@ -505,6 +511,7 @@ return [
     'رکوردی یافت نشد' => 'No record found',
     'ساخت پروژه جدید' => 'Create new project',
     'فروشندهٔ نامشخص' => 'Unknown supplier',
+    'فقط کسر از معاش' => 'Salary deductions only',
     'قراردادی (کهاته' => 'Contractor (kahta',
     'مبلغ بنام پروژه' => 'Amount for the project',
     'مجموع اضافه‌شده' => 'Total charged',
@@ -600,6 +607,7 @@ return [
     'حذف فایل فعلی' => 'Delete current file',
     'خوانده می‌شود' => 'is taken',
     'دالر امریکایی' => 'US Dollar',
+    'درج همین مبلغ' => 'Use this amount',
     'را بررسی کنید' => 'please check',
     'رسید پول جدید' => 'New money receipt',
     'رسید یافت نشد' => 'Receipt not found',
@@ -649,6 +657,7 @@ return [
     'حاضری روزانه' => 'Daily attendance',
     'حذف رسید پول' => 'Delete money receipt',
     'خریدهای مواد' => 'Material purchases',
+    'دامنهٔ اعداد' => 'Figures scope',
     'راپور ماهانه' => 'Monthly report',
     'رخصتی سالانه' => 'Annual leave',
     'رکورد حذف شد' => 'Record deleted',
@@ -731,7 +740,9 @@ return [
     'ویرایش مصرف' => 'Edit expense',
     'ویرایش معاش' => 'Edit payroll',
     'پراجکت منجر' => 'Project manager',
+    'پروژهٔ جاری' => 'Current project',
     'کارمند جدید' => 'New employee',
+    'کسر از معاش' => 'Deducted from salary',
     'کهاته مرتبط' => 'Linked kahta',
     'آخرین ورود' => 'Last login',
     'اجرت کارگر' => 'Labor wages',

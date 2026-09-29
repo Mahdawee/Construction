@@ -140,6 +140,7 @@ CREATE TABLE IF NOT EXISTS kahta_accounts (
 CREATE TABLE IF NOT EXISTS money_receipts (
     id INT AUTO_INCREMENT PRIMARY KEY,
     project_id INT NOT NULL,
+    sarafi_company_id INT DEFAULT NULL,     -- صرافی پرداخت‌کنندهٔ این پول
     receipt_no VARCHAR(30) DEFAULT NULL,          -- نمبر دیتابیس/سند
     whatsapp_date DATE DEFAULT NULL,              -- تاریخ گزارش واتساپ
     receipt_date DATE NOT NULL,                   -- تاریخ حصول (میلادی ذخیره می‌شود)
@@ -235,6 +236,7 @@ CREATE TABLE IF NOT EXISTS kahta_advances (
 CREATE TABLE IF NOT EXISTS revenue_to_sarafi (
     id INT AUTO_INCREMENT PRIMARY KEY,
     project_id INT NOT NULL,
+    sarafi_company_id INT DEFAULT NULL,     -- صرافی دریافت‌کنندهٔ این پول
     entry_no VARCHAR(30) DEFAULT NULL,
     entry_date DATE NOT NULL,
     details TEXT DEFAULT NULL,

@@ -94,7 +94,14 @@ include __DIR__ . '/../includes/header.php';
                 </div>
                 <div class="col-md-4 mb-3">
                     <label class="form-label">پیش‌پرداخت ماه</label>
-                    <input type="number" step="0.01" min="0" name="advance_amount" class="form-control" value="<?= e((string)$p['advance_amount']) ?>">
+                    <input type="number" step="0.01" min="0" name="advance_amount" id="advanceAmount" class="form-control" value="<?= e((string)$p['advance_amount']) ?>">
+                    <?php $openAdv = payrollOpenAdvance($pdo, (int)$p['employee_id'], (int)$p['id']); ?>
+                    <div class="form-text">
+                        پیش‌پرداخت تسویه‌نشده در کهاتهٔ این کارمند: <strong><?= formatMoney($openAdv) ?></strong>
+                        <?php if ($openAdv > 0): ?>
+                        <a href="#" class="ms-1" onclick="document.getElementById('advanceAmount').value=<?= (float)$openAdv ?>;return false;">درج همین مبلغ</a>
+                        <?php endif; ?>
+                    </div>
                 </div>
             </div>
             <div class="mb-3">

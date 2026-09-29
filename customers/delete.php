@@ -16,9 +16,15 @@ $stmt->execute([':id' => $id, ':pid' => $projectId]);
 $customer = $stmt->fetch();
 
 if ($customer) {
+    // جلوگیری از حذف رکورد دارای گردش مالی (برای حفظ تاریخچه)
+    $deps = countDependents($pdo, [['contracts','customer_id','قرارداد']], $id);
+    if ($deps) {
+        flash('danger', dependentsMessage($deps, 'مشتری', 'آن را «غیرفعال» کنید.'));
+        redirect('list.php?project_id=' . $projectId);
+    }
     $pdo->prepare('DELETE FROM customers WHERE id = :id')->execute([':id' => $id]);
     deleteUploadedFile($customer['attachment_path']);
-    auditLog('delete', 'customers', $id, 'حذف مشتری: ' . $customer['name']);
+    auditLog('delete', 'customers', $id, 'حذف مشتری: ' . $customer['name'], $customer);
     flash('success', 'مشتری حذف شد.');
 } else {
     flash('danger', 'مشتری یافت نشد.');

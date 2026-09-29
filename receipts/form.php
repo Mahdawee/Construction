@@ -48,6 +48,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!$receiptDate) { $errors[] = 'تاریخ حصول الزامی و باید معتبر باشد.'; }
     if ($amountProject <= 0) { $errors[] = 'مبلغ بنام پروژه باید بزرگتر از صفر باشد.'; }
     if ($amountSarafi > 0 && !$currency2Id) { $errors[] = 'در صورت ثبت مبلغ معادل (تبدیل ارز)، انتخاب واحد پولی آن الزامی است.'; }
+    // --- هشدار ناهماهنگی نرخ تبدیل با مبلغ معادل ---
+    $warnings = [];
+    if ($exchangeRate > 0 && $amountProject > 0 && $amountSarafi > 0) {
+        $expected = $amountProject * $exchangeRate;
+        if ($expected > 0 && abs($expected - $amountSarafi) / $expected > 0.05) {
+            $warnings[] = 'مبلغ معادل با نرخ تبدیل هم‌خوانی ندارد: ' . formatMoney($amountProject) . ' × '
+                . formatMoney($exchangeRate) . ' = ' . formatMoney($expected)
+                . ' ولی مبلغ معادل ' . formatMoney($amountSarafi) . ' ثبت شده است.';
+        }
+    }
+    if ($receiptDate && $receiptDate > date('Y-m-d', strtotime('+31 days'))) {
+        $warnings[] = 'تاریخ این رسید بیش از یک ماه در آینده است؛ مطمئن شوید درست وارد شده.';
+    }
+    if ($warnings) { $_SESSION['__pending_warnings'] = $warnings; }
 
     if (empty($errors)) {
         if ($id) {
@@ -56,12 +70,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $targetReceiptId = $id;
             auditLog('update', 'money_receipts', $id, 'ویرایش رسید پول');
             flash('success', 'رسید ویرایش شد.');
+            foreach ($_SESSION['__pending_warnings'] ?? [] as $w) { flash('warning', $w); }
+            unset($_SESSION['__pending_warnings']);
         } else {
             $stmt = $pdo->prepare("INSERT INTO money_receipts (project_id, receipt_no, whatsapp_date, receipt_date, receipt_date_shamsi, details, sender, receiver, transfer_no, source_province, purpose, amount_project, currency_id, amount_sarafi_total, currency2_id, exchange_rate, notes, created_by) VALUES (:pid,:rn,:wd,:rd,:rds,:det,:sen,:rec,:tn,:sp,:pur,:amt,:cur,:ast,:cur2,:exr,:notes,:cb)");
             $stmt->execute([':pid'=>$projectId, ':rn'=>$receiptNo, ':wd'=>$whatsappDate, ':rd'=>$receiptDate, ':rds'=>$receiptDateShamsi, ':det'=>$details, ':sen'=>$sender, ':rec'=>$receiver, ':tn'=>$transferNo, ':sp'=>$sourceProvince, ':pur'=>$purpose, ':amt'=>$amountProject, ':cur'=>$currencyId, ':ast'=>$amountSarafi, ':cur2'=>$currency2Id, ':exr'=>$exchangeRate, ':notes'=>$notes, ':cb'=>$user['id']]);
             $targetReceiptId = (int)$pdo->lastInsertId();
             auditLog('create', 'money_receipts', $targetReceiptId, 'ثبت رسید پول جدید');
             flash('success', 'رسید جدید ثبت شد.');
+            foreach ($_SESSION['__pending_warnings'] ?? [] as $w) { flash('warning', $w); }
+            unset($_SESSION['__pending_warnings']);
         }
         redirect('list.php?project_id=' . $projectId);
     }

@@ -44,15 +44,15 @@ $kahtas = $kahtaStmt->fetchAll();
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     verifyCsrf();
-    $voucherNo = trim($_POST['voucher_no'] ?? '');
+    $voucherNo = limitLen($_POST['voucher_no'] ?? '', 40);
     $expenseDate = sanitizeDate($_POST['expense_date'] ?? null);
     $expenseDateShamsi = trim($_POST['expense_date_shamsi'] ?? '');
     $shamsiMonth = trim($_POST['shamsi_month'] ?? '');
     $details = trim($_POST['details'] ?? '');
-    $payer = trim($_POST['payer'] ?? '');
+    $payer = limitLen($_POST['payer'] ?? '', 150);
     $kahtaId = (int)($_POST['kahta_account_id'] ?? 0) ?: null;
     $receivedVia = trim($_POST['received_via'] ?? '');
-    $billNo = trim($_POST['bill_no'] ?? '');
+    $billNo = limitLen($_POST['bill_no'] ?? '', 60);
     $paidFrom = trim($_POST['paid_from'] ?? '');
     $categoryId = (int)($_POST['category_id'] ?? 0) ?: null;
     $amount = (float)str_replace(',', '', $_POST['amount'] ?? 0);
@@ -61,6 +61,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if (!$expenseDate) { $errors[] = 'تاریخ مصرف الزامی و باید معتبر باشد.'; }
     if ($amount <= 0) { $errors[] = 'مبلغ باید بزرگتر از صفر باشد.'; }
+    if ($kahtaId && !belongsToProject($pdo, 'kahta_accounts', $kahtaId, $projectId)) {
+        $errors[] = 'کهاتهٔ انتخاب‌شده به این پروژه تعلق ندارد.';
+    }
+    // --- هشدارها (مانع ثبت نمی‌شوند، فقط اطلاع‌رسانی) ---
+    $warnings = [];
+    if ($voucherNo !== '') {
+        $dupStmt = $pdo->prepare('SELECT COUNT(*) FROM expenses WHERE project_id = :pid AND voucher_no = :vn AND id != :id');
+        $dupStmt->execute([':pid' => $projectId, ':vn' => $voucherNo, ':id' => $id ?: 0]);
+        if ((int)$dupStmt->fetchColumn() > 0) {
+            $warnings[] = 'نمبر سند «' . $voucherNo . '» قبلاً در این پروژه استفاده شده است.';
+        }
+    }
+    if ($expenseDate && $expenseDate > date('Y-m-d', strtotime('+31 days'))) {
+        $warnings[] = 'تاریخ این مصرف بیش از یک ماه در آینده است؛ مطمئن شوید درست وارد شده.';
+    }
+    if ($expenseDate && $expenseDate < date('Y-m-d', strtotime('-5 years'))) {
+        $warnings[] = 'تاریخ این مصرف بیش از ۵ سال قدیمی است؛ مطمئن شوید درست وارد شده.';
+    }
+    if ($kahtaId && $amount > 0) {
+        $balStmt = $pdo->prepare("SELECT
+            COALESCE((SELECT SUM(a.amount) FROM kahta_advances a WHERE a.kahta_account_id = :k1 AND a.currency_id = :c1),0) -
+            COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.kahta_account_id = :k2 AND e.currency_id = :c2 AND e.approval_status = 'approved' AND e.id != :eid),0)");
+        $balStmt->execute([':k1' => $kahtaId, ':c1' => $currencyId, ':k2' => $kahtaId, ':c2' => $currencyId, ':eid' => $id ?: 0]);
+        $kahtaBalance = (float)$balStmt->fetchColumn();
+        if ($amount > $kahtaBalance) {
+            $warnings[] = 'این مبلغ از موجودی کهاته بیشتر است (موجودی: ' . formatMoney($kahtaBalance)
+                . ' — مبلغ این مصرف: ' . formatMoney($amount) . '). ثبت شد ولی باقیماندهٔ کهاته منفی می‌شود.';
+        }
+    }
+    if ($warnings) { $_SESSION['__pending_warnings'] = $warnings; }
 
     if (empty($errors)) {
         if ($id) {
@@ -68,13 +98,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $stmt = $pdo->prepare("UPDATE expenses SET voucher_no=:vn, expense_date=:ed, expense_date_shamsi=:eds, shamsi_month=:sm, details=:det, payer=:payer, kahta_account_id=:kid, received_via=:rv, bill_no=:bn, paid_from=:pf, category_id=:cat, amount=:amt, currency_id=:cur, notes=:notes, approval_status='pending', approved_by=NULL, approved_at=NULL WHERE id=:id AND project_id=:pid");
             $stmt->execute([':vn'=>$voucherNo, ':ed'=>$expenseDate, ':eds'=>$expenseDateShamsi, ':sm'=>$shamsiMonth, ':det'=>$details, ':payer'=>$payer, ':kid'=>$kahtaId, ':rv'=>$receivedVia, ':bn'=>$billNo, ':pf'=>$paidFrom, ':cat'=>$categoryId, ':amt'=>$amount, ':cur'=>$currencyId, ':notes'=>$notes, ':id'=>$id, ':pid'=>$projectId]);
             auditLog('update', 'expenses', $id, 'ویرایش مصرف (نیازمند تائید مجدد)');
-            flash('success', 'مصرف ویرایش شد و برای تائید مجدد به سوپر ادمین ارسال شد.');
+            flash('success', 'مصرف ویرایش شد و برای تائید مجدد ارسال شد.');
+            foreach ($_SESSION['__pending_warnings'] ?? [] as $w) { flash('warning', $w); }
+            unset($_SESSION['__pending_warnings']);
         } else {
             $stmt = $pdo->prepare("INSERT INTO expenses (project_id, voucher_no, expense_date, expense_date_shamsi, shamsi_month, details, payer, kahta_account_id, received_via, bill_no, paid_from, category_id, amount, currency_id, notes, created_by, approval_status) VALUES (:pid,:vn,:ed,:eds,:sm,:det,:payer,:kid,:rv,:bn,:pf,:cat,:amt,:cur,:notes,:cb,'pending')");
             $stmt->execute([':pid'=>$projectId, ':vn'=>$voucherNo, ':ed'=>$expenseDate, ':eds'=>$expenseDateShamsi, ':sm'=>$shamsiMonth, ':det'=>$details, ':payer'=>$payer, ':kid'=>$kahtaId, ':rv'=>$receivedVia, ':bn'=>$billNo, ':pf'=>$paidFrom, ':cat'=>$categoryId, ':amt'=>$amount, ':cur'=>$currencyId, ':notes'=>$notes, ':cb'=>$user['id']]);
             $newId = (int)$pdo->lastInsertId();
             auditLog('create', 'expenses', $newId, 'ثبت مصرف جدید (در انتظار تائید)');
-            flash('success', 'مصرف جدید ثبت شد و در انتظار تائید سوپر ادمین است.');
+            flash('success', 'مصرف جدید ثبت شد و در انتظار تائید است.');
+            foreach ($_SESSION['__pending_warnings'] ?? [] as $w) { flash('warning', $w); }
+            unset($_SESSION['__pending_warnings']);
         }
         redirect('list.php?project_id=' . $projectId . ($kahtaFilter ? '&kahta_account_id=' . $kahtaFilter : ''));
     }

@@ -4,6 +4,8 @@ require_once __DIR__ . '/../includes/auth.php';
 
 $user = requireLogin();
 $pdo = getDb();
+// سند فقط از پروژهٔ جاری کاربر قابل چاپ است (جلوگیری از دیدن اسناد پروژهٔ دیگر)
+$projectId = requireCurrentProject($pdo, $user);
 $id = (int)($_GET['id'] ?? 0);
 
 $stmt = $pdo->prepare("
@@ -15,9 +17,9 @@ $stmt = $pdo->prepare("
     LEFT JOIN currencies c ON c.id = ex.currency_id
     LEFT JOIN kahta_accounts k ON k.id = ex.kahta_account_id
     LEFT JOIN expense_categories cat ON cat.id = ex.category_id
-    WHERE ex.id = :id
+    WHERE ex.id = :id AND ex.project_id = :pid
 ");
-$stmt->execute([':id' => $id]);
+$stmt->execute([':id' => $id, ':pid' => $projectId]);
 $ex = $stmt->fetch();
 if (!$ex || !hasProjectAccess($pdo, $user, (int)$ex['project_id'])) {
     die('رکورد یافت نشد یا دسترسی ندارید.');

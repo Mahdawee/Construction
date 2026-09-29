@@ -29,3 +29,27 @@ function payrollAdvancesByCurrency(PDO $pdo, ?int $kahtaId, string $monthStart, 
     foreach ($stmt->fetchAll() as $r) { $out[(int)$r['currency_id']] = (float)$r['total']; }
     return $out;
 }
+
+/**
+ * پیش‌پرداخت تسویه‌نشدهٔ یک کارمند از روی «کهاتهٔ» خودش
+ * = مجموع پیش‌پرداخت‌های داده‌شده − مصارف مستند او − آنچه در معاش ماه‌های قبل کسر شده
+ * (برای پیشنهاد خودکار مبلغ «پیش‌پرداخت» در فرم معاش)
+ */
+function payrollOpenAdvance(PDO $pdo, int $employeeId, ?int $excludePayrollId = null): float
+{
+    $stmt = $pdo->prepare('SELECT kahta_account_id, salary_currency_id FROM employees WHERE id = :eid');
+    $stmt->execute([':eid' => $employeeId]);
+    $emp = $stmt->fetch();
+    if (!$emp || empty($emp['kahta_account_id'])) {
+        return 0.0;
+    }
+    $kid = (int)$emp['kahta_account_id'];
+    $cur = (int)($emp['salary_currency_id'] ?: 1);
+
+    $q = $pdo->prepare("SELECT
+        COALESCE((SELECT SUM(a.amount) FROM kahta_advances a WHERE a.kahta_account_id = :k1 AND a.currency_id = :c1),0) -
+        COALESCE((SELECT SUM(e.amount) FROM expenses e WHERE e.kahta_account_id = :k2 AND e.currency_id = :c2 AND e.approval_status = 'approved'),0) -
+        COALESCE((SELECT SUM(p.advance_amount) FROM payrolls p WHERE p.employee_id = :eid AND p.id != :pid),0)");
+    $q->execute([':k1' => $kid, ':c1' => $cur, ':k2' => $kid, ':c2' => $cur, ':eid' => $employeeId, ':pid' => $excludePayrollId ?: 0]);
+    return max(0.0, round((float)$q->fetchColumn(), 2));
+}

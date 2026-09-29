@@ -56,6 +56,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!$entryDate) { $errors[] = 'تاریخ الزامی و باید معتبر باشد.'; }
     if ($amount <= 0) { $errors[] = 'مبلغ باید بزرگتر از صفر باشد.'; }
     if ($qty !== null && $qty < 0) { $errors[] = 'مقدار کار نمی‌تواند منفی باشد.'; }
+    if ($contractId && !belongsToProject($pdo, 'contracts', $contractId, $projectId)) {
+        $errors[] = 'قرارداد انتخاب‌شده به این پروژه تعلق ندارد.';
+    }
+    // --- هشدارها ---
+    $warnings = [];
+    if (!empty($contractCurrency) && (int)$contractCurrency !== (int)$currencyId) {
+        $warnings[] = 'واحد پولی این سطر با واحد پولی قرارداد فرق دارد؛ صورت‌حساب قرارداد دو ارز جداگانه نشان خواهد داد.';
+    }
+    if ($entryType === 'payment' && $amount > 0) {
+        $bStmt = $pdo->prepare("SELECT
+            COALESCE(SUM(CASE WHEN entry_type='work' THEN amount ELSE 0 END),0) -
+            COALESCE(SUM(CASE WHEN entry_type='payment' THEN amount ELSE 0 END),0)
+            FROM contractor_settlements WHERE contract_id = :cid AND currency_id = :cur AND id != :sid");
+        $bStmt->execute([':cid' => $contractId, ':cur' => $currencyId, ':sid' => $id ?: 0]);
+        $remain = (float)$bStmt->fetchColumn();
+        if ($amount > $remain) {
+            $warnings[] = 'این تادیه از باقیماندهٔ کارکرد بیشتر است (باقیماندهٔ فعلی: ' . formatMoney($remain)
+                . '). ثبت شد ولی حساب قراردادی منفی می‌شود.';
+        }
+    }
+    if ($warnings) { $_SESSION['__pending_warnings'] = $warnings; }
 
     if (empty($errors)) {
         if ($contractCurrency && !$currencyId) { $currencyId = (int)$contractCurrency; }
@@ -68,6 +89,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ':notes'=>$notes ?: null, ':id'=>$id, ':pid'=>$projectId]);
             auditLog('update', 'contractor_settlements', $id, 'ویرایش رکورد تسویه‌حساب قراردادی');
             flash('success', 'رکورد ویرایش شد.');
+            foreach ($_SESSION['__pending_warnings'] ?? [] as $w) { flash('warning', $w); }
+            unset($_SESSION['__pending_warnings']);
         } else {
             $stmt = $pdo->prepare('INSERT INTO contractor_settlements (project_id, contract_id, entry_date, entry_type,
                 description, work_qty, work_unit, unit_price, amount, currency_id, notes, created_by)
@@ -78,6 +101,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $newId = (int)$pdo->lastInsertId();
             auditLog('create', 'contractor_settlements', $newId, 'ثبت کارکرد/تادیه قراردادی');
             flash('success', 'رکورد جدید ثبت شد.');
+            foreach ($_SESSION['__pending_warnings'] ?? [] as $w) { flash('warning', $w); }
+            unset($_SESSION['__pending_warnings']);
         }
         redirect('list.php?project_id=' . $projectId . '&contract_id=' . $contractId);
     }

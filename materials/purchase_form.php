@@ -66,6 +66,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($totalAmount < 0) { $errors[] = 'مبلغ کل نمی‌تواند منفی باشد.'; }
     if ($paidAmount < 0)  { $errors[] = 'مبلغ پرداخت‌شده نمی‌تواند منفی باشد.'; }
     if ($paidAmount > $totalAmount) { $errors[] = 'مبلغ پرداخت‌شده نمی‌تواند از مبلغ کل بیشتر باشد.'; }
+    if ($materialId && !belongsToProject($pdo, 'materials', $materialId, $projectId)) {
+        $errors[] = 'مادهٔ انتخاب‌شده به این پروژه تعلق ندارد.';
+    }
+    if ($supplierId && !belongsToProject($pdo, 'kahta_accounts', $supplierId, $projectId)) {
+        $errors[] = 'کهاتهٔ فروشندهٔ انتخاب‌شده به این پروژه تعلق ندارد.';
+    }
 
     // ماده باید متعلق به همین پروژه باشد
     if ($materialId) {

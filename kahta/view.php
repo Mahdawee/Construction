@@ -111,6 +111,28 @@ if (schemaTableExists($pdo, 'material_purchases')) {
     }
 }
 
+// ----- کسر پیش‌پرداخت از معاش: پیش‌پرداختی که با معاش تسویه شده از حساب کم می‌شود
+if (schemaTableExists($pdo, 'payrolls')) {
+    $ps = $pdo->prepare("SELECT pr.id, pr.pay_month, pr.advance_amount, c.code AS cur_code
+        FROM payrolls pr JOIN employees em ON em.id = pr.employee_id
+        LEFT JOIN currencies c ON c.id = pr.currency_id
+        WHERE em.kahta_account_id = :id AND pr.advance_amount > 0");
+    $ps->execute([':id' => $id]);
+    foreach ($ps->fetchAll() as $pr) {
+        $monthEnd = payMonthToDate($pr['pay_month']);
+        $entries[] = [
+            'kind' => 'payroll', 'kind_label' => 'کسر از معاش',
+            'date' => $monthEnd, 'date_shamsi' => $pr['pay_month'],
+            'ref' => 'معاش ' . $pr['pay_month'],
+            'desc' => 'کسر پیش‌پرداخت از معاش ماه ' . $pr['pay_month'],
+            'in' => 0.0, 'out' => (float)$pr['advance_amount'],
+            'cur' => $pr['cur_code'] ?? ($curCodes[1] ?? 'AFN'),
+            'status' => '', 'status_color' => '',
+            'edit' => BASE_URL . '/payroll/form.php?id=' . (int)$pr['id'] . '&project_id=' . $projectId,
+        ];
+    }
+}
+
 // مرتب‌سازی زمانی (ملاک محاسبهٔ باقیماندهٔ لحظه‌ای)
 usort($entries, static fn($a, $b) => [$a['date'], $a['kind']] <=> [$b['date'], $b['kind']]);
 
@@ -140,6 +162,8 @@ $applyFilter = static function (array $rows) use ($from, $to, $search, $kind) {
     }));
 };
 
+$perPage = 100;
+$page = max(1, (int)($_GET['page'] ?? 1));
 $hasFilter = $from || $to || $search !== '' || $kind !== '' || $curOnly !== '';
 include __DIR__ . '/../includes/header.php';
 ?>
@@ -201,6 +225,7 @@ include __DIR__ . '/../includes/header.php';
                     <option value="">همه</option>
                     <option value="advance" <?= $kind === 'advance' ? 'selected' : '' ?>>فقط پیش‌پرداخت‌ها</option>
                     <option value="expense" <?= $kind === 'expense' ? 'selected' : '' ?>>فقط مصارف</option>
+                    <option value="payroll" <?= $kind === 'payroll' ? 'selected' : '' ?>>فقط کسر از معاش</option>
                 </select>
             </div>
             <div>
@@ -224,13 +249,17 @@ include __DIR__ . '/../includes/header.php';
 <?php foreach ($byCur as $cur => $g): ?>
     <?php
     if ($curOnly !== '' && $curOnly !== $cur) { continue; }
-    $rows = $applyFilter($g['rows']);
+    $allRows = $applyFilter($g['rows']);
+    $totalRows = count($allRows);
+    $pages = max(1, (int)ceil($totalRows / $perPage));
+    $curPage = min($page, $pages);
+    $rows = array_slice($allRows, ($curPage - 1) * $perPage, $perPage);
     $pageIn = array_sum(array_column($rows, 'in'));
     $pageOut = array_sum(array_column($rows, 'out'));
     ?>
     <div class="card mb-3">
         <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
-            <span><i class="fa-solid fa-book"></i> صورت‌حساب <strong><?= e(currencyLabel($cur)) ?></strong> — <?= count($rows) ?> رکورد<?= $hasFilter ? ' (فیلترشده از ' . count($g['rows']) . ')' : '' ?></span>
+            <span><i class="fa-solid fa-book"></i> صورت‌حساب <strong><?= e(currencyLabel($cur)) ?></strong> — <?= $totalRows ?> رکورد<?= $hasFilter ? ' (فیلترشده از ' . count($g['rows']) . ')' : '' ?><?= $pages > 1 ? ' | صفحهٔ ' . $curPage . ' از ' . $pages : '' ?></span>
             <span class="small">باقیماندهٔ نهایی: <strong class="<?= round($g['in'] - $g['out'], 2) != 0.0 ? 'text-danger' : 'text-success' ?>"><?= formatMoney($g['in'] - $g['out']) ?></strong> <?= e(currencyLabel($cur)) ?></span>
         </div>
         <div class="table-responsive">
@@ -248,7 +277,7 @@ include __DIR__ . '/../includes/header.php';
                         <td><?= $i + 1 ?></td>
                         <td class="text-nowrap"><?= e($r['date']) ?></td>
                         <td class="text-nowrap"><?= e($r['date_shamsi']) ?></td>
-                        <td><span class="badge bg-<?= $r['kind'] === 'advance' ? 'success' : 'danger' ?>"><?= e($r['kind_label']) ?></span></td>
+                        <td><span class="badge bg-<?= $r['kind'] === 'advance' ? 'success' : ($r['kind'] === 'payroll' ? 'info text-dark' : 'danger') ?>"><?= e($r['kind_label']) ?></span></td>
                         <td><?= e(mb_strimwidth($r['desc'], 0, 70, '…')) ?></td>
                         <td class="text-nowrap"><small><?= e($r['ref']) ?></small></td>
                         <td class="text-success"><?= $r['in'] > 0 ? formatMoney($r['in']) : '' ?></td>
@@ -269,6 +298,19 @@ include __DIR__ . '/../includes/header.php';
                 </tfoot>
             </table>
         </div>
+        <?php if ($pages > 1): ?>
+        <div class="card-footer py-2 d-flex justify-content-center gap-1 flex-wrap">
+            <?php
+            $baseQs = ['id' => (int)$kahta['id'], 'project_id' => $projectId];
+            foreach (['q' => $search, 'from' => $from, 'to' => $to, 'kind' => $kind, 'cur' => $curOnly] as $k => $v) {
+                if ($v !== '' && $v !== null) { $baseQs[$k] = $v; }
+            }
+            for ($pg = 1; $pg <= $pages; $pg++):
+                $baseQs['page'] = $pg; ?>
+                <a href="view.php?<?= http_build_query($baseQs) ?>" class="btn btn-sm <?= $pg === $curPage ? 'btn-primary' : 'btn-outline-secondary' ?>"><?= $pg ?></a>
+            <?php endfor; ?>
+        </div>
+        <?php endif; ?>
     </div>
 <?php endforeach; ?>
 
