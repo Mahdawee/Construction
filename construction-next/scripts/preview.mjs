@@ -14,14 +14,18 @@ import { publicPem } from './bundle-flags.ts';
 
 const cwd = fileURLToPath(new URL('../', import.meta.url));
 const args = process.argv.slice(2);
-const known = ['--keep', '--no-build', '--verify-only', '--license', '--help'];
-if (args.includes('--help') || args.some((a) => !known.includes(a))) {
+const known = ['--keep', '--no-build', '--verify-only', '--license', '--help', '--activate-with'];
+const activateIndex = args.indexOf('--activate-with');
+const activateFile = activateIndex >= 0 ? args[activateIndex + 1] : undefined;
+const flags = activateIndex >= 0 ? args.filter((_, i) => i !== activateIndex + 1) : args;
+if (args.includes('--help') || flags.some((a) => !known.includes(a))) {
   console.log(
     [
       'Usage: npm run desktop:preview -- [--license] [--no-build] [--keep] [--verify-only]',
       '',
       '  (default)      throwaway publisher key + build + start, so activation can be tried',
       '  --license      use construction-next/publisher.pem (you need a real licence file)',
+      '  --activate-with <file>  preview only: install a licence file, then show the office app',
       '  --no-build     reuse the newest staged bundle instead of building again',
       '  --keep         keep the staged bundle and the data folder after Ctrl+C',
       '  --verify-only  build + preflight, then exit without starting the server',
@@ -32,7 +36,11 @@ if (args.includes('--help') || args.some((a) => !known.includes(a))) {
   );
   process.exit(args.includes('--help') ? 0 : 2);
 }
-const licensed = args.includes('--license');
+const licensed = args.includes('--license') || Boolean(activateFile);
+if (activateIndex >= 0 && (!activateFile || activateFile.startsWith('--'))) {
+  console.error('--activate-with needs the path of a licence file.');
+  process.exit(2);
+}
 let staging;
 try {
   if (args.includes('--no-build')) {
@@ -44,6 +52,7 @@ try {
   } else {
     // A throwaway key keeps the preview self-contained: activation can be exercised without the
     // operator's private key, and construction-next/publisher.pem is never touched.
+    // With --activate-with the key has to match the licence file, so --license-key can name it.
     const pem = licensed
       ? await publicPem(process.env.LICENSE_PUBLIC_KEY_FILE ?? join(cwd, 'publisher.pem'))
       : generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'pem' }).toString();
@@ -60,6 +69,13 @@ try {
           'Use --license to preview with construction-next/publisher.pem and a real licence file.',
       );
     const data = await previewDataFolder('preview');
+    if (activateFile) {
+      // PREVIEW ONLY: the app is started, the licence installed through its own API, then closed,
+      // so the browser preview shows the same office app a customer sees after activation.
+      const { previewActivate } = await import('./preview-activate.ts');
+      await previewActivate(staging, data, activateFile);
+      console.log('The licence file was installed into this throwaway data folder.');
+    }
     const app = await previewBundle(staging, { data, quiet: true });
     // The bundle itself is loopback-only and refuses framing, which is exactly right for an
     // installation and impossible to show in a browser tab. The gateway speaks to it the way the
