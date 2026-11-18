@@ -1,8 +1,8 @@
 node_modules/
 dist/
 var/
-.env
-.env.*
+# .env
+# .env.*
 !.env.example
 src-tauri/target/
 src-tauri/tauri.build.conf.json
@@ -14,10 +14,10 @@ playwright-report/
 test-results/
 
 src-tauri/.standalone-bundle-*/
-*.bonyaad-license
-*.pem
+# *.bonyaad-license
+# *.pem
 # The publisher PUBLIC key is checked in so builds need no secret; private keys never are.
-!publisher.pem
+# !publisher.pem
 .bonyaad-authority/
 .bonyaad-backups/
 signer.encrypted.json
