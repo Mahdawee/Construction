@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="fa-AF" dir="rtl">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>دفتر مجوز | بنیاد</title><link rel="stylesheet" href="/tool.css"><script type="module" src="/view.js"></script></head>
+<body>
+  <header class="top"><div class="top-inner"><div class="brand"><div class="mark">ب</div><div><b>بنیاد</b><small>ابزارهای کارفرما</small></div></div><span class="local">● فقط روی همین دستگاه</span></div></header>
+  <main>
+    <section class="intro"><span class="eyebrow">ابزار ۰۱ / صدور و تمدید</span><h1>دفتر مجوز بنیاد</h1><p>کلید ناشر را بسازید و مجوز هر نصب را به Machine Key همان دستگاه پیوند دهید.</p></section>
+    <div id="notice" class="message" role="status" aria-live="polite" hidden></div>
+    <section id="unlock-panel" class="panel gate" hidden>
+      <div><span class="eyebrow">دفتر خصوصی</span><h2 id="unlock-title">باز کردن دفتر</h2><p id="unlock-hint"></p></div>
+      <form id="unlock-form">
+        <label>عبارت محافظ دفتر<input id="passphrase" type="password" dir="ltr" minlength="16" maxlength="256" required autocomplete="current-password"></label>
+        <label id="repeat-block" hidden>تکرار عبارت محافظ<input id="repeat" type="password" dir="ltr" minlength="16" maxlength="256" autocomplete="new-password"></label>
+        <button class="primary" id="unlock-action">باز کردن دفتر</button>
+      </form>
+      <small>فقط کلید عمومی و فایل مجوز را بفرستید. کلید خصوصی و دفتر مجوز نباید در اختیار مشتری باشند.</small>
+    </section>
+    <section id="workspace" hidden>
+      <div class="panel toolbar"><div><span class="eyebrow">اثر انگشت کلید عمومی</span><code dir="ltr" id="fingerprint"></code></div><div class="actions"><button type="button" id="public-key">دریافت کلید عمومی</button><button type="button" id="lock">قفل دفتر</button></div></div>
+      <div class="columns">
+        <section class="panel records">
+          <div class="section-head"><div><span class="eyebrow">دفتر نصب‌ها</span><h2>مجوزها <span class="pill" id="count">۰</span></h2></div><button id="refresh" type="button">تازه‌سازی</button></div>
+          <label>جست‌وجو<input id="search" type="search" placeholder="نام مشتری یا Machine Key"></label>
+          <div class="table-wrap"><table><thead><tr><th>مشتری / دستگاه</th><th>ختم قرارداد</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody id="rows"></tbody></table></div>
+          <p class="muted" id="empty" hidden>هنوز مجوزی در این فهرست نیست.</p>
+        </section>
+        <section class="panel editor" id="editor">
+          <div class="section-head"><div><span class="eyebrow">مشخصات مجوز</span><h2 id="editor-title">مجوز تازه</h2></div><button id="new" type="button">فرم تازه</button></div>
+          <form id="license-form">
+            <label>نام مشتری / محل نصب<input id="label" maxlength="150" required placeholder="دفتر مرکزی کابل"></label>
+            <label>Machine Key<input id="machine" dir="ltr" maxlength="69" required placeholder="BNY1-…" spellcheck="false"></label>
+            <label>ختم قرارداد به وقت کابل<input id="valid" type="datetime-local" dir="ltr" step="1" required></label>
+            <label class="check"><input id="online" type="checkbox">صدور فایل با امکان تمدید خودکار</label>
+            <label class="check" id="revoked-field" hidden><input id="revoked" type="checkbox">لغو مجوز</label>
+            <small>هر فایل حداکثر ۲۴ ساعت از زمان صدور اعتبار دارد؛ تاریخ بالا سقف قرارداد است، نه اعتبار یک فایل.</small>
+            <button id="save" class="primary">ذخیرهٔ مجوز</button>
+          </form>
+        </section>
+      </div>
+    </section>
+    <footer>اثر لغو روی نصب قطع از شبکه حداکثر تا مهلت فایل امضاشدهٔ قبلی به‌تعویق می‌افتد. عبارت محافظ را در جای جدا و امن نگه دارید.</footer>
+  </main>
+</body>
+</html>

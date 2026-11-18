@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="fa-AF" dir="rtl">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>آماده‌سازی داده | بنیاد</title><link rel="stylesheet" href="/tool.css"><script type="module" src="/view.js"></script></head>
+<body class="maintenance">
+  <header class="top"><div class="top-inner"><div class="brand"><div class="mark">ب</div><div><b>بنیاد</b><small>ابزارهای نگهداری</small></div></div><span class="local">● فقط روی همین دستگاه</span></div></header>
+  <main>
+    <section class="intro"><span class="eyebrow">ابزار ۰۲ / تحویل و دیتابیس نمونه</span><h1>آماده‌سازی داده</h1><p>هدفِ محلی را بررسی کنید؛ دادهٔ دفتر واقعی و فضای دمو هرگز با هم ترکیب نمی‌شوند.</p></section>
+    <div id="notice" class="message" role="status" aria-live="polite" hidden></div>
+    <div class="columns maintenance-columns">
+      <section class="panel"><span class="eyebrow">مرحله ۱ / انتخاب</span><h2>هدف و عملیات</h2>
+        <form id="inspect-form">
+          <label>عملیات<select id="operation"><option value="" selected disabled>انتخاب کنید…</option><option value="reset-office">دفتر محلی خالی برای تحویل</option><option value="install-demo">نصب دوبارهٔ دادهٔ نمونه در دمو</option><option value="remove-demo">حذف دادهٔ نمونه از دمو</option></select></label>
+          <label id="path-field" hidden>مسیر کامل دیتابیس بنیاد<input id="target-path" dir="ltr" placeholder="C:\…\data\db" spellcheck="false" maxlength="1200"></label>
+          <small id="local-tip" hidden></small>
+          <div class="inset"><small>مسیر ثابت دمو</small><code dir="ltr" id="demo-path">…</code><small>پوشهٔ پشتیبان</small><code dir="ltr" id="backup-dir">…</code></div>
+          <p class="muted">قبل از بررسی، برنامهٔ فعال روی همین دیتابیس را کاملاً ببندید. این ابزار به PostgreSQL شبکه‌ای یا PHP قدیمی وصل نمی‌شود.</p>
+          <button id="inspect" class="primary">بررسی هدف</button>
+        </form>
+      </section>
+      <section class="panel plan" aria-labelledby="plan-title"><span class="eyebrow">مرحله ۲ / بازبینی و تأیید</span><h2 id="plan-title">پیش‌نمایش عملیات</h2>
+        <p id="placeholder" class="muted">هنوز هدفی بررسی نشده است. بررسی، چیزی را پاک نمی‌کند.</p>
+        <div id="preview" hidden>
+          <div class="inset"><small>مسیر نهایی عملیات</small><code id="resolved" dir="ltr"></code><b id="company"></b></div>
+          <dl id="counts" class="stats"></dl>
+          <p class="warning" id="warning"></p>
+          <form id="execute-form">
+            <label class="check"><input type="checkbox" id="reviewed" required>مسیر را بررسی کردم و اجازهٔ پاک‌سازی این هدف را دارم.</label>
+            <label>این عبارت را عیناً بنویسید: <code dir="ltr" id="confirmation"></code><input id="code" dir="ltr" required autocomplete="off" spellcheck="false"></label>
+            <button id="execute" class="danger">تأیید عملیات</button>
+          </form>
+        </div>
+      </section>
+    </div>
+    <section id="result" class="panel result" hidden><span class="eyebrow">نتیجه</span><h2>عملیات کامل شد</h2><p id="result-count"></p><div id="result-backup" class="inset" hidden><small>فایل پشتیبان تأییدشده؛ آن را در محل امن نگه دارید.</small><code id="archive" dir="ltr"></code><small>SHA-256</small><code id="sha" dir="ltr"></code></div></section>
+    <footer>فایل‌های مجوز، دفتر امضا و سیستم قبلی دست‌نخورده می‌مانند. این ابزار جایگزین سیاست نگهداری پشتیبان نیست.</footer>
+  </main>
+</body>
+</html>

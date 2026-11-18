@@ -1,0 +1,259 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { existsSync } from 'node:fs';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+import { chromium } from 'playwright-core';
+import { localMachineKey } from '../server/license/host.ts';
+import { openDb } from '../server/db.ts';
+import { buildLicenseTool } from '../tools/license.ts';
+import { buildHandoverTool } from '../tools/handover.ts';
+import { launchToken } from '../tools/local.ts';
+import { activeFixture } from './fixtures-license.ts';
+import { buildApp } from '../server/app.ts';
+import { migrate } from '../server/db.ts';
+import { initialize } from '../server/seed.ts';
+import { MAX_LEASE_SECONDS } from '../shared/licensing.ts';
+
+const repo = fileURLToPath(new URL('../', import.meta.url));
+const launch = () =>
+  chromium.launch({
+    executablePath: process.env.PLAYWRIGHT_CHROMIUM || undefined,
+    args: process.env.PLAYWRIGHT_NO_SANDBOX === '1' ? ['--no-sandbox', '--disable-dev-shm-usage'] : [],
+  });
+const listen = (app) => app.listen({ host: '127.0.0.1', port: 0 });
+const screenshot = async (page, name) => {
+  if (process.env.BONYAAD_SCREENSHOTS)
+    await page.screenshot({ path: join(process.env.BONYAAD_SCREENSHOTS, name + '.png'), fullPage: true });
+};
+function boot(cwd, data) {
+  const proc = spawn(
+    process.execPath,
+    ['--import', import.meta.resolve('tsx'), join(repo, 'server', 'standalone.ts'), data],
+    { cwd, stdio: ['pipe', 'pipe', 'pipe'] },
+  );
+  let stderr = '',
+    out = '';
+  proc.stderr.on('data', (b) => {
+    stderr += String(b);
+  });
+  const closed = once(proc, 'exit');
+  const ready = new Promise((resolve, reject) => {
+    proc.once('error', reject);
+    proc.stdout.on('data', (b) => {
+      out += String(b);
+      const match = /^BONYAAD_READY (http:\/\/127\.0\.0\.1:\d+) ([A-Za-z0-9_-]{43})\r?\n/.exec(out);
+      if (match) resolve({ url: match[1], token: match[2] });
+    });
+    void closed.then(([code]) => reject(new Error(`Desktop backend exited (${code}): ${stderr}`)));
+  });
+  async function close() {
+    proc.stdin.end();
+    const [code] = await closed;
+    assert.equal(code, 0, stderr);
+  }
+  return { ready, close, proc };
+}
+async function fileFrom(page, click, where, pattern) {
+  const promise = page.waitForEvent('download');
+  await click();
+  const file = await promise;
+  assert.match(file.suggestedFilename(), pattern);
+  assert.equal(await file.failure(), null);
+  await file.saveAs(where);
+}
+
+test(
+  'graphical issuer → signed public key/file → standalone local startup → zero-data handoff',
+  { timeout: 105_000 },
+  async () => {
+    assert.ok(existsSync(join(repo, 'dist', 'index.html')), 'Run npm run build first.');
+    const dir = await mkdtemp(join(tmpdir(), 'bonyaad-graphical-'));
+    const data = join(dir, 'app-data'),
+      bundle = join(dir, 'bundle'),
+      backups = join(dir, 'backups');
+    const prev = process.cwd();
+    process.chdir(dir);
+    const signToken = launchToken(),
+      resetToken = launchToken();
+    const manager = buildLicenseTool(join(dir, 'employer'), signToken),
+      handover = buildHandoverTool(backups, resetToken);
+    let browser, backend;
+    try {
+      await mkdir(bundle);
+      await cp(join(repo, 'dist'), join(bundle, 'dist'), { recursive: true });
+      const signer = await listen(manager),
+        tool = await listen(handover);
+      browser = await launch();
+      const ctx = await browser.newContext({
+        viewport: { width: 1240, height: 900 },
+        acceptDownloads: true,
+      });
+      const qa = await ctx.newPage(),
+        client = await ctx.newPage(),
+        maintenance = await ctx.newPage();
+      const errors = [];
+      for (const p of [qa, client, maintenance]) p.on('pageerror', (e) => errors.push(e.message));
+      qa.on('dialog', (d) => d.accept());
+      await qa.goto(signer + '/#' + signToken);
+      const secret = 'fixture-employer-key-phrase-not-real';
+      await qa.locator('#passphrase').fill(secret);
+      await qa.locator('#repeat').fill(secret);
+      await qa.getByRole('button', { name: 'ایجاد دفتر امضا' }).click();
+      await qa.getByRole('heading', { name: /مجوزها/ }).waitFor();
+      assert.equal(new URL(qa.url()).hash, '');
+      const pem = join(bundle, 'publisher.pem');
+      await fileFrom(
+        qa,
+        () => qa.getByRole('button', { name: 'دریافت کلید عمومی' }).click(),
+        pem,
+        /public\.pem$/,
+      );
+      await writeFile(join(bundle, 'local-installation.json'), '{}');
+      backend = boot(bundle, data);
+      const { url, token } = await backend.ready;
+      assert.equal((await fetch(url + '/api/license/status')).status, 401);
+      await client.goto(url + '/#desktop=' + token);
+      await client.getByRole('heading', { name: 'فعال‌سازی بنیاد' }).waitFor();
+      assert.equal(new URL(client.url()).hash, '');
+      assert.equal(await client.getByRole('heading', { name: 'ورود به بنیاد' }).count(), 0);
+      const machine = await client.locator('#machine-key').inputValue();
+      assert.equal(machine, await localMachineKey());
+      await client.getByRole('button', { name: 'کاپی کلید دستگاه' }).click();
+      await client.locator('.license-note').waitFor();
+      await screenshot(client, 'bonyaad-activation');
+
+      await qa.locator('#label').fill('دفتر آزمون مشتری');
+      await qa.locator('#machine').fill(machine);
+      await qa.getByRole('button', { name: 'ذخیرهٔ مجوز' }).click();
+      const row = qa.getByRole('row').filter({ hasText: 'دفتر آزمون مشتری' });
+      await row.waitFor();
+      await qa.getByRole('button', { name: 'ویرایش دفتر آزمون مشتری' }).click();
+      await qa.locator('#label').fill('دفتر آزمون کابل');
+      await qa.getByRole('button', { name: 'ذخیرهٔ مجوز' }).click();
+      const updated = qa.getByRole('row').filter({ hasText: 'دفتر آزمون کابل' });
+      await updated.waitFor();
+      await screenshot(qa, 'bonyaad-license-tool');
+      const activation = join(dir, 'office.bonyaad-license');
+      await fileFrom(
+        qa,
+        () => updated.getByRole('button', { name: 'فایل مجوز' }).click(),
+        activation,
+        /\.bonyaad-license$/,
+      );
+      await client.locator('#activation-file').setInputFiles({
+        name: 'broken.bonyaad-license',
+        mimeType: 'application/json',
+        buffer: Buffer.from('{"bad":true}'),
+      });
+      await client.getByRole('button', { name: 'وارد کردن فایل' }).click();
+      await client.getByText('فایل یا امضای مجوز معتبر نیست.').waitFor();
+      await client.locator('#activation-file').setInputFiles(activation);
+      await client.getByRole('button', { name: 'وارد کردن فایل' }).click();
+      await client.getByRole('heading', { name: 'ایجاد مدیر نخست' }).waitFor();
+      await client.getByLabel('نام مدیر', { exact: true }).fill('کاربر آزمون');
+      await client.getByLabel('نام کاربری', { exact: true }).fill('scratch-admin');
+      const password = 'not-a-real-office-password';
+      await client.getByLabel('رمز عبور', { exact: true }).fill(password);
+      await client.getByLabel('تکرار رمز عبور', { exact: true }).fill(password);
+      await client.getByRole('button', { name: 'ساخت حساب مدیر' }).click();
+      await client.getByRole('heading', { name: 'ورود به بنیاد' }).waitFor();
+      await client.getByLabel('نام کاربری', { exact: true }).fill('scratch-admin');
+      await client.getByLabel('رمز عبور', { exact: true }).fill(password);
+      await client.getByRole('button', { name: 'ورود به فضای کاری' }).click();
+      await client.getByRole('heading', { name: 'داشبورد مالی' }).waitFor();
+      await backend.close();
+      backend = undefined;
+      assert.ok(
+        !existsSync(join(data, 'data', 'db.lock')) && !existsSync(join(data, 'license', 'runtime.lock')),
+      );
+
+      await qa.getByRole('button', { name: 'ویرایش دفتر آزمون کابل' }).click();
+      await qa.locator('#revoked').check();
+      await qa.getByRole('button', { name: 'ذخیرهٔ مجوز' }).click();
+      await updated.getByText('لغو', { exact: true }).waitFor();
+      assert.equal(await updated.getByRole('button', { name: 'فایل مجوز' }).isDisabled(), true);
+      await qa.getByRole('button', { name: 'قفل دفتر' }).click();
+      await qa.getByRole('heading', { name: 'دفتر قفل است' }).waitFor();
+
+      await maintenance.goto(tool + '/#' + resetToken);
+      await maintenance.waitForFunction(
+        (expected) => document.querySelector('#backup-dir').textContent === expected,
+        backups,
+      );
+      await maintenance.locator('#operation').selectOption('reset-office');
+      await maintenance.locator('#target-path').fill(join(data, 'data', 'db'));
+      await maintenance.getByRole('button', { name: 'بررسی هدف' }).click();
+      await maintenance.locator('#confirmation').waitFor();
+      await screenshot(maintenance, 'bonyaad-maintenance-tool');
+      await maintenance.locator('#reviewed').check();
+      await maintenance.locator('#code').fill('not the confirmation');
+      await maintenance.getByRole('button', { name: 'تأیید عملیات' }).click();
+      await maintenance.getByText('عبارت تأیید دقیقاً مطابق نوشته نیست.').waitFor();
+      await maintenance.locator('#code').fill(await maintenance.locator('#confirmation').textContent());
+      await maintenance.getByRole('button', { name: 'تأیید عملیات' }).click();
+      await maintenance.getByRole('heading', { name: 'عملیات کامل شد' }).waitFor({ timeout: 25_000 });
+      assert.match(await maintenance.locator('#sha').textContent(), /^[0-9a-f]{64}$/);
+      assert.ok((await readFile(await maintenance.locator('#archive').textContent())).length > 0);
+      assert.ok(existsSync(join(data, 'license', 'state.json')));
+      for (const [op, name] of [
+        ['install-demo', 'دمو با نمونه'],
+        ['remove-demo', 'دمو بدون نمونه'],
+      ]) {
+        await maintenance.locator('#operation').selectOption(op);
+        await maintenance.getByRole('button', { name: 'بررسی هدف' }).click();
+        await maintenance.locator('#confirmation').waitFor();
+        await maintenance.locator('#reviewed').check();
+        await maintenance.locator('#code').fill(await maintenance.locator('#confirmation').textContent());
+        await maintenance.getByRole('button', { name: 'تأیید عملیات' }).click();
+        await maintenance.getByRole('heading', { name: 'عملیات کامل شد' }).waitFor({ timeout: 25_000 });
+        assert.equal(await maintenance.locator('#result-backup').isVisible(), op === 'remove-demo', name);
+      }
+      await maintenance.setViewportSize({ width: 390, height: 850 });
+      assert.equal(
+        await maintenance.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        true,
+      );
+      assert.deepEqual(errors, []);
+    } finally {
+      await browser?.close();
+      await backend?.close().catch(() => backend?.proc.kill());
+      await manager.close();
+      await handover.close();
+      process.chdir(prev);
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test('browser removes the workspace when the server lease expires', { timeout: 40_000 }, async (t) => {
+  const { gate, file, advance } = await activeFixture(t),
+    db = await openDb({ path: 'memory://' });
+  let browser, app;
+  try {
+    await migrate(db);
+    await initialize(db, false, { localSetup: true });
+    await gate.activate(file);
+    const token = launchToken();
+    app = await buildApp(db, { license: gate, local: { token } });
+    const url = await listen(app);
+    browser = await launch();
+    const page = await browser.newPage();
+    await page.goto(url + '/#desktop=' + token);
+    await page.getByRole('heading', { name: 'ایجاد مدیر نخست' }).waitFor();
+    advance(MAX_LEASE_SECONDS);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.getByRole('heading', { name: 'مهلت مجوز تمام شد' }).waitFor();
+    assert.equal(await page.getByRole('heading', { name: 'ایجاد مدیر نخست' }).count(), 0);
+    await page.setViewportSize({ width: 390, height: 850 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  } finally {
+    await browser?.close();
+    await app?.close();
+    await db.close();
+  }
+});

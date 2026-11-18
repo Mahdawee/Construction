@@ -10,6 +10,7 @@ import { Dashboard } from './dashboard';
 import { Records } from './records';
 import { Attendance, Reports } from './operations';
 import { Audit, Profile, Users } from './admin';
+import { LicenseBoundary, FirstAdmin } from './activation';
 
 function RecordRoute({
   project,
@@ -82,6 +83,7 @@ function App() {
         )}
       </main>
     );
+  if (session.setupRequired) return <FirstAdmin reload={() => reload()} />;
   if (!session.user) return <Login demo={session.demo} reload={() => reload()} />;
   return (
     <Shell session={session} project={project} setProject={setProject} reload={() => reload()}>
@@ -118,10 +120,8 @@ function App() {
 }
 createRoot(document.getElementById('root')!).render(
   <BrowserRouter>
-    <App />
+    <LicenseBoundary>
+      <App />
+    </LicenseBoundary>
   </BrowserRouter>,
 );
-if (import.meta.env.PROD && 'serviceWorker' in navigator)
-  window.addEventListener('load', () => {
-    void navigator.serviceWorker.register('/sw.js').catch(() => {});
-  });

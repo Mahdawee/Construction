@@ -21,6 +21,7 @@ export interface Project {
 export interface Session {
   user: User | null;
   demo: boolean;
+  setupRequired?: boolean;
   projects: Project[];
   company: { name: string; address?: string; phone?: string; logo: boolean; version: number } | null;
 }
@@ -61,11 +62,13 @@ export async function api<T = Row>(
       body: body == null ? undefined : JSON.stringify(body),
     });
   } catch (e) {
-    if (signal?.aborted) throw e;
+    if (signal?.aborted && signal.reason?.name !== 'TimeoutError') throw e;
     throw new ApiError(0, 'ارتباط با سرور برقرار نیست. اتصال شبکه را بررسی کنید.');
   }
   if (!r.ok) {
-    if (r.status === 401 && url !== '/api/login')
+    if (r.status === 423 && !url.startsWith('/api/license/'))
+      window.dispatchEvent(new Event('bonyaad:license-locked'));
+    if (r.status === 401 && !['/api/login', '/api/desktop/connect', '/api/license/status'].includes(url))
       window.dispatchEvent(new Event('bonyaad:session-expired'));
     const e = await r.json().catch(() => null);
     throw new ApiError(r.status, e?.error || 'دریافت اطلاعات ناموفق بود.');

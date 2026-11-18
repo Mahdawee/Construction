@@ -371,3 +371,29 @@ pre { white-space:pre-wrap; overflow-wrap:anywhere; background:#edf3f5; border-r
 .list-totals small { font-size:9px; }
 .finance-breakdown { display:grid; gap:12px; grid-template-columns:repeat(2,minmax(0,1fr)); }
 @media (max-width:750px) { .finance-breakdown { grid-template-columns:1fr; } }
+
+/* Installation gate and first launch share the app palette, but mount no business workspace. */
+.license-layout { min-height:100dvh; display:grid; grid-template-columns:minmax(260px,.77fr) minmax(0,1fr); align-items:center; gap:clamp(24px,5vw,80px); padding:clamp(18px,4vw,64px); max-width:1200px; margin:auto; }
+.license-rail { align-self:stretch; min-height:480px; display:flex; flex-direction:column; justify-content:space-between; gap:25px; border-radius:22px; padding:clamp(25px,4vw,50px); background:#12283b url('/blueprint.svg') center/cover; color:#f5fafc; }
+.license-rail h1 { font-size:clamp(26px,3.6vw,44px); margin:8px 0; }
+.license-rail p,.license-rail small { color:#c1d4df; }
+.license-rail-mark { display:grid; place-items:center; width:54px; aspect-ratio:1; border:1px solid #92d4c74a; border-radius:16px; background:#74beae24; color:#a6e2d3; }
+.license-card { border:1px solid var(--line); background:#fff; box-shadow:var(--shadow); border-radius:20px; padding:clamp(18px,3.3vw,36px); min-width:0; display:grid; gap:14px; }
+.license-card h2 { font-size:clamp(22px,2.4vw,30px); }
+.license-card p,.license-card small,.license-card dt { color:var(--muted); }
+.license-pill { justify-self:start; display:inline-flex; align-items:center; gap:6px; border-radius:20px; padding:4px 12px; font-weight:750; }
+.license-pill.ok { background:var(--teal-light); color:var(--teal-dark); }
+.license-pill.wait { background:#fff2df; color:#784517; }
+.license-info,.license-times { background:#f5f8fa; border:1px solid var(--line); border-radius:12px; padding:12px; margin:0; }
+.license-info { display:grid; gap:5px; min-width:0; }
+.license-info label,.license-import label { font-weight:700; }
+.license-copy { display:flex; gap:8px; min-width:0; }
+.license-copy input { flex:1; font:12px ui-monospace,monospace; }
+.license-times { display:grid; grid-template-columns:1fr 1fr; gap:9px; }
+.license-times dd { margin:2px 0 0; font-weight:650; }
+.license-import,.license-setup,.license-setup label { display:grid; gap:8px; min-width:0; }
+.license-import button { justify-self:start; }
+.license-card .license-note { color:var(--teal-dark); background:var(--teal-light); border-radius:7px; padding:7px 11px; }
+.license-login-link { display:inline-block; margin-block-start:12px; }
+@media(max-width:730px) { .license-layout { grid-template-columns:1fr; gap:14px; align-content:start; } .license-rail { min-height:0; padding:18px; border-radius:15px; } .license-rail>div:nth-child(2),.license-rail>small { display:none; } }
+@media(max-width:430px) { .license-times { grid-template-columns:1fr; } }

@@ -275,6 +275,11 @@ export function Shell({
                 <Link to="/profile">
                   <UserRound size={17} /> مشخصات من
                 </Link>
+                {!session.demo && (
+                  <Link to="/license">
+                    <ShieldCheck size={17} /> مجوز دستگاه
+                  </Link>
+                )}
                 <button onClick={logout}>
                   <LogOut size={17} /> خروج
                 </button>
@@ -378,6 +383,11 @@ export function Login({ demo, reload }: { demo: boolean; reload: () => Promise<v
               {busy ? 'لطفاً منتظر بمانید…' : 'ورود به فضای کاری'} <ArrowLeft size={17} />
             </button>
           </form>
+          {!demo && (
+            <Link className="text-btn license-login-link" to="/license">
+              وضعیت مجوز دستگاه
+            </Link>
+          )}
           {demo && (
             <button className="btn demo-login" onClick={() => void sign(true)} disabled={busy}>
               ورود با داده‌های آزمایشی

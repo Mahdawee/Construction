@@ -8,6 +8,7 @@ import { buildApp } from '../server/app';
 import { openDb, migrate, type Row } from '../server/db';
 import { initialize } from '../server/seed';
 import { financeReader } from '../shared/finance';
+import { activeFixture } from './fixtures-license';
 
 const password = 'only-for-synthetic-tests-2026';
 const date = '2026-11-08';
@@ -50,7 +51,9 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       if (previousPassword === undefined) delete process.env.ADMIN_PASSWORD;
       else process.env.ADMIN_PASSWORD = previousPassword;
     }
-    const app = await buildApp(db, { dist: './not-a-built-website' });
+    const { gate, file } = await activeFixture(t);
+    await gate.activate(file);
+    const app = await buildApp(db, { license: gate, dist: './not-a-built-website' });
     t.after(() => app.close());
     const send = (method: HTTPMethods, url: string, cookie = '', payload?: Row, marked = true) =>
       app.inject({

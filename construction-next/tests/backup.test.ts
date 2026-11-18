@@ -29,7 +29,7 @@ test(
           "INSERT INTO sessions(token_hash,user_id,expires_at) SELECT 'synthetic-only',id,CURRENT_TIMESTAMP + interval '1 day' FROM users LIMIT 1",
         );
         total = (await db.query("SELECT SUM(amount) AS total FROM receipts WHERE currency='AFN'"))[0].total;
-        await assert.rejects(backupEmbedded(original, archive), /locked/);
+        await assert.rejects(backupEmbedded(original, archive), /Stop the database/);
       } finally {
         await db.close();
       }

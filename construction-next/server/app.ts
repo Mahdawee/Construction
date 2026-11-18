@@ -3,6 +3,8 @@ import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
 import staticFiles from '@fastify/static';
 import { existsSync } from 'node:fs';
+import { timingSafeEqual } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
 import { relative, resolve, sep } from 'node:path';
 import { PassThrough } from 'node:stream';
 import ExcelJS from 'exceljs';
@@ -11,6 +13,10 @@ import { accountKinds, currencies, fieldFor, roles } from '../shared/catalog';
 import { financeLines, financeReader } from '../shared/finance';
 import { formatFixed } from '../shared/values';
 import { audit, type Database } from './db';
+import { createFirstAdmin } from './seed';
+import { LicenseError } from './license/crypto';
+import type { LicenseGate } from './license/gate';
+import type { LicenseStatus } from '../shared/licensing';
 import {
   AppError,
   admin,
@@ -100,15 +106,52 @@ function asNumber(s: string, places = 2) {
   return String(s).replace(/^-/, '').length <= 15 ? Number(exact) : exact;
 }
 
-export async function buildApp(
-  db: Database,
-  opts: { demo?: boolean; dist?: string; logger?: boolean } = {},
-) {
+interface AppOptions {
+  demo?: boolean;
+  license?: LicenseGate;
+  local?: { token: string };
+  dist?: string;
+  logger?: boolean;
+}
+const LOCAL_COOKIE = 'bonyaad_desktop';
+const demoLicense: LicenseStatus = {
+  mode: 'demo',
+  active: true,
+  reason: 'demo',
+  renewal: 'manual',
+  canImport: false,
+};
+const publicRoutes = new Set([
+  '/api/health',
+  '/api/license/status',
+  '/api/license/import',
+  '/api/license/renew',
+  '/api/desktop/connect',
+]);
+function matchesToken(v: unknown, token: string) {
+  return (
+    typeof v === 'string' &&
+    /^[A-Za-z0-9_-]{43}$/.test(v) &&
+    timingSafeEqual(Buffer.from(v), Buffer.from(token))
+  );
+}
+export async function buildApp(db: Database, opts: AppOptions) {
+  if (Boolean(opts.demo) === Boolean(opts.license) || (opts.demo && opts.local))
+    throw new Error('Choose an isolated demo or a licensed installation.');
+  if (opts.local && !/^[A-Za-z0-9_-]{43}$/.test(opts.local.token))
+    throw new Error('Invalid desktop launch token.');
+  const [installation] = await db.query('SELECT mode FROM app_installation WHERE singleton');
+  if (installation?.mode !== (opts.demo ? 'demo' : 'office'))
+    throw new Error('Application mode does not match the database.');
+  const status = () => {
+    const value = opts.license?.status(Boolean(opts.local)) ?? demoLicense;
+    return opts.local ? { ...value, desktop: true } : { ...value, licenseId: undefined, label: undefined };
+  };
   const app = Fastify({
     logger: opts.logger
       ? { level: 'info', redact: ['req.headers.cookie', 'res.headers.set-cookie'] }
       : false,
-    trustProxy: process.env.TRUST_PROXY === '1' ? 'loopback' : false,
+    trustProxy: !opts.local && process.env.TRUST_PROXY === '1' ? 'loopback' : false,
     bodyLimit: 1024 * 1024,
     requestTimeout: 30000,
   });
@@ -117,14 +160,37 @@ export async function buildApp(
   app.addHook('onRequest', async (req, res) => {
     res.header('X-Content-Type-Options', 'nosniff').header('Referrer-Policy', 'same-origin');
     if (!opts.demo) res.header('X-Frame-Options', 'DENY');
-    if (req.url.startsWith('/api/')) {
+    if (opts.local) {
+      // The native window speaks to its own local process; no proxy or arbitrary Host is trusted.
+      const port = (app.server.address() as AddressInfo | null)?.port;
+      const host = `127.0.0.1:${port}`;
+      if (
+        !port ||
+        req.headers.host !== host ||
+        (req.headers.origin && req.headers.origin !== `http://${host}`)
+      )
+        fail(403, 'فقط کلاینت محلی می‌تواند به این نصب وصل شود.');
+    }
+    // Compare the matched Fastify route (not a user-supplied path prefix) to avoid alternate-path bypasses.
+    const route = req.routeOptions.url;
+    if (route?.startsWith('/api/')) {
       res.header('Cache-Control', 'no-store');
       if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.headers['x-bonyaad-request'] !== '1')
         fail(403, 'درخواست تأیید نشد. صفحه را دوباره باز کنید.');
+      if (
+        opts.local &&
+        route !== '/api/desktop/connect' &&
+        !matchesToken(req.cookies[LOCAL_COOKIE], opts.local.token)
+      )
+        fail(401, 'برنامهٔ ویندوز را دوباره از میانبر باز کنید.');
+      if (!publicRoutes.has(route) && !status().active)
+        fail(423, 'مجوز فعال نیست؛ از کارفرما فایل مجوز معتبر بگیرید.');
     }
   });
   app.setErrorHandler((error, resReq, res) => {
     const e = error as Error & { code?: string; statusCode?: number };
+    if (e instanceof LicenseError)
+      return res.code(e.kind === 'integrity' ? 423 : 400).send({ error: e.message });
     if (e instanceof AppError) return res.code(e.statusCode).send({ error: e.message });
     if (['40001', '40P01', '55P03'].includes(e.code ?? ''))
       return res.code(409).send({ error: 'عملیات همزمان انجام شد. تازه کنید و دوباره تلاش کنید.' });
@@ -159,9 +225,56 @@ export async function buildApp(
     await db.query('SELECT 1');
     return { ok: true };
   });
+  app.get('/api/license/status', async () => status());
+  app.post(
+    '/api/license/renew',
+    { bodyLimit: 2048, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async () => {
+      await opts.license?.renew(true);
+      return status();
+    },
+  );
+  if (opts.local) {
+    app.post(
+      '/api/desktop/connect',
+      { bodyLimit: 1024, config: { rateLimit: { max: 8, timeWindow: '1 minute' } } },
+      async (req, res) => {
+        const body = obj(req.body);
+        if (!matchesToken(body.token, opts.local!.token))
+          return fail(401, 'نشست کلاینت معتبر نیست. برنامه را دوباره باز کنید.');
+        res.setCookie(LOCAL_COOKIE, opts.local!.token, {
+          path: '/',
+          httpOnly: true,
+          sameSite: 'strict',
+          secure: false,
+        });
+        return { ok: true };
+      },
+    );
+    app.post(
+      '/api/license/import',
+      { bodyLimit: 16 * 1024, config: { rateLimit: { max: 8, timeWindow: '1 minute' } } },
+      async (req) => {
+        await opts.license!.activate(obj(req.body).file);
+        return status();
+      },
+    );
+    app.post(
+      '/api/setup',
+      { bodyLimit: 4096, config: { rateLimit: { max: 8, timeWindow: '5 minutes' } } },
+      (req) => createFirstAdmin(db, obj(req.body)),
+    );
+  }
   app.get('/api/session', async (req) => {
     const user = await currentActor(db, req);
-    if (!user) return { user: null, demo: Boolean(opts.demo), projects: [], company: null };
+    if (!user)
+      return {
+        user: null,
+        demo: Boolean(opts.demo),
+        projects: [],
+        company: null,
+        setupRequired: !!opts.local && !(await db.query('SELECT 1 FROM users LIMIT 1')).length,
+      };
     const [company] = await db.query(
       'SELECT name,address,phone,version,file_id IS NOT NULL AS logo FROM company WHERE id=1',
     );

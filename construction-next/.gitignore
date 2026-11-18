@@ -12,3 +12,11 @@ src-tauri/gen/
 *.tar.gz
 playwright-report/
 test-results/
+
+src-tauri/.standalone-bundle-*/
+*.bonyaad-license
+*.pem
+.bonyaad-authority/
+.bonyaad-backups/
+signer.encrypted.json
+registry.json

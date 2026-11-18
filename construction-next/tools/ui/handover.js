@@ -1,0 +1,112 @@
+import { byId, element, fa, notify, request } from './client.js';
+
+let busy = false;
+const actions = byId('operation'),
+  path = byId('target-path');
+const inspect = byId('inspect'),
+  execute = byId('execute');
+const visibleCounts = {
+  users: 'کاربر',
+  projects: 'پروژه',
+  receipts: 'رسید',
+  expenses: 'مصرف',
+  files: 'ضمیمه',
+  activity: 'فعالیت',
+};
+const descriptions = {
+  'reset-office':
+    'همهٔ رکوردهای دفتر، کاربران، ضمیمه‌ها، تنظیمات شرکت و تاریخچه پس از پشتیبان و بازیابی آزمایشی پاک می‌شوند. فقط ساختار و تنظیمات پایه می‌ماند.',
+  'install-demo':
+    'این کار فقط دیتابیس ثابت دمو را از نو با دادهٔ ساختگی می‌سازد. تغییرات قبلی دمو پاک می‌شوند؛ اگر دمو موجود باشد، نخست پشتیبان تأیید می‌شود.',
+  'remove-demo':
+    'همهٔ داده‌ها و تغییرات دمو حذف می‌شوند. حساب ورود آزمایشی و تنظیمات پایه می‌مانند تا دمو دوباره خودکار نمونه‌گذاری نشود.',
+};
+function clear() {
+  byId('preview').hidden = true;
+  byId('placeholder').hidden = false;
+  byId('execute-form').reset();
+}
+function update() {
+  clear();
+  const office = actions.value === 'reset-office';
+  byId('path-field').hidden = !office;
+  path.required = office;
+  byId('local-tip').hidden = !office || !byId('local-tip').textContent;
+  inspect.disabled = busy || !actions.value;
+}
+async function run(fn, label) {
+  if (busy) return;
+  busy = true;
+  for (const el of [actions, path, inspect, execute, byId('code'), byId('reviewed')]) el.disabled = true;
+  notify(label, 'progress');
+  try {
+    await fn();
+  } catch (e) {
+    notify(e.message || 'عملیات انجام نشد.', 'error');
+  } finally {
+    busy = false;
+    for (const el of [actions, path, execute, byId('code'), byId('reviewed')]) el.disabled = false;
+    inspect.disabled = !actions.value;
+  }
+}
+actions.addEventListener('change', update);
+path.addEventListener('input', clear);
+byId('inspect-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  clear();
+  byId('result').hidden = true;
+  void run(async () => {
+    const state = await request('inspect', 'POST', { operation: actions.value, path: path.value });
+    byId('resolved').textContent = state.path;
+    byId('company').textContent = state.current?.name || 'دیتابیس دمو هنوز ساخته نشده است.';
+    byId('counts').replaceChildren(
+      ...Object.entries(visibleCounts).map(([key, label]) => {
+        const item = element('div');
+        item.append(
+          element('dt', label),
+          element('dd', fa.format(BigInt(state.current?.counts[key] || 0))),
+        );
+        return item;
+      }),
+    );
+    byId('warning').textContent = descriptions[state.operation];
+    byId('confirmation').textContent = state.code;
+    byId('preview').hidden = false;
+    byId('placeholder').hidden = true;
+    notify('هدف تأیید اولیه شد. پیش‌نمایش تا پنج دقیقه معتبر است.');
+  }, 'در حال بررسی مسیر و دیتابیس…');
+});
+byId('execute-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const payload = { code: byId('code').value, reviewed: byId('reviewed').checked };
+  if (payload.code !== byId('confirmation').textContent) {
+    notify('عبارت تأیید دقیقاً مطابق نوشته نیست.', 'error');
+    return;
+  }
+  void run(async () => {
+    try {
+      const output = await request('execute', 'POST', payload);
+      const counts = output.current.counts;
+      byId('result-count').textContent =
+        `پس از عملیات: ${fa.format(BigInt(counts.projects))} پروژه، ${fa.format(BigInt(counts.users))} کاربر، ${fa.format(BigInt(counts.files))} ضمیمه.`;
+      byId('result-backup').hidden = !output.backup;
+      if (output.backup) {
+        byId('archive').textContent = output.backup.path;
+        byId('sha').textContent = output.backup.sha256;
+      }
+      byId('result').hidden = false;
+      notify('عملیات موفق شد. حالا می‌توانید بنیاد را روی همان مسیر باز کنید.');
+    } finally {
+      clear();
+    }
+  }, 'در حال پشتیبان‌گیری، بازیابی آزمایشی و اجرای عملیات… این پنجره را نبندید.');
+});
+update();
+void request('status')
+  .then((state) => {
+    byId('demo-path').textContent = state.demoPath;
+    byId('backup-dir').textContent = state.backupDir;
+    if (state.localPath) byId('local-tip').textContent = `مسیر معمول نصب محلی: ${state.localPath}`;
+    update();
+  })
+  .catch((e) => notify(e.message, 'error'));

@@ -108,32 +108,47 @@ export async function openDb({
     throw error;
   }
 }
-export async function migrate(db: Database) {
+async function migrations() {
   const dir = new URL('./migrations/', import.meta.url);
-  const files = (await readdir(dir)).filter((p) => /^\d+_.*\.sql$/.test(p)).sort();
+  const names = (await readdir(dir)).filter((p) => /^\d+_.*\.sql$/.test(p)).sort();
+  return Promise.all(
+    names.map(async (name) => {
+      const sql = await readFile(new URL(name, dir), 'utf8');
+      return { name, sql, checksum: createHash('sha256').update(sql).digest('hex') };
+    }),
+  );
+}
+async function history(sql: Sql) {
+  return new Map(
+    (await sql.query('SELECT name,checksum FROM schema_migrations')).map((r) => [r.name, r.checksum]),
+  );
+}
+export async function checkMigrations(db: Sql) {
+  const expected = await migrations(),
+    actual = await history(db);
+  return actual.size === expected.length && expected.every((x) => actual.get(x.name) === x.checksum);
+}
+export async function migrate(db: Database) {
+  const files = await migrations();
   await db.transaction(async (tx) => {
     if (db.engine === 'postgres') await tx.query('SELECT pg_advisory_xact_lock(728431903)');
     await tx.exec(
       'CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, checksum TEXT NOT NULL, applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP)',
     );
-    const history = new Map(
-      (await tx.query('SELECT name,checksum FROM schema_migrations')).map((r) => [r.name, r.checksum]),
-    );
-    for (const migration of history.keys()) {
-      if (!files.includes(migration))
+    const applied = await history(tx);
+    for (const name of applied.keys()) {
+      if (!files.some((f) => f.name === name))
         throw new Error(
-          `Unknown applied migration: ${migration}. Do not open a newer database with older code.`,
+          `Unknown applied migration: ${name}. Do not open a newer database with older code.`,
         );
     }
-    for (const migration of files) {
-      const text = await readFile(new URL(migration, dir), 'utf8');
-      const checksum = createHash('sha256').update(text).digest('hex');
-      if (history.has(migration)) {
-        if (history.get(migration) !== checksum) throw new Error(`Applied migration changed: ${migration}`);
+    for (const { name, sql, checksum } of files) {
+      if (applied.has(name)) {
+        if (applied.get(name) !== checksum) throw new Error(`Applied migration changed: ${name}`);
         continue;
       }
-      await tx.exec(text);
-      await tx.query('INSERT INTO schema_migrations(name, checksum) VALUES($1,$2)', [migration, checksum]);
+      await tx.exec(sql);
+      await tx.query('INSERT INTO schema_migrations(name, checksum) VALUES($1,$2)', [name, checksum]);
     }
   });
 }

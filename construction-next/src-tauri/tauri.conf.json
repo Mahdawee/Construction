@@ -2,7 +2,7 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Bonyaad Construction",
   "identifier": "com.bonyaad.construction",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "build": { "frontendDist": "desktop-static" },
   "app": {
     "withGlobalTauri": false,

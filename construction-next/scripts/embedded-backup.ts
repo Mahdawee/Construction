@@ -3,7 +3,8 @@ import { mkdir, realpath, stat, unlink } from 'node:fs/promises';
 import { basename, dirname, resolve, sep } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
-import { openDb, migrate } from '../server/db';
+import { openDb, migrate, type Database } from '../server/db';
+import { optionalStat, registerEmbedded } from '../server/embedded-site';
 
 export async function backupEmbedded(source: string, output: string) {
   const directory = await realpath(source);
@@ -13,13 +14,24 @@ export async function backupEmbedded(source: string, output: string) {
   const target = resolve(parent, basename(file));
   if (target === directory || target.startsWith(directory + sep))
     throw new Error('Write the backup outside the database directory.');
+  if (await optionalStat(resolve(directory, 'postmaster.pid')))
+    throw new Error('Stop the database before backing up.');
   await stat(resolve(directory, 'PG_VERSION')); // Reject mistyped paths instead of initializing an empty database.
   const db = await openDb({ path: directory });
-  let created = false;
   try {
     await db.query('SELECT 1 FROM schema_migrations LIMIT 1');
-    const archive = await db.dumpDataDir!();
-    const out = createWriteStream(target, { flags: 'wx', mode: 0o600 });
+    await writeEmbeddedArchive(db, target);
+  } finally {
+    await db.close();
+  }
+}
+
+// The caller holds the embedded database lock from verification through the mutation.
+export async function writeEmbeddedArchive(db: Database, target: string) {
+  const archive = await db.dumpDataDir!();
+  let created = false;
+  try {
+    const out = createWriteStream(target, { flags: 'wx', mode: 0o600, flush: true });
     out.once('open', () => {
       created = true;
     });
@@ -38,8 +50,6 @@ export async function backupEmbedded(source: string, output: string) {
   } catch (e) {
     if (created) await unlink(target).catch(() => {});
     throw e;
-  } finally {
-    await db.close();
   }
 }
 
@@ -54,6 +64,8 @@ export async function restoreEmbedded(archive: string, destination: string) {
     await migrate(db);
     await db.exec('DELETE FROM sessions'); // Logging in again after restore is intentional.
     await db.query('SELECT id FROM company WHERE id=1');
+    if ((await db.query('SELECT 1 FROM app_installation WHERE singleton')).length)
+      await registerEmbedded(target, db);
   } finally {
     await db.close();
   }

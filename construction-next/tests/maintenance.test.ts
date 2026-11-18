@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import test from 'node:test';
+import { openDb, migrate } from '../server/db';
+import { DEMO_PATH, optionalStat, registerEmbedded, verifyEmbeddedPath } from '../server/embedded-site';
+import { createFirstAdmin, initialize } from '../server/seed';
+import { restoreEmbedded } from '../scripts/embedded-backup';
+import { buildHandoverTool } from '../tools/handover';
+import { launchToken } from '../tools/local';
+
+const config = {
+  name: 'مدیر آزمون',
+  username: 'office-test',
+  password: 'synthetic-office-password-for-test',
+};
+
+test(
+  'handover and synthetic demo maintenance are explicit, isolated and backup-verified',
+  { timeout: 95_000 },
+  async () => {
+    const parent = await mkdtemp(join(tmpdir(), 'bonyaad-maintenance-test-'));
+    const cwd = process.cwd();
+    process.chdir(parent);
+    const path = join(parent, 'office', 'data', 'db'),
+      backupDir = join(parent, 'backups');
+    const license = join(parent, 'office', 'license');
+    const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex');
+    const token = launchToken(),
+      app = buildHandoverTool(backupDir, token);
+    const send = (
+      route: string,
+      payload: object,
+      opts: { token?: string; host?: string; origin?: string } = {},
+    ) =>
+      app.inject({
+        url: `/tool/${route}`,
+        method: 'POST',
+        payload,
+        headers: {
+          host: opts.host ?? '127.0.0.1:4193',
+          'x-bonyaad-tool': opts.token ?? token,
+          ...(opts.origin ? { origin: opts.origin } : {}),
+        },
+      });
+    const inspect = async (operation: string, path?: string) => {
+      const response = await send('inspect', { operation, path });
+      assert.equal(response.statusCode, 200, response.body);
+      return response.json();
+    };
+    const execute = async (code: string) => {
+      const response = await send('execute', { code, reviewed: true });
+      assert.equal(response.statusCode, 200, response.body);
+      return response.json();
+    };
+    try {
+      await mkdir(license, { recursive: true });
+      await writeFile(join(license, 'state.json'), 'license state is separate');
+      await mkdir(join(parent, 'legacy'));
+      await writeFile(join(parent, 'legacy', 'install.sql'), 'legacy stays');
+      const data = await openDb({ path });
+      try {
+        await migrate(data);
+        await initialize(data, false, { localSetup: true });
+        await createFirstAdmin(data, config);
+        await data.query("UPDATE company SET name='دفتر آزمایشی مشخص' WHERE id=1");
+        await data.query(
+          "INSERT INTO projects(name,code,status) VALUES('دادهٔ نابیودنی تا پشتیبان','NO-RESET-BEFORE-BACKUP','active')",
+        );
+        await registerEmbedded(path, data);
+        const failed = await send('inspect', { operation: 'reset-office', path });
+        assert.equal(failed.statusCode, 409, failed.body); // running database
+      } finally {
+        await data.close();
+      }
+      const payload = { operation: 'reset-office', path };
+      assert.equal((await send('inspect', payload, { host: 'example.test' })).statusCode, 403);
+      assert.equal((await send('inspect', payload, { origin: 'http://malicious.test' })).statusCode, 403);
+      assert.equal((await send('inspect', payload, { token: '' })).statusCode, 401);
+      assert.equal((await send('inspect', { ...payload, path: './office/data/db' })).statusCode, 400);
+      assert.equal((await send('inspect', { ...payload, path: join(parent, 'legacy') })).statusCode, 409);
+      assert.equal((await send('inspect', { ...payload, path: license })).statusCode, 409);
+      if (process.platform !== 'win32') {
+        const alias = join(parent, 'symlink');
+        await symlink(path, alias, 'dir');
+        assert.equal((await send('inspect', { ...payload, path: alias })).statusCode, 409);
+      }
+      assert.equal((await send('execute', { code: 'RESET X', reviewed: true })).statusCode, 409);
+      let plan = await inspect('reset-office', path);
+      assert.equal(plan.current.counts.users, '1');
+      assert.equal(plan.current.counts.projects, '1');
+      assert.equal((await send('execute', { code: plan.code, reviewed: false })).statusCode, 400);
+      assert.equal((await send('execute', { code: 'no', reviewed: true })).statusCode, 400);
+      await writeFile(backupDir, 'path becomes a non-directory after preview');
+      const refused = await send('execute', { code: plan.code, reviewed: true });
+      assert.equal(refused.statusCode, 409, refused.body);
+      await rm(backupDir);
+      plan = await inspect('reset-office', path);
+      assert.equal(plan.current.counts.projects, '1');
+      const rs = await execute(plan.code);
+      assert.equal(rs.current.counts.users, '0');
+      assert.equal(rs.current.counts.projects, '0');
+      assert.equal(rs.current.counts.categories, '10');
+      assert.equal(rs.current.name, 'شرکت ساختمانی');
+      assert.equal(rs.current.id, plan.current.id);
+      assert.equal(sha(await readFile(rs.backup.path)), rs.backup.sha256);
+      assert.equal((await send('execute', { code: plan.code, reviewed: true })).statusCode, 409);
+      assert.equal(await readFile(join(license, 'state.json'), 'utf8'), 'license state is separate');
+      assert.equal(await readFile(join(parent, 'legacy', 'install.sql'), 'utf8'), 'legacy stays');
+      const restoredPath = join(parent, 'recovered');
+      await restoreEmbedded(rs.backup.path, restoredPath);
+      const restored = await openDb({ path: restoredPath });
+      try {
+        assert.equal((await restored.query('SELECT username FROM users'))[0].username, config.username);
+        assert.equal((await restored.query('SELECT code FROM projects'))[0].code, 'NO-RESET-BEFORE-BACKUP');
+      } finally {
+        await restored.close();
+      }
+
+      const demo = await inspect('install-demo', path); // supplied office path is intentionally ignored in demo mode
+      assert.equal(demo.current, null);
+      assert.equal(demo.path, resolve(DEMO_PATH));
+      const sample = await execute(demo.code);
+      assert.equal(sample.backup, null);
+      assert.equal(sample.current.samples, true);
+      assert.ok(Number(sample.current.counts.receipts) > 0);
+      assert.equal((await send('inspect', { operation: 'reset-office', path: demo.path })).statusCode, 409);
+      const removed = await execute((await inspect('remove-demo')).code);
+      assert.equal(removed.current.samples, false);
+      assert.equal(removed.current.counts.users, '1');
+      assert.equal(removed.current.counts.projects, '0');
+      assert.equal(removed.current.counts.receipts, '0');
+      assert.ok(removed.backup.sha256);
+      const rerun = await openDb({ path: demo.path });
+      try {
+        await initialize(rerun, true);
+        assert.equal((await rerun.query('SELECT count(*) AS n FROM receipts'))[0].n, '0');
+        await assert.rejects(initialize(rerun, false), /other mode/);
+      } finally {
+        await rerun.close();
+      }
+      assert.equal(await optionalStat(demo.path + '.maintenance.lock'), null);
+      await assert.rejects(verifyEmbeddedPath(demo.path, 'office'), /separate/);
+      assert.equal((await inspect('reset-office', path)).current.counts.users, '0');
+    } finally {
+      await app.close();
+      process.chdir(cwd);
+      await rm(parent, { recursive: true, force: true });
+    }
+  },
+);

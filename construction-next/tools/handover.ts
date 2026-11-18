@@ -1,0 +1,59 @@
+import { randomBytes } from 'node:crypto';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { DEMO_PATH } from '../server/embedded-site';
+import { inspectTarget, performTarget, type Target } from './maintenance';
+import { ToolError, isEntrypoint, launchToken, launchTool, portNumber, toolApp } from './local';
+
+export function buildHandoverTool(backupDir: string, token: string, port = 4193) {
+  const app = toolApp(token, port, 'handover');
+  let plan: { target: Target; code: string; until: number } | undefined;
+  let busy = false;
+  const assertIdle = () => {
+    if (busy) throw new ToolError(409, 'منتظر انجام عملیات قبلی بمانید.');
+  };
+  app.get('/tool/status', async () => ({
+    demoPath: resolve(DEMO_PATH),
+    backupDir,
+    localPath: process.env.LOCALAPPDATA
+      ? join(process.env.LOCALAPPDATA, 'com.bonyaad.construction.local', 'data', 'db')
+      : undefined,
+  }));
+  app.post('/tool/inspect', async (req) => {
+    assertIdle();
+    plan = undefined;
+    busy = true;
+    try {
+      const body = req.body as { operation?: unknown; path?: unknown } | null;
+      const target = await inspectTarget(body?.operation, body?.path, backupDir);
+      const code = `${target.operation === 'reset-office' ? 'RESET' : 'DEMO'} ${randomBytes(3).toString('hex').toUpperCase()}`;
+      plan = { target, code, until: Date.now() + 5 * 60 * 1000 };
+      return { ...target, code };
+    } finally {
+      busy = false;
+    }
+  });
+  app.post('/tool/execute', async (req) => {
+    assertIdle();
+    const body = req.body as { code?: unknown; reviewed?: unknown } | null;
+    if (!plan || Date.now() > plan.until)
+      throw new ToolError(409, 'ابتدا هدف را بررسی کنید. تأیید قبلی منقضی شده است.');
+    if (body?.code !== plan.code || body?.reviewed !== true)
+      throw new ToolError(400, 'مسیر و پیامد را بررسی و عبارت تأیید را عیناً وارد کنید.');
+    const target = plan.target;
+    plan = undefined;
+    busy = true;
+    try {
+      return await performTarget(target);
+    } finally {
+      busy = false;
+    }
+  });
+  return app;
+}
+if (isEntrypoint(import.meta.url)) {
+  const port = portNumber(process.env.BONYAAD_HANDOVER_PORT, 4193),
+    token = launchToken();
+  const backupDir = resolve(process.env.BONYAAD_BACKUP_DIR || join(homedir(), '.bonyaad-backups'));
+  await launchTool(buildHandoverTool(backupDir, token, port), port, token);
+}

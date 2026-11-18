@@ -1,6 +1,6 @@
 {
   "name": "construction-next",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -16,8 +16,12 @@
     "desktop:build": "node scripts/desktop.mjs",
     "start:embedded": "tsx server/main.ts --embedded",
     "embedded:backup": "tsx scripts/embedded-backup.ts",
-    "test:browser": "node --import tsx --test tests/browser.test.mjs",
-    "format:check": "prettier --check \"{server,shared,src,scripts,tests}/**/*.{ts,tsx,mjs}\" vite.config.ts"
+    "test:browser": "node --import tsx --test tests/*.test.mjs",
+    "format:check": "prettier --check \"{server,shared,src,scripts,tests,tools}/**/*.{ts,tsx,mjs,js}\" vite.config.ts",
+    "license:manager": "tsx tools/license.ts",
+    "license:issuer": "tsx tools/issuer.ts",
+    "license:installation": "tsx scripts/license-install.ts",
+    "data:tool": "tsx tools/handover.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.16",

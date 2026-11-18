@@ -1,8 +1,10 @@
 import { existsSync } from 'node:fs';
-import { resolve, sep } from 'node:path';
 import { openDb, migrate } from './db';
 import { initialize } from './seed';
+import { DEMO_PATH, registerEmbedded, verifyEmbeddedPath } from './embedded-site';
 import { buildApp } from './app';
+import { openInstallationLicense } from './install-license';
+import type { LicenseGate } from './license/gate';
 
 if (existsSync('.env')) process.loadEnvFile('.env');
 const args = process.argv.slice(2);
@@ -17,20 +19,30 @@ const demo = args.includes('--demo'),
 const url = demo || embedded ? undefined : process.env.DATABASE_URL;
 if (!demo && !embedded && !url)
   throw new Error('Set DATABASE_URL to a dedicated PostgreSQL database, or use npm run preview:demo.');
-const path = demo ? './var/demo' : process.env.DB_PATH || './var/main';
-const demoDir = resolve('./var/demo'),
-  dataDir = resolve(path);
-if (embedded && (dataDir === demoDir || dataDir.startsWith(demoDir + sep)))
-  throw new Error('Choose an embedded database path outside the demo database.');
+const path = url
+  ? undefined
+  : await verifyEmbeddedPath(
+      demo ? DEMO_PATH : process.env.DB_PATH || './var/main',
+      demo ? 'demo' : 'office',
+    );
 const port = Number(process.env.PORT || '4173');
 if (!Number.isInteger(port) || port < 1 || port > 65535)
   throw new Error('PORT must be between 1 and 65535.');
 const db = await openDb({ url, path });
+let license: LicenseGate | undefined;
 try {
+  if (!demo) license = await openInstallationLicense();
   await migrate(db);
   await initialize(db, demo);
-  const app = await buildApp(db, { demo, logger: true });
-  app.addHook('onClose', () => db.close());
+  if (path) await registerEmbedded(path, db);
+  const app = await buildApp(db, { demo, license, logger: true });
+  app.addHook('onClose', async () => {
+    try {
+      await db.close();
+    } finally {
+      await license?.close();
+    }
+  });
   const close = () =>
     void app.close().catch(() => {
       process.exitCode = 1;
@@ -40,5 +52,6 @@ try {
   await app.listen({ host: process.env.HOST || '0.0.0.0', port });
 } catch (error) {
   await db.close().catch(() => {});
+  await license?.close().catch(() => {});
   throw error;
 }
