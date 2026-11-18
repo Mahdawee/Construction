@@ -1,0 +1,682 @@
+import Fastify from 'fastify';
+import cookie from '@fastify/cookie';
+import rateLimit from '@fastify/rate-limit';
+import staticFiles from '@fastify/static';
+import { existsSync } from 'node:fs';
+import { relative, resolve, sep } from 'node:path';
+import { PassThrough } from 'node:stream';
+import ExcelJS from 'exceljs';
+import type { FastifyReply, FastifyRequest } from 'fastify';
+import { accountKinds, currencies, fieldFor, roles } from '../shared/catalog';
+import { financeLines, financeReader } from '../shared/finance';
+import { formatFixed } from '../shared/values';
+import { audit, type Database } from './db';
+import {
+  AppError,
+  admin,
+  currentActor,
+  fail,
+  hashPassword,
+  id,
+  limit,
+  loginSession,
+  logoutSession,
+  obj,
+  requireActor,
+  searchTerm,
+  text,
+  username,
+  verifyPassword,
+  visibleProjects,
+  type Actor,
+} from './guard';
+import {
+  filter,
+  fullRecord,
+  lookup,
+  recordArchive,
+  recordGet,
+  recordList,
+  recordSave,
+  recordTotals,
+  reviewExpense,
+  scope,
+  spec,
+} from './records';
+import {
+  accountSummary,
+  attendanceList,
+  contractLedger,
+  fuelReport,
+  generatePayroll,
+  overview,
+  saveAttendance,
+} from './reports';
+
+const params = (req: FastifyRequest) => req.params as Record<string, string>;
+const query = (req: FastifyRequest) => req.query as Record<string, unknown>;
+const quoteName = (name: string) =>
+  encodeURIComponent(name).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+const UPLOAD_LIMIT = 12 * 1024 * 1024;
+const USER_FIELDS = 'id,username,name,email,phone,role,active,last_login,version';
+const actions: Record<string, string> = {
+  create: 'ایجاد',
+  update: 'ویرایش',
+  archive: 'بایگانی',
+  login: 'ورود',
+  logout: 'خروج',
+  login_failed: 'ورود ناموفق',
+  review: 'بررسی مصرف',
+  upsert: 'ثبت حاضری',
+  generate: 'تولید معاش',
+};
+const exportType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+
+function xlsx(
+  res: FastifyReply,
+  name: string,
+  fill: (book: ExcelJS.stream.xlsx.WorkbookWriter, closed: () => boolean) => Promise<void>,
+) {
+  const stream = new PassThrough();
+  const book = new ExcelJS.stream.xlsx.WorkbookWriter({ stream, useStyles: true });
+  res.header('Content-Disposition', `attachment; filename="${name}.xlsx"`).type(exportType).send(stream);
+  void (async () => {
+    await fill(book, () => stream.destroyed);
+    if (!stream.destroyed) await book.commit();
+  })().catch(() => stream.destroy(new Error('Export interrupted')));
+  return res;
+}
+function workbookSheet(book: ExcelJS.stream.xlsx.WorkbookWriter, title: string, headers: string[]) {
+  const sheet = book.addWorksheet(title, { views: [{ rightToLeft: true, state: 'frozen', ySplit: 1 }] });
+  sheet.columns = headers.map((h) => ({ width: Math.max(18, Math.min(38, h.length + 8)) }));
+  const row = sheet.addRow(headers);
+  row.font = { bold: true, color: { argb: 'FFFFFFFF' } };
+  row.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF183147' } };
+  row.commit();
+  return sheet;
+}
+function asNumber(s: string, places = 2) {
+  const exact = formatFixed(s, places).replace('−', '-');
+  return String(s).replace(/^-/, '').length <= 15 ? Number(exact) : exact;
+}
+
+export async function buildApp(
+  db: Database,
+  opts: { demo?: boolean; dist?: string; logger?: boolean } = {},
+) {
+  const app = Fastify({
+    logger: opts.logger
+      ? { level: 'info', redact: ['req.headers.cookie', 'res.headers.set-cookie'] }
+      : false,
+    trustProxy: process.env.TRUST_PROXY === '1' ? 'loopback' : false,
+    bodyLimit: 1024 * 1024,
+    requestTimeout: 30000,
+  });
+  await app.register(cookie);
+  await app.register(rateLimit, { global: false });
+  app.addHook('onRequest', async (req, res) => {
+    res.header('X-Content-Type-Options', 'nosniff').header('Referrer-Policy', 'same-origin');
+    if (!opts.demo) res.header('X-Frame-Options', 'DENY');
+    if (req.url.startsWith('/api/')) {
+      res.header('Cache-Control', 'no-store');
+      if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.headers['x-bonyaad-request'] !== '1')
+        fail(403, 'درخواست تأیید نشد. صفحه را دوباره باز کنید.');
+    }
+  });
+  app.setErrorHandler((error, resReq, res) => {
+    const e = error as Error & { code?: string; statusCode?: number };
+    if (e instanceof AppError) return res.code(e.statusCode).send({ error: e.message });
+    if (['40001', '40P01', '55P03'].includes(e.code ?? ''))
+      return res.code(409).send({ error: 'عملیات همزمان انجام شد. تازه کنید و دوباره تلاش کنید.' });
+    if (e.code === '57014')
+      return res.code(503).send({ error: 'راپور طول کشید. بازهٔ کوتاه‌تر یا فیلتر دقیق‌تر انتخاب کنید.' });
+    if (e.code === '23505') return res.code(409).send({ error: 'این کد، نمبر یا نام قبلاً ثبت شده است.' });
+    if (['23503', '23502', '23514', '22003', '22008', '22P02'].includes(e.code ?? ''))
+      return res
+        .code(400)
+        .send({ error: 'اطلاعات با قواعد این رکورد سازگار نیست. مقادیر و ارتباط‌ها را بررسی کنید.' });
+    if (e.statusCode && e.statusCode < 500)
+      return res.code(e.statusCode).send({
+        error:
+          e.statusCode === 429
+            ? 'تعداد درخواست‌ها زیاد است؛ چند دقیقه بعد دوباره تلاش کنید.'
+            : e.statusCode === 413
+              ? 'حجم فایل یا درخواست بیش از حد مجاز است.'
+              : 'درخواست معتبر نیست.',
+      });
+    if (process.env.DEBUG_SQL === '1') resReq.log.error(e);
+    else resReq.log.error({ code: e.code ?? 'internal' }, 'Request failed');
+    return res.code(500).send({ error: 'خطای داخلی رخ داد. دوباره تلاش کنید.' });
+  });
+  const actor = (req: FastifyRequest) => requireActor(db, req);
+  const inSnapshot = <T>(fn: (sql: import('./db').Sql) => Promise<T>) =>
+    db.transaction(async (sql) => {
+      if (db.engine === 'postgres')
+        await sql.exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      return fn(sql);
+    });
+  app.get('/api/health', async () => {
+    await db.query('SELECT 1');
+    return { ok: true };
+  });
+  app.get('/api/session', async (req) => {
+    const user = await currentActor(db, req);
+    if (!user) return { user: null, demo: Boolean(opts.demo), projects: [], company: null };
+    const [company] = await db.query(
+      'SELECT name,address,phone,version,file_id IS NOT NULL AS logo FROM company WHERE id=1',
+    );
+    return { user, demo: Boolean(opts.demo), projects: await visibleProjects(db, user), company };
+  });
+  app.post(
+    '/api/login',
+    { config: { rateLimit: { max: 12, timeWindow: '5 minutes' } } },
+    async (req, res) => {
+      const b = obj(req.body),
+        userName = username(b.username);
+      const [user] = await db.query(
+        'SELECT id,password_hash,active FROM users WHERE username=$1 AND archived_at IS NULL',
+        [userName],
+      );
+      const valid = await verifyPassword(b.password, user?.password_hash);
+      if (!valid || !user?.active) {
+        await audit(db, null, 'login_failed', 'auth', null, null, null, { username: userName });
+        return fail(401, 'نام کاربری یا رمز عبور درست نیست.');
+      }
+      await db.transaction((sql) => loginSession(sql, req, res, user.id, opts.demo));
+      return { ok: true };
+    },
+  );
+  if (opts.demo)
+    app.post(
+      '/api/demo',
+      { config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
+      async (req, res) => {
+        const [demo] = await db.query(
+          "SELECT id FROM users WHERE username='demo' AND role='super_admin' AND active AND archived_at IS NULL",
+        );
+        if (!demo) return fail(503, 'حساب آزمایشی فعال نیست.');
+        await db.transaction((tx) => loginSession(tx, req, res, demo.id, true));
+        return { ok: true };
+      },
+    );
+  app.post('/api/logout', async (req, res) => {
+    await db.transaction((tx) => logoutSession(tx, req, res, opts.demo));
+    return { ok: true };
+  });
+  app.patch('/api/profile', async (req) => {
+    const u = await actor(req),
+      b = obj(req.body),
+      name = text(b.name),
+      email = text(b.email),
+      phone = text(b.phone);
+    if (!name) fail(400, 'نام را وارد کنید.');
+    const passwordChanged = Boolean(b.password);
+    const hash = passwordChanged ? await hashPassword(b.password) : null;
+    return db.transaction(async (sql) => {
+      const [before] = await sql.query('SELECT * FROM users WHERE id=$1 FOR UPDATE', [u.id]);
+      if (hash && !(await verifyPassword(b.currentPassword, before.password_hash)))
+        fail(400, 'رمز فعلی نادرست است.');
+      const [after] = await sql.query(
+        `UPDATE users SET name=$1,email=$2,phone=$3,password_hash=coalesce($4,password_hash),version=version+1,updated_at=now() WHERE id=$5 RETURNING ${USER_FIELDS}`,
+        [name, email, phone, hash, u.id],
+      );
+      if (hash) await sql.query('DELETE FROM sessions WHERE user_id=$1', [u.id]);
+      await audit(sql, u.id, 'update', 'users', u.id, null, before, after);
+      return { user: after, passwordChanged };
+    });
+  });
+  app.get('/api/users', async (req) => {
+    const u = await actor(req);
+    admin(u);
+    const q = query(req),
+      size = limit(q.limit),
+      term = searchTerm(q.q);
+    const rows = await db.query(
+      `SELECT ${USER_FIELDS.split(',')
+        .map((f) => 'u.' + f)
+        .join(',')},ARRAY(SELECT up.project_id FROM user_projects up JOIN projects p ON p.id=up.project_id
+        WHERE up.user_id=u.id AND p.archived_at IS NULL ORDER BY up.project_id) AS projects
+      FROM users u WHERE u.archived_at IS NULL AND ($1::int IS NULL OR u.id<$1) AND ($2::text IS NULL OR u.name ILIKE $2 OR u.username ILIKE $2) ORDER BY u.id DESC LIMIT $3`,
+      [q.before ? id(q.before) : null, term, size + 1],
+    );
+    return { rows: rows.slice(0, size), next: rows.length > size ? rows[size - 1].id : null };
+  });
+  async function lockAdministrator(sql: import('./db').Sql, u: Actor) {
+    if (db.engine === 'postgres') await sql.query('SELECT pg_advisory_xact_lock(728431905)');
+    if (
+      !(
+        await sql.query(
+          "SELECT id FROM users WHERE id=$1 AND role='super_admin' AND active AND archived_at IS NULL",
+          [u.id],
+        )
+      ).length
+    )
+      fail(403, 'دسترسی مدیریت شما تغییر کرده است.');
+  }
+  async function saveUser(req: FastifyRequest, rid: number | null) {
+    const u = await actor(req);
+    admin(u);
+    const b = obj(req.body);
+    const name = text(b.name),
+      uname = username(b.username),
+      email = text(b.email),
+      phone = text(b.phone),
+      role = b.role;
+    if (!name || !roles.some(([r]) => role === r) || typeof b.active !== 'boolean')
+      fail(400, 'نام، نقش و وضعیت کاربر معتبر نیست.');
+    if (!Array.isArray(b.projects) || b.projects.length > 5000) fail(400, 'لیست پروژه‌ها نامعتبر است.');
+    const projects = [...new Set<number>((b.projects as unknown[]).map((x) => id(x, 'پروژه')))];
+    const pwHash = !rid || b.password ? await hashPassword(b.password) : null;
+    if (u.id === rid && (role !== 'super_admin' || !b.active))
+      fail(409, 'نمی‌توانید دسترسی یا وضعیت حساب خود را محدود کنید.');
+    if (opts.demo && u.id === rid && uname !== 'demo') fail(409, 'نام حساب دمو قابل تغییر نیست.');
+    return db.transaction(async (sql) => {
+      await lockAdministrator(sql, u);
+      if (
+        projects.length !==
+        (
+          await sql.query('SELECT id FROM projects WHERE id=ANY($1::int[]) AND archived_at IS NULL', [
+            projects,
+          ])
+        ).length
+      )
+        fail(400, 'یکی از پروژه‌ها دیگر در دسترس نیست.');
+      const [before] = rid
+        ? await sql.query('SELECT * FROM users WHERE id=$1 AND archived_at IS NULL FOR UPDATE', [rid])
+        : [];
+      if (rid && !before) return fail(404, 'کاربر یافت نشد.');
+      if (before && id(b.version, 'نسخهٔ رکورد') !== before.version) fail(409, 'کاربر تغییر کرده است.');
+      const oldProjects = before
+        ? (await sql.query('SELECT project_id FROM user_projects WHERE user_id=$1', [rid])).map(
+            (p) => p.project_id,
+          )
+        : [];
+      const [after] = rid
+        ? await sql.query(
+            `UPDATE users SET username=$1,name=$2,email=$3,phone=$4,role=$5,active=$6,password_hash=coalesce($7,password_hash),version=version+1,updated_at=now() WHERE id=$8 RETURNING ${USER_FIELDS}`,
+            [uname, name, email, phone, role, b.active, pwHash, rid],
+          )
+        : await sql.query(
+            `INSERT INTO users(username,name,email,phone,role,active,password_hash) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING ${USER_FIELDS}`,
+            [uname, name, email, phone, role, b.active, pwHash],
+          );
+      await sql.query('DELETE FROM user_projects WHERE user_id=$1', [after.id]);
+      await sql.query('INSERT INTO user_projects(user_id,project_id) SELECT $1,unnest($2::int[])', [
+        after.id,
+        projects,
+      ]);
+      if (pwHash || !b.active) await sql.query('DELETE FROM sessions WHERE user_id=$1', [after.id]);
+      await audit(
+        sql,
+        u.id,
+        rid ? 'update' : 'create',
+        'users',
+        after.id,
+        null,
+        before ? { ...before, projects: oldProjects } : null,
+        { ...after, projects },
+      );
+      return { ...after, projects };
+    });
+  }
+  app.post('/api/users', (req) => saveUser(req, null));
+  app.patch('/api/users/:id', (req) => saveUser(req, id(params(req).id)));
+  app.delete('/api/users/:id', async (req) => {
+    const u = await actor(req);
+    admin(u);
+    const rid = id(params(req).id);
+    if (rid === u.id) fail(409, 'حساب خودتان را نمی‌توانید بایگانی کنید.');
+    return db.transaction(async (sql) => {
+      await lockAdministrator(sql, u);
+      const [before] = await sql.query(
+        'SELECT * FROM users WHERE id=$1 AND archived_at IS NULL FOR UPDATE',
+        [rid],
+      );
+      if (!before) return fail(404, 'کاربر یافت نشد.');
+      if (before.version !== id(obj(req.body).version, 'نسخهٔ رکورد')) fail(409, 'کاربر تغییر کرده است.');
+      await sql.query(
+        'UPDATE users SET active=false,archived_at=now(),updated_at=now(),version=version+1 WHERE id=$1',
+        [rid],
+      );
+      await sql.query('DELETE FROM sessions WHERE user_id=$1', [rid]);
+      await audit(sql, u.id, 'archive', 'users', rid, null, before);
+      return { ok: true };
+    });
+  });
+  app.get('/api/audit', async (req) => {
+    const u = await actor(req);
+    admin(u);
+    const q = query(req),
+      n = limit(q.limit),
+      term = searchTerm(q.q);
+    const cursor =
+      q.before == null
+        ? null
+        : typeof q.before === 'string' && /^\d{1,19}$/.test(q.before)
+          ? q.before
+          : fail(400, 'نشانگر صفحه معتبر نیست.');
+    const rows = await db.query(
+      `SELECT a.*,u.name AS actor FROM activity a LEFT JOIN users u ON u.id=a.actor_id
+      WHERE ($1::bigint IS NULL OR a.id<$1) AND ($2::text IS NULL OR a.entity ILIKE $2 OR u.name ILIKE $2 OR a.action ILIKE $2) ORDER BY a.id DESC LIMIT $3`,
+      [cursor, term, n + 1],
+    );
+    return {
+      rows: rows.slice(0, n).map((r) => ({ ...r, action_label: actions[r.action] ?? r.action })),
+      next: rows.length > n ? rows[n - 1].id : null,
+    };
+  });
+  app.get('/api/lookup/:key', async (req) => lookup(db, await actor(req), params(req).key, query(req)));
+  app.get('/api/data/:key', async (req) => {
+    const u = await actor(req),
+      m = spec(params(req).key),
+      q = query(req);
+    return recordList(db, m, await scope(db, u, m, q.project), q);
+  });
+  app.get('/api/totals/:key', async (req) => {
+    const u = await actor(req),
+      m = spec(params(req).key),
+      q = query(req);
+    return recordTotals(db, m, await scope(db, u, m, q.project), q);
+  });
+  app.get('/api/data/:key/:id', async (req) => {
+    const u = await actor(req),
+      m = spec(params(req).key),
+      q = query(req);
+    return fullRecord(db, m, id(params(req).id), await scope(db, u, m, q.project));
+  });
+  app.post('/api/data/:key', { bodyLimit: UPLOAD_LIMIT }, async (req, res) => {
+    const key = params(req).key;
+    const row = await recordSave(db, await actor(req), key, spec(key), query(req).project, null, req.body);
+    return res.code(201).send(row);
+  });
+  app.patch('/api/data/:key/:id', { bodyLimit: UPLOAD_LIMIT }, async (req) => {
+    const key = params(req).key;
+    return recordSave(
+      db,
+      await actor(req),
+      key,
+      spec(key),
+      query(req).project,
+      id(params(req).id),
+      req.body,
+    );
+  });
+  app.delete('/api/data/:key/:id', async (req) => {
+    const key = params(req).key;
+    return recordArchive(
+      db,
+      await actor(req),
+      key,
+      spec(key),
+      query(req).project,
+      id(params(req).id),
+      req.body,
+    );
+  });
+  app.post('/api/expenses/:id/review', async (req) =>
+    reviewExpense(db, await actor(req), query(req).project, id(params(req).id), req.body),
+  );
+  app.get('/api/overview', async (req) => {
+    const u = await actor(req);
+    return inSnapshot((sql) => overview(sql, u, query(req)));
+  });
+  app.get('/api/kahta/:id/summary', async (req) => {
+    const u = await actor(req);
+    return inSnapshot((sql) => accountSummary(sql, u, query(req).project, params(req).id));
+  });
+  app.get('/api/attendance', async (req) => attendanceList(db, await actor(req), query(req)));
+  app.post('/api/attendance', async (req) => saveAttendance(db, await actor(req), query(req), req.body));
+  app.post('/api/payroll/generate', async (req) =>
+    generatePayroll(db, await actor(req), query(req), req.body),
+  );
+  app.get('/api/reports/finance', async (req) => {
+    const u = await actor(req);
+    return inSnapshot((sql) => overview(sql, u, query(req), false));
+  });
+  app.get('/api/reports/ledger', async (req) => {
+    const u = await actor(req);
+    return inSnapshot((sql) => contractLedger(sql, u, query(req)));
+  });
+  app.get('/api/reports/fuel', async (req) => {
+    const u = await actor(req);
+    return inSnapshot((sql) => fuelReport(sql, u, query(req)));
+  });
+  app.get('/api/file/:key/:id', async (req, res) => {
+    const u = await actor(req),
+      key = params(req).key,
+      m = spec(key),
+      rid = id(params(req).id);
+    if (!m.attach) fail(404, 'ضمیمه یافت نشد.');
+    const row = await recordGet(
+      db,
+      m,
+      rid,
+      key === 'company' ? null : await scope(db, u, m, query(req).project),
+    );
+    const [f] = row.file_id
+      ? await db.query('SELECT name,mime,bytes FROM files WHERE id=$1', [row.file_id])
+      : [];
+    if (!f) return fail(404, 'ضمیمه یافت نشد.');
+    return res
+      .type(f.mime)
+      .header(
+        'Content-Disposition',
+        `${key === 'company' ? 'inline' : 'attachment'}; filename*=UTF-8''${quoteName(f.name)}`,
+      )
+      .send(Buffer.from(f.bytes));
+  });
+  const exportLimit = { config: { rateLimit: { max: 12, timeWindow: '1 minute' } } };
+  app.get('/api/export/:key', exportLimit, async (req, res) => {
+    const u = await actor(req),
+      key = params(req).key,
+      q = query(req),
+      m = spec(key),
+      p = await scope(db, u, m, q.project);
+    const columns = [
+      ...new Set([
+        ...m.columns,
+        ...m.fields.map((f) => f.key),
+        ...(m.fields.some((f) => f.key === 'currency') || key === 'payroll' ? ['currency'] : []),
+      ]),
+    ];
+    filter(m, p, q); // Validate filters before sending download headers.
+    return xlsx(res, key, (book, closed) =>
+      inSnapshot(async (sql) => {
+        await scope(sql, u, m, q.project);
+        const sheet = workbookSheet(
+          book,
+          'داده‌ها',
+          columns.map((k) => (k === 'currency' ? 'واحد پولی' : fieldFor(m, k).label)),
+        );
+        let before: null | string | number = null,
+          exported = 0,
+          truncated = false;
+        do {
+          const page = await recordList(sql, m, p, { ...q, before, limit: 1000 }, 1000);
+          for (const row of page.rows) {
+            if (exported === 50000) {
+              truncated = true;
+              break;
+            }
+            sheet
+              .addRow(
+                columns.map((key) => {
+                  const f = fieldFor(m, key),
+                    v = row[key];
+                  if (v == null) return null;
+                  if (f.type === 'ref') return row[key + '_label'] ?? v;
+                  if (f.type === 'money' || f.type === 'decimal' || f.type === 'rate')
+                    return asNumber(v, f.type === 'rate' ? 4 : 2);
+                  if (f.type === 'option') return f.options?.find(([val]) => val === v)?.[1] ?? v;
+                  if (f.type === 'bool') return v ? 'بلی' : 'نخیر';
+                  return v;
+                }),
+              )
+              .commit();
+            exported++;
+          }
+          before = page.next;
+          if (exported === 50000 && before) truncated = true;
+        } while (before && !truncated && !closed());
+        if (truncated) sheet.addRow(['حداکثر ۵۰٬۰۰۰ سند؛ برای ادامه، فیلتر دقیق‌تر انتخاب کنید.']).commit();
+        sheet.commit();
+      }),
+    );
+  });
+  app.get('/api/report-export/:kind', exportLimit, async (req, res) => {
+    const u = await actor(req),
+      q = query(req),
+      kind = params(req).kind;
+    if (kind === 'finance') {
+      const model = await inSnapshot((sql) => overview(sql, u, q, false));
+      return xlsx(res, 'finance', async (book) => {
+        const read = financeReader(model.totals);
+        const sheet = workbookSheet(book, 'راپور مالی', ['پروژه', 'شرح', 'افغانی', 'دالر']);
+        sheet.addRow(['بازه', model.from ?? 'از ابتدا', model.to ?? 'تا آخر']).commit();
+        for (const project of model.projects)
+          for (const [key, label] of financeLines) {
+            sheet
+              .addRow([
+                project.name,
+                label,
+                ...currencies.map(([c]) => asNumber(String(read(key, c, project.id)))),
+              ])
+              .commit();
+          }
+        sheet.commit();
+        const categories = workbookSheet(book, 'کتگوری‌های مصرف', ['کتگوری', 'واحد پولی', 'مصرف تأییدشده']);
+        for (const r of model.categories)
+          categories.addRow([r.name, r.currency, asNumber(r.total)]).commit();
+        categories.commit();
+        const account = workbookSheet(book, 'پیش‌پرداخت‌ها', ['نوع کهاته', 'واحد پولی', 'پیش‌پرداخت']);
+        for (const [key, label] of accountKinds)
+          for (const [currency] of currencies) {
+            const total =
+              model.byAccountType.find((r) => r.kind === key && r.currency === currency)?.total ?? '0';
+            account.addRow([label, currency, asNumber(total)]).commit();
+          }
+        account.commit();
+      });
+    }
+    if (kind === 'ledger') {
+      const model = await inSnapshot((sql) => contractLedger(sql, u, q, 50000));
+      return xlsx(res, kind, async (book) => {
+        const t = workbookSheet(book, 'خلاصه', ['ارز', 'مانده انتقالی', 'کارکرد', 'تادیه', 'مانده نهایی']);
+        for (const r of model.totals)
+          t.addRow([
+            r.currency,
+            ...['opening', 'work', 'payment', 'closing'].map((k) => asNumber(r[k])),
+          ]).commit();
+        t.commit();
+        const sheet = workbookSheet(book, 'ریز دفتر', [
+          'تاریخ',
+          'نوع',
+          'شرح',
+          'مقدار',
+          'واحد',
+          'فی واحد',
+          'ارز',
+          'مبلغ',
+          'مانده',
+        ]);
+        for (const r of model.rows)
+          sheet
+            .addRow([
+              r.entry_date,
+              r.kind === 'work' ? 'کارکرد' : 'تادیه',
+              r.description,
+              r.quantity == null ? null : asNumber(r.quantity),
+              r.unit,
+              r.unit_price == null ? null : asNumber(r.unit_price),
+              r.currency,
+              asNumber(r.amount),
+              asNumber(r.balance),
+            ])
+            .commit();
+        if (model.truncated) sheet.addRow(['جدول محدود به ۵۰٬۰۰۰ ردیف است.']).commit();
+        sheet.commit();
+      });
+    }
+    if (kind === 'fuel') {
+      const model = await inSnapshot((sql) => fuelReport(sql, u, q, 50000));
+      return xlsx(res, kind, async (book) => {
+        const summary = workbookSheet(book, 'خلاصه', [
+          'ماشین',
+          'سفر',
+          'تیل افزوده',
+          'تیل مصرف',
+          'خالص تیل',
+          'ساعت کار',
+          'مسافت',
+        ]);
+        const r = model.totals;
+        summary
+          .addRow([
+            model.detail.name,
+            r.trips,
+            asNumber(r.added),
+            asNumber(r.used),
+            asNumber(String(BigInt(r.added) - BigInt(r.used))),
+            asNumber(r.hours),
+            asNumber(r.distance),
+          ])
+          .commit();
+        summary.commit();
+        const sheet = workbookSheet(book, 'لاگ‌بوک', [
+          'تاریخ',
+          'دریور',
+          'مقصد',
+          'ساعت کار',
+          'تیل افزوده',
+          'تیل مصرف',
+          'کیلومتر خروج',
+          'کیلومتر ورود',
+        ]);
+        for (const r of model.rows)
+          sheet
+            .addRow([
+              r.entry_date,
+              r.driver,
+              r.destination,
+              ...['hours', 'fuel_added', 'fuel_used', 'km_out', 'km_in'].map((k) =>
+                r[k] == null ? null : asNumber(r[k]),
+              ),
+            ])
+            .commit();
+        if (model.truncated) sheet.addRow(['جدول محدود به ۵۰٬۰۰۰ ردیف است.']).commit();
+        sheet.commit();
+      });
+    }
+    return fail(404, 'این راپور وجود ندارد.');
+  });
+  const dist = resolve(opts.dist ?? './dist');
+  if (existsSync(resolve(dist, 'index.html'))) {
+    await app.register(staticFiles, {
+      root: dist,
+      maxAge: '0',
+      dotfiles: 'deny',
+      setHeaders: (res, path) => {
+        res.header(
+          'Content-Security-Policy',
+          `default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'${opts.demo ? '' : "; frame-ancestors 'none'"}`,
+        );
+        res.header(
+          'Cache-Control',
+          relative(dist, path).split(sep)[0] === 'assets'
+            ? 'public,max-age=31536000,immutable'
+            : 'no-cache',
+        );
+      },
+    });
+    app.setNotFoundHandler((req, res) => {
+      const path = req.url.split('?')[0];
+      return !['GET', 'HEAD'].includes(req.method) ||
+        path === '/api' ||
+        path.startsWith('/api/') ||
+        /\.[a-z0-9]+$/i.test(path)
+        ? res.code(404).send({ error: 'صفحه پیدا نشد.' })
+        : res.sendFile('index.html');
+    });
+  }
+  return app;
+}

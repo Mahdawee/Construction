@@ -1,0 +1,615 @@
+export type Currency = 'AFN' | 'USD';
+export type Role = 'super_admin' | 'project_manager' | 'accountant' | 'viewer';
+export const roles: [Role, string][] = [
+  ['super_admin', 'سوپر ادمین'],
+  ['project_manager', 'مدیر پروژه'],
+  ['accountant', 'محاسب'],
+  ['viewer', 'ناظر'],
+];
+export const canWrite = (r: Role) => r !== 'viewer';
+export const canArchive = (r: Role) => r === 'super_admin' || r === 'project_manager';
+export const currencies: [Currency, string][] = [
+  ['AFN', 'افغانی'],
+  ['USD', 'دالر'],
+];
+export const approval = [
+  ['pending', 'در انتظار تأیید'],
+  ['approved', 'تأییدشده'],
+  ['rejected', 'ردشده'],
+  ['recheck', 'نیازمند بازبینی'],
+] as const;
+export const sources = [
+  ['site', 'ساحه'],
+  ['center', 'مرکز'],
+  ['internal', 'منابع داخلی'],
+] as const;
+export const accountKinds = [
+  ['S', 'پرسونل'],
+  ['M', 'ماشینری'],
+  ['P', 'بخش داخلی'],
+  ['C', 'قراردادی'],
+  ['V', 'فروشنده'],
+  ['U', 'مشتری'],
+] as const;
+export const marks = [
+  ['present', 'حاضر'],
+  ['absent', 'غایب'],
+  ['leave', 'مرخصی'],
+  ['holiday', 'رخصتی'],
+] as const;
+
+export type ValueOption = readonly [string, string];
+export type FieldType =
+  | 'text'
+  | 'area'
+  | 'date'
+  | 'month'
+  | 'time'
+  | 'money'
+  | 'decimal'
+  | 'rate'
+  | 'int'
+  | 'bool'
+  | 'option'
+  | 'ref';
+export interface Field {
+  key: string;
+  label: string;
+  type: FieldType;
+  required?: boolean;
+  options?: readonly ValueOption[];
+  ref?: string;
+  refFilter?: string;
+  initial?: string | boolean;
+  wide?: boolean;
+}
+export interface Module {
+  table: string;
+  title: string;
+  singular: string;
+  hint: string;
+  fields: Field[];
+  columns: string[];
+  search: string[];
+  scope?: 'admin';
+  date?: string;
+  status?: string;
+  counter?: 'doc_no' | 'code';
+  attach?: boolean;
+  print?: boolean;
+}
+const text = (key: string, label: string, required = false): Field => ({
+  key,
+  label,
+  type: 'text',
+  required,
+});
+const area = (key: string, label: string): Field => ({ key, label, type: 'area', wide: true });
+const date = (key: string, label: string, required = false): Field => ({
+  key,
+  label,
+  type: 'date',
+  required,
+});
+const num = (
+  key: string,
+  label: string,
+  type: 'money' | 'decimal' | 'rate' | 'int' = 'money',
+  required = false,
+): Field => ({ key, label, type, required });
+const pick = (
+  key: string,
+  label: string,
+  options: readonly ValueOption[],
+  initial?: string,
+  required = true,
+): Field => ({ key, label, type: 'option', options, initial, required });
+const ref = (key: string, label: string, name: string, required = false, refFilter?: string): Field => ({
+  key,
+  label,
+  type: 'ref',
+  ref: name,
+  required,
+  refFilter,
+});
+const enabled = (label = 'فعال'): Field => ({ key: 'active', type: 'bool', label, initial: true });
+const cash = pick('currency', 'واحد پولی', currencies, 'AFN');
+const notes = area('notes', 'ملاحظات');
+const desc = area('description', 'شرح / تفصیل');
+const entry = date('entry_date', 'تاریخ', true);
+const doc = text('doc_no', 'نمبر سند');
+const amount = num('amount', 'مبلغ', 'money', true);
+const rental = [
+  ['daily', 'روزانه'],
+  ['monthly', 'ماهانه'],
+] as const;
+const kahta = ref('account_id', 'حساب کهاته', 'kahta');
+const file = true;
+
+// SQL table and column identifiers are selected only from this checked-in catalog.
+export const modules: Record<string, Module> = {
+  receipts: {
+    table: 'receipts',
+    title: 'رسیدات پول',
+    singular: 'رسید پول',
+    hint: 'ثبت وصول پول به پروژه، حواله و مبلغ معادل ارز.',
+    date: 'entry_date',
+    counter: 'doc_no',
+    print: true,
+    fields: [
+      doc,
+      date('entry_date', 'تاریخ حصول', true),
+      date('reported_on', 'تاریخ گزارش واتساپ'),
+      text('legacy_shamsi', 'تاریخ شمسی دستی (اختیاری)'),
+      text('sender', 'فرستنده'),
+      text('receiver', 'گیرنده'),
+      text('transfer_no', 'نمبر حواله'),
+      text('province', 'محل اخذ / ولایت'),
+      text('purpose', 'هدف مصرف'),
+      amount,
+      cash,
+      num('exchange_rate', 'نرخ تبدیل', 'rate'),
+      pick('equivalent_currency', 'واحد پولی معادل', currencies, undefined, false),
+      num('equivalent_amount', 'مبلغ معادل'),
+      desc,
+      notes,
+    ],
+    columns: ['doc_no', 'entry_date', 'sender', 'receiver', 'transfer_no', 'amount', 'equivalent_amount'],
+    search: ['doc_no', 'sender', 'receiver', 'transfer_no', 'description'],
+  },
+  expenses: {
+    table: 'expenses',
+    title: 'مصارف',
+    singular: 'مصرف',
+    hint: 'ثبت بل‌ها و پرداخت‌ها؛ تنها مصارف تأییدشده در راپور مالی حساب می‌شوند.',
+    date: 'entry_date',
+    status: 'approval_status',
+    counter: 'doc_no',
+    print: true,
+    fields: [
+      doc,
+      entry,
+      text('legacy_shamsi', 'تاریخ شمسی دستی'),
+      text('legacy_month', 'ماه شمسی دستی'),
+      text('payer', 'مصرف‌کننده / پرداخت‌کننده'),
+      kahta,
+      ref('category_id', 'کتگوری مصرف', 'categories'),
+      text('bill_no', 'نمبر بل'),
+      text('via', 'بدست / از طریق'),
+      text('paid_from', 'پرداخت از'),
+      amount,
+      cash,
+      desc,
+      notes,
+    ],
+    columns: [
+      'doc_no',
+      'entry_date',
+      'description',
+      'account_id',
+      'category_id',
+      'amount',
+      'approval_status',
+    ],
+    search: ['doc_no', 'description', 'payer', 'bill_no'],
+  },
+  kahta: {
+    table: 'kahta',
+    title: 'کهاته‌ها',
+    singular: 'حساب کهاته',
+    hint: 'حساب اشخاص و بخش‌های پروژه، پیش‌پرداخت‌ها و بیلانس به تفکیک ارز.',
+    status: 'kind',
+    counter: 'code',
+    fields: [
+      pick('kind', 'نوع حساب', accountKinds, 'S'),
+      text('code', 'کد کهاته'),
+      text('name', 'نام حساب', true),
+      text('phone', 'شماره تماس'),
+      enabled(),
+      notes,
+    ],
+    columns: [
+      'code',
+      'name',
+      'kind',
+      'adv_afn',
+      'adv_usd',
+      'exp_afn',
+      'exp_usd',
+      'balance_afn',
+      'balance_usd',
+      'active',
+    ],
+    search: ['code', 'name', 'phone'],
+  },
+  advances: {
+    table: 'advances',
+    title: 'پیش‌پرداخت‌ها',
+    singular: 'پیش‌پرداخت',
+    hint: 'وجوه دریافتی کهاته از ساحه، مرکز یا منابع داخلی.',
+    date: 'entry_date',
+    status: 'source',
+    fields: [
+      entry,
+      ref('account_id', 'حساب کهاته', 'kahta', true),
+      pick('source', 'منبع', sources, 'site'),
+      amount,
+      cash,
+      notes,
+    ],
+    columns: ['entry_date', 'account_id', 'source', 'amount', 'notes'],
+    search: ['notes'],
+  },
+  revenue: {
+    table: 'revenue',
+    title: 'عواید تسلیم به صرافی',
+    singular: 'عاید تسلیم‌شده',
+    hint: 'ثبت تسلیمی عواید به صرافی، مستقل از رسیدات و مصارف.',
+    date: 'entry_date',
+    counter: 'doc_no',
+    fields: [
+      doc,
+      entry,
+      text('source_description', 'از درک'),
+      text('submitter', 'تسلیم‌دهنده'),
+      text('receiver', 'تسلیم‌گیرنده'),
+      text('location', 'موقعیت'),
+      amount,
+      cash,
+      desc,
+      notes,
+    ],
+    columns: ['doc_no', 'entry_date', 'submitter', 'receiver', 'description', 'amount'],
+    search: ['doc_no', 'submitter', 'receiver', 'description'],
+  },
+  customers: {
+    table: 'customers',
+    title: 'مشتریان',
+    singular: 'مشتری',
+    hint: 'مشخصات مشتریان حقیقی یا حقوقی، کهاته و ضمیمهٔ اسناد.',
+    attach: file,
+    fields: [
+      text('name', 'نام مشتری', true),
+      pick(
+        'kind',
+        'نوع مشتری',
+        [
+          ['individual', 'حقیقی'],
+          ['company', 'حقوقی'],
+        ],
+        'individual',
+      ),
+      text('contact', 'شخص رابط'),
+      text('phone', 'شماره تماس'),
+      text('email', 'ایمیل'),
+      text('identity_no', 'نمبر تذکره / جواز'),
+      text('address', 'آدرس'),
+      enabled(),
+      notes,
+    ],
+    columns: ['name', 'kind', 'contact', 'phone', 'account_id', 'active'],
+    search: ['name', 'contact', 'phone', 'identity_no'],
+  },
+  contracts: {
+    table: 'contracts',
+    title: 'قراردادها',
+    singular: 'قرارداد',
+    hint: 'قرارداد مشتری یا قراردادی، شرایط پرداخت و تخصیص ماشین‌آلات.',
+    date: 'entry_date',
+    status: 'status',
+    counter: 'doc_no',
+    attach: file,
+    fields: [
+      doc,
+      text('title', 'عنوان قرارداد', true),
+      pick(
+        'party_type',
+        'نوع طرف قرارداد',
+        [
+          ['customer', 'مشتری'],
+          ['kahta', 'قراردادی / فروشنده'],
+        ],
+        'kahta',
+      ),
+      ref('customer_id', 'مشتری', 'customers'),
+      kahta,
+      date('entry_date', 'تاریخ عقد'),
+      date('start_date', 'تاریخ شروع'),
+      date('end_date', 'تاریخ ختم'),
+      num('amount', 'مبلغ قرارداد'),
+      cash,
+      pick(
+        'status',
+        'وضعیت',
+        [
+          ['pending', 'در انتظار'],
+          ['active', 'فعال'],
+          ['completed', 'تکمیل‌شده'],
+          ['terminated', 'فسخ‌شده'],
+        ],
+        'active',
+      ),
+      area('scope', 'شرح کار'),
+      area('payment_terms', 'شرایط پرداخت'),
+      notes,
+    ],
+    columns: ['doc_no', 'title', 'party_label', 'entry_date', 'amount', 'status'],
+    search: ['doc_no', 'title', 'scope'],
+  },
+  settlements: {
+    table: 'settlements',
+    title: 'تسویهٔ قراردادی‌ها',
+    singular: 'کارکرد / تادیه',
+    hint: 'دفتر حساب جاری: کارکرد، تادیه و ماندهٔ جداگانهٔ هر قرارداد و ارز.',
+    date: 'entry_date',
+    status: 'kind',
+    fields: [
+      ref('contract_id', 'قرارداد', 'contracts', true, 'contractor'),
+      entry,
+      pick(
+        'kind',
+        'نوع سند',
+        [
+          ['work', 'کارکرد'],
+          ['payment', 'تادیه'],
+        ],
+        'work',
+      ),
+      num('quantity', 'مقدار', 'decimal'),
+      text('unit', 'واحد کار'),
+      num('unit_price', 'فی واحد'),
+      { ...amount, required: false },
+      cash,
+      desc,
+      notes,
+    ],
+    columns: ['entry_date', 'contract_id', 'kind', 'description', 'quantity', 'amount'],
+    search: ['description', 'notes'],
+  },
+  machinery: {
+    table: 'machinery',
+    title: 'ماشین‌آلات',
+    singular: 'ماشین',
+    hint: 'ثبت مالکیت، اطلاعات ماشین و نرخ کرایهٔ روزانه یا ماهانه.',
+    status: 'status',
+    attach: file,
+    fields: [
+      text('name', 'نام ماشین', true),
+      text('machine_type', 'نوع ماشین'),
+      text('serial_no', 'پلیت / سریال'),
+      text('model', 'مودل'),
+      pick(
+        'ownership',
+        'مالکیت',
+        [
+          ['owned', 'ملکیت شرکت'],
+          ['rented', 'کرایی'],
+        ],
+        'owned',
+      ),
+      text('owner', 'مالک / کرایه‌دهنده'),
+      pick('rental_type', 'نوعیت کرایه', rental, 'daily'),
+      num('daily_rate', 'نرخ روزانه'),
+      num('monthly_rate', 'نرخ ماهانه'),
+      cash,
+      pick(
+        'status',
+        'وضعیت',
+        [
+          ['active', 'فعال'],
+          ['maintenance', 'تعمیراتی'],
+          ['inactive', 'غیرفعال'],
+        ],
+        'active',
+      ),
+      notes,
+    ],
+    columns: ['name', 'machine_type', 'serial_no', 'ownership', 'rental_type', 'status'],
+    search: ['name', 'machine_type', 'serial_no', 'model'],
+  },
+  logbook: {
+    table: 'machine_logs',
+    title: 'لاگ‌بوک ماشین‌آلات',
+    singular: 'ثبت لاگ‌بوک',
+    hint: 'ثبت سفر، مسافت، ساعت کار و تیل افزوده و مصرف‌شده.',
+    date: 'entry_date',
+    fields: [
+      ref('machine_id', 'ماشین', 'machinery', true),
+      entry,
+      text('driver', 'نام دریور'),
+      text('destination', 'مقصد / هدف'),
+      { key: 'time_out', label: 'ساعت خروج', type: 'time' },
+      { key: 'time_in', label: 'ساعت ورود', type: 'time' },
+      num('km_out', 'کیلومتر خروج', 'decimal'),
+      num('km_in', 'کیلومتر ورود', 'decimal'),
+      num('hours', 'ساعت کار', 'decimal'),
+      num('fuel_added', 'تیل افزوده (لیتر)', 'decimal'),
+      num('fuel_used', 'تیل مصرف (لیتر)', 'decimal'),
+      notes,
+    ],
+    columns: ['entry_date', 'machine_id', 'driver', 'destination', 'hours', 'fuel_added', 'fuel_used'],
+    search: ['driver', 'destination', 'notes'],
+  },
+  employees: {
+    table: 'employees',
+    title: 'کارمندان',
+    singular: 'کارمند',
+    hint: 'پروفایل کارمندان، شرایط استخدام، معاش و کهاتهٔ پرسونل.',
+    status: 'status',
+    attach: file,
+    fields: [
+      text('name', 'نام کامل', true),
+      text('father_name', 'نام پدر'),
+      text('identity_no', 'نمبر تذکره'),
+      text('position', 'سمت'),
+      text('department', 'بخش'),
+      text('phone', 'شماره تماس'),
+      text('address', 'آدرس'),
+      date('hire_date', 'تاریخ استخدام'),
+      date('termination_date', 'تاریخ ختم کار'),
+      pick(
+        'employment_type',
+        'نوع استخدام',
+        [
+          ['permanent', 'دایمی'],
+          ['contract', 'قراردادی'],
+          ['daily_wage', 'روز مزد'],
+        ],
+        'contract',
+      ),
+      num('salary', 'معاش ماهانه'),
+      cash,
+      { ...kahta, refFilter: 'staff' },
+      pick(
+        'status',
+        'وضعیت',
+        [
+          ['active', 'فعال'],
+          ['terminated', 'ختم کار'],
+        ],
+        'active',
+      ),
+      notes,
+    ],
+    columns: ['name', 'position', 'department', 'employment_type', 'salary', 'status'],
+    search: ['name', 'position', 'department', 'identity_no'],
+  },
+  leaves: {
+    table: 'leaves',
+    title: 'مرخصی‌ها',
+    singular: 'مرخصی',
+    hint: 'ثبت بازه، نوع و وضعیت مرخصی؛ تعداد روزها خودکار محاسبه می‌شود.',
+    date: 'start_date',
+    status: 'status',
+    fields: [
+      ref('employee_id', 'کارمند', 'employees', true),
+      pick(
+        'kind',
+        'نوع مرخصی',
+        [
+          ['annual', 'سالانه'],
+          ['sick', 'مریضی'],
+          ['unpaid', 'بدون معاش'],
+          ['other', 'سایر'],
+        ],
+        'annual',
+      ),
+      date('start_date', 'از تاریخ', true),
+      date('end_date', 'تا تاریخ', true),
+      text('reason', 'دلیل'),
+      pick(
+        'status',
+        'وضعیت',
+        approval.filter(([s]) => s !== 'recheck'),
+        'pending',
+      ),
+      notes,
+    ],
+    columns: ['employee_id', 'kind', 'start_date', 'end_date', 'days', 'status'],
+    search: ['reason', 'notes'],
+  },
+  payroll: {
+    table: 'payroll',
+    title: 'معاشات',
+    singular: 'فیش معاش',
+    hint: 'تولید معاش ماهانه از حاضری و پیش‌پرداخت؛ با ثبت تعدیلات و چاپ فیش.',
+    print: true,
+    fields: [
+      num('paid_days', 'روزهای قابل پرداخت', 'int', true),
+      num('salary', 'معاش ماهانه'),
+      num('deductions', 'کسر'),
+      num('additions', 'اضافه'),
+      num('topup', 'توپ‌اپ'),
+      num('tax', 'مالیه'),
+      num('advance', 'پیش‌پرداخت'),
+      notes,
+    ],
+    columns: ['employee_id', 'pay_month', 'present_days', 'paid_days', 'gross', 'advance', 'net'],
+    search: ['notes'],
+  },
+  projects: {
+    table: 'projects',
+    title: 'پروژه‌ها',
+    singular: 'پروژه',
+    hint: 'مدیریت پروژه‌های شرکت و تعیین صرافی، موقعیت و وضعیت آن‌ها.',
+    scope: 'admin',
+    status: 'status',
+    fields: [
+      text('name', 'نام پروژه', true),
+      text('code', 'کد پروژه'),
+      text('location', 'موقعیت'),
+      ref('sarafi_id', 'شرکت صرافی', 'sarafi'),
+      date('start_date', 'تاریخ آغاز'),
+      date('end_date', 'تاریخ ختم'),
+      pick(
+        'status',
+        'وضعیت',
+        [
+          ['active', 'فعال'],
+          ['completed', 'تکمیل‌شده'],
+          ['suspended', 'تعلیق‌شده'],
+        ],
+        'active',
+      ),
+      desc,
+    ],
+    columns: ['name', 'code', 'location', 'sarafi_id', 'status'],
+    search: ['name', 'code', 'location'],
+  },
+  categories: {
+    table: 'categories',
+    title: 'کتگوری‌های مصرف',
+    singular: 'کتگوری مصرف',
+    hint: 'گروه‌بندی مصارف برای راپورگیری.',
+    scope: 'admin',
+    fields: [text('name', 'نام کتگوری', true)],
+    columns: ['name'],
+    search: ['name'],
+  },
+  sarafi: {
+    table: 'sarafi',
+    title: 'شرکت‌های صرافی',
+    singular: 'شرکت صرافی',
+    hint: 'مدیریت شرکت‌های صرافی طرف حساب پروژه‌ها.',
+    scope: 'admin',
+    fields: [
+      text('name', 'نام صرافی', true),
+      text('contact', 'شخص رابط'),
+      text('phone', 'شماره تماس'),
+      notes,
+    ],
+    columns: ['name', 'contact', 'phone', 'notes'],
+    search: ['name', 'contact'],
+  },
+  company: {
+    table: 'company',
+    title: 'مشخصات شرکت',
+    singular: 'شرکت',
+    hint: 'نام، آدرس و لوگوی مشترک در راپورها و اسناد چاپی.',
+    scope: 'admin',
+    attach: file,
+    fields: [text('name', 'نام شرکت', true), text('phone', 'شماره تماس'), text('address', 'آدرس')],
+    columns: ['name', 'phone', 'address'],
+    search: ['name'],
+  },
+};
+export const extraFields: Record<string, Field> = {
+  account_id: kahta,
+  employee_id: ref('employee_id', 'کارمند', 'employees'),
+  party_label: text('party_label', 'طرف قرارداد'),
+  reviewer_label: text('reviewer_label', 'بررسی‌کننده'),
+  adv_afn: num('adv_afn', 'دریافتی (AFN)'),
+  adv_usd: num('adv_usd', 'دریافتی (USD)'),
+  exp_afn: num('exp_afn', 'مصرف تأییدشده (AFN)'),
+  exp_usd: num('exp_usd', 'مصرف تأییدشده (USD)'),
+  balance_afn: num('balance_afn', 'مانده (AFN)'),
+  balance_usd: num('balance_usd', 'مانده (USD)'),
+  approval_status: pick('approval_status', 'وضعیت تأیید', approval),
+  pay_month: { key: 'pay_month', label: 'ماه معاش', type: 'month' },
+  present_days: num('present_days', 'روز حاضر', 'int'),
+  days: num('days', 'تعداد روز', 'int'),
+  gross: num('gross', 'ناخالص'),
+  net: num('net', 'خالص قابل پرداخت'),
+};
+export const fieldFor = (m: Module, key: string) =>
+  m.fields.find((f) => f.key === key) ?? extraFields[key] ?? text(key, key);

@@ -1,0 +1,204 @@
+import { createHash, randomBytes, scrypt, timingSafeEqual, randomUUID } from 'node:crypto';
+import { promisify } from 'node:util';
+import type { FastifyRequest, FastifyReply } from 'fastify';
+import type { Role } from '../shared/catalog';
+import { canArchive, canWrite } from '../shared/catalog';
+import { digits, isDate, normalizeText, monthRange } from '../shared/values';
+import { audit, type Sql } from './db';
+
+export class AppError extends Error {
+  constructor(
+    public statusCode: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+export const fail = (status: number, message: string): never => {
+  throw new AppError(status, message);
+};
+export function obj(value: unknown): Record<string, any> {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    return fail(400, 'قالب اطلاعات معتبر نیست.');
+  return value as Record<string, any>;
+}
+export function text(v: unknown, max = 180, title = 'متن'): string | null {
+  if (v === '' || v == null) return null;
+  if (typeof v !== 'string') return fail(400, `${title} معتبر نیست.`);
+  const s = normalizeText(v);
+  if (s.length > max || s.includes('\0')) return fail(400, `${title} بیش‌ازحد طولانی یا نامعتبر است.`);
+  return s || null;
+}
+export function id(v: unknown, title = 'شناسه'): number {
+  if (typeof v !== 'string' && typeof v !== 'number') return fail(400, `${title} معتبر نیست.`);
+  const n = Number(v);
+  if (!/^\d+$/.test(String(v)) || !Number.isInteger(n) || n < 1 || n > 2147483647)
+    return fail(400, `${title} معتبر نیست.`);
+  return n;
+}
+export function checkedDate(v: unknown, title = 'تاریخ'): string {
+  const d = typeof v === 'string' ? digits(v) : v;
+  if (!isDate(d)) return fail(400, `${title} معتبر نیست.`);
+  return d;
+}
+export function checkedMonth(v: unknown) {
+  try {
+    return monthRange(typeof v === 'string' ? digits(v) : v);
+  } catch {
+    return fail(400, 'ماه معتبر انتخاب کنید.');
+  }
+}
+export function limit(v: unknown, fallback = 25, max = 100) {
+  return v == null ? fallback : Math.min(id(v, 'تعداد'), max);
+}
+export function searchTerm(v: unknown) {
+  const s = text(v, 100, 'جست‌وجو');
+  return s ? `%${s.replace(/[\\%_]/g, '\\$&')}%` : null;
+}
+
+export interface Actor {
+  id: number;
+  username: string;
+  name: string;
+  role: Role;
+  email: string | null;
+  phone: string | null;
+}
+const scryptAsync = promisify(scrypt);
+export async function hashPassword(p: unknown) {
+  if (typeof p !== 'string' || p.length < 12 || p.length > 160)
+    return fail(400, 'رمز عبور باید بین ۱۲ تا ۱۶۰ کاراکتر باشد.');
+  const salt = randomBytes(16).toString('hex');
+  const key = (await scryptAsync(p, salt, 64)) as Buffer;
+  return `${salt}:${key.toString('hex')}`;
+}
+export async function verifyPassword(p: unknown, hash?: string) {
+  if (typeof p !== 'string' || p.length > 160) return false;
+  const [salt, known] = (hash ?? `${'0'.repeat(32)}:${'0'.repeat(128)}`).split(':');
+  if (!salt || !known || !/^[0-9a-f]{128}$/.test(known)) return false;
+  const actual = (await scryptAsync(p, salt, 64)) as Buffer;
+  return timingSafeEqual(Buffer.from(known, 'hex'), actual) && Boolean(hash);
+}
+export function username(v: unknown) {
+  const s = (text(v, 60, 'نام کاربری') ?? '').toLowerCase();
+  if (!/^[a-z0-9_.-]{3,60}$/.test(s)) return fail(400, 'نام کاربری باید حداقل ۳ حرف لاتین یا عدد باشد.');
+  return s;
+}
+export const cookieName = 'bonyaad_session';
+const digest = (s: string) => createHash('sha256').update(s).digest('hex');
+export async function currentActor(db: Sql, req: FastifyRequest): Promise<Actor | null> {
+  const token = req.cookies[cookieName];
+  if (!token || !/^[a-zA-Z0-9_-]{43}$/.test(token)) return null;
+  const [row] = await db.query(
+    'SELECT u.id,u.username,u.name,u.role,u.email,u.phone FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND u.active AND u.archived_at IS NULL',
+    [digest(token)],
+  );
+  return (row as Actor) ?? null;
+}
+export async function requireActor(db: Sql, req: FastifyRequest) {
+  return (await currentActor(db, req)) ?? fail(401, 'لطفاً دوباره وارد شوید.');
+}
+export function admin(u: Actor) {
+  if (u.role !== 'super_admin') fail(403, 'این عملیات فقط برای سوپر ادمین مجاز است.');
+}
+export function writer(u: Actor) {
+  if (!canWrite(u.role)) fail(403, 'دسترسی شما فقط برای مشاهده است.');
+}
+export function archiver(u: Actor) {
+  if (!canArchive(u.role)) fail(403, 'اجازهٔ بایگانی این رکورد را ندارید.');
+}
+export async function visibleProjects(sql: Sql, u: Actor) {
+  return sql.query(
+    `SELECT p.id,p.name,p.code,p.location,p.status,s.name AS sarafi FROM projects p LEFT JOIN sarafi s ON s.id=p.sarafi_id WHERE p.archived_at IS NULL ${u.role === 'super_admin' ? '' : 'AND EXISTS (SELECT 1 FROM user_projects up WHERE up.project_id=p.id AND up.user_id=$1)'} ORDER BY p.name,p.id`,
+    u.role === 'super_admin' ? [] : [u.id],
+  );
+}
+export async function projectAccess(sql: Sql, u: Actor, project: unknown) {
+  const pid = id(project, 'پروژه');
+  const [row] = await sql.query(
+    `SELECT p.id FROM projects p WHERE p.id=$1 AND p.archived_at IS NULL ${u.role === 'super_admin' ? '' : 'AND EXISTS (SELECT 1 FROM user_projects WHERE project_id=p.id AND user_id=$2)'}`,
+    u.role === 'super_admin' ? [pid] : [pid, u.id],
+  );
+  if (!row) fail(403, 'پروژه در دسترس شما نیست.');
+  return pid;
+}
+export const cookieOptions = (req: FastifyRequest, demo = false) => {
+  const preview =
+    demo &&
+    process.env.PREVIEW_COOKIES === '1' &&
+    /\.e2b\.app(?::\d+)?$/.test((req.headers['x-forwarded-host'] as string) ?? req.hostname);
+  return {
+    path: '/',
+    httpOnly: true,
+    secure: preview || process.env.SECURE_COOKIES === '1' || req.protocol === 'https',
+    sameSite: preview ? ('none' as const) : ('lax' as const),
+    partitioned: preview,
+  };
+};
+export async function loginSession(
+  db: Sql,
+  req: FastifyRequest,
+  reply: FastifyReply,
+  user: number,
+  demo = false,
+) {
+  const newToken = randomBytes(32).toString('base64url');
+  const oldToken = req.cookies[cookieName];
+  if (oldToken) await db.query('DELETE FROM sessions WHERE token_hash=$1', [digest(oldToken)]);
+  await db.query('DELETE FROM sessions WHERE expires_at<=now()');
+  await db.query(
+    "INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '12 hours')",
+    [digest(newToken), user],
+  );
+  await db.query('UPDATE users SET last_login=now() WHERE id=$1', [user]);
+  await audit(db, user, 'login', 'auth', user);
+  reply.setCookie(cookieName, newToken, { ...cookieOptions(req, demo), maxAge: 12 * 3600 });
+}
+export async function logoutSession(db: Sql, req: FastifyRequest, res: FastifyReply, demo = false) {
+  const user = await currentActor(db, req);
+  if (req.cookies[cookieName])
+    await db.query('DELETE FROM sessions WHERE token_hash=$1', [digest(req.cookies[cookieName])]);
+  if (user) await audit(db, user.id, 'logout', 'auth', user.id);
+  res.clearCookie(cookieName, cookieOptions(req, demo));
+}
+
+const types = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  gif: 'image/gif',
+  pdf: 'application/pdf',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+} as const;
+export async function storeFile(db: Sql, upload: unknown, logo: boolean) {
+  const body = obj(upload);
+  const filename = (text(body.name, 180, 'نام فایل') ?? '').replace(/[\\/\r\n]/g, '_');
+  const ext = filename.split('.').at(-1)?.toLowerCase() as keyof typeof types;
+  const b64 = body.base64;
+  const max = (logo ? 2 : 8) * 1024 * 1024;
+  if (!Object.hasOwn(types, ext) || (logo && !types[ext].startsWith('image/')))
+    fail(400, 'نوع فایل مجاز نیست.');
+  if (typeof b64 !== 'string' || b64.length > Math.ceil(max / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64))
+    fail(400, 'فایل نامعتبر است یا حجم آن بیش‌ازحد مجاز است.');
+  const b = Buffer.from(b64, 'base64');
+  const starts = (hex: string) => b.subarray(0, hex.length / 2).equals(Buffer.from(hex, 'hex'));
+  const valid = {
+    png: starts('89504e470d0a1a0a'),
+    jpg: starts('ffd8ff'),
+    jpeg: starts('ffd8ff'),
+    gif: starts('47494638'),
+    pdf: starts('255044462d'),
+    doc: starts('d0cf11e0a1b11ae1'),
+    docx: starts('504b0304') && b.includes('word/') && b.includes('[Content_Types].xml'),
+  }[ext];
+  if (!valid || b.length > max) fail(400, 'محتوا یا حجم فایل معتبر نیست.');
+  const fileId = randomUUID();
+  await db.query("INSERT INTO files(id,name,mime,bytes) VALUES($1,$2,$3,decode($4,'base64'))", [
+    fileId,
+    filename,
+    types[ext],
+    b64,
+  ]);
+  return fileId;
+}

@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="740" height="330" viewBox="0 0 740 330" fill="none">
+  <defs>
+    <pattern id="grid" width="19" height="19" patternUnits="userSpaceOnUse"><path d="M 19 0 H0 V19" stroke="#b2d9e6" stroke-opacity=".13"/></pattern>
+    <linearGradient id="fade"><stop stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></linearGradient>
+    <mask id="m"><path d="M0 0H740V330H0z" fill="url(#fade)"/></mask>
+  </defs>
+  <g mask="url(#m)">
+    <path d="M0 0H740V330H0z" fill="url(#grid)"/>
+    <g stroke="#a2cde1" stroke-opacity=".43" stroke-width="1" stroke-linejoin="round">
+      <path d="m-55 156 259-123 231 115-259 126zM-55 166l231 118 259-125m-259 115v10M435 148v11M-7 141l225 116M70 96l230 117m-203 20 252-125m-324 90L276 70m-113-20 229 117M-22 184l260-129M-8 199l259-129M173 221l260-125M173 212 427 91M23 139v-59L203-5l150 74v56M23 80l149 77 181-88m-181 88v64m-34-80V84l113-55m-113 55 73 37 112-55M71 105V65l190-91m10 132v62m-60-47v64m79-85 45 22-50 25-45-22m-70 84 38 20 69-34-41-21m-167-59 43 22-39 20-44-23m293 31 35 18-35 17-35-17"/>
+      <path d="M-27 215 178 320 473 178M-27 225l-7-20m210 124 6-19m288-126 6-16M204 21 438 139m-230-122-7 9m242 109-8 10" stroke-dasharray="4 4"/>
+      <path d="M2 285h42m-21-21v42m434-72h34m-17-17v34M369 62h28m-14-14v28M64 254h23m-11-12v24"/>
+      <circle cx="23" cy="285" r="13"/><circle cx="474" cy="234" r="8"/>
+    </g>
+    <g fill="#edc484" opacity=".7"><circle cx="176" cy="274" r="3"/><circle cx="435" cy="148" r="3"/><circle cx="172" cy="157" r="2.5"/><circle cx="353" cy="69" r="2.5"/><circle cx="204" cy="33" r="2.5"/></g>
+  </g>
+</svg>

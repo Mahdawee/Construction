@@ -1,0 +1,8 @@
+# Copy to your organization's Caddy configuration; set CONSTRUCTION_DOMAIN to the real hostname.
+{$CONSTRUCTION_DOMAIN} {
+    encode zstd gzip
+    request_body {
+        max_size 12MiB
+    }
+    reverse_proxy 127.0.0.1:4173
+}

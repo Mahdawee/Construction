@@ -1,0 +1,36 @@
+import { type Currency } from './catalog';
+
+export interface FlowTotal {
+  project_id: number;
+  kind: string;
+  currency: Currency;
+  total: string;
+}
+export const financeLines = [
+  ['receipt', 'پول حصول‌شده (رسیدات)'],
+  ['expense', 'مصارف تأییدشده'],
+  ['balance', 'پول باقیماندهٔ پروژه'],
+  ['advance_center', 'پرداخت به کهاته از مرکز'],
+  ['advance_site', 'پرداخت به کهاته از ساحه'],
+  ['advance_internal', 'پرداخت به کهاته از منابع داخلی'],
+  ['advance', 'مجموع پیش‌پرداخت‌ها'],
+  ['equivalent', 'مبالغ معادل ثبت‌شده در رسید'],
+  ['revenue', 'پول تسلیم‌شده به صرافی'],
+  ['sarafi', 'بیلانس صرافی'],
+] as const;
+export function financeReader(rows: FlowTotal[]) {
+  const values = new Map<string, bigint>();
+  const add = (key: string, n: bigint) => values.set(key, (values.get(key) ?? 0n) + n);
+  for (const { project_id, kind, currency, total } of rows) {
+    const n = BigInt(total);
+    add(`${project_id}:${kind}:${currency}`, n);
+    add(`all:${kind}:${currency}`, n);
+  }
+  return (kind: string, currency: Currency, project?: number) => {
+    const sum = (k: string) => values.get(`${project ?? 'all'}:${k}:${currency}`) ?? 0n;
+    if (kind === 'balance') return sum('receipt') - sum('expense');
+    if (kind === 'sarafi') return sum('equivalent') - sum('revenue');
+    if (kind === 'advance') return sum('advance_site') + sum('advance_center') + sum('advance_internal');
+    return sum(kind);
+  };
+}

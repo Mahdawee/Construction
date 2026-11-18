@@ -1,0 +1,563 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
+import test from 'node:test';
+import ExcelJS from 'exceljs';
+import type { HTTPMethods } from 'fastify';
+import { buildApp } from '../server/app';
+import { openDb, migrate, type Row } from '../server/db';
+import { initialize } from '../server/seed';
+import { financeReader } from '../shared/finance';
+
+const password = 'only-for-synthetic-tests-2026';
+const date = '2026-11-08';
+const png = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO/aB2sAAAAASUVORK5CYII=',
+  'base64',
+);
+const postgres = process.env.TEST_DATABASE_URL;
+
+for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
+  test(`accounting workflows / ${engine}`, { timeout: 90_000 }, async (t) => {
+    const base = engine === 'postgres' && postgres ? await openDb({ url: postgres }) : null;
+    const schema = `bonyaad_test_${randomUUID().replaceAll('-', '')}`;
+    let url: URL | undefined;
+    if (base) {
+      await base.exec(`CREATE SCHEMA ${schema}`);
+      t.after(async () => {
+        try {
+          await base.exec(`DROP SCHEMA ${schema} CASCADE`);
+        } finally {
+          await base.close();
+        }
+      });
+      url = new URL(postgres!);
+      url.searchParams.set('options', `-csearch_path=${schema},public`);
+    }
+    const db = await openDb({ path: 'memory://', url: url?.href });
+    t.after(() => db.close());
+    await migrate(db);
+    await migrate(db);
+    const previousUser = process.env.ADMIN_USER,
+      previousPassword = process.env.ADMIN_PASSWORD;
+    process.env.ADMIN_USER = 'qa-admin';
+    process.env.ADMIN_PASSWORD = password;
+    try {
+      await initialize(db, false);
+    } finally {
+      if (previousUser === undefined) delete process.env.ADMIN_USER;
+      else process.env.ADMIN_USER = previousUser;
+      if (previousPassword === undefined) delete process.env.ADMIN_PASSWORD;
+      else process.env.ADMIN_PASSWORD = previousPassword;
+    }
+    const app = await buildApp(db, { dist: './not-a-built-website' });
+    t.after(() => app.close());
+    const send = (method: HTTPMethods, url: string, cookie = '', payload?: Row, marked = true) =>
+      app.inject({
+        method,
+        url,
+        payload,
+        headers: { ...(cookie ? { cookie } : {}), ...(marked ? { 'x-bonyaad-request': '1' } : {}) },
+      });
+    const json = async (method: HTTPMethods, path: string, status: number, cookie = '', body?: Row) => {
+      const r = await send(method, path, cookie, body);
+      assert.equal(r.statusCode, status, `${method} ${path} ${r.body.slice(0, 500)}`);
+      return r.json();
+    };
+    const login = async (username: string) => {
+      const r = await send('POST', '/api/login', '', { username, password });
+      assert.equal(r.statusCode, 200, r.body);
+      assert.equal(r.cookies[0].httpOnly, true);
+      assert.equal(r.cookies[0].sameSite, 'Lax');
+      return `${r.cookies[0].name}=${r.cookies[0].value}`;
+    };
+    const admin = await login('qa-admin');
+    const p1 = (
+      await json('POST', '/api/data/projects', 201, admin, {
+        data: { name: 'کارگاه آزمایشی اول', code: 'QA-01' },
+      })
+    ).id;
+    const p2 = (
+      await json('POST', '/api/data/projects', 201, admin, {
+        data: { name: 'کارگاه آزمایشی دوم', code: 'QA-02' },
+      })
+    ).id;
+    const post = (key: string, data: Row, c = admin, p = p1, rest: Row = {}) =>
+      json('POST', `/api/data/${key}?project=${p}`, 201, c, { data, ...rest });
+    const patch = (key: string, row: Row, data: Row, c = admin, p = p1, rest: Row = {}) =>
+      json('PATCH', `/api/data/${key}/${row.id}?project=${p}`, 200, c, {
+        version: row.version,
+        data,
+        ...rest,
+      });
+    const list = (key: string, c = admin, p = p1, more = '') =>
+      json('GET', `/api/data/${key}?project=${p}${more}`, 200, c);
+    const readFinance = async (c = admin, project = p1) =>
+      financeReader((await json('GET', `/api/reports/finance?project=${project}`, 200, c)).totals);
+    const buildUser = (role: string, projects: number[]) => ({
+      username: `qa-${role}`,
+      name: `QA ${role}`,
+      role,
+      active: true,
+      projects,
+      password,
+    });
+    const accountantUser = await json('POST', '/api/users', 200, admin, buildUser('accountant', [p1]));
+    const managerUser = await json('POST', '/api/users', 200, admin, buildUser('project_manager', [p1]));
+    const viewerUser = await json('POST', '/api/users', 200, admin, buildUser('viewer', [p1]));
+    const accountant = await login('qa-accountant'),
+      manager = await login('qa-project_manager'),
+      viewer = await login('qa-viewer');
+    const account = await post('kahta', { name: 'همکار نمونه', kind: 'S' });
+    const otherAccount = await post('kahta', { name: 'پروژهٔ دیگر', kind: 'S' }, admin, p2);
+
+    await t.test('authentication, write/review roles, and cross-project references', async () => {
+      assert.equal(
+        (await send('POST', '/api/login', '', { username: 'qa-admin', password }, false)).statusCode,
+        403,
+      );
+      assert.equal((await send('POST', '/api/demo')).statusCode, 404);
+      await json('GET', `/api/data/expenses?project=${p1}`, 401);
+      const session = await json('GET', '/api/session', 200, viewer);
+      assert.deepEqual(
+        session.projects.map((p: Row) => p.id),
+        [p1],
+      );
+      assert.equal(session.demo, false);
+      assert.equal(session.user.role, 'viewer');
+      assert.equal((await send('GET', '/api/session', viewer)).headers['cache-control'], 'no-store');
+      await json('GET', `/api/data/expenses?project=${p2}`, 403, viewer);
+      await json('GET', `/api/data/kahta/${otherAccount.id}?project=${p1}`, 404, viewer);
+      await json('GET', `/api/kahta/${otherAccount.id}/summary?project=${p1}`, 404, viewer);
+      await json('GET', `/api/export/kahta?project=${p2}`, 403, viewer);
+      await json('POST', `/api/data/receipts?project=${p1}`, 403, viewer, {
+        data: { entry_date: date, amount: '10' },
+      });
+      await json('GET', '/api/users', 403, manager);
+      await json('POST', `/api/data/expenses?project=${p1}`, 400, accountant, {
+        data: { entry_date: date, amount: '10', account_id: otherAccount.id },
+      });
+      await assert.rejects(
+        db.query(
+          'INSERT INTO advances(project_id,account_id,entry_date,source,amount) VALUES($1,$2,$3,$4,$5)',
+          [p1, otherAccount.id, date, 'site', '100'],
+        ),
+        { code: '23503' },
+      );
+    });
+
+    const r1 = await post(
+      'receipts',
+      {
+        entry_date: date,
+        amount: '۱۲٬۰۰۰٫۰۰',
+        currency: 'AFN',
+        exchange_rate: '.۰۱',
+        equivalent_currency: 'USD',
+        sender: 'دفتر کابل',
+        description: 'رسید 50% قرارداد',
+      },
+      accountant,
+    );
+    const advance = await post('advances', {
+      entry_date: date,
+      account_id: account.id,
+      source: 'site',
+      amount: '1000',
+    });
+    await post('advances', {
+      entry_date: date,
+      account_id: account.id,
+      source: 'center',
+      currency: 'USD',
+      amount: '20',
+    });
+    await post('revenue', {
+      entry_date: date,
+      currency: 'USD',
+      amount: '15',
+      description: 'عواید آزمایشی',
+    });
+    const otherReceipt = await post(
+      'receipts',
+      {
+        entry_date: date,
+        amount: '9999999999999999.99',
+        currency: 'AFN',
+        equivalent_currency: 'USD',
+        equivalent_amount: '1.23',
+        exchange_rate: '0.01',
+        sender: 'فقط پروژه دوم',
+      },
+      admin,
+      p2,
+    );
+    const exp = await post(
+      'expenses',
+      {
+        entry_date: date,
+        amount: '300.50',
+        account_id: account.id,
+        category_id: 1,
+        description: 'مصرف تاییدی نمونه',
+      },
+      accountant,
+    );
+    let approved = exp;
+    await t.test('FX, approved-only amounts, kahta balance, archiving, and stale updates', async () => {
+      assert.equal(r1.doc_no, '1');
+      assert.equal(r1.amount, '1200000');
+      assert.equal(r1.equivalent_amount, '12000');
+      assert.equal(r1.exchange_rate, '100');
+      assert.equal(otherReceipt.equivalent_amount, '123');
+      assert.equal(exp.doc_no, '1');
+      assert.equal(exp.approval_status, 'pending');
+      let sums = await readFinance();
+      assert.equal(sums('balance', 'AFN'), 1200000n);
+      assert.equal(sums('sarafi', 'USD'), 10500n);
+      await json('POST', `/api/expenses/${exp.id}/review?project=${p1}`, 403, accountant, {
+        version: exp.version,
+        status: 'approved',
+      });
+      await json('DELETE', `/api/data/advances/${advance.id}?project=${p1}`, 403, accountant, {
+        version: advance.version,
+      });
+      const review = (status: string, version: number) =>
+        json('POST', `/api/expenses/${exp.id}/review?project=${p1}`, 200, admin, {
+          status,
+          version,
+          note: 'تست بررسی',
+        });
+      const rejected = await review('rejected', exp.version);
+      assert.equal((await readFinance())('expense', 'AFN'), 0n);
+      const rechecked = await review('recheck', rejected.version);
+      assert.equal((await readFinance())('expense', 'AFN'), 0n);
+      approved = await review('approved', rechecked.version);
+      sums = await readFinance();
+      assert.equal(sums('balance', 'AFN'), 1169950n);
+      assert.equal(sums('advance', 'AFN'), 100000n);
+      const detail = await json('GET', `/api/kahta/${account.id}/summary?project=${p1}`, 200, viewer);
+      assert.equal(
+        detail.sums.find((r: Row) => r.kind === 'expense' && r.currency === 'AFN').total,
+        '30050',
+      );
+      assert.equal(
+        (await list('kahta', viewer)).rows.find((r: Row) => r.id === account.id).balance_afn,
+        '69950',
+      );
+      assert.equal(
+        (await list('kahta', viewer)).rows.find((r: Row) => r.id === account.id).balance_usd,
+        '2000',
+      );
+      const reviewedTotals = await json(
+        'GET',
+        `/api/totals/expenses?project=${p1}&status=pending&category=1`,
+        200,
+        viewer,
+      );
+      assert.equal(reviewedTotals[0].total, '30050');
+      await json('PATCH', `/api/data/expenses/${exp.id}?project=${p1}`, 409, accountant, {
+        version: exp.version,
+        data: { amount: '310' },
+      });
+      const edit = await patch('expenses', approved, { amount: '301.09' }, accountant);
+      assert.equal(edit.approval_status, 'pending');
+      assert.equal(edit.reviewed_by, null);
+      assert.equal(edit.approval_note, null);
+      assert.equal((await readFinance())('balance', 'AFN'), 1200000n);
+      approved = await review('approved', edit.version);
+      assert.equal((await readFinance())('balance', 'AFN'), 1169891n);
+    });
+
+    await t.test('number allocation under concurrent writes, search, cursor, and actual XLSX', async () => {
+      await post(
+        'receipts',
+        { entry_date: '2026-11-07', amount: '12', doc_no: '900', sender: 'کابل' },
+        accountant,
+      );
+      await json('POST', `/api/data/receipts?project=${p1}`, 409, accountant, {
+        data: { entry_date: date, amount: '1', doc_no: '900' },
+      });
+      const generated = await Promise.all(
+        Array.from({ length: 6 }, (_, i) =>
+          post('receipts', { entry_date: date, amount: `${i + 1}`, sender: 'دفتر کابل' }, accountant),
+        ),
+      );
+      assert.deepEqual(generated.map((r) => r.doc_no).sort(), ['901', '902', '903', '904', '905', '906']);
+      const pages: number[] = [];
+      let before: string | null = null;
+      do {
+        const page = await list(
+          'receipts',
+          viewer,
+          p1,
+          `&limit=2&q=${encodeURIComponent('كابل')}` +
+            (before ? `&before=${encodeURIComponent(before)}` : ''),
+        );
+        pages.push(...page.rows.map((r: Row) => r.id));
+        before = page.next;
+      } while (before);
+      assert.equal(pages.length, 8);
+      assert.equal(new Set(pages).size, pages.length);
+      assert.equal((await list('receipts', viewer, p1, '&q=%25')).rows.length, 1); // percent treated as text
+      assert.equal((await list('receipts', viewer, p1, '&from=2026-11-08&to=2026-11-08')).rows.length, 7);
+      const excel = async (path: string, c = viewer) => {
+        const r = await send('GET', path, c);
+        assert.equal(r.statusCode, 200, r.body.slice(0, 150));
+        assert.match(String(r.headers['content-disposition']), /\.xlsx"/);
+        assert.equal(r.rawPayload.toString('ascii', 0, 2), 'PK');
+        const workbook = new ExcelJS.Workbook();
+        await workbook.xlsx.read(Readable.from([r.rawPayload]));
+        return workbook;
+      };
+      const matches = await excel(
+        `/api/export/receipts?project=${p1}&from=2026-11-08&to=2026-11-08&q=${encodeURIComponent('كابل')}`,
+      );
+      assert.equal(matches.worksheets[0].rowCount, 8);
+      const big = await excel(`/api/export/receipts?project=${p2}`, admin);
+      assert.ok((big.worksheets[0].getRow(2).values as unknown[]).includes('9999999999999999.99'));
+      const selective = await excel(`/api/export/expenses?project=${p1}&category=1&status=approved`);
+      assert.equal(selective.worksheets[0].rowCount, 2);
+      assert.ok((selective.worksheets[0].getRow(2).values as unknown[]).includes(301.09));
+      const report = await excel(`/api/report-export/finance?project=${p1}`);
+      assert.equal(report.worksheets.length, 3);
+      const reportRow = report.worksheets[0]
+        .getRows(1, report.worksheets[0].rowCount)
+        ?.find((r) => r.getCell(2).value === 'بیلانس صرافی');
+      assert.equal(reportRow?.getCell(4).value, 105);
+      await json('DELETE', `/api/data/expenses/${approved.id}?project=${p1}`, 200, manager, {
+        version: approved.version,
+      });
+      assert.equal((await readFinance())('expense', 'AFN'), 0n);
+      await json('GET', `/api/data/expenses/${approved.id}?project=${p1}`, 404, viewer);
+    });
+
+    await t.test('retrying a create after a lost reply does not duplicate a document', async () => {
+      const requestId = randomUUID(),
+        path = `/api/data/receipts?project=${p1}`;
+      const payload = { requestId, data: { entry_date: date, amount: '23.01', sender: 'فقط یک ثبت' } };
+      const replies = await Promise.all([
+        json('POST', path, 201, accountant, payload),
+        json('POST', path, 201, accountant, payload),
+      ]);
+      assert.equal(replies[0].id, replies[1].id);
+      assert.equal(replies[0].doc_no, '907');
+      await json('POST', path, 409, accountant, { ...payload, data: { ...payload.data, amount: '24' } });
+      assert.equal(
+        (await list('receipts', viewer, p1, `&q=${encodeURIComponent(payload.data.sender)}`)).rows.length,
+        1,
+      );
+    });
+
+    await t.test('contract transactions, rental price snapshot, running ledger, and fuel', async () => {
+      const machine = await post('machinery', {
+        name: 'لودر آزمایشی',
+        ownership: 'rented',
+        rental_type: 'monthly',
+        monthly_rate: '37.50',
+        currency: 'USD',
+      });
+      const foreign = await post('machinery', { name: 'ماشین پروژه دوم' }, admin, p2);
+      const draft = {
+        title: 'کارکرد نمونه',
+        party_type: 'kahta',
+        new_party: 'پیمانکار نمونه',
+        currency: 'USD',
+      };
+      await json('POST', `/api/data/contracts?project=${p1}`, 400, admin, {
+        data: draft,
+        machines: [{ machine_id: foreign.id }],
+      });
+      assert.equal(
+        (await list('kahta')).rows.some((r: Row) => r.name === 'پیمانکار نمونه'),
+        false,
+      );
+      await json('POST', `/api/data/contracts?project=${p1}`, 400, admin, {
+        data: draft,
+        machines: [{ machine_id: machine.id, start_date: '2026-11-15', end_date: '2026-11-14' }],
+      });
+      const ct = await post('contracts', draft, admin, p1, {
+        machines: [{ machine_id: machine.id, start_date: '2026-11-01', end_date: '2026-12-01' }],
+      });
+      assert.equal(ct.doc_no, '1');
+      assert.equal(ct.machines[0].units, 2);
+      assert.equal(ct.machines[0].total, '7500');
+      assert.equal(ct.machines[0].currency, 'USD');
+      await patch('machinery', machine, { monthly_rate: '99' });
+      const amended = await patch('contracts', ct, { title: 'کارکرد نمونه اصلاح' }, admin, p1, {
+        machines: [{ machine_id: machine.id, start_date: '2026-11-01', end_date: '2026-11-30' }],
+      });
+      assert.equal(amended.machines[0].units, 1);
+      assert.equal(amended.machines[0].total, '3750');
+      const work = await post('settlements', {
+        contract_id: ct.id,
+        entry_date: '2026-10-10',
+        kind: 'work',
+        quantity: '2.5',
+        unit_price: '400',
+        currency: 'USD',
+      });
+      assert.equal(work.amount, '100000');
+      await post('settlements', {
+        contract_id: ct.id,
+        entry_date: date,
+        kind: 'payment',
+        amount: '300',
+        currency: 'USD',
+      });
+      await post('settlements', {
+        contract_id: ct.id,
+        entry_date: date,
+        kind: 'work',
+        amount: '45',
+        currency: 'AFN',
+      });
+      const ledger = await json(
+        'GET',
+        `/api/reports/ledger?project=${p1}&contract=${ct.id}&month=2026-11`,
+        200,
+        viewer,
+      );
+      assert.deepEqual(
+        ledger.totals.find((r: Row) => r.currency === 'USD'),
+        { currency: 'USD', opening: '100000', work: '0', payment: '30000', closing: '70000' },
+      );
+      assert.deepEqual(
+        ledger.rows.map((r: Row) => r.balance),
+        ['70000', '4500'],
+      );
+      await post('logbook', {
+        machine_id: machine.id,
+        entry_date: date,
+        driver: 'راننده نمونه',
+        fuel_added: '40',
+        fuel_used: '17',
+        km_in: '120.50',
+        km_out: '110.22',
+        hours: '4',
+      });
+      const fuel = await json(
+        'GET',
+        `/api/reports/fuel?project=${p1}&machine=${machine.id}&month=2026-11`,
+        200,
+        viewer,
+      );
+      assert.deepEqual(fuel.totals, {
+        trips: 1,
+        added: '4000',
+        used: '1700',
+        hours: '400',
+        distance: '1028',
+      });
+      await json('POST', `/api/data/logbook?project=${p1}`, 400, admin, {
+        data: { entry_date: date, machine_id: machine.id, km_in: '100', km_out: '120' },
+      });
+    });
+
+    await t.test('attendance, payroll preservation, leaves, protected attachments, and audit', async () => {
+      const emp = await post(
+        'employees',
+        { name: 'کارمند آزمایشی', salary: '30000', account_id: account.id },
+        admin,
+        p1,
+        { attachment: { name: 'سند.png', base64: png.toString('base64') } },
+      );
+      const ext = await post('employees', { name: 'کارمند پروژه دوم' }, admin, p2);
+      assert.ok(ext.account_id, 'auto staff account');
+      assert.equal(
+        (await list('kahta', admin, p2)).rows.find((r: Row) => r.id === ext.account_id).kind,
+        'S',
+      );
+      const a = `/api/attendance?project=${p1}`;
+      const att = (day: string, status: string, version?: number) => ({
+        date: day,
+        rows: [{ id: emp.id, status, version }],
+      });
+      await json('POST', a, 400, accountant, { date, rows: [{ id: ext.id, status: 'present' }] });
+      await json('POST', a, 200, accountant, att(date, 'present'));
+      const nextDay = '2026-11-09';
+      await json('POST', a, 200, accountant, att(nextDay, 'absent'));
+      await json('POST', a, 409, accountant, att(nextDay, 'present'));
+      await json('POST', a, 200, accountant, att(nextDay, 'present', 1));
+      await json('POST', a, 409, accountant, att(nextDay, 'absent', 1));
+      const monthly = await json('GET', a + '&mode=month&month=2026-11', 200, viewer);
+      assert.equal(monthly.rows.find((r: Row) => r.id === emp.id).present, 2);
+      const leave = await post('leaves', {
+        employee_id: emp.id,
+        start_date: '2026-11-10',
+        end_date: '2026-11-12',
+        status: 'approved',
+      });
+      assert.equal(leave.days, 3);
+      const generate = (status = 200) =>
+        json('POST', `/api/payroll/generate?project=${p1}`, status, accountant, { month: '2026-11' });
+      assert.equal((await generate()).saved, 1);
+      let pay = (await list('payroll', viewer, p1, '&month=2026-11')).rows[0];
+      assert.equal(pay.gross, '200000');
+      assert.equal(pay.advance, '100000');
+      assert.equal(pay.net, '100000');
+      pay = await patch(
+        'payroll',
+        pay,
+        { paid_days: '3', deductions: '100', tax: '50', additions: '29.01', topup: '10' },
+        accountant,
+      );
+      assert.equal(pay.net, '188901');
+      await json('PATCH', `/api/data/payroll/${pay.id}?project=${p1}`, 400, accountant, {
+        version: pay.version,
+        data: { paid_days: '31' },
+      });
+      await post('advances', {
+        entry_date: date,
+        account_id: account.id,
+        amount: '200',
+        source: 'internal',
+      });
+      await generate();
+      pay = (await list('payroll')).rows[0];
+      assert.equal(pay.paid_days, 3);
+      assert.equal(pay.net, '168901');
+      assert.equal(pay.present_days, 2);
+      const changed = await patch('employees', emp, { currency: 'USD' });
+      await generate(409); // never carry manually adjusted AFN numbers into USD silently
+      assert.equal((await list('payroll')).rows[0].version, pay.version);
+      await patch('employees', changed, { currency: 'AFN' });
+      const file = `/api/file/employees/${emp.id}?project=${p1}`;
+      const download = await send('GET', file, viewer);
+      assert.equal(download.statusCode, 200);
+      assert.deepEqual(download.rawPayload, png);
+      assert.match(String(download.headers['content-disposition']), /^attachment/);
+      assert.equal((await send('GET', file)).statusCode, 401);
+      assert.equal(
+        (await send('GET', `/api/file/employees/${ext.id}?project=${p1}`, viewer)).statusCode,
+        404,
+      );
+      await json('POST', `/api/data/customers?project=${p1}`, 400, accountant, {
+        data: { name: 'فایل نامعتبر' },
+        attachment: { name: 'script.html', base64: 'SGVsbG8=' },
+      });
+      const customer = await post('customers', { name: 'مشتری آزمایشی' });
+      assert.equal((await list('kahta')).rows.find((r: Row) => r.id === customer.account_id).kind, 'U');
+      const audit = await json('GET', '/api/audit?q=expenses', 200, admin);
+      assert.ok(audit.rows.some((r: Row) => r.action === 'review' && r.after_data.amount === '30109'));
+      assert.doesNotMatch(
+        JSON.stringify(await json('GET', '/api/audit?q=users', 200, admin)),
+        /password_hash|token_hash/,
+      );
+      await json('GET', '/api/audit', 403, viewer);
+    });
+
+    await t.test('project assignment revocation and logout take effect on existing sessions', async () => {
+      await json('PATCH', `/api/users/${viewerUser.id}`, 200, admin, { ...viewerUser, projects: [] });
+      assert.deepEqual((await json('GET', '/api/session', 200, viewer)).projects, []);
+      await json('GET', `/api/data/expenses?project=${p1}`, 403, viewer);
+      await json('DELETE', `/api/users/${managerUser.id}`, 200, admin, { version: managerUser.version });
+      await json('GET', `/api/data/expenses?project=${p1}`, 401, manager);
+      await json('POST', '/api/logout', 200, accountant);
+      await json('GET', `/api/data/expenses?project=${p1}`, 401, accountant);
+      const mine = (await json('GET', '/api/session', 200, admin)).user.id;
+      await json('DELETE', `/api/users/${mine}`, 409, admin, { version: 1 });
+      assert.equal(accountantUser.role, 'accountant');
+    });
+  });
+}

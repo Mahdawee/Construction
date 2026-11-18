@@ -1,0 +1,19 @@
+[package]
+name = "bonyaad-construction"
+version = "0.1.0"
+edition = "2021"
+description = "Bonyaad desktop client for a shared construction project ledger"
+
+[build-dependencies]
+tauri-build = "=2.7.4"
+
+[dependencies]
+tauri = "=2.12.5"
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true

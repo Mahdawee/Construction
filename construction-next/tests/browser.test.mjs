@@ -1,0 +1,190 @@
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import test from 'node:test';
+import { chromium } from 'playwright-core';
+import { buildApp } from '../server/app.ts';
+import { openDb, migrate } from '../server/db.ts';
+import { initialize } from '../server/seed.ts';
+
+test('RTL browser flows, XLSX/print, and no cached accounting data', { timeout: 90_000 }, async () => {
+  assert.ok(existsSync('./dist/index.html'), 'Run npm run build before the browser test.');
+  const db = await openDb({ path: 'memory://' });
+  let app, browser;
+  try {
+    await migrate(db);
+    await initialize(db, true);
+    app = await buildApp(db, { demo: true });
+    // Private loopback test fixture, not a deployment. The real app serves the API and UI together.
+    const origin = await app.listen({ port: 0, host: '127.0.0.1' });
+    browser = await chromium.launch({
+      executablePath: process.env.PLAYWRIGHT_CHROMIUM || undefined,
+      args: process.env.PLAYWRIGHT_NO_SANDBOX === '1' ? ['--no-sandbox', '--disable-dev-shm-usage'] : [],
+    });
+    const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, acceptDownloads: true });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(7000);
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    page.on('response', (r) => {
+      if (r.status() >= 500) errors.push(`${r.status()} ${r.url()}`);
+    });
+    await page.goto(origin);
+    await page.getByRole('heading', { name: 'داشبورد مالی' }).waitFor();
+    await page.locator('.donut').waitFor();
+    assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
+    assert.equal(await page.getByLabel('پروژهٔ جاری').inputValue(), '1');
+    await page.getByRole('button', { name: 'پروژهٔ جاری', exact: true }).click();
+    await page.locator('.project-section tbody tr').first().waitFor();
+    assert.equal(await page.locator('.project-section tbody tr').count(), 1);
+
+    const expectMutation = async (p, method, pathFragment, button, code = 200) => {
+      const reply = p.waitForResponse(
+        (r) => r.request().method() === method && r.url().includes(pathFragment),
+      );
+      await button.click();
+      const res = await reply;
+      assert.equal(res.status(), code, await res.text());
+      return res.json();
+    };
+    await page.getByRole('link', { name: 'ثبت رسید جدید' }).click();
+    const receipt = page.getByRole('dialog', { name: 'ثبت رسید پول' });
+    await receipt.waitFor();
+    await receipt.getByLabel('فرستنده', { exact: true }).fill('رسید آزمایش مرورگر');
+    await receipt.getByLabel('مبلغ', { exact: true }).fill('۱۲٬۰۰۰');
+    await receipt.getByLabel('نرخ تبدیل', { exact: true }).fill('۰٫۰۱');
+    await receipt.getByLabel('واحد پولی معادل', { exact: true }).selectOption('USD');
+    const r = await expectMutation(
+      page,
+      'POST',
+      '/api/data/receipts',
+      receipt.getByRole('button', { name: 'ذخیرهٔ رکورد' }),
+      201,
+    );
+    assert.equal(r.equivalent_amount, '12000');
+    await receipt.waitFor({ state: 'hidden' });
+    await page.getByLabel('جست‌وجو…').fill('آزمایش مرورگر');
+    const row = page.getByRole('row').filter({ hasText: 'رسید آزمایش مرورگر' });
+    await row.waitFor();
+    const downloaded = page.waitForEvent('download');
+    await page.getByRole('link', { name: 'خروجی اکسل', exact: true }).click();
+    const file = await downloaded;
+    assert.match(file.suggestedFilename(), /receipts\.xlsx$/);
+    assert.equal(await file.failure(), null);
+    await row.getByRole('button', { name: 'مشاهده' }).click();
+    await page.getByRole('dialog', { name: 'رسید پول', exact: true }).locator('.print-sheet').waitFor();
+    await page.emulateMedia({ media: 'print' });
+    assert.equal(await page.locator('.topbar').isVisible(), false);
+    const pdf = await page.pdf({ printBackground: true, preferCSSPageSize: true });
+    assert.equal(pdf.toString('ascii', 0, 5), '%PDF-');
+    assert.ok(pdf.length > 10_000);
+    await page.emulateMedia({ media: 'screen' });
+    await page.getByRole('button', { name: 'بستن', exact: true }).click();
+
+    await page.locator('.side-nav').getByRole('link', { name: 'مصارف', exact: true }).click();
+    await page.getByRole('button', { name: 'مصرف جدید', exact: true }).click();
+    const expense = page.getByRole('dialog', { name: 'ثبت مصرف', exact: true });
+    await expense.getByLabel('مبلغ', { exact: true }).fill('218.90');
+    await expense.getByLabel('شرح / تفصیل', { exact: true }).fill('مصرف آزمایش مرورگر');
+    const e = await expectMutation(
+      page,
+      'POST',
+      '/api/data/expenses',
+      expense.getByRole('button', { name: 'ذخیرهٔ رکورد' }),
+      201,
+    );
+    assert.equal(e.approval_status, 'pending');
+    const expenseRow = page.getByRole('row').filter({ hasText: 'مصرف آزمایش مرورگر' });
+    await expenseRow.getByRole('button', { name: 'بررسی مصرف' }).click();
+    const review = page.getByRole('dialog', { name: 'بررسی مصرف' });
+    const ok = await expectMutation(
+      page,
+      'POST',
+      `/api/expenses/${e.id}/review`,
+      review.getByRole('button', { name: 'ثبت نتیجه' }),
+    );
+    assert.equal(ok.approval_status, 'approved');
+    await expenseRow.getByText('تأییدشده', { exact: true }).waitFor();
+    await expenseRow.getByRole('button', { name: 'ویرایش' }).click();
+    const edit = page.getByRole('dialog', { name: 'ویرایش مصرف' });
+    await edit.getByLabel('مبلغ', { exact: true }).fill('219');
+    const updated = await expectMutation(
+      page,
+      'PATCH',
+      `/api/data/expenses/${e.id}`,
+      edit.getByRole('button', { name: 'ذخیرهٔ رکورد' }),
+    );
+    assert.equal(updated.approval_status, 'pending');
+    await expenseRow.getByText('در انتظار تأیید', { exact: true }).waitFor();
+    await page.locator('.side-nav').getByRole('link', { name: 'راپورها', exact: true }).click();
+    await page.getByRole('heading', { name: 'راپور مالی پروژه', exact: true }).waitFor();
+    assert.ok(await page.getByText('طرف صرافی: صرافی اعتبار', { exact: true }).isVisible());
+    await page.getByRole('button', { name: 'دفتر قراردادی' }).click();
+    await page
+      .getByLabel('قرارداد', { exact: true })
+      .locator('option[value="1"]')
+      .waitFor({ state: 'attached' });
+    await page.getByLabel('قرارداد', { exact: true }).selectOption('1');
+    await page.getByRole('heading', { name: /خاک‌برداری/ }).waitFor();
+    await page.getByRole('button', { name: 'تیل و کارکرد' }).click();
+    await page
+      .getByLabel('ماشین', { exact: true })
+      .locator('option[value="1"]')
+      .waitFor({ state: 'attached' });
+    await page.getByLabel('ماشین', { exact: true }).selectOption('1');
+    await page.getByRole('heading', { name: /CAT 320D/ }).waitFor();
+
+    const mobile = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    const m = await mobile.newPage();
+    m.setDefaultTimeout(7000);
+    await m.goto(origin);
+    for (const width of [390, 820, 1024]) {
+      await m.setViewportSize({ width, height: 844 });
+      await m.locator('.donut').waitFor();
+      const [client, content] = await m.evaluate(() => [
+        document.documentElement.clientWidth,
+        document.documentElement.scrollWidth,
+      ]);
+      assert.equal(client, content, `Body must fit at ${width}px (data tables can scroll independently)`);
+      if (width <= 940) {
+        await m.getByRole('button', { name: 'باز کردن منو' }).click();
+        await m.locator('.side-nav').getByRole('link', { name: 'حاضری روزانه', exact: true }).click();
+        await m.getByRole('heading', { name: 'حاضری کارمندان' }).waitFor();
+        const mary = m.getByLabel('وضعیت مریم حسینی', { exact: true });
+        await mary.selectOption('present');
+        await expectMutation(m, 'POST', '/api/attendance', m.getByRole('button', { name: 'ذخیرهٔ حاضری' }));
+        await m.getByRole('status').filter({ hasText: 'کارمند ذخیره شد' }).waitFor();
+        await m.goto(origin);
+      }
+    }
+    await m.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+    await m.reload();
+    await m.getByRole('heading', { name: 'داشبورد مالی' }).waitFor();
+    const cached = await m.evaluate(async () => {
+      const directories = await caches.keys();
+      const files = await Promise.all(
+        directories.map(async (name) =>
+          (await (await caches.open(name)).keys()).map((r) => new URL(r.url).pathname),
+        ),
+      );
+      return files.flat().sort();
+    });
+    assert.deepEqual(cached, ['/app.svg', '/offline.html']);
+    await mobile.setOffline(true);
+    await m.goto(origin + '/reports');
+    await m.getByRole('heading', { name: 'ارتباط با سرور قطع است' }).waitFor();
+    await mobile.setOffline(false);
+
+    await page.getByRole('button', { name: 'منوی حساب' }).click();
+    await page.getByRole('button', { name: 'خروج', exact: true }).click();
+    await page.getByRole('heading', { name: 'ورود به بنیاد' }).waitFor();
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser?.close();
+    await app?.close();
+    await db.close();
+  }
+});

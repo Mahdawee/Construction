@@ -1,0 +1,14 @@
+node_modules/
+dist/
+var/
+.env
+.env.*
+!.env.example
+src-tauri/target/
+src-tauri/tauri.build.conf.json
+src-tauri/gen/
+*.log
+*.dump
+*.tar.gz
+playwright-report/
+test-results/

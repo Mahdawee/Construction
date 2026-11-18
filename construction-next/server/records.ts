@@ -1,0 +1,600 @@
+import { createHash } from 'node:crypto';
+import { modules, type Field, type Module } from '../shared/catalog';
+import { digits, inclusiveDays, parseFixed, roundDiv } from '../shared/values';
+import { bind, audit, type Sql, type Database, type Row } from './db';
+import {
+  admin,
+  archiver,
+  checkedDate,
+  checkedMonth,
+  fail,
+  id,
+  limit,
+  obj,
+  projectAccess,
+  searchTerm,
+  storeFile,
+  text,
+  writer,
+  type Actor,
+} from './guard';
+
+export function spec(key: string): Module {
+  return Object.hasOwn(modules, key) ? modules[key] : fail(404, 'این بخش وجود ندارد.');
+}
+const ints = (n: unknown, title: string) => id(n, title);
+const validVersion = (body: Row) => id(body.version, 'نسخهٔ رکورد');
+export async function scope(tx: Sql, user: Actor, m: Module, project: unknown): Promise<number | null> {
+  if (m.scope === 'admin') {
+    admin(user);
+    return null;
+  }
+  return projectAccess(tx, user, project);
+}
+function positive(v: unknown, title: string) {
+  if (v == null || BigInt(String(v)) <= 0n) fail(400, `${title} باید بزرگ‌تر از صفر باشد.`);
+}
+function maxAmount(v: bigint) {
+  if (v > 999999999999999999n || v < -999999999999999999n) fail(400, 'مبلغ خارج از محدودهٔ قابل ثبت است.');
+  return v.toString();
+}
+function span(a: string, b: string) {
+  try {
+    return inclusiveDays(a, b);
+  } catch {
+    return fail(400, 'تاریخ ختم نمی‌تواند پیش از تاریخ آغاز باشد.');
+  }
+}
+
+function readField(f: Field, v: unknown) {
+  if (f.type === 'bool') {
+    if (typeof v !== 'boolean') return fail(400, `${f.label} معتبر نیست.`);
+    return v;
+  }
+  if (v == null || v === '') {
+    if (f.required) return fail(400, `${f.label} را وارد کنید.`);
+    return null;
+  }
+  switch (f.type) {
+    case 'ref':
+      return ints(v, f.label);
+    case 'option':
+      if (!f.options?.some(([value]) => value === v)) return fail(400, `${f.label} معتبر نیست.`);
+      return v;
+    case 'date':
+      return checkedDate(v, f.label);
+    case 'month':
+      return checkedMonth(v).month;
+    case 'time':
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(String(v))) return fail(400, `${f.label} معتبر نیست.`);
+      return v;
+    case 'int':
+    case 'money':
+    case 'decimal':
+    case 'rate': {
+      if (typeof v !== 'string' && !(f.type === 'int' && typeof v === 'number'))
+        return fail(400, `${f.label} باید به صورت متن عددی معتبر وارد شود.`);
+      let p: bigint;
+      try {
+        p = parseFixed(v, f.type === 'int' ? 0 : f.type === 'rate' ? 4 : 2);
+      } catch {
+        return fail(400, `${f.label}: عدد یا تعداد اعشار معتبر نیست.`);
+      }
+      if (p < 0n || (f.type === 'int' && p > 999999n)) fail(400, `${f.label} خارج از محدودهٔ مجاز است.`);
+      return f.type === 'int' ? Number(p) : p.toString();
+    }
+    default: {
+      const s = text(v, f.type === 'area' ? 4000 : 180, f.label);
+      if (!s && f.required) return fail(400, `${f.label} را وارد کنید.`);
+      return s;
+    }
+  }
+}
+function aliases(m: Module) {
+  const inputs = [...m.fields];
+  if (m.table === 'customers') inputs.push({ key: 'account_id', label: '', type: 'ref', ref: 'kahta' });
+  if (m.table === 'payroll') inputs.push({ key: 'employee_id', label: '', type: 'ref', ref: 'employees' });
+  const parts = inputs
+    .filter((f) => f.type === 'ref')
+    .map(
+      (f) =>
+        `(SELECT ${f.ref === 'contracts' ? "concat(r.doc_no, ' · ', r.title)" : f.ref === 'kahta' ? "concat(r.code, ' · ', r.name)" : 'r.name'} FROM ${spec(f.ref!).table} r WHERE r.id=t.${f.key}${spec(f.ref!).scope ? '' : ' AND r.project_id=t.project_id'}) AS ${f.key}_label`,
+    );
+  if (m.table === 'contracts')
+    parts.push(
+      `COALESCE((SELECT c.name FROM customers c WHERE c.id=t.customer_id AND c.project_id=t.project_id),(SELECT k.name FROM kahta k WHERE k.id=t.account_id AND k.project_id=t.project_id)) AS party_label`,
+    );
+  if (m.table === 'expenses')
+    parts.push('(SELECT name FROM users u WHERE u.id=t.reviewed_by) AS reviewer_label');
+  if (m.attach) parts.push('(SELECT name FROM files f WHERE f.id=t.file_id) AS attachment_name');
+  return ['t.*', ...parts].join(', ');
+}
+export async function recordGet(sql: Sql, m: Module, rid: number, pid: number | null, lock = false) {
+  const [row] = await sql.query(
+    `SELECT ${lock ? 't.*' : aliases(m)} FROM ${m.table} t WHERE t.id=$1${pid === null ? '' : ' AND t.project_id=$2'} AND t.archived_at IS NULL${lock ? ' FOR UPDATE' : ''}`,
+    pid === null ? [rid] : [rid, pid],
+  );
+  return row ?? fail(404, 'رکورد یافت نشد.');
+}
+export function filter(m: Module, pid: number | null, q: Row) {
+  const p: unknown[] = [];
+  const conditions = ['t.archived_at IS NULL'];
+  if (pid !== null) conditions.push(`t.project_id=${bind(p, pid)}`);
+  const term = searchTerm(q.q);
+  if (term && m.search.length) {
+    const document = m.search.map((c) => `coalesce(t.${c},'')`).join(' || chr(31) || ');
+    conditions.push(`(${document}) ILIKE ${bind(p, term)}`);
+  }
+  if (q.status && m.status) {
+    const v = text(q.status, 32);
+    if (v) conditions.push(`t.${m.status}=${bind(p, v)}`);
+  }
+  if (m.date) {
+    const from = q.from ? checkedDate(q.from) : null;
+    const to = q.to ? checkedDate(q.to) : null;
+    if (from && to && from > to) fail(400, 'بازهٔ تاریخ درست نیست.');
+    if (from) conditions.push(`t.${m.date}>=${bind(p, from)}`);
+    if (to) conditions.push(`t.${m.date}<=${bind(p, to)}`);
+  }
+  if (q.month && m.table === 'payroll')
+    conditions.push(`t.pay_month=${bind(p, checkedMonth(q.month).month)}`);
+  if (q.category && m.table === 'expenses') conditions.push(`t.category_id=${bind(p, id(q.category))}`);
+  if (q.month && m.table === 'machine_logs') {
+    const { start, end } = checkedMonth(q.month);
+    conditions.push(`t.entry_date BETWEEN ${bind(p, start)} AND ${bind(p, end)}`);
+  }
+  if (q.account && ['expenses', 'advances'].includes(m.table))
+    conditions.push(`t.account_id=${bind(p, id(q.account))}`);
+  if (q.contract && m.table === 'settlements') conditions.push(`t.contract_id=${bind(p, id(q.contract))}`);
+  if (q.machine && m.table === 'machine_logs') conditions.push(`t.machine_id=${bind(p, id(q.machine))}`);
+  return { conditions, p };
+}
+function recordOrder(m: Module) {
+  return `${m.date ? `t.${m.date} DESC NULLS LAST, ` : ''}t.id DESC`;
+}
+function addCursor(m: Module, token: unknown, conditions: string[], p: unknown[]) {
+  if (!m.date) {
+    conditions.push(`t.id<${bind(p, id(token))}`);
+    return;
+  }
+  if (typeof token !== 'string') return fail(400, 'نشانگر صفحه معتبر نیست.');
+  const [date, rawId, ...rest] = token.split(':');
+  if (rest.length) return fail(400, 'نشانگر صفحه معتبر نیست.');
+  const column = `t.${m.date}`,
+    cursorId = id(rawId);
+  if (date === 'none') conditions.push(`${column} IS NULL AND t.id<${bind(p, cursorId)}`);
+  else {
+    const pair = `(${column},t.id)<(${bind(p, checkedDate(date))}::date,${bind(p, cursorId)}::integer)`;
+    conditions.push(m.table === 'contracts' ? `(${pair} OR ${column} IS NULL)` : pair);
+  }
+}
+export async function recordList(sql: Sql, m: Module, pid: number | null, q: Row, max = 100) {
+  const { conditions, p } = filter(m, pid, q);
+  if (q.before) addCursor(m, q.before, conditions, p);
+  const size = limit(q.limit, 25, max),
+    order = recordOrder(m);
+  const page = `SELECT ${aliases(m)} FROM ${m.table} t WHERE ${conditions.join(' AND ')} ORDER BY ${order} LIMIT ${bind(p, size + 1)}`;
+  // Aggregate only the accounts in the current page (or current export chunk).
+  const statement =
+    m.table === 'kahta'
+      ? `SELECT t.*, a.afn AS adv_afn, a.usd AS adv_usd, e.afn AS exp_afn, e.usd AS exp_usd,
+      a.afn-e.afn AS balance_afn, a.usd-e.usd AS balance_usd FROM (${page}) t
+    CROSS JOIN LATERAL (SELECT COALESCE(SUM(amount) FILTER (WHERE currency='AFN'),0) AS afn, COALESCE(SUM(amount) FILTER (WHERE currency='USD'),0) AS usd
+      FROM advances WHERE project_id=t.project_id AND account_id=t.id AND archived_at IS NULL) a
+    CROSS JOIN LATERAL (SELECT COALESCE(SUM(amount) FILTER (WHERE currency='AFN'),0) AS afn, COALESCE(SUM(amount) FILTER (WHERE currency='USD'),0) AS usd
+      FROM expenses WHERE project_id=t.project_id AND account_id=t.id AND archived_at IS NULL AND approval_status='approved') e
+    ORDER BY ${order}`
+      : page;
+  const rows = await sql.query(statement, p),
+    data = rows.slice(0, size),
+    last = data.at(-1);
+  return {
+    rows: data,
+    next: rows.length > size && last ? (m.date ? `${last[m.date] ?? 'none'}:${last.id}` : last.id) : null,
+  };
+}
+export async function recordTotals(sql: Sql, m: Module, pid: number | null, q: Row) {
+  if (!['receipts', 'expenses', 'advances', 'revenue', 'payroll'].includes(m.table))
+    fail(404, 'جمع برای این بخش تعریف نشده است.');
+  const { conditions, p } = filter(m, pid, {
+    ...q,
+    status: m.table === 'expenses' ? 'approved' : q.status,
+  });
+  const amount = m.table === 'payroll' ? 'net' : 'amount';
+  return sql.query(
+    `SELECT t.currency,SUM(t.${amount}) AS total FROM ${m.table} t WHERE ${conditions.join(' AND ')} GROUP BY t.currency`,
+    p,
+  );
+}
+const lookupRules: Record<string, string> = {
+  staff: "t.kind='S'",
+  contractor: "t.party_type='kahta'",
+  vendor: "t.kind IN ('C','V')",
+};
+export async function lookup(sql: Sql, user: Actor, key: string, q: Row) {
+  if (!['kahta', 'customers', 'employees', 'contracts', 'machinery', 'categories', 'sarafi'].includes(key))
+    fail(404, 'فهرست در دسترس نیست.');
+  const m = spec(key);
+  if (key === 'sarafi') admin(user);
+  const p: unknown[] = [];
+  const where = ['t.archived_at IS NULL'];
+  if (!m.scope) where.push(`t.project_id=${bind(p, await projectAccess(sql, user, q.project))}`);
+  const label =
+    key === 'contracts'
+      ? "concat(t.doc_no, ' · ', t.title)"
+      : key === 'kahta'
+        ? "concat(t.code, ' · ', t.name)"
+        : 't.name';
+  const term = searchTerm(q.q);
+  if (q.selected) where.push(`t.id=${bind(p, id(q.selected))}`);
+  else {
+    if (term) where.push(`${label} ILIKE ${bind(p, term)}`);
+    if (key === 'kahta' || key === 'customers') where.push('t.active');
+    if (key === 'employees') where.push("t.status='active'");
+    if (key === 'machinery') where.push("t.status<>'inactive'");
+    const filt = q.filter as keyof typeof lookupRules;
+    if (
+      ((filt === 'staff' || filt === 'vendor') && key === 'kahta') ||
+      (filt === 'contractor' && key === 'contracts')
+    )
+      where.push(lookupRules[filt]);
+  }
+  return sql.query(
+    `SELECT t.id, ${label} AS label FROM ${m.table} t WHERE ${where.join(' AND ')} ORDER BY label,t.id LIMIT 40`,
+    p,
+  );
+}
+async function next(sql: Sql, pid: number, key: string, explicit?: bigint) {
+  const p = [pid, key, explicit?.toString() ?? '1'];
+  const [r] = await sql.query(
+    `INSERT INTO counters(project_id,namespace,value) VALUES($1,$2,$3) ON CONFLICT(project_id,namespace) DO UPDATE SET value=${explicit ? 'greatest(counters.value,excluded.value)' : 'counters.value+1'} RETURNING value`,
+    p,
+  );
+  return String(r.value);
+}
+async function allocate(sql: Sql, pid: number, key: string, manual: string | null, prefix = '') {
+  if (!manual) return prefix + (await next(sql, pid, key));
+  const normalized = digits(manual);
+  const n = prefix && !normalized.startsWith(prefix) ? '' : normalized.slice(prefix.length);
+  if (/^[0-9]{1,15}$/.test(n) && BigInt(n) > 0n) await next(sql, pid, key, BigInt(n));
+  return normalized;
+}
+async function autoAccount(
+  sql: Sql,
+  pid: number,
+  actor: number,
+  kind: string,
+  name: string,
+  phone?: string,
+) {
+  const code = await allocate(sql, pid, `kahta:${kind}`, null, kind);
+  const [a] = await sql.query(
+    'INSERT INTO kahta(project_id,kind,code,name,phone) VALUES($1,$2,$3,$4,$5) RETURNING *',
+    [pid, kind, code, name, phone ?? null],
+  );
+  await audit(sql, actor, 'create', 'kahta', a.id, pid, null, a);
+  return a.id as number;
+}
+async function checkReferences(sql: Sql, m: Module, data: Row, previous: Row | null, pid: number | null) {
+  for (const f of m.fields.filter((f) => f.type === 'ref')) {
+    const val = data[f.key];
+    if (!val || val === previous?.[f.key]) continue;
+    const target = spec(f.ref!);
+    const valid = await sql.query(
+      `SELECT id FROM ${target.table} WHERE id=$1 AND archived_at IS NULL${target.scope ? '' : ' AND project_id=$2'}${f.refFilter ? ' AND ' + lookupRules[f.refFilter].replaceAll('t.', '') : ''}`,
+      target.scope ? [val] : [val, pid],
+    );
+    if (!valid.length) fail(400, `${f.label} در این پروژه معتبر نیست.`);
+  }
+}
+async function saveMachines(sql: Sql, pid: number, cid: number, raw: unknown) {
+  if (!Array.isArray(raw) || raw.length > 100) return fail(400, 'فهرست ماشین‌ها معتبر نیست.');
+  const before = await sql.query(
+    'SELECT * FROM contract_machines WHERE contract_id=$1 ORDER BY machine_id',
+    [cid],
+  );
+  const saved = new Map(before.map((x) => [x.machine_id, x]));
+  const ids = new Set<number>();
+  for (const item of raw) {
+    const row = obj(item),
+      mid = id(row.machine_id, 'ماشین');
+    if (ids.has(mid)) fail(400, 'ماشین تکراری است.');
+    ids.add(mid);
+    const old = saved.get(mid);
+    const [machine] = await sql.query(
+      'SELECT * FROM machinery WHERE id=$1 AND project_id=$2 AND archived_at IS NULL',
+      [mid, pid],
+    );
+    if (!machine && !old) fail(400, 'ماشین به این پروژه تعلق ندارد.');
+    const start = row.start_date ? checkedDate(row.start_date) : null,
+      end = row.end_date ? checkedDate(row.end_date) : null;
+    const rental = old?.rental_type ?? machine.rental_type;
+    const rate = old ? old.rate : rental === 'monthly' ? machine.monthly_rate : machine.daily_rate;
+    const units =
+      start && end ? (rental === 'monthly' ? Math.ceil(span(start, end) / 30) : span(start, end)) : null;
+    const total = units !== null && rate != null ? maxAmount(BigInt(rate) * BigInt(units)) : null;
+    await sql.query(
+      `INSERT INTO contract_machines(project_id,contract_id,machine_id,start_date,end_date,units,rental_type,rate,total,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+      ON CONFLICT (contract_id,machine_id) DO UPDATE SET start_date=excluded.start_date,end_date=excluded.end_date,units=excluded.units,total=excluded.total`,
+      [pid, cid, mid, start, end, units, rental, rate, total, old?.currency ?? machine.currency],
+    );
+  }
+  await sql.query(
+    'DELETE FROM contract_machines WHERE contract_id=$1 AND NOT (machine_id=ANY($2::integer[]))',
+    [cid, [...ids]],
+  );
+  const after = await sql.query(
+    'SELECT * FROM contract_machines WHERE contract_id=$1 ORDER BY machine_id',
+    [cid],
+  );
+  return { before, after };
+}
+export async function fullRecord(sql: Sql, m: Module, rid: number, pid: number | null) {
+  const row = await recordGet(sql, m, rid, pid);
+  if (m.table === 'contracts')
+    row.machines = await sql.query(
+      'SELECT a.*,m.name AS machine_label FROM contract_machines a JOIN machinery m ON m.id=a.machine_id WHERE a.contract_id=$1 AND a.project_id=$2 ORDER BY m.name,m.id',
+      [rid, pid],
+    );
+  return row;
+}
+export async function recordSave(
+  db: Database,
+  user: Actor,
+  key: string,
+  m: Module,
+  project: unknown,
+  recordId: number | null,
+  raw: unknown,
+) {
+  writer(user);
+  const envelope = obj(raw),
+    input = obj(envelope.data);
+  const requestId = recordId === null ? envelope.requestId : null;
+  if (
+    requestId != null &&
+    (typeof requestId !== 'string' ||
+      !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId))
+  )
+    fail(400, 'شناسهٔ ثبت معتبر نیست.');
+  const payloadHash = requestId
+    ? createHash('sha256')
+        .update(JSON.stringify([input, envelope.attachment, envelope.machines]))
+        .digest('hex')
+    : null;
+  if ((key === 'company' || key === 'payroll') && !recordId) fail(405, 'ثبت مستقیم در این بخش مجاز نیست.');
+  return db.transaction(async (sql) => {
+    const pid = await scope(sql, user, m, project);
+    if (requestId) {
+      const [claimed] = await sql.query(
+        `INSERT INTO create_requests (user_id,request_id,entity,project_id,payload_hash)
+        VALUES($1,$2,$3,$4,$5) ON CONFLICT (user_id,request_id) DO NOTHING RETURNING request_id`,
+        [user.id, requestId, key, pid, payloadHash],
+      );
+      if (!claimed) {
+        const [previous] = await sql.query(
+          'SELECT entity,project_id,payload_hash,record_id FROM create_requests WHERE user_id=$1 AND request_id=$2',
+          [user.id, requestId],
+        );
+        if (
+          !previous ||
+          previous.entity !== key ||
+          previous.project_id !== pid ||
+          previous.payload_hash !== payloadHash ||
+          !previous.record_id
+        )
+          fail(409, 'درخواست با این شناسه قبلاً ثبت شده است. نخست فهرست اسناد را بازبینی کنید.');
+        return fullRecord(sql, m, previous.record_id, pid);
+      }
+    }
+    const before = recordId === null ? null : await recordGet(sql, m, recordId, pid, true);
+    if (before && validVersion(envelope) !== before.version)
+      return fail(409, 'رکورد تغییر کرده است؛ آن را دوباره باز کنید.');
+    const data: Row = {};
+    for (const f of m.fields) {
+      data[f.key] = Object.hasOwn(input, f.key)
+        ? readField(f, input[f.key])
+        : before
+          ? before[f.key]
+          : readField(f, f.initial ?? null);
+    }
+    if (key === 'contracts') {
+      if (data.party_type === 'customer') {
+        data.account_id = null;
+        if (!data.customer_id) fail(400, 'مشتری را انتخاب کنید.');
+      } else {
+        data.customer_id = null;
+        if (!data.account_id && !text(input.new_party)) fail(400, 'کهاته یا نام طرف قرارداد را وارد کنید.');
+      }
+      if (
+        before?.party_type === 'kahta' &&
+        data.party_type === 'customer' &&
+        (
+          await sql.query(
+            'SELECT id FROM settlements WHERE contract_id=$1 AND archived_at IS NULL LIMIT 1',
+            [before.id],
+          )
+        ).length
+      )
+        fail(409, 'قرارداد دارای تسویه است و نوع طرف آن قابل تغییر نیست.');
+    }
+    await checkReferences(sql, m, data, before, pid);
+    if (data.start_date && data.end_date) span(data.start_date, data.end_date);
+    if (key === 'employees' && data.hire_date && data.termination_date)
+      span(data.hire_date, data.termination_date);
+    if (m.counter === 'doc_no' && (!before || data.doc_no !== before.doc_no))
+      data.doc_no = await allocate(sql, pid!, key, data.doc_no);
+    if (key === 'kahta' && (!before || data.code !== before.code || data.kind !== before.kind))
+      data.code = await allocate(sql, pid!, `kahta:${data.kind}`, data.code, data.kind);
+    if (key === 'receipts') {
+      positive(data.amount, 'مبلغ رسید');
+      if (data.exchange_rate != null) {
+        positive(data.exchange_rate, 'نرخ تبدیل');
+        if (!data.equivalent_currency) fail(400, 'واحد پولی معادل را انتخاب کنید.');
+        if (data.equivalent_amount == null)
+          data.equivalent_amount = maxAmount(
+            roundDiv(BigInt(data.amount) * BigInt(data.exchange_rate), 10000n),
+          );
+      }
+      if (data.equivalent_amount != null && !data.equivalent_currency)
+        fail(400, 'واحد پولی معادل را انتخاب کنید.');
+    }
+    if (['expenses', 'revenue', 'advances'].includes(key)) positive(data.amount, 'مبلغ');
+    if (key === 'expenses')
+      Object.assign(data, {
+        approval_status: 'pending',
+        reviewed_by: null,
+        reviewed_at: null,
+        approval_note: null,
+      });
+    if (key === 'customers' || key === 'employees') {
+      const kind = key === 'customers' ? 'U' : 'S';
+      const oldId = before?.account_id;
+      if (key === 'customers') data.account_id = oldId ?? null;
+      if (!data.account_id)
+        data.account_id = await autoAccount(sql, pid!, user.id, kind, data.name, data.phone);
+      else if (key === 'customers' && (data.name !== before?.name || data.phone !== before?.phone)) {
+        const [oldAccount] = await sql.query(
+          'SELECT * FROM kahta WHERE project_id=$1 AND id=$2 FOR UPDATE',
+          [pid, data.account_id],
+        );
+        const [account] = await sql.query(
+          'UPDATE kahta SET name=$1,phone=$2,version=version+1,updated_at=now() WHERE project_id=$3 AND id=$4 RETURNING *',
+          [data.name, data.phone, pid, data.account_id],
+        );
+        await audit(sql, user.id, 'update', 'kahta', account.id, pid, oldAccount, account);
+      }
+      if (key === 'employees') data.salary ??= '0';
+    }
+    if (key === 'contracts' && data.party_type === 'kahta' && !data.account_id)
+      data.account_id = await autoAccount(sql, pid!, user.id, 'C', text(input.new_party)!);
+    if (key === 'settlements') {
+      // Keep a contract read lock until this write commits, so the party type cannot change underneath it.
+      const [contract] = await sql.query(
+        "SELECT id FROM contracts WHERE id=$1 AND project_id=$2 AND party_type='kahta' AND archived_at IS NULL FOR SHARE",
+        [data.contract_id, pid],
+      );
+      if (!contract) fail(400, 'قرارداد برای تسویه معتبر نیست.');
+      if (data.kind === 'work' && data.amount == null && data.quantity != null && data.unit_price != null)
+        data.amount = maxAmount(roundDiv(BigInt(data.quantity) * BigInt(data.unit_price), 100n));
+      positive(data.amount, 'مبلغ کارکرد / تادیه');
+    }
+    if (
+      key === 'logbook' &&
+      data.km_in != null &&
+      data.km_out != null &&
+      BigInt(data.km_in) < BigInt(data.km_out)
+    )
+      fail(400, 'کیلومتر ورود نمی‌تواند از کیلومتر خروج کمتر باشد.');
+    if (key === 'leaves') data.days = span(data.start_date, data.end_date);
+    if (key === 'payroll') {
+      const { days } = checkedMonth(before!.pay_month);
+      if (data.paid_days > days) fail(400, 'روزهای قابل پرداخت نباید از تعداد روزهای ماه بیشتر باشد.');
+      for (const f of ['salary', 'deductions', 'additions', 'topup', 'tax', 'advance']) data[f] ??= '0';
+      const gross = roundDiv(BigInt(data.salary) * BigInt(data.paid_days), BigInt(days));
+      data.gross = maxAmount(gross);
+      data.net = maxAmount(
+        gross -
+          BigInt(data.deductions) -
+          BigInt(data.tax) -
+          BigInt(data.advance) +
+          BigInt(data.additions) +
+          BigInt(data.topup),
+      );
+    }
+    if (m.attach && envelope.attachment != null)
+      data.file_id = await storeFile(sql, envelope.attachment, key === 'company');
+    else if (m.attach && envelope.removeAttachment === true) data.file_id = null;
+    let current: Row;
+    const params: unknown[] = [];
+    if (before) {
+      const assignments = Object.entries(data).map(([k, v]) => `${k}=${bind(params, v)}`);
+      const rowId = bind(params, recordId);
+      [current] = await sql.query(
+        `UPDATE ${m.table} SET ${assignments.join(',')},version=version+1,updated_at=now() WHERE id=${rowId} RETURNING *`,
+        params,
+      );
+    } else {
+      if (pid !== null) {
+        data.project_id = pid;
+        if (key !== 'kahta') data.created_by = user.id;
+      }
+      [current] = await sql.query(
+        `INSERT INTO ${m.table} (${Object.keys(data).join(',')}) VALUES (${Object.values(data)
+          .map((v) => bind(params, v))
+          .join(',')}) RETURNING *`,
+        params,
+      );
+    }
+    const assignments =
+      key === 'contracts' && (envelope.machines != null || !before)
+        ? await saveMachines(sql, pid!, current.id, envelope.machines ?? [])
+        : null;
+    await audit(
+      sql,
+      user.id,
+      before ? 'update' : 'create',
+      key,
+      current.id,
+      pid,
+      assignments && before ? { ...before, machines: assignments.before } : before,
+      assignments ? { ...current, machines: assignments.after } : current,
+    );
+    if (m.attach && before?.file_id && before.file_id !== current.file_id)
+      await sql.query('DELETE FROM files WHERE id=$1', [before.file_id]);
+    if (requestId)
+      await sql.query('UPDATE create_requests SET record_id=$1 WHERE user_id=$2 AND request_id=$3', [
+        current.id,
+        user.id,
+        requestId,
+      ]);
+    return fullRecord(sql, m, current.id, pid);
+  });
+}
+export async function recordArchive(
+  db: Database,
+  user: Actor,
+  key: string,
+  m: Module,
+  project: unknown,
+  rid: number,
+  raw: unknown,
+) {
+  archiver(user);
+  if (key === 'company') fail(405, 'شرکت قابل بایگانی نیست.');
+  return db.transaction(async (sql) => {
+    const pid = await scope(sql, user, m, project);
+    const before = await recordGet(sql, m, rid, pid, true);
+    if (validVersion(obj(raw)) !== before.version) fail(409, 'رکورد تغییر کرده است؛ فهرست را تازه کنید.');
+    await sql.query(
+      `UPDATE ${m.table} SET archived_at=now(),version=version+1,updated_at=now() WHERE id=$1`,
+      [rid],
+    );
+    await audit(sql, user.id, 'archive', key, rid, pid, before);
+    return { ok: true };
+  });
+}
+export async function reviewExpense(
+  db: Database,
+  user: Actor,
+  project: unknown,
+  rid: number,
+  raw: unknown,
+) {
+  admin(user);
+  const b = obj(raw),
+    status = b.status,
+    note = text(b.note, 2000, 'یادداشت');
+  if (!['approved', 'rejected', 'recheck'].includes(status)) fail(400, 'وضعیت تأیید معتبر نیست.');
+  return db.transaction(async (sql) => {
+    const pid = await projectAccess(sql, user, project);
+    const before = await recordGet(sql, modules.expenses, rid, pid, true);
+    if (validVersion(b) !== before.version) fail(409, 'مصرف تغییر کرده است؛ دوباره آن را باز کنید.');
+    const [row] = await sql.query(
+      'UPDATE expenses SET approval_status=$1,approval_note=$2,reviewed_by=$3,reviewed_at=now(),version=version+1,updated_at=now() WHERE id=$4 RETURNING *',
+      [status, note, user.id, rid],
+    );
+    await audit(sql, user.id, 'review', 'expenses', rid, pid, before, row);
+    return row;
+  });
+}

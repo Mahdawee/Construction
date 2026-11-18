@@ -1,0 +1,185 @@
+import { randomBytes } from 'node:crypto';
+import type { Database } from './db';
+import { hashPassword, username } from './guard';
+import { dayOffset, today } from '../shared/values';
+
+export async function initialize(db: Database, demo: boolean) {
+  // The demo path is a distinct database selected by the launcher, never DATABASE_URL.
+  const name = demo ? 'demo' : process.env.ADMIN_USER;
+  if (!name) {
+    const [check] = await db.query(
+      "SELECT id FROM users WHERE active AND archived_at IS NULL AND role='super_admin' LIMIT 1",
+    );
+    if (!check)
+      throw new Error('First start requires ADMIN_USER and ADMIN_PASSWORD (at least 12 characters).');
+    return;
+  }
+  await db.transaction(async (sql) => {
+    if (db.engine === 'postgres') await sql.query('SELECT pg_advisory_xact_lock(728431904)');
+    if ((await sql.query('SELECT id FROM users LIMIT 1')).length) {
+      if (
+        !demo &&
+        !(
+          await sql.query(
+            "SELECT id FROM users WHERE active AND archived_at IS NULL AND role='super_admin' LIMIT 1",
+          )
+        ).length
+      )
+        throw new Error('No active administrator; contact the database operator.');
+      return;
+    }
+    const hash = await hashPassword(demo ? randomBytes(30).toString('hex') : process.env.ADMIN_PASSWORD);
+    const [user] = await sql.query(
+      'INSERT INTO users(username,password_hash,name,role) VALUES($1,$2,$3,$4) RETURNING id',
+      [username(name), hash, demo ? 'احمد رحیمی' : 'مدیر سیستم', 'super_admin'],
+    );
+    if (!demo) return;
+    const day = today(),
+      offset = (n: number) => dayOffset(day, n);
+    await sql.query("UPDATE company SET name='شرکت ساختمانی بنیاد',address='کابل، افغانستان' WHERE id=1");
+    const [sarafi] = await sql.query(
+      "INSERT INTO sarafi(name,contact) VALUES('صرافی اعتبار','دفتر مرکزی') RETURNING id",
+    );
+    const projects = await sql.query(
+      `INSERT INTO projects(name,code,location,status,sarafi_id,start_date) VALUES
+      ('مجتمع مسکونی آفتاب','PR-104','کابل، افغانستان','active',$1,$2),('سرک حلقوی شمال','PR-102','پروان، افغانستان','active',$1,$3),('بازسازی مکتب امید','PR-101','کابل، افغانستان','completed',$1,$4) RETURNING id`,
+      [sarafi.id, offset(-250), offset(-180), offset(-330)],
+    );
+    const pid = projects[0].id;
+    const [staff, k1, k2] = await sql.query(
+      `INSERT INTO kahta(project_id,kind,code,name,phone) VALUES
+      ($1,'S','S1','فرید احمدی','0700 000 001'),($1,'C','C1','گروه عمرانی سپهر',NULL),($1,'V','V1','شرکت مصالح کوهستان',NULL) RETURNING id`,
+      [pid],
+    );
+    const [cu] = await sql.query(
+      `WITH a AS (INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'U','U1','شرکت توسعهٔ آفتاب') RETURNING id)
+      INSERT INTO customers(project_id,kind,name,contact,account_id,created_by) SELECT $1,'company','شرکت توسعهٔ آفتاب','دفتر پروژه',id,$2 FROM a RETURNING id`,
+      [pid, user.id],
+    );
+    const [mach] = await sql.query(
+      `INSERT INTO machinery(project_id,name,machine_type,serial_no,ownership,owner,rental_type,daily_rate,status,created_by) VALUES($1,'بیل مکانیکی CAT 320D','بیل مکانیکی','KBL-2048','rented','گروه سپهر','daily',1650000,'active',$2) RETURNING id`,
+      [pid, user.id],
+    );
+    const [contract] = await sql.query(
+      `INSERT INTO contracts(project_id,title,doc_no,party_type,account_id,entry_date,amount,status,created_by) VALUES($1,'خاک‌برداری و تسطیح ساحه','CT-001','kahta',$2,$3,68000000,'active',$4) RETURNING id`,
+      [pid, k1.id, offset(-92), user.id],
+    );
+    await sql.query(
+      "INSERT INTO contracts(project_id,title,doc_no,party_type,customer_id,entry_date,amount,status,created_by) VALUES($1,'اعمار فاز اول پروژه','CT-002','customer',$2,$3,1200000000,'active',$4)",
+      [pid, cu.id, offset(-178), user.id],
+    );
+    await sql.query(
+      `INSERT INTO contract_machines(project_id,contract_id,machine_id,start_date,end_date,units,rental_type,rate,total) VALUES($1,$2,$3,$4,$5,6,'daily',1650000,9900000)`,
+      [pid, contract.id, mach.id, offset(-6), offset(-1)],
+    );
+    const [emp] = await sql.query(
+      "INSERT INTO employees(project_id,name,position,department,employment_type,hire_date,salary,status,account_id,created_by) VALUES($1,'فرید احمدی','سرپرست ساحه','اجرایی','permanent',$2,2800000,'active',$3,$4) RETURNING id",
+      [pid, offset(-92), staff.id, user.id],
+    );
+    await sql.query(
+      "INSERT INTO employees(project_id,name,position,department,employment_type,hire_date,salary,status,created_by) VALUES($1,'مریم حسینی','محاسب پروژه','مالی','contract',$2,3200000,'active',$3)",
+      [pid, offset(-80), user.id],
+    );
+    for (const [i, project] of projects.entries()) {
+      for (let j = 0; j < 6; j++) {
+        const date = offset(-(j * 29 + 2 + i));
+        const amounts = [73500000, 48750000, 92500000, 61250000, 82800000, 55000000];
+        const value = String(Math.round(amounts[j] * (i === 0 ? 1 : i === 1 ? 0.71 : 0.29)));
+        await sql.query(
+          `INSERT INTO receipts(project_id,doc_no,entry_date,sender,receiver,description,amount,currency,transfer_no,created_by)
+          VALUES($1,$2,$3,'صرافی اعتبار','دفتر مالی پروژه',$4,$5,'AFN',$6,$7)`,
+          [
+            project.id,
+            String(106 - j),
+            date,
+            j === 0 ? 'حوالهٔ قسط اجرای پروژه' : 'دریافت وجه مرحله‌ای',
+            value,
+            `HV-${3810 + j + i * 10}`,
+            user.id,
+          ],
+        );
+        const expense = String(Math.round(Number(value) * [0.64, 0.51, 0.72, 0.65, 0.58, 0.59][j]));
+        await sql.query(
+          `INSERT INTO expenses(project_id,doc_no,entry_date,payer,description,account_id,category_id,amount,currency,approval_status,reviewed_by,reviewed_at,created_by)
+          VALUES($1,$2,$3,'دفتر ساحه',$4,$5,$6,$7,'AFN','approved',$8,now(),$8)`,
+          [
+            project.id,
+            String(220 - j),
+            offset(-(j * 29 + 1 + i)),
+            [
+              'خرید مواد ساختمانی',
+              'تادیهٔ اجرت کارگران',
+              'هزینهٔ حمل و نقل',
+              'مصرف تیل ماشین‌آلات',
+              'کرایهٔ لودر پروژه',
+              'مصارف اداری',
+            ][j],
+            i ? null : k2.id,
+            [1, 2, 3, 4, 7, 5][j],
+            expense,
+            user.id,
+          ],
+        );
+      }
+      for (const n of [0, 1])
+        await sql.query(
+          `INSERT INTO expenses(project_id,doc_no,entry_date,description,category_id,amount,currency,created_by) VALUES($1,$2,$3,$4,$5,$6,'AFN',$7)`,
+          [
+            project.id,
+            String(221 + n),
+            offset(-n),
+            n ? 'پرداخت تیل ماشین‌آلات' : 'خرید تجهیزات ساحه',
+            n ? 4 : 1,
+            n ? 2390000 : 6750000,
+            user.id,
+          ],
+        );
+    }
+    await sql.query(
+      `INSERT INTO receipts(project_id,doc_no,entry_date,sender,receiver,amount,currency,exchange_rate,equivalent_amount,equivalent_currency,description,created_by)
+      VALUES($1,'107',$2,'دفتر مرکزی','محاسب ساحه',1450000,'USD',700000,101500000,'AFN','وجه ارزی قرارداد',$3)`,
+      [pid, offset(-5), user.id],
+    );
+    await sql.query(
+      `INSERT INTO advances(project_id,account_id,entry_date,source,amount,currency,created_by,notes) VALUES($1,$2,$3,'site',350000,'AFN',$4,'پیش‌پرداخت معاش'),($1,$5,$3,'center',19000000,'AFN',$4,'تخصیص بودجه خرید مواد')`,
+      [pid, staff.id, offset(-2), user.id, k2.id],
+    );
+    await sql.query(
+      `INSERT INTO revenue(project_id,doc_no,entry_date,amount,currency,submitter,receiver,description,created_by) VALUES($1,'1',$2,7100000,'AFN','دفتر ساحه','صرافی اعتبار','تسلیمی عواید پروژه',$3)`,
+      [pid, offset(-3), user.id],
+    );
+    await sql.query(
+      `INSERT INTO settlements(project_id,contract_id,entry_date,kind,description,quantity,unit,unit_price,amount,currency,created_by) VALUES
+      ($1,$2,$3,'work','خاک‌برداری مرحلهٔ اول',25000,'متر مکعب',96000,24000000,'AFN',$5),($1,$2,$4,'payment','تادیهٔ قسط اول',NULL,NULL,NULL,13500000,'AFN',$5)`,
+      [pid, contract.id, offset(-9), offset(-4), user.id],
+    );
+    await sql.query(
+      `INSERT INTO machine_logs(project_id,machine_id,entry_date,driver,destination,time_out,time_in,km_out,km_in,hours,fuel_added,fuel_used,created_by) VALUES
+      ($1,$2,$3,'عبدالله صالحی','ساحهٔ شمالی','07:00','15:30',125000,125900,750,12000,7500,$4)`,
+      [pid, mach.id, offset(-1), user.id],
+    );
+    await sql.query(
+      "INSERT INTO attendance(project_id,employee_id,entry_date,status,updated_by) VALUES($1,$2,$3,'present',$4),($1,$2,$5,'present',$4)",
+      [pid, emp.id, offset(0), user.id, offset(-1)],
+    );
+    await sql.query(
+      "INSERT INTO leaves(project_id,employee_id,start_date,end_date,days,kind,status,reason,created_by) VALUES($1,$2,$3,$3,1,'annual','pending','مرخصی شخصی',$4)",
+      [pid, emp.id, offset(4), user.id],
+    );
+    for (const [i, p] of projects.entries())
+      for (const [key, value] of [
+        ['receipts', i ? 106 : 107],
+        ['expenses', 222],
+        ['kahta:S', 1],
+        ['kahta:C', 1],
+        ['kahta:V', 1],
+        ['kahta:U', 1],
+        ['revenue', 1],
+      ])
+        await sql.query('INSERT INTO counters(project_id,namespace,value) VALUES($1,$2,$3)', [
+          p.id,
+          key,
+          value,
+        ]);
+  });
+}
