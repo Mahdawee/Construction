@@ -1,4 +1,6 @@
 import { byId, button, element, fa, notify, request } from './client.js';
+import { mountPrefs } from './kit.js';
+import { ts } from './i18n.js';
 
 const kabuli = new Intl.DateTimeFormat('fa-AF-u-ca-persian', {
   dateStyle: 'medium',
@@ -12,10 +14,39 @@ let records = [],
   configured,
   busy = false;
 const form = byId('license-form');
+mountPrefs(byId('prefs'));
+
+/** Puts the signed licence in the handover box: text to copy, plus the file to download. */
+function showHandover(text, meta) {
+  byId('license-text').value = text;
+  byId('handover-meta').textContent = meta;
+  byId('handover').hidden = false;
+  byId('copy-warning').hidden = true;
+}
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    notify(ts('متن مجوز کاپی شد؛ آن را برای مسئول همان نصب بفرستید.'));
+  } catch {
+    const box = byId('license-text');
+    box.focus();
+    box.select();
+    byId('copy-warning').hidden = false;
+    notify(ts('کاپی خودکار ممکن نشد؛ متن انتخاب شد، با Ctrl+C کاپی کنید.'), 'error');
+  }
+}
+function downloadTextFile(name, text) {
+  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+  const link = element('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(url);
+}
 function loadForm(data, focus = false) {
   edit = data;
   form.reset();
-  byId('editor-title').textContent = data ? 'ویرایش مجوز' : 'مجوز تازه';
+  byId('editor-title').textContent = ts(data ? 'ویرایش مجوز' : 'مجوز تازه');
   byId('label').value = data?.label || '';
   byId('machine').value = data?.machineKey || '';
   byId('valid').value = dateInput(data?.validThrough ?? now() + 30 * 86400);
@@ -49,7 +80,7 @@ function display() {
         status.append(
           element(
             'span',
-            r.revoked ? 'لغو' : available ? 'معتبر' : 'پایان‌یافته',
+            ts(r.revoked ? 'لغو' : available ? 'معتبر' : 'پایان‌یافته'),
             `pill ${available ? 'active' : 'inactive'}`,
           ),
         );
@@ -61,11 +92,25 @@ function display() {
           () =>
             void run(async () => {
               await request(`licenses/${r.id}/export`, 'POST', undefined, true);
-              notify('فایل امضاشده دریافت شد. آن را فقط به مسئول همان نصب بفرستید.');
+              notify(ts('فایل امضاشده دریافت شد. آن را فقط به مسئول همان نصب بفرستید.'));
             }),
           'primary-soft',
         );
         downloadButton.disabled = !available;
+        const textButton = button(
+          'متن مجوز',
+          () =>
+            void run(async () => {
+              const result = await request(`licenses/${r.id}/text`, 'POST', {});
+              showHandover(
+                result.text,
+                `${result.label} · ${kabuli.format(new Date(result.validThrough * 1000))}`,
+              );
+              await copyText(result.text);
+            }),
+          'primary',
+        );
+        textButton.disabled = !available;
         const testButton = button(
           'آزمون',
           () =>
@@ -76,7 +121,7 @@ function display() {
         );
         testButton.disabled = !available;
         const rowActions = element('div', undefined, 'actions slim');
-        rowActions.append(editButton, downloadButton, testButton);
+        rowActions.append(editButton, textButton, downloadButton, testButton);
         actions.append(rowActions);
         tr.append(customer, element('td', kabuli.format(new Date(r.validThrough * 1000))), status, actions);
         return tr;
@@ -103,8 +148,8 @@ async function status() {
   byId('repeat-block').hidden = configured;
   byId('repeat').required = !configured;
   byId('passphrase').autocomplete = configured ? 'current-password' : 'new-password';
-  byId('unlock-title').textContent = configured ? 'دفتر قفل است' : 'ساخت دفتر امضا';
-  byId('unlock-action').textContent = configured ? 'باز کردن دفتر' : 'ایجاد دفتر امضا';
+  byId('unlock-title').textContent = ts(configured ? 'دفتر قفل است' : 'ساخت دفتر امضا');
+  byId('unlock-action').textContent = ts(configured ? 'باز کردن دفتر' : 'ایجاد دفتر امضا');
   byId('unlock-hint').textContent = configured
     ? 'عبارت محافظ دفتر را وارد کنید.'
     : 'یک عبارت منحصربه‌فرد حداقل ۱۶ کاراکتری وارد کنید. این عبارت قابل بازیابی نیست.';
@@ -157,7 +202,7 @@ byId('public-key').addEventListener(
   () =>
     void run(async () => {
       await request('public-key', 'GET', undefined, true);
-      notify('کلید عمومی (public.pem) دریافت شد؛ راز نیست و می‌توانید آن را با مشتری هم بفرستید.');
+      notify(ts('کلید عمومی (public.pem) دریافت شد؛ راز نیست و می‌توانید آن را با مشتری هم بفرستید.'));
     }),
 );
 byId('write-publisher').addEventListener(
@@ -170,7 +215,7 @@ byId('write-publisher').addEventListener(
       } catch (e) {
         if (e.status !== 409) throw e;
         if (!window.confirm(`${e.message}\n\npublisher.pem عوض شود؟`)) {
-          notify('publisher.pem تغییر نکرد.', 'error');
+          notify(ts('publisher.pem تغییر نکرد.'), 'error');
           return;
         }
         saved = await request('publisher', 'POST', { replace: true });
@@ -200,7 +245,7 @@ byId('export-key').addEventListener(
   () =>
     void run(async () => {
       await request('key/archive', 'GET', undefined, true);
-      notify('آرشیو کلید دریافت شد. آن و عبارت محافظ را جدا و در جای امن نگه دارید.');
+      notify(ts('آرشیو کلید دریافت شد. آن و عبارت محافظ را جدا و در جای امن نگه دارید.'));
     }),
 );
 byId('choose-key').addEventListener('click', () => byId('key-file').click());
@@ -272,11 +317,31 @@ form.addEventListener('submit', (event) => {
     const saved = await request(edit ? `licenses/${edit.id}` : 'licenses', edit ? 'PATCH' : 'POST', input);
     edit = saved;
     await refresh();
+    if (!revoked) {
+      const result = await request(`licenses/${saved.id}/text`, 'POST', {});
+      showHandover(result.text, `${result.label} · ${kabuli.format(new Date(result.validThrough * 1000))}`);
+    } else {
+      byId('handover').hidden = true;
+    }
     notify(
       revoked
         ? 'لغو در دفتر ثبت شد. نصب قطع از شبکه تا پایان فایل قبلی می‌تواند فعال بماند.'
-        : 'مجوز ذخیره شد. از ردیف مجوز، «فایل مجوز» را دریافت کنید.',
+        : 'مجوز ذخیره شد؛ متن و فایل آن پایین فرم آماده است.',
     );
+  });
+});
+byId('copy-text').addEventListener('click', () => void copyText(byId('license-text').value));
+byId('download-text').addEventListener('click', () =>
+  downloadTextFile(
+    `bonyaad-${(edit?.id ?? 'license').replace(/[^\w-]/g, '')}.json`,
+    byId('license-text').value,
+  ),
+);
+byId('download-file').addEventListener('click', () => {
+  if (!edit) return;
+  void run(async () => {
+    await request(`licenses/${edit.id}/export`, 'POST', undefined, true);
+    notify(ts('فایل امضاشده دریافت شد. آن را فقط به مسئول همان نصب بفرستید.'));
   });
 });
 loadForm(undefined);

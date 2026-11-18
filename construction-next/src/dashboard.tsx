@@ -19,6 +19,8 @@ import { dayOffset, today } from '../shared/values';
 import { financeReader, type FlowTotal } from '../shared/finance';
 import { query, useRemote, type Project, type Row } from './api';
 import { Badge, Empty, ErrorBox, Loading, Money, dateNode } from './ui';
+import { DatePicker } from './datepicker';
+import { useI18n, type Key } from './i18n';
 
 export interface Overview {
   projects: Project[];
@@ -38,14 +40,14 @@ const shortNum = (n: number) =>
     : n >= 1000
       ? `${Number((n / 1000).toFixed(0))}k`
       : String(n);
-const periodNames: Record<string, string> = {
-  all: 'تمام دوره‌ها',
-  today: 'امروز',
-  yesterday: 'دیروز',
-  week: '۷ روز اخیر',
-  month: 'ماه جاری',
-  year: 'سال جاری',
-  custom: 'بازهٔ دلخواه',
+const periodNames: Record<string, Key> = {
+  all: 'dashboard.periodAll',
+  today: 'dashboard.periodToday',
+  yesterday: 'dashboard.periodYesterday',
+  week: 'dashboard.periodWeek',
+  month: 'dashboard.periodMonth',
+  year: 'dashboard.periodYear',
+  custom: 'dashboard.periodCustom',
 };
 const getRange = (period: string) => {
   const d = today();
@@ -73,32 +75,17 @@ export function Dates({
   to: string;
   onChange: (a: string, b: string) => void;
 }) {
+  const { t } = useI18n();
   return (
     <div className="dates">
-      <label>
-        از تاریخ
-        <input
-          aria-label="از تاریخ"
-          type="date"
-          value={from}
-          onChange={(e) => onChange(e.target.value, to)}
-        />
-      </label>
-      <label>
-        تا تاریخ
-        <input
-          aria-label="تا تاریخ"
-          type="date"
-          value={to}
-          onChange={(e) => onChange(from, e.target.value)}
-        />
-      </label>
+      <DatePicker label={t('dashboard.from')} value={from} onChange={(v) => onChange(v, to)} />
+      <DatePicker label={t('dashboard.to')} value={to} onChange={(v) => onChange(from, v)} />
     </div>
   );
 }
 function Trend({ items, currency }: { items: Row[]; currency: string }) {
-  if (!items.length)
-    return <Empty title="گردش مالی موجود نیست" description="برای این بازه ثبت مالی وجود ندارد." />;
+  const { t } = useI18n();
+  if (!items.length) return <Empty title={t('dashboard.noFlow')} description={t('dashboard.noFlowHint')} />;
   const rows = items,
     labelStep = Math.ceil(rows.length / 10);
   const max = Math.max(1, ...rows.flatMap((x) => [Number(x.receipt) / 100, Number(x.expense) / 100]));
@@ -109,7 +96,7 @@ function Trend({ items, currency }: { items: Row[]; currency: string }) {
     factor = 145 / top;
   return (
     <div className="trend" dir="ltr">
-      <svg viewBox="0 0 612 202" role="img" aria-label={`نمودار گردش مالی ${currency}`}>
+      <svg viewBox="0 0 612 202" role="img" aria-label={`${t('dashboard.flow')} ${currency}`}>
         {[0, 1, 2, 3, 4].map((i) => (
           <g key={i}>
             <line
@@ -151,16 +138,15 @@ function Trend({ items, currency }: { items: Row[]; currency: string }) {
   );
 }
 function Donut({ items, currency }: { items: Row[]; currency: string }) {
+  const { t, tt } = useI18n();
   if (!items.length)
-    return (
-      <Empty title="مصرفی تأیید نشده است" description="با تأیید مصارف، توزیع هزینه‌ها اینجا دیده می‌شود." />
-    );
+    return <Empty title={t('dashboard.noExpense')} description={t('dashboard.noExpenseHint')} />;
   const displayed =
     items.length > 5
       ? [
           ...items.slice(0, 4),
           {
-            name: 'سایر کتگوری‌ها',
+            name: t('dashboard.otherCategories'),
             total: items
               .slice(4)
               .reduce((n, r) => n + BigInt(r.total), 0n)
@@ -180,10 +166,10 @@ function Donut({ items, currency }: { items: Row[]; currency: string }) {
       <div
         className="donut"
         style={{ background: `conic-gradient(${colors.join(',')})` }}
-        aria-label="توزیع مصارف به تفکیک کتگوری"
+        aria-label={t('dashboard.expensesByCategory')}
       >
         <div>
-          <span>کل مصارف</span>
+          <span>{t('dashboard.totalExpenses')}</span>
           <strong>{shortNum(Number(total) / 100)}</strong>
           <small>{currency}</small>
         </div>
@@ -192,7 +178,7 @@ function Donut({ items, currency }: { items: Row[]; currency: string }) {
         {displayed.map((r, i) => (
           <li key={r.name}>
             <i style={{ background: palette[i % palette.length] }} />
-            <span>{r.name}</span>
+            <span>{tt(r.name)}</span>
             <strong dir="ltr">{Math.round((Number(r.total) / Number(total)) * 100)}%</strong>
           </li>
         ))}
@@ -201,6 +187,8 @@ function Donut({ items, currency }: { items: Row[]; currency: string }) {
   );
 }
 export function Dashboard({ project, role }: { project: number | null; role: Role }) {
+  const i18n = useI18n();
+  const { t, tt } = i18n;
   const [selection, setSelection] = useState('all'),
     [period, setPeriod] = useState('all'),
     [from, setFrom] = useState(''),
@@ -217,7 +205,7 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
   const read = useMemo(() => financeReader(data?.totals ?? []), [data]);
   const metrics = [
     {
-      label: 'مجموع رسیدات',
+      label: t('dashboard.receipts'),
       icon: ArrowDownLeft,
       tone: 'blue',
       amount: read('receipt', 'AFN'),
@@ -225,7 +213,7 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
       link: '/m/receipts',
     },
     {
-      label: 'مصارف تأییدشده',
+      label: t('dashboard.expenses'),
       icon: ArrowUpRight,
       tone: 'teal',
       amount: read('expense', 'AFN'),
@@ -233,7 +221,7 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
       link: '/m/expenses?status=approved',
     },
     {
-      label: 'ماندهٔ پروژه‌ها',
+      label: t('dashboard.balance'),
       icon: WalletCards,
       tone: 'purple',
       amount: read('balance', 'AFN'),
@@ -246,10 +234,10 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
       <section className="hero">
         <div className="hero-content">
           <div className="hero-tag">
-            <i /> مدیریت مالی پروژه‌های ساختمانی
+            <i /> {t('app.tagline')}
           </div>
-          <h1>داشبورد مالی</h1>
-          <p>دید یک‌جا از رسیدات، مصارف و وضعیت پروژه‌های شرکت.</p>
+          <h1>{t('dashboard.title')}</h1>
+          <p>{t('dashboard.subtitle')}</p>
         </div>
         <div className="hero-actions">
           <span className="hero-date">
@@ -258,16 +246,16 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
           </span>
           {canWrite(role) && project && (
             <Link to="/m/receipts?new=1" className="btn gold">
-              <Plus size={18} /> ثبت رسید جدید
+              <Plus size={18} /> {t('dashboard.newReceipt')}
             </Link>
           )}
         </div>
       </section>
-      <section aria-label="نمای مالی">
+      <section aria-label={t('dashboard.overview')}>
         <div className="section-head">
           <div>
-            <h2>نمای مالی</h2>
-            <p>جمع‌بندی به تفکیک افغانی و دالر</p>
+            <h2>{t('dashboard.overview')}</h2>
+            <p>{t('dashboard.overviewHint')}</p>
           </div>
           <div className="row-actions">
             <div className="segments" aria-label="محدودهٔ پروژه">
@@ -276,7 +264,7 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
                 aria-pressed={selection === 'all'}
                 onClick={() => setSelection('all')}
               >
-                همهٔ پروژه‌ها
+                {t('dashboard.allProjects')}
               </button>
               <button
                 disabled={!project}
@@ -284,15 +272,19 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
                 aria-pressed={selection === 'current'}
                 onClick={() => setSelection('current')}
               >
-                پروژهٔ جاری
+                {t('dashboard.currentProject')}
               </button>
             </div>
             <label className="period">
               <CalendarDays size={16} />
-              <select aria-label="بازهٔ راپور" value={period} onChange={(e) => setPeriod(e.target.value)}>
-                {Object.entries(periodNames).map(([p, t]) => (
-                  <option key={p} value={p}>
-                    {t}
+              <select
+                aria-label={t('dashboard.period')}
+                value={period}
+                onChange={(e) => setPeriod(e.target.value)}
+              >
+                {Object.entries(periodNames).map(([value, key]) => (
+                  <option key={value} value={value}>
+                    {t(key)}
                   </option>
                 ))}
               </select>
@@ -312,7 +304,7 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
             />
           </div>
         )}
-        {!valid && <ErrorBox text="تاریخ شروع نباید بعد از تاریخ ختم باشد." />}
+        {!valid && <ErrorBox text={t('dashboard.badRange')} />}
         {error && <ErrorBox text={error} onRetry={() => setRefresh((v) => v + 1)} />}
         <div className="metrics" aria-busy={loading}>
           {metrics.map(({ label, icon: Icon, tone, amount, secondary, link }) => (
@@ -329,7 +321,7 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
               <div className="metric-amount">{data ? <Money value={amount} currency="AFN" /> : '—'}</div>
               <div className="metric-extra">
                 {data ? <Money value={secondary} currency="USD" /> : '—'}
-                <span>جمع به دالر</span>
+                <span>{t('dashboard.toUsd')}</span>
               </div>
             </article>
           ))}
@@ -340,24 +332,24 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
               </span>
               <Link
                 to="/m/expenses?status=pending"
-                aria-label="مصارف در انتظار تأیید"
+                aria-label={t('dashboard.pendingAria')}
                 className="metric-go"
               >
                 <ArrowLeft size={17} />
               </Link>
             </div>
-            <div className="metric-label">در انتظار تأیید</div>
+            <div className="metric-label">{t('dashboard.pending')}</div>
             <div className="metric-amount">
-              <span className="number">{data ? data.pending.toLocaleString('fa-AF') : '—'}</span>{' '}
-              <small>سند</small>
+              <span className="number">{data ? i18n.n(data.pending) : '—'}</span>{' '}
+              <small>{t('dashboard.documents')}</small>
             </div>
             <div className="metric-extra">
-              <Badge value="pending" label="نیازمند بررسی" />
+              <Badge value="pending" label={tt('نیازمند بازبینی')} />
             </div>
           </article>
         </div>
       </section>
-      <section className="chart-grid" aria-label="نمودارهای مالی">
+      <section className="chart-grid" aria-label={t('dashboard.charts')}>
         <article className="panel chart-card">
           <div className="panel-head">
             <div className="panel-title">
@@ -365,33 +357,33 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
                 <Activity size={19} />
               </span>
               <div>
-                <h3>گردش مالی</h3>
-                <p>مقایسهٔ رسیدات و مصارف تأییدشده</p>
+                <h3>{t('dashboard.flowTitle')}</h3>
+                <p>{t('dashboard.flowHint')}</p>
               </div>
             </div>
             <select
               className="currency-picker"
-              aria-label="ارز نمودار"
+              aria-label={t('dashboard.chartCurrency')}
               value={unit}
               onChange={(e) => setUnit(e.target.value)}
             >
-              <option value="AFN">افغانی</option>
-              <option value="USD">دالر</option>
+              <option value="AFN">{t('currency.afn')}</option>
+              <option value="USD">{t('currency.usd')}</option>
             </select>
           </div>
           <div className="chart-legend">
             <span>
-              <i /> رسیدات
+              <i /> {t('dashboard.receipts')}
             </span>
             <span>
-              <i /> مصارف
+              <i /> {t('dashboard.expenses')}
             </span>
           </div>
           {loading ? <Loading /> : <Trend items={data?.chart ?? []} currency={unit} />}
           <p className="chart-note">
             {dates.from && dates.to && data?.chart.some((r) => r.bucket.length === 10)
-              ? 'نمای روزانهٔ بازهٔ انتخاب‌شده'
-              : 'تا ۱۲ ماه اخیر دارای گردش در بازه'}
+              ? t('dashboard.dailyView')
+              : t('dashboard.monthlyView')}
           </p>
         </article>
         <article className="panel chart-card">
@@ -401,8 +393,8 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
                 <Receipt size={18} />
               </span>
               <div>
-                <h3>توزیع مصارف</h3>
-                <p>سهم هر کتگوری از مصرف</p>
+                <h3>{t('dashboard.categories')}</h3>
+                <p>{t('dashboard.categoriesHint')}</p>
               </div>
             </div>
             <span className="unit-chip">{unit}</span>
@@ -417,24 +409,24 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
               <Building2 size={18} />
             </span>
             <div>
-              <h3>خلاصهٔ پروژه‌ها</h3>
-              <p>مانده به تفکیک پروژه و واحد پولی</p>
+              <h3>{t('dashboard.projects')}</h3>
+              <p>{t('dashboard.projectsHint')}</p>
             </div>
           </div>
           <a className="btn compact" href={'/api/report-export/finance' + query(filters)} download>
-            <Download size={16} /> خروجی اکسل
+            <Download size={16} /> {t('common.export')}
           </a>
         </div>
         <div className="table-scroll">
           <table>
             <thead>
               <tr>
-                <th>پروژه</th>
-                <th>وضعیت</th>
-                <th>رسیدات (AFN)</th>
-                <th>مصارف (AFN)</th>
-                <th>مانده (AFN)</th>
-                <th>مانده (USD)</th>
+                <th>{t('dashboard.colProject')}</th>
+                <th>{t('dashboard.colStatus')}</th>
+                <th>{t('dashboard.colReceipts')}</th>
+                <th>{t('dashboard.colExpenses')}</th>
+                <th>{t('dashboard.colBalance')} (AFN)</th>
+                <th>{t('dashboard.colBalance')} (USD)</th>
               </tr>
             </thead>
             <tbody>
@@ -449,13 +441,13 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
                   <td>
                     <Badge
                       value={p.status}
-                      label={
+                      label={tt(
                         p.status === 'active'
                           ? 'فعال'
                           : p.status === 'completed'
                             ? 'تکمیل‌شده'
-                            : 'تعلیق‌شده'
-                      }
+                            : 'تعلیق‌شده',
+                      )}
                     />
                   </td>
                   <td>
@@ -478,10 +470,7 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
           </table>
         </div>
         {!loading && !data?.projects.length && (
-          <Empty
-            title="پروژه‌ای در دسترس نیست"
-            description="از بخش پروژه‌ها، پروژهٔ جدید ایجاد کنید یا دسترسی بگیرید."
-          />
+          <Empty title={t('dashboard.noProject')} description={t('dashboard.noProjectHint')} />
         )}
       </section>
     </main>

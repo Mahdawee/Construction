@@ -3,6 +3,7 @@ import { Archive, Check, Eye, LockKeyhole, Pencil, Plus, Save, UserRound } from 
 import { modules, roles } from '../shared/catalog';
 import { api, message, query, useDebounce, useRemote, type PageRows, type Row, type Session } from './api';
 import { Badge, Dialog, Empty, ErrorBox, Loading, PageTitle, Pager, SearchBox, dateNode } from './ui';
+import { useI18n } from './i18n';
 
 function UserForm({
   session,
@@ -15,6 +16,7 @@ function UserForm({
   onClose: () => void;
   onSave: () => void;
 }) {
+  const { t } = useI18n();
   const [data, set] = useState<Row>(
       row ?? { name: '', username: '', role: 'viewer', active: true, projects: [] },
     ),
@@ -25,8 +27,8 @@ function UserForm({
   const self = row?.id === session.user?.id;
   return (
     <Dialog
-      title={row ? 'ویرایش کاربر' : 'کاربر جدید'}
-      hint="نقش و پروژه‌های قابل دسترسی را مشخص کنید."
+      title={row ? t('admin.editUser') : t('admin.newUser')}
+      hint={t('admin.roleHint')}
       onClose={onClose}
       wide
     >
@@ -49,11 +51,11 @@ function UserForm({
           {error && <ErrorBox text={error} />}
           <div className="form-grid">
             <label>
-              نام کامل
+              {t('admin.fullName')}
               <input required value={data.name ?? ''} onChange={(e) => value('name', e.target.value)} />
             </label>
             <label>
-              نام کاربری
+              {t('admin.username')}
               <input
                 required
                 minLength={3}
@@ -64,7 +66,7 @@ function UserForm({
               />
             </label>
             <label>
-              ایمیل
+              {t('admin.email')}
               <input
                 dir="ltr"
                 type="email"
@@ -73,11 +75,11 @@ function UserForm({
               />
             </label>
             <label>
-              شماره تماس
+              {t('admin.phone')}
               <input dir="ltr" value={data.phone ?? ''} onChange={(e) => value('phone', e.target.value)} />
             </label>
             <label>
-              نقش
+              {t('admin.role')}
               <select value={data.role} onChange={(e) => value('role', e.target.value)} disabled={self}>
                 {roles.map(([r, l]) => (
                   <option key={r} value={r}>
@@ -87,7 +89,7 @@ function UserForm({
               </select>
             </label>
             <label>
-              رمز عبور {row ? '(برای تغییر)' : ''}
+              {t('admin.password')} {row ? t('admin.passwordKeep') : ''}
               <input
                 type="password"
                 dir="ltr"
@@ -105,13 +107,13 @@ function UserForm({
                 onChange={(e) => value('active', e.target.checked)}
                 disabled={self}
               />{' '}
-              حساب فعال
+              {t('admin.activeAccount')}
             </label>
           </div>
           {data.role !== 'super_admin' && (
             <div className="embedded-panel">
-              <h3>اختصاص پروژه‌ها</h3>
-              <SearchBox label="جست‌وجوی نام پروژه" value={find} onChange={setFind} />
+              <h3>{t('admin.assignProjects')}</h3>
+              <SearchBox label={t('admin.searchProject')} value={find} onChange={setFind} />
               <div className="check-list">
                 {session.projects
                   .filter((p) => p.name.includes(find))
@@ -132,17 +134,17 @@ function UserForm({
                       {p.name}
                     </label>
                   ))}
-                {!session.projects.length && <small>هنوز پروژه‌ای ایجاد نشده است.</small>}
+                {!session.projects.length && <small>{t('admin.noProjects')}</small>}
               </div>
             </div>
           )}
         </div>
         <div className="dialog-foot">
           <button type="button" className="btn" onClick={onClose}>
-            انصراف
+            {t('common.cancelWord')}
           </button>
           <button className="btn primary" disabled={busy}>
-            <Save size={17} /> ذخیرهٔ کاربر
+            <Save size={17} /> {t('admin.saveUser')}
           </button>
         </div>
       </form>
@@ -150,6 +152,8 @@ function UserForm({
   );
 }
 export function Users({ session, onReload }: { session: Session; onReload: () => Promise<void> }) {
+  const i18n = useI18n();
+  const { t } = i18n;
   const [find, setFind] = useState(''),
     [cursor, setCursor] = useState<(number | string | null)[]>([null]),
     [rev, setRev] = useState(0),
@@ -167,18 +171,18 @@ export function Users({ session, onReload }: { session: Session; onReload: () =>
   if (!admin)
     return (
       <main className="page">
-        <ErrorBox text="دسترسی مدیریت کاربران ندارید." />
+        <ErrorBox text={t('admin.noUserAccess')} />
       </main>
     );
   return (
     <main className="page">
       <PageTitle
-        overline="مدیریت سیستم"
-        title="کاربران"
-        detail="ایجاد حساب، مدیریت نقش‌ها و تعیین دسترسی به پروژه‌های شرکت."
+        overline={t('admin.system')}
+        title={t('admin.users')}
+        detail="ایجاد حساب، مدیریت {t('admin.role')}‌ها و تعیین دسترسی به پروژه‌های شرکت."
         actions={
           <button className="btn primary" onClick={() => setEdit(null)}>
-            <Plus size={18} /> کاربر جدید
+            <Plus size={18} /> {t('admin.newUser')}
           </button>
         }
       />
@@ -197,12 +201,12 @@ export function Users({ session, onReload }: { session: Session; onReload: () =>
               <table>
                 <thead>
                   <tr>
-                    <th>نام</th>
-                    <th>نام کاربری</th>
-                    <th>نقش</th>
-                    <th>پروژه‌های مجاز</th>
-                    <th>وضعیت</th>
-                    <th>عملیات</th>
+                    <th>{t('admin.name')}</th>
+                    <th>{t('admin.username')}</th>
+                    <th>{t('admin.role')}</th>
+                    <th>{t('admin.projectsCount')}</th>
+                    <th>{t('admin.status')}</th>
+                    <th>{t('admin.actions')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -215,21 +219,26 @@ export function Users({ session, onReload }: { session: Session; onReload: () =>
                         <bdi>{u.username}</bdi>
                       </td>
                       <td>{roles.find(([k]) => k === u.role)?.[1]}</td>
+                      <td>{u.role === 'super_admin' ? t('admin.all') : i18n.n(u.projects.length)}</td>
                       <td>
-                        {u.role === 'super_admin' ? 'همه' : u.projects.length.toLocaleString('fa-AF')}
-                      </td>
-                      <td>
-                        <Badge value={u.active} label={u.active ? 'فعال' : 'غیرفعال'} />
+                        <Badge
+                          value={u.active}
+                          label={u.active ? t('common.active') : t('common.inactive')}
+                        />
                       </td>
                       <td>
                         <div className="row-actions">
-                          <button className="icon-btn" aria-label="ویرایش کاربر" onClick={() => setEdit(u)}>
+                          <button
+                            className="icon-btn"
+                            aria-label={t('admin.editUserAria')}
+                            onClick={() => setEdit(u)}
+                          >
                             <Pencil size={16} />
                           </button>
                           {u.id !== session.user?.id && (
                             <button
                               className="icon-btn"
-                              aria-label="بایگانی کاربر"
+                              aria-label={t('admin.archiveUserAria')}
                               onClick={() => {
                                 setError('');
                                 setArchive(u);
@@ -271,13 +280,13 @@ export function Users({ session, onReload }: { session: Session; onReload: () =>
       )}
       {archive && (
         <Dialog
-          title="بایگانی کاربر"
-          hint="دسترسی و نشست‌های فعلی کاربر لغو می‌شوند؛ سوابق فعالیت باقی می‌مانند."
+          title={t('admin.archiveUser')}
+          hint={t('admin.archiveHint')}
           onClose={() => setArchive(null)}
         >
           <div className="dialog-body">
             {error && <ErrorBox text={error} />}
-            <p>{archive.name} را بایگانی می‌کنید؟</p>
+            <p>{t('admin.archiveAsk').replace('{name}', archive.name)}</p>
           </div>
           <div className="dialog-foot">
             <button
@@ -296,7 +305,7 @@ export function Users({ session, onReload }: { session: Session; onReload: () =>
                 }
               }}
             >
-              بایگانی کاربر
+              {t('admin.archiveUser')}
             </button>
           </div>
         </Dialog>
@@ -305,6 +314,7 @@ export function Users({ session, onReload }: { session: Session; onReload: () =>
   );
 }
 export function Audit({ session }: { session: Session }) {
+  const { t } = useI18n();
   const [find, setFind] = useState(''),
     [cursor, setCursor] = useState<(number | string | null)[]>([null]),
     [modal, setModal] = useState<Row | null>(null);
@@ -317,19 +327,15 @@ export function Audit({ session }: { session: Session }) {
   if (!allowed)
     return (
       <main className="page">
-        <ErrorBox text="دسترسی مشاهدهٔ فعالیت‌ها ندارید." />
+        <ErrorBox text={t('admin.noAuditAccess')} />
       </main>
     );
   return (
     <main className="page">
-      <PageTitle
-        overline="مدیریت سیستم"
-        title="ثبت فعالیت‌ها"
-        detail="سابقهٔ تغییر سند، تأیید، حضور و عملیات کاربران."
-      />
+      <PageTitle overline={t('admin.system')} title={t('admin.audit')} detail={t('admin.auditHint')} />
       <div className="panel listing">
         <div className="tool-row">
-          <SearchBox value={find} onChange={setFind} label="نام کاربر یا نام ماژول…" />
+          <SearchBox value={find} onChange={setFind} label={t('admin.searchUserModule')} />
         </div>
         {r.loading ? (
           <Loading />
@@ -341,12 +347,12 @@ export function Audit({ session }: { session: Session }) {
               <table>
                 <thead>
                   <tr>
-                    <th>زمان</th>
-                    <th>کاربر</th>
-                    <th>عملیات</th>
-                    <th>بخش</th>
-                    <th>شناسهٔ رکورد</th>
-                    <th>جزئیات</th>
+                    <th>{t('admin.time')}</th>
+                    <th>{t('admin.user')}</th>
+                    <th>{t('admin.actions')}</th>
+                    <th>{t('admin.section')}</th>
+                    <th>{t('admin.recordId')}</th>
+                    <th>{t('admin.details')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -369,7 +375,11 @@ export function Audit({ session }: { session: Session }) {
                       <td>{modules[a.entity]?.title ?? a.entity}</td>
                       <td className="number">{a.record_id ?? '—'}</td>
                       <td>
-                        <button className="icon-btn" aria-label="جزئیات تغییر" onClick={() => setModal(a)}>
+                        <button
+                          className="icon-btn"
+                          aria-label={t('admin.changeDetails')}
+                          onClick={() => setModal(a)}
+                        >
                           <Eye size={17} />
                         </button>
                       </td>
@@ -391,11 +401,11 @@ export function Audit({ session }: { session: Session }) {
         )}
       </div>
       {modal && (
-        <Dialog title="جزئیات فعالیت" onClose={() => setModal(null)} wide>
+        <Dialog title={t('admin.activityDetails')} onClose={() => setModal(null)} wide>
           <div className="dialog-body form-grid">
             {[
-              ['پیش از تغییر', modal.before_data],
-              ['پس از تغییر', modal.after_data],
+              [t('admin.before'), modal.before_data],
+              [t('admin.after'), modal.after_data],
             ].map(([name, value]) => (
               <div key={name}>
                 <h3>{name}</h3>
@@ -409,6 +419,7 @@ export function Audit({ session }: { session: Session }) {
   );
 }
 export function Profile({ session, onReload }: { session: Session; onReload: () => Promise<void> }) {
+  const { t } = useI18n();
   const user = session.user!;
   const [d, set] = useState<Row>({ name: user.name, email: user.email, phone: user.phone }),
     [error, setError] = useState(''),
@@ -418,9 +429,9 @@ export function Profile({ session, onReload }: { session: Session; onReload: () 
   return (
     <main className="page">
       <PageTitle
-        overline="حساب کاربری"
-        title="مشخصات من"
-        detail="اطلاعات شخصی و رمز عبور حساب خود را مدیریت کنید."
+        overline={t('admin.account')}
+        title={t('admin.myProfile')}
+        detail={t('admin.profileHint')}
       />
       <section className="panel pad profile-panel">
         <div className="panel-title">
@@ -457,11 +468,11 @@ export function Profile({ session, onReload }: { session: Session; onReload: () 
         >
           <div className="form-grid">
             <label>
-              نام کامل
+              {t('admin.fullName')}
               <input required value={d.name ?? ''} onChange={(e) => update('name', e.target.value)} />
             </label>
             <label>
-              ایمیل
+              {t('admin.email')}
               <input
                 type="email"
                 dir="ltr"
@@ -470,17 +481,17 @@ export function Profile({ session, onReload }: { session: Session; onReload: () 
               />
             </label>
             <label>
-              شماره تماس
+              {t('admin.phone')}
               <input dir="ltr" value={d.phone ?? ''} onChange={(e) => update('phone', e.target.value)} />
             </label>
           </div>
           <div className="embedded-panel">
             <div className="panel-title">
-              <LockKeyhole size={18} /> تغییر رمز عبور
+              <LockKeyhole size={18} /> {t('admin.changePassword')}
             </div>
             <div className="form-grid">
               <label>
-                رمز فعلی
+                {t('admin.currentPassword')}
                 <input
                   dir="ltr"
                   autoComplete="current-password"
@@ -491,7 +502,7 @@ export function Profile({ session, onReload }: { session: Session; onReload: () 
                 />
               </label>
               <label>
-                رمز جدید
+                {t('admin.newPassword')}
                 <input
                   dir="ltr"
                   autoComplete="new-password"
@@ -505,11 +516,11 @@ export function Profile({ session, onReload }: { session: Session; onReload: () 
           </div>
           <div className="row-actions">
             <button className="btn primary" disabled={busy}>
-              <Save size={17} /> ذخیرهٔ مشخصات
+              <Save size={17} /> {t('admin.saveProfile')}
             </button>
             {saved && (
               <div className="good">
-                <Check size={18} /> ذخیره شد
+                <Check size={18} /> {t('common.saved')}
               </div>
             )}
           </div>

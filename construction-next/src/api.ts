@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Role } from '../shared/catalog';
+import { translate, type Key, type Lang } from './i18n';
 
 export type Row = Record<string, any>;
 export interface User {
@@ -35,6 +36,15 @@ export const query = (v: Record<string, unknown>) => {
     if (value !== undefined && value !== null && value !== '') p.set(k, String(value));
   return p.size ? '?' + p : '';
 };
+/** Reads the stored interface language without importing the whole preferences module. */
+export function preferredLang(): Lang {
+  try {
+    const lang = JSON.parse(localStorage.getItem('bonyaad_prefs_v1') || '{}').lang;
+    return lang === 'ps' || lang === 'en' ? lang : 'fa';
+  } catch {
+    return 'fa';
+  }
+}
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -55,15 +65,18 @@ export async function api<T = Row>(
       method,
       signal,
       credentials: 'same-origin',
-      headers:
-        body == null
-          ? { 'x-bonyaad-request': '1' }
-          : { 'x-bonyaad-request': '1', 'Content-Type': 'application/json' },
+      headers: {
+        // The server answers in the language the workspace is set to, so a validation message
+        // reads in Pashto, Dari or English exactly like the rest of the screen.
+        'x-bonyaad-request': '1',
+        'x-bonyaad-lang': preferredLang(),
+        ...(body == null ? {} : { 'Content-Type': 'application/json' }),
+      },
       body: body == null ? undefined : JSON.stringify(body),
     });
   } catch (e) {
     if (signal?.aborted && signal.reason?.name !== 'TimeoutError') throw e;
-    throw new ApiError(0, 'ارتباط با سرور برقرار نیست. اتصال شبکه را بررسی کنید.');
+    throw new ApiError(0, 'network');
   }
   if (!r.ok) {
     if (r.status === 423 && !url.startsWith('/api/license/'))
@@ -71,11 +84,21 @@ export async function api<T = Row>(
     if (r.status === 401 && !['/api/login', '/api/desktop/connect', '/api/license/status'].includes(url))
       window.dispatchEvent(new Event('bonyaad:session-expired'));
     const e = await r.json().catch(() => null);
-    throw new ApiError(r.status, e?.error || 'دریافت اطلاعات ناموفق بود.');
+    throw new ApiError(r.status, e?.error || 'fetch-failed');
   }
   return r.json() as Promise<T>;
 }
-export const message = (e: unknown) => (e instanceof Error ? e.message : 'عملیات انجام نشد.');
+const FALLBACKS: Record<string, Key> = {
+  network: 'api.network',
+  'fetch-failed': 'api.fetchFailed',
+  failed: 'api.failed',
+};
+/** Turns any thrown value into a sentence in the reader's language. */
+export const message = (e: unknown) => {
+  const text = e instanceof Error ? e.message : 'failed';
+  const key = FALLBACKS[text];
+  return key ? translate(preferredLang())(key) : text;
+};
 export function useRemote<T>(url: string | null, refresh = 0) {
   const [state, set] = useState<{ url: string | null; refresh: number; data: T | null; error: string }>({
     url: null,

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Route, Routes, useParams } from 'react-router-dom';
 import '@fontsource-variable/vazirmatn';
+import '@fontsource-variable/inter';
 import './style.css';
 import { api, message, type Session } from './api';
 import { Brand, Empty, ErrorBox, Loading } from './ui';
@@ -11,6 +12,9 @@ import { Records } from './records';
 import { Attendance, Reports } from './operations';
 import { Audit, Profile, Users } from './admin';
 import { LicenseBoundary, FirstAdmin } from './activation';
+import { PreferencesProvider } from './prefs';
+import { AppSettings } from './settings';
+import { useI18n } from './i18n';
 
 function RecordRoute({
   project,
@@ -33,6 +37,7 @@ function RecordRoute({
   );
 }
 function App() {
+  const { t } = useI18n();
   const [session, setSession] = useState<Session | null>(null),
     [error, setError] = useState(''),
     [project, setCurrent] = useState<number | null>(null);
@@ -79,7 +84,7 @@ function App() {
         {error ? (
           <ErrorBox text={error} onRetry={() => void reload(true).catch((e) => setError(message(e)))} />
         ) : (
-          <Loading label="در حال آماده‌سازی فضای کاری…" />
+          <Loading label={t('common.startup')} />
         )}
       </main>
     );
@@ -98,16 +103,17 @@ function App() {
         <Route path="/users" element={<Users session={session} onReload={() => reload()} />} />
         <Route path="/audit" element={<Audit session={session} />} />
         <Route path="/profile" element={<Profile session={session} onReload={() => reload()} />} />
+        <Route path="/settings" element={<AppSettings session={session} />} />
         <Route
           path="*"
           element={
             <main className="page">
               <Empty
-                title="صفحه پیدا نشد"
-                description="برای ادامه به داشبورد برگردید."
+                title={t('common.notFound')}
+                description={t('common.notFoundHint')}
                 action={
                   <Link className="btn primary" to="/">
-                    داشبورد
+                    {t('common.dashboard')}
                   </Link>
                 }
               />
@@ -119,9 +125,11 @@ function App() {
   );
 }
 createRoot(document.getElementById('root')!).render(
-  <BrowserRouter>
-    <LicenseBoundary>
-      <App />
-    </LicenseBoundary>
-  </BrowserRouter>,
+  <PreferencesProvider>
+    <BrowserRouter>
+      <LicenseBoundary>
+        <App />
+      </LicenseBoundary>
+    </BrowserRouter>
+  </PreferencesProvider>,
 );

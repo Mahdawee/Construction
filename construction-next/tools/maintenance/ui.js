@@ -1,4 +1,8 @@
 import { byId, element, fa, notify, request } from './client.js';
+import { mountPrefs } from './kit.js';
+import { ts } from './i18n.js';
+
+mountPrefs(byId('prefs'));
 
 let busy = false;
 const actions = byId('operation'),
@@ -98,7 +102,7 @@ byId('inspect-form').addEventListener('submit', (e) => {
     if (actions.value === 'create-demo') {
       if (!window.confirm('دموی تازه با دادهٔ ساختگی در مسیر ثابت ساخته شود؟')) return;
       const made = await request('create-demo', 'POST', {});
-      notify('دمو ساخته و ثبت شد. با npm run preview:demo باز می‌شود.');
+      notify(ts('دمو ساخته و ثبت شد. با npm run preview:demo باز می‌شود.'));
       showResult(made);
       await locate();
       return;
@@ -120,21 +124,21 @@ byId('inspect-form').addEventListener('submit', (e) => {
     byId('confirmation').textContent = state.code;
     byId('preview').hidden = false;
     byId('placeholder').hidden = true;
-    notify('هدف تأیید اولیه شد. پیش‌نمایش تا پنج دقیقه معتبر است.');
+    notify(ts('هدف تأیید اولیه شد. پیش‌نمایش تا پنج دقیقه معتبر است.'));
   }, 'در حال بررسی مسیر و دیتابیس…');
 });
 byId('execute-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const payload = { code: byId('code').value, reviewed: byId('reviewed').checked };
   if (payload.code !== byId('confirmation').textContent) {
-    notify('عبارت تأیید دقیقاً مطابق نوشته نیست.', 'error');
+    notify(ts('عبارت تأیید دقیقاً مطابق نوشته نیست.'), 'error');
     return;
   }
   void run(async () => {
     try {
       const output = await request('execute', 'POST', payload);
       showResult(output);
-      notify('عملیات موفق شد. حالا می‌توانید بنیاد را روی همان مسیر باز کنید.');
+      notify(ts('عملیات موفق شد. حالا می‌توانید بنیاد را روی همان مسیر باز کنید.'));
     } finally {
       clear();
       await locate();
@@ -164,7 +168,7 @@ const serviceState = async () => {
   const office = officePath();
   if (!office) {
     byId('service-state').textContent = 'مسیر دیتابیس دفتر را وارد کنید.';
-    return notify('اول مسیر دیتابیس دفتر را وارد کنید.', 'error');
+    return notify(ts('اول مسیر دیتابیس دفتر را وارد کنید.'), 'error');
   }
   const state = await request(`service?office=${encodeURIComponent(office)}`);
   const line = (entry, label) =>
@@ -184,7 +188,7 @@ byId('check-service').addEventListener(
   () =>
     void run(async () => {
       await serviceState();
-      notify('وضعیت خوانده شد.');
+      notify(ts('وضعیت خوانده شد.'));
     }, 'در حال بررسی قفل‌ها…'),
 );
 const stopService = (force) =>

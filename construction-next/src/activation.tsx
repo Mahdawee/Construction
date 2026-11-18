@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react';
 import {
   ArrowRight,
+  BadgeCheck,
   ClipboardCopy,
+  ClipboardPaste,
+  FileCheck2,
   KeyRound,
   RefreshCw,
   ShieldCheck,
+  ShoppingCart,
+  Sparkles,
   Upload,
   UserRound,
 } from 'lucide-react';
@@ -12,6 +17,8 @@ import { Link, useLocation } from 'react-router-dom';
 import type { LicenseStatus } from '../shared/licensing';
 import { api, message } from './api';
 import { Brand, ErrorBox, Loading } from './ui';
+import { useI18n } from './i18n';
+import type { Key } from './i18n/messages';
 
 const desktopToken = /^#desktop=([A-Za-z0-9_-]{43})$/.exec(location.hash)?.[1];
 if (desktopToken) history.replaceState(history.state, '', location.pathname + location.search);
@@ -33,33 +40,32 @@ function connect() {
     });
   return connecting;
 }
-const kabuli = new Intl.DateTimeFormat('fa-AF-u-ca-persian', {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-  timeZone: 'Asia/Kabul',
-});
-const dates = (seconds: number) => kabuli.format(new Date(seconds * 1000)) + ' (کابل)';
-const reasons: Record<LicenseStatus['reason'], string> = {
-  demo: 'فضای آزمایشی',
-  active: 'مجوز فعال است',
-  missing: 'فعال‌سازی بنیاد',
-  expired: 'مهلت مجوز تمام شد',
-  revoked: 'مجوز لغو شده است',
-  clock: 'ساعت دستگاه را بررسی کنید',
-  integrity: 'وضعیت محلی مجوز معتبر نیست',
+const reasons: Record<LicenseStatus['reason'], Key> = {
+  demo: 'license.state.demo',
+  active: 'license.state.active',
+  trial: 'license.state.trial',
+  missing: 'license.state.missing',
+  expired: 'license.state.expired',
+  revoked: 'license.state.revoked',
+  clock: 'license.state.clock',
+  integrity: 'license.state.integrity',
 };
-const guidance: Partial<Record<LicenseStatus['reason'], string>> = {
-  missing: 'تا دریافت مجوز امضاشده ورود و اطلاعات کاری در دسترس نیست.',
-  expired: 'سقف هر نوبت اعتبار ۲۴ ساعت است. تمدید آنلاین را بررسی کنید یا فایل تازه بگیرید.',
-  revoked: 'صادرکننده مجوز این نصب را لغو کرده است. با کارفرما تماس بگیرید.',
-  clock: 'ساعت، تاریخ و همگام‌سازی دستگاه یا سرور را بررسی کنید. سپس وضعیت را تازه کنید.',
-  integrity:
-    'فایل‌های وضعیت را دستکاری یا حذف نکنید. از مسئول نصب بخواهید وضعیت را با صادرکننده بررسی کند.',
+const guidance: Partial<Record<LicenseStatus['reason'], Key>> = {
+  missing: 'license.guide.missing',
+  expired: 'license.guide.expired',
+  revoked: 'license.guide.revoked',
+  clock: 'license.guide.clock',
+  integrity: 'license.guide.integrity',
+  demo: 'license.guide.demo',
 };
+
+/** Where the licence gate is asked for the current state; shared by the banner and the page. */
+export const licenseUrl = '/api/license/status';
 
 export function LicenseBoundary({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<LicenseStatus | null>(null),
     [error, setError] = useState('');
+  const { t } = useI18n();
   const current = useRef(0);
   const location = useLocation();
   const refresh = useCallback(async () => {
@@ -105,11 +111,13 @@ export function LicenseBoundary({ children }: { children: ReactNode }) {
     };
   }, [refresh]);
   useEffect(() => {
-    if (status?.mode !== 'licensed' || !status.active || !status.remainingSeconds) return;
+    if (status?.mode !== 'licensed' || !status.active) return;
+    const until = status.reason === 'trial' ? status.trial?.remainingSeconds : status.remainingSeconds;
+    if (!until) return;
     const timer = setTimeout(() => {
       setStatus(null);
       void refresh();
-    }, status.remainingSeconds * 1000);
+    }, until * 1000);
     return () => clearTimeout(timer);
   }, [status, refresh]);
   useEffect(() => {
@@ -123,38 +131,46 @@ export function LicenseBoundary({ children }: { children: ReactNode }) {
         {error ? (
           <ErrorBox text={error} onRetry={() => void refresh()} />
         ) : (
-          <Loading label="در حال بررسی مجوز نصب…" />
+          <Loading label={t('license.checking')} />
         )}
       </main>
     );
-  // A local installation must activate before the first admin exists, so /license cannot be
-  // skipped by navigating away; the standalone demo simply shows the activation card.
+  // A local installation must activate (or start the trial) before the first admin exists, so
+  // `/license` cannot be skipped by navigating away; the standalone demo shows the same page.
   if (status.mode === 'licensed' && status.desktop && !status.active)
     return <Activation status={status} refresh={refresh} />;
-  if (status.mode === 'licensed' && (!status.active || location.pathname === '/license'))
+  // `/license` is also reachable from Settings, so it opens the same page in demo runs instead
+  // of falling through to "page not found".
+  if (location.pathname === '/license' || (status.mode === 'licensed' && !status.active))
     return <Activation status={status} refresh={refresh} />;
-  return children;
+  return <>{children}</>;
 }
+
 function Activation({ status, refresh }: { status: LicenseStatus; refresh: () => Promise<void> }) {
+  const i18n = useI18n();
+  const { t, n, dateTime } = i18n;
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
-    [note, setNote] = useState('');
+    [note, setNote] = useState(''),
+    [tab, setTab] = useState<'file' | 'paste'>('file'),
+    [text, setText] = useState('');
   const keyInput = useRef<HTMLInputElement>(null),
     [file, setFile] = useState<File | null>(null);
+  const trial = status.trial,
+    trialDays = trial?.remainingSeconds ? Math.ceil(trial.remainingSeconds / 86_400) : 0;
+  const canTrial = status.desktop && !trial?.used && status.reason === 'missing';
   const run = async (fn: () => Promise<LicenseStatus>, importing = false) => {
     setBusy(true);
     setError('');
     setNote('');
     try {
       const result = await fn();
-      setNote(
-        result.active
-          ? importing
-            ? 'فایل مجوز پذیرفته شد.'
-            : 'مجوز فعلی معتبر است.'
-          : 'مجوز معتبر تازه دریافت نشد. تاریخ، اتصال یا فایل مجوز را بررسی کنید.',
-      );
-      if (importing) setFile(null);
+      setNote(t(result.active ? 'license.currentOk' : 'license.rejected'));
+      if (importing && result.active) setNote(t('license.accepted'));
+      if (importing) {
+        setFile(null);
+        setText('');
+      }
       await refresh();
     } catch (e) {
       setError(message(e));
@@ -162,15 +178,20 @@ function Activation({ status, refresh }: { status: LicenseStatus; refresh: () =>
       setBusy(false);
     }
   };
+  const submitFile = async (): Promise<LicenseStatus> => {
+    if (!file) throw new Error(t('license.emptyText'));
+    if (file.size > 12_000) throw new Error(t('license.fileTooBig'));
+    return api<LicenseStatus>('/api/license/import', 'POST', { file: await file.text() });
+  };
   const copy = async () => {
     if (!status.machineKey) return;
     try {
       await navigator.clipboard.writeText(status.machineKey);
-      setNote('Machine Key کاپی شد.');
+      setNote(t('license.keyCopied'));
     } catch {
       keyInput.current?.focus();
       keyInput.current?.select();
-      setNote('کلید انتخاب شد؛ Ctrl+C را بزنید.');
+      setNote(t('license.keySelected'));
     }
   };
   return (
@@ -179,86 +200,202 @@ function Activation({ status, refresh }: { status: LicenseStatus; refresh: () =>
         <Brand />
         <div>
           <div className="license-rail-mark">
-            <KeyRound size={26} />
+            {status.reason === 'trial' ? <Sparkles size={26} /> : <KeyRound size={26} />}
           </div>
-          <h1>مجوز نصب</h1>
-          <p>دسترسی به دفتر مالی تنها با مجوز معتبر همین نصب باز می‌شود.</p>
+          <h1>{t('license.title')}</h1>
+          <p>{t('license.rail')}</p>
         </div>
-        <small>بنیاد · حفاظت از فضای کاری</small>
+        <small>{t('license.railFoot')}</small>
       </aside>
       <section className="license-card panel" aria-labelledby="license-heading">
         <span className={`license-pill ${status.active ? 'ok' : 'wait'}`}>
           {status.active ? <ShieldCheck size={16} /> : <KeyRound size={16} />}{' '}
-          {status.active ? 'فعال' : 'قفل'}
+          {status.active ? t('license.open') : t('license.locked')}
         </span>
-        <h2 id="license-heading">{reasons[status.reason]}</h2>
-        <p>
-          {status.mode === 'demo'
-            ? 'این یک فضای نمایشی است. برای دیدن جریان واقعی مجوز، برنامه را با گزینهٔ مجوز اجرا کنید.'
-            : (guidance[status.reason] ?? 'مدت اعتبار این نوبت و روش تمدید را در پایین بررسی کنید.')}
-        </p>
+        <h2 id="license-heading">{t(reasons[status.reason])}</h2>
+        <p>{guidance[status.reason] ? t(guidance[status.reason]!) : t('license.guide.missing')}</p>
+
+        {status.reason === 'trial' && trial?.endsAt && (
+          <div className="trial-strip">
+            <Sparkles size={18} />
+            <div>
+              <strong>{t('trial.active')}</strong>
+              <small>
+                {n(trialDays)} {t('trial.remaining')} · {t('trial.endsOn')} {dateTime(trial.endsAt)}
+              </small>
+            </div>
+            <span className="trial-days">
+              {n(trialDays)}
+              <small>{t('common.days')}</small>
+            </span>
+          </div>
+        )}
+
         <div className="license-info">
-          <label htmlFor="machine-key">
-            کلید دستگاه / <span dir="ltr">Machine Key</span>
-          </label>
+          <label htmlFor="machine-key">{t('license.machineKey')}</label>
           <div className="license-copy">
             <input id="machine-key" ref={keyInput} dir="ltr" readOnly value={status.machineKey ?? ''} />
-            <button type="button" className="btn" onClick={() => void copy()} aria-label="کاپی کلید دستگاه">
-              <ClipboardCopy size={17} /> کاپی
+            <button
+              type="button"
+              className="btn"
+              onClick={() => void copy()}
+              aria-label={t('license.copyKey')}
+            >
+              <ClipboardCopy size={17} /> {t('common.copy')}
             </button>
           </div>
-          <small>
-            {status.desktop
-              ? 'این کلید را برای کارفرما بفرستید. کلید به‌تنهایی مجوز نیست.'
-              : 'این کلید مربوط به میزبان نصب است، نه کمپیوتر مراجعه‌کننده. مسئول سرور باید مجوز را وارد کند.'}
-          </small>
+          <small>{status.desktop ? t('license.keyHint.desktop') : t('license.keyHint.server')}</small>
           {status.fingerprint && (
             <small>
-              اثر انگشت ناشر: <code dir="ltr">{status.fingerprint}</code>
+              {t('license.fingerprint')}: <code dir="ltr">{status.fingerprint}</code>
             </small>
           )}
         </div>
+
         <dl className="license-times">
           <div>
-            <dt>اعتبار فعلی تا</dt>
-            <dd>{status.expiresAt ? dates(status.expiresAt) : '—'}</dd>
+            <dt>{t('license.validUntil')}</dt>
+            <dd>{status.expiresAt ? dateTime(status.expiresAt) : '—'}</dd>
           </div>
           <div>
-            <dt>روش تمدید</dt>
-            <dd>{status.renewal === 'automatic' ? 'آنلاین با فایل پشتیبان' : 'فایل تازه از کارفرما'}</dd>
+            <dt>{t('license.renewalMethod')}</dt>
+            <dd>
+              {status.renewal === 'automatic' ? t('license.renewal.auto') : t('license.renewal.manual')}
+            </dd>
           </div>
         </dl>
+
         {status.canImport && (
-          <form
-            className="license-import"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (file)
-                void run(async () => {
-                  if (file.size > 12_000) throw new Error('حجم فایل مجوز نامعتبر است.');
-                  return api<LicenseStatus>('/api/license/import', 'POST', { file: await file.text() });
-                }, true);
-            }}
-          >
-            <label htmlFor="activation-file">فایل فعال‌سازی امضاشده</label>
-            <input
-              id="activation-file"
-              type="file"
-              accept=".bonyaad-license,.json"
-              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-              disabled={busy}
-            />
-            <button className="btn primary" disabled={!file || busy}>
-              <Upload size={17} /> وارد کردن فایل
-            </button>
-          </form>
+          <div className="license-import">
+            <div className="segmented" role="tablist" aria-label={t('license.import')}>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'file'}
+                className={tab === 'file' ? 'selected' : ''}
+                onClick={() => setTab('file')}
+              >
+                <Upload size={15} /> {t('license.tab.file')}
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={tab === 'paste'}
+                className={tab === 'paste' ? 'selected' : ''}
+                onClick={() => setTab('paste')}
+              >
+                <ClipboardPaste size={15} /> {t('license.tab.paste')}
+              </button>
+            </div>
+            {tab === 'file' ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void run(() => submitFile(), true);
+                }}
+              >
+                <label className="file-drop" htmlFor="activation-file">
+                  <Upload size={22} />
+                  <span>{file ? file.name : t('license.noFile')}</span>
+                  <small>{t('license.uploadFile')} · .bonyaad-license / .json</small>
+                  <input
+                    id="activation-file"
+                    type="file"
+                    accept=".bonyaad-license,.json,application/json,text/plain"
+                    onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+                    disabled={busy}
+                  />
+                </label>
+                <button className="btn primary" disabled={!file || busy}>
+                  <FileCheck2 size={17} /> {t('license.upload')}
+                </button>
+              </form>
+            ) : (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void run(async () => {
+                    if (!text.trim()) throw new Error(t('license.emptyText'));
+                    return api<LicenseStatus>('/api/license/import', 'POST', { file: text });
+                  }, true);
+                }}
+              >
+                <label htmlFor="activation-text">{t('license.paste')}</label>
+                <textarea
+                  id="activation-text"
+                  dir="ltr"
+                  rows={5}
+                  value={text}
+                  onChange={(e) => setText(e.target.value)}
+                  placeholder={t('license.pastePlaceholder')}
+                  disabled={busy}
+                />
+                <small>{t('license.pasteHint', { format: 'bonyaad-activation-v1' })}</small>
+                <button className="btn primary" disabled={!text.trim() || busy}>
+                  <FileCheck2 size={17} /> {t('license.pasteSubmit')}
+                </button>
+              </form>
+            )}
+          </div>
         )}
+
+        {canTrial && (
+          <div className="trial-offer">
+            <div>
+              <strong>
+                <Sparkles size={16} /> {t('trial.start')}
+              </strong>
+              <small>{t('trial.startHint')}</small>
+            </div>
+            <button
+              type="button"
+              className="btn gold"
+              disabled={busy}
+              onClick={() => void run(() => api<LicenseStatus>('/api/license/trial', 'POST'))}
+            >
+              {busy ? t('trial.starting') : t('trial.start')}
+            </button>
+          </div>
+        )}
+        {trial?.used && !trial.active && status.reason !== 'active' && (
+          <div className="trial-offer ended">
+            <div>
+              <strong>{t('trial.ended')}</strong>
+              <small>{t('license.guide.trialEnded')}</small>
+            </div>
+            <a
+              className="btn"
+              href="#howto"
+              onClick={(e) => (
+                e.currentTarget.closest('.license-card')?.scrollTo({ top: 9999 }),
+                undefined
+              )}
+            >
+              <ShoppingCart size={16} /> {t('trial.buy')}
+            </a>
+          </div>
+        )}
+
         {error && <ErrorBox text={error} />}
         {note && (
           <small className="license-note" role="status">
             {note}
           </small>
         )}
+
+        <div className="howto" id="howto">
+          <h3>{t('trial.howtoTitle')}</h3>
+          <ol>
+            <li>{t('trial.howto1')}</li>
+            <li>{t('trial.howto2')}</li>
+            <li>{t('trial.howto3')}</li>
+            <li>{t('trial.howto4')}</li>
+          </ol>
+          <small>
+            <BadgeCheck size={14} /> {t('trial.device')}
+          </small>
+        </div>
+
         <div className="row-actions">
           {status.renewal === 'automatic' ? (
             <button
@@ -266,16 +403,26 @@ function Activation({ status, refresh }: { status: LicenseStatus; refresh: () =>
               disabled={busy}
               onClick={() => void run(() => api<LicenseStatus>('/api/license/renew', 'POST'))}
             >
-              <RefreshCw size={16} /> بررسی تمدید آنلاین
+              <RefreshCw size={16} /> {t('license.checkRenewal')}
             </button>
           ) : (
-            <button className="btn" disabled={busy} onClick={() => void refresh()}>
-              <RefreshCw size={16} /> بررسی دوباره
+            <button
+              className="btn"
+              disabled={busy}
+              onClick={() =>
+                void run(async () => {
+                  const fresh = await api<LicenseStatus>('/api/license/status');
+                  await refresh();
+                  return fresh;
+                })
+              }
+            >
+              <RefreshCw size={16} /> {t('license.checkAgain')}
             </button>
           )}
           {status.active && (
             <Link className="btn" to="/">
-              <ArrowRight size={17} /> بازگشت به برنامه
+              <ArrowRight size={17} /> {t('license.backToApp')}
             </Link>
           )}
         </div>
@@ -283,7 +430,9 @@ function Activation({ status, refresh }: { status: LicenseStatus; refresh: () =>
     </main>
   );
 }
+
 export function FirstAdmin({ reload }: { reload: () => Promise<void> }) {
+  const { t } = useI18n();
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   async function submit(e: FormEvent<HTMLFormElement>) {
@@ -292,7 +441,7 @@ export function FirstAdmin({ reload }: { reload: () => Promise<void> }) {
     setError('');
     const data = new FormData(e.currentTarget);
     try {
-      if (data.get('password') !== data.get('repeat')) throw new Error('تکرار رمز عبور یکسان نیست.');
+      if (data.get('password') !== data.get('repeat')) throw new Error(t('firstAdmin.mismatch'));
       await api('/api/setup', 'POST', {
         name: data.get('name'),
         username: data.get('username'),
@@ -313,21 +462,21 @@ export function FirstAdmin({ reload }: { reload: () => Promise<void> }) {
           <div className="license-rail-mark">
             <UserRound size={26} />
           </div>
-          <h1>آماده‌سازی دفتر</h1>
-          <p>این نصب فعال است. برای شروع، حساب مسئول بنیاد را بسازید.</p>
+          <h1>{t('firstAdmin.ready')}</h1>
+          <p>{t('firstAdmin.rail')}</p>
         </div>
-        <small>به‌جای حساب مشترک برای هر کاربر حساب جدا بسازید.</small>
+        <small>{t('firstAdmin.railFoot')}</small>
       </aside>
       <section className="license-card panel">
-        <h2>ایجاد مدیر نخست</h2>
-        <p>این مرحله فقط در نصب محلی خالی و بعد از فعال‌سازی نمایش داده می‌شود.</p>
+        <h2>{t('firstAdmin.title')}</h2>
+        <p>{t('firstAdmin.hint')}</p>
         <form className="license-setup" onSubmit={(e) => void submit(e)}>
           <label>
-            نام مدیر
+            {t('firstAdmin.name')}
             <input name="name" autoComplete="name" maxLength={180} required />
           </label>
           <label>
-            نام کاربری
+            {t('firstAdmin.username')}
             <input
               name="username"
               dir="ltr"
@@ -337,7 +486,7 @@ export function FirstAdmin({ reload }: { reload: () => Promise<void> }) {
             />
           </label>
           <label>
-            رمز عبور
+            {t('firstAdmin.password')}
             <input
               name="password"
               dir="ltr"
@@ -349,7 +498,7 @@ export function FirstAdmin({ reload }: { reload: () => Promise<void> }) {
             />
           </label>
           <label>
-            تکرار رمز عبور
+            {t('firstAdmin.repeat')}
             <input
               name="repeat"
               dir="ltr"
@@ -362,11 +511,11 @@ export function FirstAdmin({ reload }: { reload: () => Promise<void> }) {
           </label>
           {error && <ErrorBox text={error} />}
           <button className="btn primary" disabled={busy}>
-            ساخت حساب مدیر
+            {t('firstAdmin.submit')}
           </button>
         </form>
         <Link className="text-btn" to="/license">
-          وضعیت مجوز دستگاه
+          {t('firstAdmin.licenseLink')}
         </Link>
       </section>
     </main>

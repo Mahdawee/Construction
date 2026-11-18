@@ -60,8 +60,29 @@ export function toolApp(token: string, port: number, files: { html: string; js: 
     reply.type('text/html; charset=utf-8').send(await readFile(files.html)),
   );
   // Shared assets live once in tools/ui; each tool folder owns only its own page and script.
-  app.get('/tool.css', async (_req, reply) =>
-    reply.type('text/css; charset=utf-8').send(await readFile(join(sharedUi, 'tool.css'))),
+  // The tool CSP forbids external hosts, so the interface font is streamed from the app's own
+  // font package instead of a CDN — the same Vazirmatn the app renders with.
+  app.get('/font.woff2', async (_req, reply) =>
+    reply
+      .type('font/woff2')
+      .header('Cache-Control', 'public, max-age=31536000, immutable')
+      .send(
+        await readFile(
+          join(
+            dirname(fileURLToPath(import.meta.url)),
+            '../node_modules/@fontsource-variable/vazirmatn/files/vazirmatn-arabic-wght-normal.woff2',
+          ),
+        ),
+      ),
+  );
+  app.get('/kit.css', async (_req, reply) =>
+    reply.type('text/css; charset=utf-8').send(await readFile(join(sharedUi, 'kit.css'))),
+  );
+  app.get('/i18n.js', async (_req, reply) =>
+    reply.type('text/javascript; charset=utf-8').send(await readFile(join(sharedUi, 'i18n.js'))),
+  );
+  app.get('/kit.js', async (_req, reply) =>
+    reply.type('text/javascript; charset=utf-8').send(await readFile(join(sharedUi, 'kit.js'))),
   );
   app.get('/client.js', async (_req, reply) =>
     reply.type('text/javascript; charset=utf-8').send(await readFile(join(sharedUi, 'client.js'))),

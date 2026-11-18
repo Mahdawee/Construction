@@ -1,0 +1,82 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from 'react';
+import { I18nContext, createI18n, type I18n } from './i18n';
+import {
+  DEFAULTS,
+  langMeta,
+  readPreferences,
+  writePreferences,
+  type Lang,
+  type Preferences,
+} from './i18n/preferences';
+
+interface PrefsApi {
+  prefs: Preferences;
+  i18n: I18n;
+  update: (patch: Partial<Preferences>) => void;
+  reset: () => void;
+}
+
+const PrefsContext = createContext<PrefsApi>({
+  prefs: DEFAULTS,
+  i18n: createI18n(DEFAULTS),
+  update: () => {},
+  reset: () => {},
+});
+export const usePrefs = () => useContext(PrefsContext);
+
+/** Applies theme, accent, direction, font size and density to the whole document. */
+function apply(prefs: Preferences) {
+  const root = document.documentElement;
+  const dark =
+    prefs.theme === 'dark' ||
+    (prefs.theme === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
+  root.dataset.theme = dark ? 'dark' : 'light';
+  root.dataset.accent = prefs.accent;
+  root.dataset.density = prefs.density;
+  root.dataset.lang = prefs.lang;
+  root.lang = langMeta(prefs.lang).bcp;
+  root.dir = langMeta(prefs.lang).dir;
+  root.style.setProperty('--font-scale', String(prefs.fontSize / 14));
+  root.style.colorScheme = dark ? 'dark' : 'light';
+}
+
+export function PreferencesProvider({ children }: { children: ReactNode }) {
+  const [prefs, setPrefs] = useState<Preferences>(readPreferences);
+  useEffect(() => {
+    apply(prefs);
+    writePreferences(prefs);
+  }, [prefs]);
+  useEffect(() => {
+    if (prefs.theme !== 'system' || !window.matchMedia) return;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const listener = () => apply(prefs);
+    media.addEventListener('change', listener);
+    return () => media.removeEventListener('change', listener);
+  }, [prefs]);
+  const update = useCallback(
+    (patch: Partial<Preferences>) => setPrefs((old) => ({ ...old, ...patch })),
+    [],
+  );
+  const reset = useCallback(() => setPrefs({ ...DEFAULTS }), []);
+  const i18n = useMemo(() => createI18n(prefs), [prefs]);
+  return (
+    <PrefsContext.Provider value={{ prefs, i18n, update, reset }}>
+      <I18nContext.Provider value={i18n}>{children}</I18nContext.Provider>
+    </PrefsContext.Provider>
+  );
+}
+
+/** The same three languages, for the operator tools that run outside React. */
+export const languageOptions: { id: Lang; label: string }[] = [
+  { id: 'fa', label: 'دری' },
+  { id: 'ps', label: 'پښتو' },
+  { id: 'en', label: 'English' },
+];

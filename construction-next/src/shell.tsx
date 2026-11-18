@@ -15,10 +15,8 @@ import {
   Construction,
   FileSignature,
   FileText,
-  FolderKanban,
   Gauge,
   HandCoins,
-  History,
   LayoutGrid,
   LogOut,
   MapPin,
@@ -34,61 +32,72 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { roles } from '../shared/catalog';
-import { dateLabel, today } from '../shared/values';
 import { api, message, type Session } from './api';
 import { Brand, ErrorBox } from './ui';
+import { useI18n } from './i18n';
+import type { Key } from './i18n/messages';
+import type { LicenseStatus } from '../shared/licensing';
+import { usePrefs } from './prefs';
+import { LicenseBanner } from './license-banner';
 
-type NavItem = [string, string, LucideIcon];
-const groups: { label: string; entries: NavItem[]; admin?: boolean }[] = [
+type NavItem = [string, string, Key, LucideIcon];
+// The sidebar carries the daily work only. Every administrative page now lives under one
+// "Settings" entry, which keeps the rail short and stops it from reading like a sitemap.
+const groups: { label: Key; entries: NavItem[] }[] = [
   {
-    label: 'فضای کاری',
+    label: 'nav.workspace',
     entries: [
-      ['/', 'داشبورد', LayoutGrid],
-      ['/reports', 'راپورها', ChartNoAxesCombined],
+      ['/', 'nav.dashboard', 'nav.dashboard', LayoutGrid],
+      ['/reports', 'nav.reports', 'nav.reports', ChartNoAxesCombined],
     ],
   },
   {
-    label: 'دفتر مالی',
+    label: 'nav.ledger',
     entries: [
-      ['/m/receipts', 'رسیدات پول', Wallet],
-      ['/m/expenses', 'مصارف', Receipt],
-      ['/m/kahta', 'کهاته‌ها', BookOpen],
-      ['/m/advances', 'پیش‌پرداخت‌ها', HandCoins],
-      ['/m/revenue', 'عواید صرافی', Coins],
+      ['/m/receipts', 'nav.receipts', 'nav.receipts', Wallet],
+      ['/m/expenses', 'nav.expenses', 'nav.expenses', Receipt],
+      ['/m/kahta', 'nav.kahta', 'nav.kahta', BookOpen],
+      ['/m/advances', 'nav.advances', 'nav.advances', HandCoins],
+      ['/m/revenue', 'nav.revenue', 'nav.revenue', Coins],
     ],
   },
   {
-    label: 'عملیات پروژه',
+    label: 'nav.operations',
     entries: [
-      ['/m/customers', 'مشتریان', Users],
-      ['/m/contracts', 'قراردادها', FileSignature],
-      ['/m/settlements', 'تسویهٔ قراردادی‌ها', ClipboardCheck],
-      ['/m/machinery', 'ماشین‌آلات', Truck],
-      ['/m/logbook', 'لاگ‌بوک', Construction],
+      ['/m/customers', 'nav.customers', 'nav.customers', Users],
+      ['/m/contracts', 'nav.contracts', 'nav.contracts', FileSignature],
+      ['/m/settlements', 'nav.settlements', 'nav.settlements', ClipboardCheck],
+      ['/m/machinery', 'nav.machinery', 'nav.machinery', Truck],
+      ['/m/logbook', 'nav.logbook', 'nav.logbook', Construction],
     ],
   },
   {
-    label: 'منابع بشری',
+    label: 'nav.hr',
     entries: [
-      ['/m/employees', 'کارمندان', Users],
-      ['/attendance', 'حاضری روزانه', CalendarCheck],
-      ['/m/leaves', 'مرخصی‌ها', ClipboardList],
-      ['/m/payroll', 'معاشات', FileText],
+      ['/m/employees', 'nav.employees', 'nav.employees', Users],
+      ['/attendance', 'nav.attendance', 'nav.attendance', CalendarCheck],
+      ['/m/leaves', 'nav.leaves', 'nav.leaves', ClipboardList],
+      ['/m/payroll', 'nav.payroll', 'nav.payroll', FileText],
     ],
   },
   {
-    label: 'مدیریت و تنظیمات',
-    admin: true,
+    label: 'nav.settings',
     entries: [
-      ['/m/projects', 'پروژه‌ها', FolderKanban],
-      ['/users', 'کاربران', Users],
-      ['/m/company', 'مشخصات شرکت', Building2],
-      ['/m/categories', 'کتگوری‌های مصرف', Settings],
-      ['/m/sarafi', 'شرکت‌های صرافی', Coins],
-      ['/audit', 'ثبت فعالیت‌ها', History],
+      ['/settings', 'nav.appSettings', 'nav.settings', Settings],
+      ['/license', 'nav.license', 'nav.license', ShieldCheck],
     ],
   },
 ];
+/** Pages reachable from Settings; used for the breadcrumb and the active state. */
+const subPages: Record<string, Key> = {
+  '/m/company': 'nav.company',
+  '/m/categories': 'nav.categories',
+  '/m/sarafi': 'nav.sarafi',
+  '/m/projects': 'nav.projects',
+  '/users': 'nav.users',
+  '/audit': 'nav.audit',
+  '/profile': 'nav.profile',
+};
 export function Shell({
   session,
   project,
@@ -106,6 +115,7 @@ export function Shell({
     [narrow, setNarrow] = useState(() => localStorage.getItem('bonyaad_nav') === 'small'),
     [menu, setMenu] = useState(''),
     [err, setErr] = useState('');
+  const prefs = usePrefs().prefs;
   const { pathname, search } = useLocation(),
     nav = useNavigate(),
     menus = useRef<HTMLDivElement>(null);
@@ -131,11 +141,27 @@ export function Shell({
       document.removeEventListener('keydown', key);
     };
   }, []);
+  const i18n = useI18n();
+  const { t, tt } = i18n;
+  const todayLabel = i18n.date(new Date());
+  const [license, setLicense] = useState<LicenseStatus | null>(null);
+  useEffect(() => {
+    let live = true;
+    const read = () =>
+      api<LicenseStatus>('/api/license/status', 'GET', undefined, AbortSignal.timeout(8000))
+        .then((v) => live && setLicense(v))
+        .catch(() => {});
+    void read();
+    const timer = setInterval(read, 30_000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [pathname]);
   const user = session.user!,
-    current = session.projects.find((x) => x.id === project),
-    page =
-      groups.flatMap((g) => g.entries).find((x) => x[0] === pathname)?.[1] ??
-      (pathname === '/profile' ? 'حساب من' : 'فضای کاری');
+    current = session.projects.find((x) => x.id === project);
+  const active = groups.flatMap((g) => g.entries).find((x) => x[0] === pathname);
+  const page = active ? t(active[2]) : subPages[pathname] ? t(subPages[pathname]) : t('nav.workspace');
   const logout = async () => {
     setErr('');
     try {
@@ -149,13 +175,17 @@ export function Shell({
   };
   return (
     <div className={`shell ${narrow ? 'min-nav' : ''}`}>
-      {open && <button className="shade" onClick={() => setOpen(false)} aria-label="بستن منو" />}
+      {open && <button className="shade" onClick={() => setOpen(false)} aria-label={t('top.closeNav')} />}
       <aside className={`sidebar ${open ? 'visible' : ''}`}>
         <div className="sidebar-top">
-          <Link to="/" aria-label="بنیاد، داشبورد">
+          <Link to="/" aria-label={t('nav.dashboard')}>
             <Brand tiny={narrow} />
           </Link>
-          <button className="icon-btn mobile-close" aria-label="بستن منو" onClick={() => setOpen(false)}>
+          <button
+            className="icon-btn mobile-close"
+            aria-label={t('top.closeNav')}
+            onClick={() => setOpen(false)}
+          >
             <X size={19} />
           </button>
         </div>
@@ -168,38 +198,40 @@ export function Shell({
             )}
           </div>
           <div>
-            <b>{session.company?.name ?? 'شرکت ساختمانی'}</b>
-            <small>فضای کاری شرکت</small>
+            <b>{session.company?.name ?? t('nav.company')}</b>
+            <small>{t('nav.workspace')}</small>
           </div>
         </div>
-        <nav className="side-nav" aria-label="منوی اصلی">
-          {groups
-            .filter((g) => !g.admin || user.role === 'super_admin')
-            .map((g) => (
-              <div className="nav-group" key={g.label}>
-                <div className="nav-caption">{g.label}</div>
-                {g.entries.map(([url, label, Icon]) => (
-                  <NavLink
-                    key={url}
-                    end={url === '/'}
-                    to={url}
-                    title={label}
-                    className={({ isActive }) => (isActive ? 'nav-link selected' : 'nav-link')}
-                  >
-                    <Icon size={18} />
-                    <span>{label}</span>
-                  </NavLink>
-                ))}
-              </div>
-            ))}
+        <nav className="side-nav" aria-label={t('nav.settings')}>
+          {groups.map((g) => (
+            <div className="nav-group" key={g.label}>
+              <div className="nav-caption">{t(g.label)}</div>
+              {g.entries.map(([url, , labelKey, Icon]) => (
+                <NavLink
+                  key={url}
+                  end={url === '/'}
+                  to={url}
+                  title={t(labelKey)}
+                  className={({ isActive }) =>
+                    isActive || (url === '/settings' && pathname in subPages)
+                      ? 'nav-link selected'
+                      : 'nav-link'
+                  }
+                >
+                  <Icon size={18} />
+                  <span>{t(labelKey)}</span>
+                </NavLink>
+              ))}
+            </div>
+          ))}
         </nav>
         <div className="sidebar-foot">
           <div className="side-foot-icon">
             <ShieldCheck size={17} />
           </div>
           <div>
-            <strong>{session.demo ? 'محیط آزمایشی' : 'فضای کاری خصوصی'}</strong>
-            <small>{session.demo ? 'داده‌های نمونه · نسخهٔ ۰٫۱' : 'نسخهٔ ۰٫۱ · بنیاد'}</small>
+            <strong>{session.demo ? t('top.demoWorkspace') : t('top.privateWorkspace')}</strong>
+            <small>{t('top.version')}</small>
           </div>
         </div>
       </aside>
@@ -208,7 +240,7 @@ export function Shell({
           <div className="breadcrumb">
             <button
               className="icon-btn desktop-menu"
-              aria-label="کوچک یا بزرگ کردن منو"
+              aria-label={t('top.toggleNav')}
               onClick={() =>
                 setNarrow((p) => {
                   localStorage.setItem('bonyaad_nav', p ? 'full' : 'small');
@@ -220,13 +252,13 @@ export function Shell({
             </button>
             <button
               className="icon-btn mobile-menu"
-              aria-label="باز کردن منو"
+              aria-label={t('top.openNav')}
               aria-expanded={open}
               onClick={() => setOpen(true)}
             >
               <Menu size={20} />
             </button>
-            <span>فضای کاری</span>
+            <span>{t('nav.workspace')}</span>
             <span className="crumb-slash">/</span>
             <strong>{page}</strong>
           </div>
@@ -234,11 +266,11 @@ export function Shell({
             <label className="project-picker" title={current?.name}>
               <MapPin size={16} />
               <select
-                aria-label="پروژهٔ جاری"
+                aria-label={t('top.currentProject')}
                 value={project ?? ''}
                 onChange={(e) => setProject(e.target.value ? Number(e.target.value) : null)}
               >
-                {session.projects.length === 0 && <option value="">بدون پروژه</option>}
+                {session.projects.length === 0 && <option value="">{t('top.noProject')}</option>}
                 {session.projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -249,7 +281,7 @@ export function Shell({
             </label>
             <button
               className="icon-btn bell"
-              aria-label="اطلاع‌ها"
+              aria-label={t('top.notifications')}
               aria-expanded={menu === 'bell'}
               onClick={() => setMenu((v) => (v === 'bell' ? '' : 'bell'))}
             >
@@ -258,50 +290,56 @@ export function Shell({
             </button>
             <button
               className="user-button"
-              aria-label="منوی حساب"
+              aria-label={t('top.account')}
               aria-expanded={menu === 'user'}
               onClick={() => setMenu((v) => (v === 'user' ? '' : 'user'))}
             >
               <span className="avatar">{user.name.trim().slice(0, 1)}</span>
               <span className="user-meta">
                 <strong>{user.name}</strong>
-                <small>{roles.find(([r]) => r === user.role)?.[1]}</small>
+                <small>{tt(roles.find(([r]) => r === user.role)?.[1] ?? user.role)}</small>
               </span>
               <ChevronDown className="user-chevron" size={14} />
             </button>
             {menu === 'user' && (
               <div className="top-pop">
-                <div className="pop-note">حساب کاربری · {user.username}</div>
+                <div className="pop-note">
+                  {t('top.myProfile')} · {user.username}
+                </div>
                 <Link to="/profile">
-                  <UserRound size={17} /> مشخصات من
+                  <UserRound size={17} /> {t('top.myProfile')}
+                </Link>
+                <Link to="/settings">
+                  <Settings size={17} /> {t('nav.appSettings')}
                 </Link>
                 {!session.demo && (
                   <Link to="/license">
-                    <ShieldCheck size={17} /> مجوز دستگاه
+                    <ShieldCheck size={17} /> {t('top.license')}
                   </Link>
                 )}
                 <button onClick={logout}>
-                  <LogOut size={17} /> خروج
+                  <LogOut size={17} /> {t('top.signOut')}
                 </button>
                 {err && <ErrorBox text={err} />}
               </div>
             )}
             {menu === 'bell' && (
               <div className="top-pop notify">
-                <div className="pop-note">پیگیری کارها</div>
+                <div className="pop-note">{t('top.followUp')}</div>
                 <Link to="/m/expenses?status=pending">
-                  <Bell size={16} /> مصارف در انتظار تأیید <ArrowLeft size={15} />
+                  <Bell size={16} /> {t('top.pendingReviews')} <ArrowLeft size={15} />
                 </Link>
-                <span className="pop-note">{dateLabel(today())}</span>
+                <span className="pop-note">{todayLabel}</span>
               </div>
             )}
           </div>
         </header>
+        {prefs.licenseBanner && <LicenseBanner status={license} />}
         {children}
         <footer className="footer">
-          <span>بنیاد · دفتر مالی پروژه‌های ساختمانی</span>
-          <Link to="/profile">
-            <CircleHelp size={15} /> حساب و تنظیمات
+          <span>{t('footer.rights')}</span>
+          <Link to="/settings">
+            <CircleHelp size={15} /> {t('footer.account')}
           </Link>
         </footer>
       </div>
@@ -309,6 +347,7 @@ export function Shell({
   );
 }
 export function Login({ demo, reload }: { demo: boolean; reload: () => Promise<void> }) {
+  const { t } = useI18n();
   const [username, setUsername] = useState(''),
     [password, setPassword] = useState(''),
     [busy, setBusy] = useState(false),
@@ -331,13 +370,9 @@ export function Login({ demo, reload }: { demo: boolean; reload: () => Promise<v
       <section className="login-art">
         <Brand />
         <div className="login-mission">
-          <span>دفتر مالی پروژه‌های ساختمانی</span>
-          <h1>
-            هر پروژه،
-            <br />
-            حساب روشن.
-          </h1>
-          <p>رسیدات، مصارف و مدیریت کارگاه در یک فضای کاری منظم.</p>
+          <span>{t('login.hero')}</span>
+          <h1>{t('login.headline')}</h1>
+          <p>{t('login.lead')}</p>
         </div>
       </section>
       <section className="login-side">
@@ -348,8 +383,8 @@ export function Login({ demo, reload }: { demo: boolean; reload: () => Promise<v
           <div className="login-icon">
             <Gauge size={26} />
           </div>
-          <h2>ورود به بنیاد</h2>
-          <p>برای دسترسی به فضای کاری شرکت وارد شوید.</p>
+          <h2>{t('login.title')}</h2>
+          <p>{t('login.subtitle')}</p>
           {error && <ErrorBox text={error} />}
           <form
             onSubmit={(e) => {
@@ -358,7 +393,7 @@ export function Login({ demo, reload }: { demo: boolean; reload: () => Promise<v
             }}
           >
             <label>
-              نام کاربری
+              {t('login.username')}
               <input
                 dir="ltr"
                 autoComplete="username"
@@ -369,7 +404,7 @@ export function Login({ demo, reload }: { demo: boolean; reload: () => Promise<v
               />
             </label>
             <label>
-              رمز عبور
+              {t('login.password')}
               <input
                 dir="ltr"
                 type="password"
@@ -380,17 +415,17 @@ export function Login({ demo, reload }: { demo: boolean; reload: () => Promise<v
               />
             </label>
             <button className="btn primary" disabled={busy}>
-              {busy ? 'لطفاً منتظر بمانید…' : 'ورود به فضای کاری'} <ArrowLeft size={17} />
+              {busy ? t('login.busy') : t('login.submit')} <ArrowLeft size={17} />
             </button>
           </form>
           {!demo && (
             <Link className="text-btn license-login-link" to="/license">
-              وضعیت مجوز دستگاه
+              {t('nav.license')}
             </Link>
           )}
           {demo && (
             <button className="btn demo-login" onClick={() => void sign(true)} disabled={busy}>
-              ورود با داده‌های آزمایشی
+              {t('login.demo')}
             </button>
           )}
         </div>

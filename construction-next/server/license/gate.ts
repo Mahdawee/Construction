@@ -2,7 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual, type KeyObject } from 'node:c
 import { readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { MACHINE_RE, type LicenseStatus } from '../../shared/licensing';
+import { MACHINE_RE, TRIAL_SECONDS, type LicenseStatus, type TrialInfo } from '../../shared/licensing';
 import { privateLock, writePrivate } from '../private-files';
 import {
   CLOCK_TOLERANCE,
@@ -32,6 +32,8 @@ interface Saved {
   decision?: string;
   enrollment?: string;
   floors: Record<string, Floor>;
+  /** Epoch second the 7-day device trial began. Written once; a signed licence does not erase it. */
+  trialStartedAt?: number;
 }
 type Clock = { wall: () => number; monotonic: () => number };
 const systemClock = { wall: utcSeconds, monotonic: () => performance.now() };
@@ -221,6 +223,9 @@ export class LicenseGate {
         throw integrity();
       this.enrolled = p;
     }
+    // The trial start lives inside the MAC, so deleting the field (to restart the trial) is
+    // rejected as tampering on the next start, exactly like editing a lease.
+    if (inner.trialStartedAt !== undefined && !timestamp(inner.trialStartedAt)) throw integrity();
     this.saved = {
       version: 1,
       machineKey: inner.machineKey,
@@ -228,6 +233,7 @@ export class LicenseGate {
       floors,
       decision: inner.decision as string | undefined,
       enrollment: inner.enrollment as string | undefined,
+      trialStartedAt: inner.trialStartedAt as number | undefined,
     };
     this.delivered = inner.highWater;
   }
@@ -275,9 +281,14 @@ export class LicenseGate {
     } catch (e) {
       reason = e instanceof LicenseError && e.kind === 'clock' ? 'clock' : 'integrity';
     }
+    const trial = this.trialStatus();
+    // The trial unlocks the same office data as a lease, but it is a separate, clearly-labelled
+    // period: the activation screen and the banner both rely on `reason === 'trial'`.
+    if (reason === 'missing' && trial.active) reason = 'trial';
     return {
       mode: 'licensed',
-      active: reason === 'active',
+      active: reason === 'active' || reason === 'trial',
+      trial,
       reason,
       machineKey,
       fingerprint: this.authorityId,
@@ -290,6 +301,40 @@ export class LicenseGate {
       canImport: canImport && !this.compromised && !this.closed,
     };
   }
+  /** The 7-day trial, evaluated against the same monotonic high-water clock as a lease. */
+  trialStatus(): TrialInfo {
+    if (this.closed || this.compromised) return { used: false, active: false };
+    const startedAt = this.saved.trialStartedAt;
+    if (startedAt === undefined) return { used: false, active: false };
+    let now: number;
+    try {
+      now = this.time();
+    } catch {
+      // A rolled-back clock must not extend the trial either; report it as ended.
+      return { used: true, active: false, startedAt, endsAt: startedAt + TRIAL_SECONDS };
+    }
+    const endsAt = startedAt + TRIAL_SECONDS,
+      remainingSeconds = Math.max(0, endsAt - now);
+    return { used: true, active: remainingSeconds > 0, startedAt, endsAt, remainingSeconds };
+  }
+
+  /** Starts the trial once per device. The start second is sealed into the checkpoint. */
+  async startTrial() {
+    if (this.closed || this.compromised) throw integrity();
+    return this.serial(async () => {
+      if (this.saved.trialStartedAt !== undefined) return this.status(true);
+      const now = this.time();
+      const next: Saved = {
+        ...this.saved,
+        trialStartedAt: now,
+        highWater: Math.max(now, this.saved.highWater),
+      };
+      await this.persist(next);
+      this.saved = next;
+      return this.status(true);
+    });
+  }
+
   private async adopt(
     token: string,
     decision: LicenseDecision,

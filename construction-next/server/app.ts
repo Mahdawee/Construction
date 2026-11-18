@@ -16,6 +16,7 @@ import { audit, type Database } from './db';
 import { createFirstAdmin } from './seed';
 import { LicenseError } from './license/crypto';
 import type { LicenseGate } from './license/gate';
+import { say, serverLang } from './messages';
 import type { LicenseStatus } from '../shared/licensing';
 import {
   AppError,
@@ -128,6 +129,7 @@ const publicRoutes = new Set([
   '/api/license/import',
   '/api/license/renew',
   '/api/desktop/connect',
+  '/api/license/trial',
 ]);
 function matchesToken(v: unknown, token: string) {
   return (
@@ -191,27 +193,27 @@ export async function buildApp(db: Database, opts: AppOptions) {
   });
   app.setErrorHandler((error, resReq, res) => {
     const e = error as Error & { code?: string; statusCode?: number };
-    if (e instanceof LicenseError)
-      return res.code(e.kind === 'integrity' ? 423 : 400).send({ error: e.message });
-    if (e instanceof AppError) return res.code(e.statusCode).send({ error: e.message });
+    // The client asks for its own language, so a rejected form speaks the reader's language.
+    const lang = serverLang(resReq.headers['x-bonyaad-lang']);
+    const send = (status: number, message: string) => res.code(status).send({ error: say(lang, message) });
+    if (e instanceof LicenseError) return send(e.kind === 'integrity' ? 423 : 400, e.message);
+    if (e instanceof AppError) return send(e.statusCode, e.message);
     if (['40001', '40P01', '55P03'].includes(e.code ?? ''))
-      return res.code(409).send({ error: 'عملیات همزمان انجام شد. تازه کنید و دوباره تلاش کنید.' });
+      return send(409, 'عملیات همزمان انجام شد. تازه کنید و دوباره تلاش کنید.');
     if (e.code === '57014')
-      return res.code(503).send({ error: 'راپور طول کشید. بازهٔ کوتاه‌تر یا فیلتر دقیق‌تر انتخاب کنید.' });
-    if (e.code === '23505') return res.code(409).send({ error: 'این کد، نمبر یا نام قبلاً ثبت شده است.' });
+      return send(503, 'راپور طول کشید. بازهٔ کوتاه‌تر یا فیلتر دقیق‌تر انتخاب کنید.');
+    if (e.code === '23505') return send(409, 'این کد، نمبر یا نام قبلاً ثبت شده است.');
     if (['23503', '23502', '23514', '22003', '22008', '22P02'].includes(e.code ?? ''))
-      return res
-        .code(400)
-        .send({ error: 'اطلاعات با قواعد این رکورد سازگار نیست. مقادیر و ارتباط‌ها را بررسی کنید.' });
+      return send(400, 'اطلاعات با قواعد این رکورد سازگار نیست. مقادیر و ارتباط‌ها را بررسی کنید.');
     if (e.statusCode && e.statusCode < 500)
-      return res.code(e.statusCode).send({
-        error:
-          e.statusCode === 429
-            ? 'تعداد درخواست‌ها زیاد است؛ چند دقیقه بعد دوباره تلاش کنید.'
-            : e.statusCode === 413
-              ? 'حجم فایل یا درخواست بیش از حد مجاز است.'
-              : 'درخواست معتبر نیست.',
-      });
+      return send(
+        e.statusCode,
+        e.statusCode === 429
+          ? 'تعداد درخواست‌ها زیاد است؛ چند دقیقه بعد دوباره تلاش کنید.'
+          : e.statusCode === 413
+            ? 'حجم فایل یا درخواست بیش از حد مجاز است.'
+            : 'درخواست معتبر نیست.',
+      );
     if (process.env.DEBUG_SQL === '1') resReq.log.error(e);
     else resReq.log.error({ code: e.code ?? 'internal' }, 'Request failed');
     return res.code(500).send({ error: 'خطای داخلی رخ داد. دوباره تلاش کنید.' });
@@ -228,6 +230,18 @@ export async function buildApp(db: Database, opts: AppOptions) {
     return { ok: true };
   });
   app.get('/api/license/status', async () => status());
+  app.post(
+    // A local installation may try the product for 7 days before a lease is bought. The start
+    // second is sealed into the same tamper-evident checkpoint, and only the desktop build may
+    // ask for it: a shared server is licensed by the server owner, not by each visitor.
+    '/api/license/trial',
+    { bodyLimit: 512, config: { rateLimit: { max: 5, timeWindow: '10 minutes' } } },
+    async () => {
+      const licence = opts.license;
+      if (!opts.local || !licence) fail(403, 'دورهٔ آزمایشی فقط در نصب محلی در دسترس است.');
+      return licence!.startTrial();
+    },
+  );
   app.post(
     '/api/license/renew',
     { bodyLimit: 2048, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },

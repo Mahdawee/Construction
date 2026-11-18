@@ -158,6 +158,21 @@ test(
       await qa.getByRole('button', { name: 'ذخیرهٔ مجوز' }).click();
       const updated = qa.getByRole('row').filter({ hasText: 'دفتر آزمون کابل' });
       await updated.waitFor();
+      // The desk also hands the signed licence over as text, for pasting into the app.
+      await updated.getByRole('button', { name: 'متن مجوز' }).click();
+      await qa.locator('#handover').waitFor();
+      const licenceText = await qa.locator('#license-text').inputValue();
+      assert.match(licenceText, /"format": "bonyaad-activation-v1"/);
+      assert.ok(licenceText.length > 200);
+      // Pashto and English rewrite the same page in place, without a reload.
+      await qa.getByRole('button', { name: 'English' }).click();
+      await qa.getByRole('heading', { name: 'Licences' }).waitFor();
+      assert.equal(await qa.evaluate(() => document.documentElement.dir), 'ltr');
+      await qa.getByRole('button', { name: 'پښتو' }).click();
+      await qa.getByRole('heading', { name: 'جوازونه' }).waitFor();
+      assert.equal(await qa.evaluate(() => document.documentElement.dir), 'rtl');
+      await qa.getByRole('button', { name: 'دری' }).click();
+      await qa.getByRole('heading', { name: 'مجوزها' }).waitFor();
       await screenshot(qa, 'bonyaad-license-tool');
       const activation = join(dir, 'office.bonyaad-license');
       await fileFrom(

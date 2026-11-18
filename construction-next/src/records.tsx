@@ -40,9 +40,11 @@ import {
   PageTitle,
   Pager,
   SearchBox,
-  dateNode,
+  DateNode,
 } from './ui';
 import { Dates } from './dashboard';
+import { DatePicker } from './datepicker';
+import { useI18n } from './i18n';
 
 type FormValue = string | boolean;
 function toInput(f: Field, v: unknown) {
@@ -95,6 +97,7 @@ function FieldInput({
   change: (v: FormValue) => void;
   auto?: boolean;
 }) {
+  const { t, tt } = useI18n();
   if (f.type === 'ref')
     return (
       <Lookup
@@ -102,7 +105,7 @@ function FieldInput({
         filter={f.refFilter}
         project={project}
         value={String(v || '')}
-        label={f.label}
+        label={tt(f.label)}
         required={f.required}
         initial={row?.[f.key + '_label']}
         onChange={change}
@@ -111,12 +114,12 @@ function FieldInput({
   if (f.type === 'option')
     return (
       <select
-        aria-label={f.label}
+        aria-label={tt(f.label)}
         required={f.required}
         value={String(v || '')}
         onChange={(e) => change(e.target.value)}
       >
-        <option value="">انتخاب کنید</option>
+        <option value="">{t('common.search')}</option>
         {f.options?.map(([value, l]) => (
           <option key={value} value={value}>
             {l}
@@ -128,33 +131,43 @@ function FieldInput({
     return (
       <div className="check-line">
         <input
-          aria-label={f.label}
+          aria-label={tt(f.label)}
           type="checkbox"
           checked={Boolean(v)}
           onChange={(e) => change(e.target.checked)}
         />{' '}
-        {f.label}
+        {tt(f.label)}
       </div>
     );
   if (f.type === 'area')
     return (
       <textarea
-        aria-label={f.label}
+        aria-label={tt(f.label)}
         rows={3}
         maxLength={4000}
         value={String(v || '')}
         onChange={(e) => change(e.target.value)}
       />
     );
+  if (f.type === 'date' || f.type === 'month')
+    return (
+      <DatePicker
+        label={tt(f.label)}
+        mode={f.type}
+        required={f.required}
+        value={String(v ?? '')}
+        onChange={change}
+      />
+    );
   const inputType = ['date', 'time', 'month'].includes(f.type) ? f.type : 'text';
   const num = ['money', 'decimal', 'rate', 'int'].includes(f.type);
   return (
     <input
-      aria-label={f.label}
+      aria-label={tt(f.label)}
       type={inputType}
       dir={num || inputType !== 'text' || f.key.endsWith('_no') ? 'ltr' : undefined}
       inputMode={num ? (f.type === 'int' ? 'numeric' : 'decimal') : undefined}
-      placeholder={auto ? 'خودکار در زمان ثبت' : num ? '۰' : undefined}
+      placeholder={auto ? t('records.auto') : num ? '0' : undefined}
       maxLength={num ? 28 : 180}
       required={f.required}
       value={String(v ?? '')}
@@ -179,6 +192,7 @@ function RecordEditor({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const { t, tt } = useI18n();
   const [requestId] = useState(() => globalThis.crypto?.randomUUID?.());
   const m = modules[kind];
   const [data, set] = useState<Record<string, FormValue>>(() => defaultForm(m, row, prefill));
@@ -212,7 +226,7 @@ function RecordEditor({
     setError('');
     try {
       if (file && file.size > (kind === 'company' ? 2 : 8) * 1024 * 1024)
-        throw new Error('حجم فایل از حد مجاز بیشتر است.');
+        throw new Error(t('records.fileTooLarge'));
       const envelope = {
         data,
         requestId: row ? undefined : requestId,
@@ -235,8 +249,8 @@ function RecordEditor({
   };
   return (
     <Dialog
-      title={row ? `ویرایش ${m.singular}` : `ثبت ${m.singular}`}
-      hint={projectName ? `پروژه: ${projectName} — ${m.hint}` : m.hint}
+      title={`${row ? t('records.edit') : t('records.new')} ${tt(m.singular)}`}
+      hint={projectName ? `${t('records.project')}: ${projectName} — ${tt(m.hint)}` : tt(m.hint)}
       onClose={onClose}
       wide
     >
@@ -249,7 +263,7 @@ function RecordEditor({
               .map((f) => (
                 <label className={f.wide ? 'span2' : ''} key={f.key}>
                   <span>
-                    {f.label}
+                    {tt(f.label)}
                     {f.required && <b className="required"> *</b>}
                   </span>
                   <FieldInput
@@ -264,13 +278,13 @@ function RecordEditor({
                     ((kind === 'receipts' && f.key === 'equivalent_amount') ||
                       (kind === 'settlements' && f.key === 'amount')) && (
                       <small className="help">
-                        پیشنهاد محاسبه: <bdi>{suggested}</bdi> · اگر خالی بماند خودکار محاسبه می‌شود.{' '}
+                        {t('records.suggestion')} <bdi>{suggested}</bdi> · {t('records.suggestionHint')}{' '}
                         <button
                           type="button"
                           className="text-btn"
                           onClick={() => valueChange(f.key, suggested)}
                         >
-                          درج مبلغ
+                          {t('records.useAmount')}
                         </button>
                       </small>
                     )}
@@ -278,11 +292,11 @@ function RecordEditor({
               ))}
             {kind === 'contracts' && data.party_type === 'kahta' && !data.account_id && (
               <label className="span2">
-                یا نام طرف جدید
+                {t('records.orNewParty')}
                 <input
                   value={String(data.new_party ?? '')}
                   onChange={(e) => valueChange('new_party', e.target.value)}
-                  placeholder="برای ایجاد کهاتهٔ قراردادی"
+                  placeholder={t('records.newKahtaHint')}
                 />
               </label>
             )}
@@ -290,7 +304,7 @@ function RecordEditor({
           {kind === 'contracts' && (
             <div className="embedded-panel">
               <div className="section-head">
-                <h3>ماشین‌آلات قرارداد</h3>
+                <h3>{t('records.machines')}</h3>
                 <button
                   type="button"
                   className="btn compact"
@@ -298,14 +312,10 @@ function RecordEditor({
                     setMachines((m) => [...m, { machine_id: '', start_date: '', end_date: '' }])
                   }
                 >
-                  <Plus size={16} /> افزودن ماشین
+                  <Plus size={16} /> {t('records.addMachine')}
                 </button>
               </div>
-              {!machines.length && (
-                <p className="help">
-                  در صورت نیاز، ماشین و تاریخ استفاده را اضافه کنید. نرخ به‌صورت خودکار ثبت و محاسبه می‌شود.
-                </p>
-              )}
+              {!machines.length && <p className="help">{t('records.machinesHint')}</p>}
               {machines.map((line, i) => (
                 <div className="machine-line" key={i}>
                   <Lookup
@@ -313,47 +323,37 @@ function RecordEditor({
                     project={project}
                     value={String(line.machine_id ?? '')}
                     initial={line.machine_label}
-                    label="ماشین"
+                    label={t('records.machine')}
                     required
                     onChange={(v) =>
                       setMachines((m) => m.map((r, k) => (k === i ? { ...r, machine_id: v } : r)))
                     }
                   />
-                  <label>
-                    شروع
-                    <input
-                      type="date"
-                      value={line.start_date ?? ''}
-                      onChange={(e) =>
-                        setMachines((m) =>
-                          m.map((r, k) => (k === i ? { ...r, start_date: e.target.value } : r)),
-                        )
-                      }
-                    />
-                  </label>
-                  <label>
-                    ختم
-                    <input
-                      type="date"
-                      value={line.end_date ?? ''}
-                      onChange={(e) =>
-                        setMachines((m) =>
-                          m.map((r, k) => (k === i ? { ...r, end_date: e.target.value } : r)),
-                        )
-                      }
-                    />
-                  </label>
+                  <DatePicker
+                    label={tt('شروع')}
+                    value={String(line.start_date ?? '')}
+                    onChange={(v) =>
+                      setMachines((rows) => rows.map((r, k) => (k === i ? { ...r, start_date: v } : r)))
+                    }
+                  />
+                  <DatePicker
+                    label={tt('ختم')}
+                    value={String(line.end_date ?? '')}
+                    onChange={(v) =>
+                      setMachines((rows) => rows.map((r, k) => (k === i ? { ...r, end_date: v } : r)))
+                    }
+                  />
                   <button
                     type="button"
                     className="icon-btn"
-                    aria-label="برداشتن ماشین"
+                    aria-label={t('records.removeMachine')}
                     onClick={() => setMachines((m) => m.filter((_, k) => i !== k))}
                   >
                     <X size={17} />
                   </button>
                   {line.total != null && (
                     <small>
-                      محاسبهٔ ثبت‌شده: <Money value={line.total} currency={line.currency} />
+                      {t('records.computed')} <Money value={line.total} currency={line.currency} />
                     </small>
                   )}
                 </div>
@@ -364,17 +364,19 @@ function RecordEditor({
             <div className="embedded-panel">
               <div className="panel-title">
                 <Paperclip size={18} />
-                <h3>{kind === 'company' ? 'لوگوی شرکت' : 'ضمیمهٔ سند'}</h3>
+                <h3>{kind === 'company' ? t('records.companyLogo') : t('records.attachment')}</h3>
               </div>
               <input
                 type="file"
-                aria-label="انتخاب فایل"
+                aria-label={t('records.chooseFile')}
                 accept={
                   kind === 'company' ? '.png,.jpg,.jpeg,.gif' : '.pdf,.png,.jpg,.jpeg,.gif,.doc,.docx'
                 }
                 onChange={(e) => setFile(e.target.files?.[0] ?? null)}
               />
-              <small className="help">حداکثر {kind === 'company' ? '۲' : '۸'} مگابایت</small>
+              <small className="help">
+                {t('records.maxSize').replace('{n}', kind === 'company' ? '2' : '8')}
+              </small>
               {row?.attachment_name && (
                 <label className="check-line">
                   <input
@@ -382,7 +384,7 @@ function RecordEditor({
                     checked={removeFile}
                     onChange={(e) => setRemove(e.target.checked)}
                   />{' '}
-                  برداشتن فایل فعلی: {row.attachment_name}
+                  {t('records.detach')} {row.attachment_name}
                 </label>
               )}
             </div>
@@ -390,11 +392,11 @@ function RecordEditor({
         </div>
         <div className="dialog-foot">
           <button type="button" className="btn" onClick={onClose}>
-            انصراف
+            {t('common.cancel')}
           </button>
           <button className="btn primary" disabled={busy}>
             <Check size={17} />
-            {busy ? 'در حال ذخیره…' : 'ذخیرهٔ رکورد'}
+            {busy ? t('common.saving') : t('records.saveRecord')}
           </button>
         </div>
       </form>
@@ -410,19 +412,28 @@ export function DocumentHeading({
   company: Session['company'];
   project?: string;
 }) {
+  const { t } = useI18n();
   return (
     <div className="document-head">
       <div>
         {company?.logo && (
-          <img className="print-logo" src={`/api/file/company/1?v=${company.version}`} alt="لوگو" />
+          <img
+            className="print-logo"
+            src={`/api/file/company/1?v=${company.version}`}
+            alt={t('app.name')}
+          />
         )}
-        <span>{company?.name || 'بنیاد'}</span>
+        <span>{company?.name || t('app.name')}</span>
         <h2>{title}</h2>
-        {project && <small>پروژه: {project}</small>}
+        {project && (
+          <small>
+            {t('records.project')}: {project}
+          </small>
+        )}
       </div>
       <div>
-        <span>تاریخ چاپ</span>
-        <strong>{dateNode(today())}</strong>
+        <span>{t('records.printDate')}</span>
+        <strong>{<DateNode date={today()} />}</strong>
         {company?.phone && <small>{company.phone}</small>}
       </div>
     </div>
@@ -450,19 +461,20 @@ function RecordView({
   session: Session;
   project: number | null;
 }) {
+  const { t, tt } = useI18n();
   const m = modules[kind],
     keys = [...new Set([...m.columns, ...m.fields.map((f) => f.key)])];
   return (
     <Dialog
-      title={m.singular}
-      hint={row.doc_no ? `نمبر سند: ${row.doc_no}` : undefined}
+      title={tt(m.singular)}
+      hint={row.doc_no ? `${t('records.docNo')}: ${row.doc_no}` : undefined}
       onClose={onClose}
       wide
     >
       <div className="dialog-body">
         <div className={m.print ? 'print-sheet' : 'document'}>
           <DocumentHeading
-            title={m.singular}
+            title={tt(m.singular)}
             company={session.company}
             project={session.projects.find((p) => p.id === project)?.name}
           />
@@ -471,7 +483,7 @@ function RecordView({
               .filter((k) => row[k] != null && row[k] !== '')
               .map((k) => (
                 <div key={k}>
-                  <dt>{fieldFor(m, k).label}</dt>
+                  <dt>{tt(fieldFor(m, k).label)}</dt>
                   <dd>
                     <Cell module={m} name={k} row={row} />
                   </dd>
@@ -480,28 +492,36 @@ function RecordView({
           </dl>
           {kind === 'expenses' && row.reviewed_at && (
             <p className="help">
-              بررسی‌کننده: {row.reviewer_label ?? '—'} · {dateNode(row.reviewed_at)}
+              {t('records.reviewer')}: {row.reviewer_label ?? '—'} · <DateNode date={row.reviewed_at} />
             </p>
           )}
-          {row.approval_note && <p className="help">یادداشت بررسی: {row.approval_note}</p>}
+          {row.approval_note && (
+            <p className="help">
+              {t('records.reviewNote')}: {row.approval_note}
+            </p>
+          )}
           {row.machines?.length > 0 && (
             <div className="table-scroll">
               <table>
                 <thead>
                   <tr>
-                    <th>ماشین</th>
-                    <th>شروع</th>
-                    <th>ختم</th>
-                    <th>واحدهای کرایه</th>
-                    <th>جمع کرایه</th>
+                    <th>{t('records.machine')}</th>
+                    <th>{tt('شروع')}</th>
+                    <th>{tt('ختم')}</th>
+                    <th>{tt('واحدهای کرایه')}</th>
+                    <th>{tt('جمع کرایه')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {row.machines.map((r: Row) => (
                     <tr key={r.machine_id}>
                       <td>{r.machine_label}</td>
-                      <td>{dateNode(r.start_date)}</td>
-                      <td>{dateNode(r.end_date)}</td>
+                      <td>
+                        <DateNode date={r.start_date} />
+                      </td>
+                      <td>
+                        <DateNode date={r.end_date} />
+                      </td>
                       <td>{r.units ?? '—'}</td>
                       <td>
                         <Money value={r.total} currency={r.currency} />
@@ -516,8 +536,8 @@ function RecordView({
             <Signatures
               names={
                 kind === 'payroll'
-                  ? ['ترتیب‌کننده', 'مسئول مالی', 'دریافت‌کننده']
-                  : ['ترتیب‌کننده', 'تأییدکننده', 'دریافت‌کننده']
+                  ? [t('sign.issuer'), t('sign.finance'), t('sign.receiver')]
+                  : [t('sign.issuer'), t('sign.approver'), t('sign.receiver')]
               }
             />
           )}
@@ -532,31 +552,31 @@ function RecordView({
         {kind === 'contracts' && row.party_type === 'kahta' && (
           <>
             <Link className="btn" to={`/m/settlements?contract=${row.id}`} onClick={onClose}>
-              کارکرد و تادیه
+              {t('records.workAndPaid')}
             </Link>
             <Link className="btn primary" to={`/reports?tab=ledger&contract=${row.id}`} onClick={onClose}>
-              صورت‌حساب
+              {t('records.statement')}
             </Link>
           </>
         )}
         {kind === 'machinery' && (
           <>
             <Link className="btn" to={`/m/logbook?machine=${row.id}`} onClick={onClose}>
-              لاگ‌بوک
+              {t('records.logbook')}
             </Link>
             <Link className="btn primary" to={`/reports?tab=fuel&machine=${row.id}`} onClick={onClose}>
-              راپور تیل
+              {t('records.fuelReport')}
             </Link>
           </>
         )}
         {kind === 'customers' && row.account_id && (
           <Link className="btn" to={`/m/advances?account=${row.account_id}`} onClick={onClose}>
-            پیش‌پرداخت‌های مشتری
+            {t('records.customerAdvances')}
           </Link>
         )}
         {m.print && (
           <button className="btn primary" onClick={() => window.print()}>
-            <Printer size={17} /> چاپ / PDF
+            <Printer size={17} /> {t('records.printPdf')}
           </button>
         )}
       </div>
@@ -574,12 +594,17 @@ function ReviewDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const { t } = useI18n();
   const [state, set] = useState('approved'),
     [note, setNote] = useState(row.approval_note ?? ''),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   return (
-    <Dialog title="بررسی مصرف" hint={`بل ${row.doc_no}`} onClose={onClose}>
+    <Dialog
+      title={t('records.review')}
+      hint={row.doc_no ? `${t('records.bill')} ${row.doc_no}` : undefined}
+      onClose={onClose}
+    >
       <form
         onSubmit={async (e) => {
           e.preventDefault();
@@ -603,21 +628,21 @@ function ReviewDialog({
           {error && <ErrorBox text={error} />}
           <Money value={row.amount} currency={row.currency} />
           <label>
-            نتیجهٔ بررسی
+            {t('records.reviewResult')}
             <select value={state} onChange={(e) => set(e.target.value)}>
-              <option value="approved">تأیید مصرف</option>
-              <option value="rejected">رد مصرف</option>
-              <option value="recheck">ارجاع برای بازبینی</option>
+              <option value="approved">{t('records.approve')}</option>
+              <option value="rejected">{t('records.reject')}</option>
+              <option value="recheck">{t('records.recheck')}</option>
             </select>
           </label>
           <label>
-            یادداشت
+            {t('records.note')}
             <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} />
           </label>
         </div>
         <div className="dialog-foot">
           <button className="btn primary" disabled={busy}>
-            <Check size={16} /> ثبت نتیجه
+            <Check size={16} /> {t('records.submitResult')}
           </button>
         </div>
       </form>
@@ -637,25 +662,27 @@ function ArchiveDialog({
   onClose: () => void;
   onSaved: () => void;
 }) {
+  const { t } = useI18n();
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   return (
     <Dialog
-      title="بایگانی رکورد"
-      hint={
-        kind === 'projects'
-          ? 'تمام اسناد این پروژه از فهرست‌ها و راپورها خارج می‌شوند. سوابق حذف نمی‌شوند.'
-          : 'این رکورد از فهرست فعال و محاسبات مربوط خارج می‌شود؛ سابقهٔ آن باقی می‌ماند.'
-      }
+      title={t('records.archiveTitle')}
+      hint={kind === 'projects' ? t('records.archiveProject') : t('records.archiveRecord')}
       onClose={onClose}
     >
       <div className="dialog-body">
         {error && <ErrorBox text={error} />}
-        <p>{row.name ?? row.title ?? row.doc_no ?? row.description ?? 'این رکورد'} را بایگانی می‌کنید؟</p>
+        <p>
+          {t('records.archiveAsk').replace(
+            '{name}',
+            String(row.name ?? row.title ?? row.doc_no ?? row.description ?? ''),
+          )}
+        </p>
       </div>
       <div className="dialog-foot">
         <button className="btn" onClick={onClose}>
-          انصراف
+          {t('common.cancel')}
         </button>
         <button
           className="btn danger"
@@ -675,7 +702,7 @@ function ArchiveDialog({
             }
           }}
         >
-          <Archive size={17} /> بایگانی
+          <Archive size={17} /> {t('records.archive')}
         </button>
       </div>
     </Dialog>
@@ -692,11 +719,12 @@ function AccountDialog({
   role: Role;
   onClose: () => void;
 }) {
+  const { t, tt } = useI18n();
   const r = useRemote<Row>(`/api/kahta/${row.id}/summary` + query({ project }));
   const get = (c: string, k: string) =>
     BigInt(r.data?.sums.find((x: Row) => x.currency === c && x.kind === k)?.total ?? 0);
   return (
-    <Dialog title={`${row.code} · ${row.name}`} hint="بیلانس و آخرین گردش‌های کهاته" onClose={onClose} wide>
+    <Dialog title={`${row.code} · ${row.name}`} hint={t('records.kahtaHint')} onClose={onClose} wide>
       <div className="dialog-body stack">
         {r.loading ? (
           <Loading />
@@ -708,10 +736,10 @@ function AccountDialog({
               <table>
                 <thead>
                   <tr>
-                    <th>واحد پولی</th>
-                    <th>دریافتی</th>
-                    <th>مصرف تأییدشده</th>
-                    <th>ماندهٔ کهاته</th>
+                    <th>{tt('واحد پولی')}</th>
+                    <th>{tt('دریافتی')}</th>
+                    <th>{tt('مصرف تأییدشده')}</th>
+                    <th>{tt('ماندهٔ کهاته')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -738,18 +766,20 @@ function AccountDialog({
               <table>
                 <thead>
                   <tr>
-                    <th>تاریخ</th>
-                    <th>گردش</th>
-                    <th>تفصیل</th>
-                    <th>مبلغ</th>
-                    <th>وضعیت</th>
+                    <th>{tt('تاریخ')}</th>
+                    <th>{tt('گردش')}</th>
+                    <th>{tt('تفصیل')}</th>
+                    <th>{tt('مبلغ')}</th>
+                    <th>{tt('وضعیت')}</th>
                   </tr>
                 </thead>
                 <tbody>
                   {r.data?.history.map((m: Row) => (
                     <tr key={m.kind + ':' + m.id}>
-                      <td>{dateNode(m.entry_date)}</td>
-                      <td>{m.kind === 'advance' ? 'پیش‌پرداخت' : 'مصرف'}</td>
+                      <td>
+                        <DateNode date={m.entry_date} />
+                      </td>
+                      <td>{m.kind === 'advance' ? tt('پیش‌پرداخت') : tt('مصرف')}</td>
                       <td>{m.description ?? '—'}</td>
                       <td>
                         <Money value={m.amount} currency={m.currency} />
@@ -766,24 +796,24 @@ function AccountDialog({
                 </tbody>
               </table>
             </div>
-            {!r.data?.history.length && <Empty description="گردشی برای این کهاته وجود ندارد." />}
+            {!r.data?.history.length && <Empty description={t('records.noMovement')} />}
           </>
         )}
       </div>
       <div className="dialog-foot">
         <Link className="btn" to={`/m/advances?account=${row.id}`} onClick={onClose}>
-          همهٔ پیش‌پرداخت‌ها <ChevronLeft size={15} />
+          {tt('پیش‌پرداخت‌ها')} <ChevronLeft size={15} />
         </Link>
         <Link className="btn" to={`/m/expenses?account=${row.id}`} onClick={onClose}>
-          همهٔ مصارف
+          {tt('مصارف')}
         </Link>
         {canWrite(role) && (
           <>
             <Link className="btn" to={`/m/expenses?account=${row.id}&new=1`} onClick={onClose}>
-              ثبت مصرف
+              {tt('مصرف')}
             </Link>
             <Link className="btn primary" to={`/m/advances?account=${row.id}&new=1`} onClick={onClose}>
-              <Plus size={16} /> پیش‌پرداخت جدید
+              <Plus size={16} /> {tt('پیش‌پرداخت')}
             </Link>
           </>
         )}
@@ -803,6 +833,8 @@ export function Records({
   session: Session;
   onReload: () => Promise<void>;
 }) {
+  const i18n = useI18n();
+  const { t, tt } = i18n;
   const m = Object.hasOwn(modules, kind) ? modules[kind] : undefined,
     role = session.user!.role;
   const [params, setParams] = useSearchParams();
@@ -863,11 +895,11 @@ export function Records({
     rev,
   );
   const titles: Record<string, string> = {
-    receipts: 'جمع رسیدات',
-    expenses: 'جمع مصارف تأییدشده (بدون فیلتر وضعیت)',
-    advances: 'جمع پیش‌پرداخت‌ها',
-    revenue: 'جمع عواید تسلیم‌شده',
-    payroll: 'جمع خالص معاش',
+    receipts: t('records.totalReceipts'),
+    expenses: t('records.totalExpenses'),
+    advances: t('records.totalAdvances'),
+    revenue: t('records.totalRevenue'),
+    payroll: t('records.totalPayroll'),
   };
   const stats = useRemote<Row[]>(
     allowed && Object.hasOwn(titles, kind) ? `/api/totals/${kind}` + query(filters) : null,
@@ -876,14 +908,14 @@ export function Records({
   if (!m)
     return (
       <main className="page">
-        <Empty title="بخش یافت نشد" description="از منوی اصلی بخش مورد نظر را باز کنید." />
+        <Empty title={t('common.notFound')} description={t('common.noneHint')} />
       </main>
     );
   if (!allowed)
     return (
       <main className="page">
-        <PageTitle title={m.title} detail={m.hint} />
-        {m.scope ? <ErrorBox text="دسترسی برای این بخش ندارید." /> : <NoProject />}
+        <PageTitle title={tt(m.title)} detail={tt(m.hint)} />
+        {m.scope ? <ErrorBox text={t('records.noAccess')} /> : <NoProject />}
       </main>
     );
   const close = () => {
@@ -897,7 +929,7 @@ export function Records({
   const saved = () => {
     close();
     setRev((v) => v + 1);
-    setFlash('تغییرات ذخیره شد.');
+    setFlash(t('common.saved'));
     if (['company', 'projects'].includes(kind)) void onReload().catch((e) => setError(message(e)));
   };
   const rowAction = async (action: string, row: Row) => {
@@ -922,7 +954,7 @@ export function Records({
     try {
       const r = await api('/api/payroll/generate' + query({ project }), 'POST', { month });
       setRev((v) => v + 1);
-      setFlash(`معاش ${r.saved.toLocaleString('fa-AF')} کارمند به‌روز شد.`);
+      setFlash(t('records.payrollSaved').replace('{n}', i18n.n(r.saved)));
     } catch (e) {
       setError(message(e));
     } finally {
@@ -934,22 +966,22 @@ export function Records({
   return (
     <main className="page">
       <PageTitle
-        overline={m.scope ? 'مدیریت سیستم' : (currentProject?.name ?? 'پروژهٔ جاری')}
-        title={m.title}
-        detail={m.hint}
+        overline={m.scope ? t('nav.workspace') : (currentProject?.name ?? '')}
+        title={tt(m.title)}
+        detail={tt(m.hint)}
         actions={
           <>
             <a className="btn" href={`/api/export/${kind}` + query(filters)} download>
-              <Download size={17} /> خروجی اکسل
+              <Download size={17} /> {t('common.export')}
             </a>
             {add && (
               <button className="btn primary" onClick={() => setModal({ action: 'edit', row: null })}>
-                <Plus size={18} /> {m.singular} جدید
+                <Plus size={18} /> {tt(m.singular)} {t('records.newBadge')}
               </button>
             )}
             {kind === 'payroll' && canWrite(role) && (
               <button className="btn primary" onClick={() => void payroll()} disabled={busy || !month}>
-                <RefreshCw size={17} /> تولید معاش ماه
+                <RefreshCw size={17} /> {t('records.generatePayroll')}
               </button>
             )}
           </>
@@ -968,7 +1000,7 @@ export function Records({
           <div className="row-actions">
             {statuses && (
               <select
-                aria-label="فیلتر وضعیت"
+                aria-label={t('records.statusFilter')}
                 value={filter}
                 onChange={(e) => {
                   setFilter(e.target.value);
@@ -978,7 +1010,7 @@ export function Records({
                   setParams(p, { replace: true });
                 }}
               >
-                <option value="">همهٔ وضعیت‌ها</option>
+                <option value="">{t('records.allStatuses')}</option>
                 {statuses.map(([s, label]) => (
                   <option key={s} value={s}>
                     {label}
@@ -991,31 +1023,31 @@ export function Records({
                 className={'btn ' + (dateFilter ? 'active-btn' : '')}
                 onClick={() => setDateFilter((v) => !v)}
               >
-                <Filter size={16} /> {kind === 'expenses' ? 'تاریخ و کتگوری' : 'تاریخ'}
+                <Filter size={16} />{' '}
+                {kind === 'expenses' ? t('records.dateAndCategory') : t('records.dateFilter')}
               </button>
             )}
             {(kind === 'payroll' || kind === 'logbook') && (
-              <input
-                type="month"
-                aria-label={kind === 'payroll' ? 'ماه معاش' : 'ماه لاگ‌بوک'}
-                placeholder="YYYY-MM"
+              <DatePicker
+                mode="month"
+                label={kind === 'payroll' ? t('records.payrollMonth') : t('records.logbookMonth')}
                 value={month}
-                onChange={(e) => setMonth(e.target.value)}
+                onChange={setMonth}
               />
             )}
             {kind === 'settlements' && (
               <Link className="btn" to="/reports?tab=ledger">
-                <FileText size={16} /> صورت‌حساب
+                <FileText size={16} /> {t('records.statement')}
               </Link>
             )}
             {kind === 'logbook' && (
               <Link className="btn" to="/reports?tab=fuel">
-                <FileText size={16} /> راپور تیل
+                <FileText size={16} /> {t('records.fuelReport')}
               </Link>
             )}
             {(account || contract || machine) && (
               <Link className="btn" to={`/m/${kind}`}>
-                برداشتن فیلتر ارتباطی
+                {t('records.clearLink')}
               </Link>
             )}
           </div>
@@ -1027,7 +1059,7 @@ export function Records({
               <Lookup
                 target="categories"
                 project={project}
-                label="کتگوری مصرف"
+                label={tt('کتگوری مصرف')}
                 value={category}
                 onChange={setCategory}
               />
@@ -1039,7 +1071,7 @@ export function Records({
                 setCategory('');
               }}
             >
-              پاک کردن فیلترها
+              {t('records.clearFilters')}
             </button>
           </div>
         )}
@@ -1062,7 +1094,7 @@ export function Records({
             action={
               add ? (
                 <button className="btn primary" onClick={() => setModal({ action: 'edit', row: null })}>
-                  <FilePlus2 size={17} /> ثبت {m.singular}
+                  <FilePlus2 size={17} /> {tt(m.singular)}
                 </button>
               ) : undefined
             }
@@ -1074,9 +1106,9 @@ export function Records({
                 <thead>
                   <tr>
                     {m.columns.map((k) => (
-                      <th key={k}>{fieldFor(m, k).label}</th>
+                      <th key={k}>{tt(fieldFor(m, k).label)}</th>
                     ))}
-                    <th>عملیات</th>
+                    <th>{tt('عملیات')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1091,8 +1123,8 @@ export function Records({
                         <div className="row-actions small-actions">
                           <button
                             className="icon-btn"
-                            aria-label="مشاهده"
-                            title={m.print ? 'مشاهده و چاپ' : 'مشاهده'}
+                            aria-label={t('records.view')}
+                            title={m.print ? t('records.viewPrint') : t('records.view')}
                             disabled={busy}
                             onClick={() => void rowAction(kind === 'kahta' ? 'account' : 'view', row)}
                           >
@@ -1101,8 +1133,8 @@ export function Records({
                           {canWrite(role) && (
                             <button
                               className="icon-btn"
-                              aria-label="ویرایش"
-                              title="ویرایش"
+                              aria-label={t('records.edit')}
+                              title={t('records.edit')}
                               disabled={busy}
                               onClick={() => void rowAction('edit', row)}
                             >
@@ -1112,8 +1144,8 @@ export function Records({
                           {kind === 'expenses' && role === 'super_admin' && (
                             <button
                               className="icon-btn"
-                              aria-label="بررسی مصرف"
-                              title="تأیید / رد"
+                              aria-label={t('records.review')}
+                              title={t('records.review')}
                               onClick={() => void rowAction('review', row)}
                             >
                               <ClipboardCheck size={16} />
@@ -1122,8 +1154,8 @@ export function Records({
                           {canArchive(role) && kind !== 'company' && (
                             <button
                               className="icon-btn"
-                              aria-label="بایگانی"
-                              title="بایگانی"
+                              aria-label={t('records.archive')}
+                              title={t('records.archive')}
                               onClick={() => void rowAction('archive', row)}
                             >
                               <Archive size={16} />

@@ -84,6 +84,18 @@ export function buildLicenseTool(dir: string, token: string, port = 4191) {
       .send(JSON.stringify(file, null, 2));
   });
 
+  // The same signed file, as text, so the operator can paste it into the activation screen
+  // instead of (or as well as) sending a file over chat.
+  app.post<{ Params: { id: string } }>('/tool/licenses/:id/text', async (req) => {
+    const file = await unlocked().issue(req.params.id);
+    const record = (await unlocked().list()).find((x) => x.id === req.params.id);
+    return {
+      text: JSON.stringify(file, null, 2),
+      label: record?.label ?? req.params.id,
+      validThrough: record?.validThrough ?? null,
+    };
+  });
+
   // Key management: the archive is the customer-independent backup of the signing identity.
   app.get('/tool/key/archive', async (_req, reply) => {
     const a = unlocked();

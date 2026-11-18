@@ -10,22 +10,26 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { formatFixed, dateLabel } from '../shared/values';
+import { formatFixed } from '../shared/values';
+import { useI18n } from './i18n';
 import { fieldFor, type Module } from '../shared/catalog';
 import { query, useDebounce, useRemote, type Row } from './api';
 
 export function Brand({ tiny = false }: { tiny?: boolean }) {
+  const { t } = useI18n();
   return (
     <div className={`brand ${tiny ? 'tiny' : ''}`}>
       <img src="/app.svg" alt="" />
       <div>
-        <strong>بنیاد</strong>
-        <small>مدیریت پروژه‌های ساختمانی</small>
+        <strong>{t('app.name')}</strong>
+        <small>{t('app.tagline')}</small>
       </div>
     </div>
   );
 }
-export function Loading({ label = 'در حال بارگیری…' }: { label?: string }) {
+export function Loading({ label }: { label?: string }) {
+  const { t } = useI18n();
+  label ??= t('common.loading');
   return (
     <div className="feedback loading" role="status">
       <LoaderCircle size={20} />
@@ -34,27 +38,31 @@ export function Loading({ label = 'در حال بارگیری…' }: { label?: s
   );
 }
 export function ErrorBox({ text, onRetry }: { text: string; onRetry?: () => void }) {
+  const { t } = useI18n();
   return (
     <div className="feedback error" role="alert">
       <AlertCircle size={18} />
       <span>{text}</span>
       {onRetry && (
         <button className="btn compact" onClick={onRetry}>
-          تلاش مجدد
+          {t('common.retry')}
         </button>
       )}
     </div>
   );
 }
 export function Empty({
-  title = 'رکوردی یافت نشد',
-  description = 'فیلترها را تغییر دهید یا یک رکورد جدید ثبت کنید.',
+  title,
+  description,
   action,
 }: {
   title?: string;
   description?: string;
   action?: ReactNode;
 }) {
+  const { t } = useI18n();
+  title ??= t('common.none');
+  description ??= t('common.noneHint');
   return (
     <div className="empty">
       <div className="empty-icon">
@@ -74,14 +82,17 @@ export function Money({ value, currency }: { value: unknown; currency?: string }
     </span>
   );
 }
-export const dateNode = (date: unknown) =>
-  date ? (
+export function DateNode({ date }: { date: unknown }) {
+  const { date: show } = useI18n();
+  return date ? (
     <time title={String(date)} dateTime={String(date)}>
-      {dateLabel(date)}
+      {show(date)}
     </time>
   ) : (
-    '—'
+    <>—</>
   );
+}
+export const dateNode = (date: unknown) => <DateNode date={date} />;
 const tones: Record<string, string> = {
   approved: 'green',
   active: 'green',
@@ -102,19 +113,21 @@ const tones: Record<string, string> = {
   suspended: 'amber',
 };
 export function Badge({ value, label }: { value: unknown; label?: string }) {
+  const { tt } = useI18n();
   return (
     <span className={'badge ' + (tones[String(value)] || 'gray')}>
       <i />
-      {label ?? String(value)}
+      {label ? tt(label) : String(value)}
     </span>
   );
 }
 export function Cell({ module: m, name, row }: { module: Module; name: string; row: Row }) {
+  const { tt, t } = useI18n();
   const f = fieldFor(m, name),
     v = row[name];
   if (v == null || v === '') return <>—</>;
   if (f.type === 'option') {
-    const label = f.options?.find(([value]) => value === v)?.[1] ?? String(v);
+    const label = tt(f.options?.find(([value]) => value === v)?.[1] ?? String(v));
     return name === 'status' ||
       name === 'approval_status' ||
       (name === 'kind' && m.table === 'settlements') ? (
@@ -135,7 +148,7 @@ export function Cell({ module: m, name, row }: { module: Module; name: string; r
       </span>
     );
   if (f.type === 'date') return <>{dateNode(v)}</>;
-  if (f.type === 'bool') return <Badge value={v} label={v ? 'فعال' : 'غیرفعال'} />;
+  if (f.type === 'bool') return <Badge value={v} label={v ? t('common.active') : t('common.inactive')} />;
   if (f.type === 'month' || f.type === 'int' || name === 'doc_no' || name === 'code')
     return <bdi className="number">{String(v)}</bdi>;
   return (
@@ -169,12 +182,14 @@ export function PageTitle({
 export function SearchBox({
   value,
   onChange,
-  label = 'جست‌وجو…',
+  label,
 }: {
   value: string;
   onChange: (s: string) => void;
   label?: string;
 }) {
+  const { t } = useI18n();
+  label ??= t('common.search');
   return (
     <label className="searchbox">
       <Search size={18} />
@@ -185,7 +200,7 @@ export function SearchBox({
         placeholder={label}
       />
       {value && (
-        <button type="button" className="clear" aria-label="پاک کردن جست‌وجو" onClick={() => onChange('')}>
+        <button type="button" className="clear" aria-label={t('common.clear')} onClick={() => onChange('')}>
           <X size={15} />
         </button>
       )}
@@ -205,18 +220,24 @@ export function Pager({
   next: () => void;
   count?: number;
 }) {
+  const i18n = useI18n();
+  const { t } = i18n;
   return (
     <div className="pagination">
       <span>
-        {count !== undefined && <>{count.toLocaleString('fa-AF')} رکورد در این صفحه · </>}صفحهٔ{' '}
-        {(page + 1).toLocaleString('fa-AF')}
+        {count !== undefined && (
+          <>
+            {i18n.n(count)} {t('common.records')} ·{' '}
+          </>
+        )}
+        {t('common.page')} {i18n.n(page + 1)}
       </span>
       <div className="row-actions">
         <button className="btn compact" disabled={!page} onClick={previous}>
-          <ChevronRight size={16} /> قبلی
+          <ChevronRight size={16} /> {t('common.previous')}
         </button>
         <button className="btn compact" disabled={!hasMore} onClick={next}>
-          بعدی <ChevronLeft size={16} />
+          {t('common.next')} <ChevronLeft size={16} />
         </button>
       </div>
     </div>
@@ -235,6 +256,7 @@ export function Dialog({
   children: ReactNode;
   wide?: boolean;
 }) {
+  const { t } = useI18n();
   const ref = useRef<HTMLDialogElement>(null),
     titleId = useId();
   useEffect(() => {
@@ -260,7 +282,7 @@ export function Dialog({
           <h2 id={titleId}>{title}</h2>
           {hint && <p>{hint}</p>}
         </div>
-        <button type="button" className="icon-btn" onClick={onClose} aria-label="بستن">
+        <button type="button" className="icon-btn" onClick={onClose} aria-label={t('common.close')}>
           <X size={20} />
         </button>
       </div>
@@ -287,6 +309,7 @@ export function Lookup({
   onChange: (s: string) => void;
   required?: boolean;
 }) {
+  const { t, tt } = useI18n();
   const [term, set] = useState(''),
     needle = useDebounce(term, 180);
   const res = useRemote<{ id: number; label: string }[]>(
@@ -305,8 +328,8 @@ export function Lookup({
         type="search"
         value={term}
         onChange={(e) => set(e.target.value)}
-        placeholder={`جست‌وجوی ${label}`}
-        aria-label={`جست‌وجوی ${label}`}
+        placeholder={`${t('common.search')} ${tt(label)}`}
+        aria-label={`${t('common.search')} ${label}`}
       />
       <select
         aria-label={label}
@@ -314,7 +337,7 @@ export function Lookup({
         required={required}
         onChange={(e) => onChange(e.target.value)}
       >
-        <option value="">{res.loading ? 'در حال دریافت…' : `انتخاب ${label}`}</option>
+        <option value="">{res.loading ? t('common.loading') : `${t('common.search')} ${tt(label)}`}</option>
         {missing && <option value={value}>{remote.data?.[0]?.label || initial || `#${value}`}</option>}
         {opts.map((o) => (
           <option key={o.id} value={o.id}>
@@ -326,20 +349,23 @@ export function Lookup({
     </div>
   );
 }
-export function ExportLink({ href, label = 'خروجی اکسل' }: { href: string; label?: string }) {
+export function ExportLink({ href, label }: { href: string; label?: string }) {
+  const { t, tt } = useI18n();
+  label ??= t('common.export');
   return (
     <a className="btn" href={href} download>
       <ArrowLeft size={17} />
-      {label}
+      {tt(label)}
     </a>
   );
 }
 export function NoProject() {
+  const { t } = useI18n();
   return (
     <div className="panel">
       <Empty
-        title="پروژه‌ای در دسترس نیست"
-        description="از مدیر سیستم بخواهید پروژه را بسازد یا دسترسی شما را مشخص کند."
+        title={t('dashboard.noProject')}
+        description={t('dashboard.noProjectHint')}
         action={<CircleHelp size={18} />}
       />
     </div>
