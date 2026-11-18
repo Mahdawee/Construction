@@ -2575,13 +2575,14 @@ pre {
 .date-field.open .date-icon {
   color: var(--accent);
 }
+/* Fixed to the viewport, not to the field: a date field near the bottom of a dialog or inside a
+   scrolling table used to have its calendar clipped by `overflow` and drawn under the next card.
+   The component measures the field and flips the popup above it when there is no room below. */
 .date-pop {
-  position: absolute;
-  z-index: 60;
-  inset-block-start: calc(100% + 6px);
-  inset-inline-start: 0;
+  position: fixed;
+  z-index: 1200;
   inline-size: 284px;
-  max-width: calc(100vw - 34px);
+  max-width: calc(100vw - 16px);
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -2589,6 +2590,18 @@ pre {
   padding: 11px;
   display: grid;
   gap: 8px;
+  overflow: auto;
+  max-height: calc(100dvh - 16px);
+  overscroll-behavior: contain;
+}
+.date-pop.placed {
+  animation: date-pop-in 0.12s ease-out;
+}
+@keyframes date-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-5px);
+  }
 }
 .date-head {
   display: flex;

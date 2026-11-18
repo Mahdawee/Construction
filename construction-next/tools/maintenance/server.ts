@@ -8,8 +8,10 @@ import { REPO_PUBLISHER_FILE, readPublisherFile } from '../../publisher-pem';
 import {
   createDemo,
   inspectTarget,
-  licenseDirFor,
+  installedDbPath,
+  installedRoot,
   locateDatabases,
+  officeLocation,
   performTarget,
   releaseStaleLocks,
   resetLicense,
@@ -37,14 +39,23 @@ export function buildHandoverTool(backupDir: string, token: string, port = 4193)
   const assertIdle = () => {
     if (busy) throw new ToolError(409, 'منتظر انجام عملیات قبلی بمانید.');
   };
-  app.get('/tool/status', async () => ({
-    demoPath: resolve(DEMO_PATH),
-    backupDir,
-    localPath: process.env.LOCALAPPDATA
-      ? join(process.env.LOCALAPPDATA, 'com.bonyaad.construction.local', 'data', 'db')
-      : undefined,
-    publisher: await publisherInfo(),
-  }));
+  app.get('/tool/status', async () => {
+    const installed = await officeLocation();
+    return {
+      demoPath: resolve(DEMO_PATH),
+      backupDir,
+      // The installed Windows app is the default target: its folder is discovered, not typed in.
+      localPath: installed.path,
+      installed: {
+        root: installedRoot() ?? null,
+        path: installedDbPath() ?? null,
+        licenseDir: installed.installed ? installed.licenseDir : null,
+        found: installed.installed && installed.exists,
+        source: installed.source,
+      },
+      publisher: await publisherInfo(),
+    };
+  });
   const officePath = (body: { path?: unknown } | null) => {
     const value = body?.path;
     if (
@@ -60,9 +71,14 @@ export function buildHandoverTool(backupDir: string, token: string, port = 4193)
   // maintenance/backup. Restart = reopen the app (or npm run start:embedded).
   app.get('/tool/service', async (req) => {
     const query = req.query as { office?: string };
-    const office = query.office?.trim() ? resolve(query.office.trim()) : undefined;
-    if (!office) return { office: null, license: null, licenseDir: null };
-    return { ...(await runningService(office, licenseDirFor(office))), licenseDir: licenseDirFor(office) };
+    // With no path the panel asks about the installed app, which is what an operator means.
+    const location = await officeLocation(query.office);
+    return {
+      ...(await runningService(location.path, location.licenseDir)),
+      officePath: location.path,
+      licenseDir: location.licenseDir,
+      installed: location.installed,
+    };
   });
   app.post('/tool/stop-service', async (req) => {
     assertIdle();
@@ -70,7 +86,8 @@ export function buildHandoverTool(backupDir: string, token: string, port = 4193)
     const office = officePath(body);
     busy = true;
     try {
-      return await stopService(office, { licenseDir: licenseDirFor(office), force: body?.force === true });
+      const location = await officeLocation(office);
+      return await stopService(office, { licenseDir: location.licenseDir, force: body?.force === true });
     } finally {
       busy = false;
     }
@@ -81,7 +98,8 @@ export function buildHandoverTool(backupDir: string, token: string, port = 4193)
     const office = officePath(body);
     busy = true;
     try {
-      return await releaseStaleLocks(office, licenseDirFor(office));
+      const location = await officeLocation(office);
+      return await releaseStaleLocks(office, location.licenseDir);
     } finally {
       busy = false;
     }
@@ -92,14 +110,22 @@ export function buildHandoverTool(backupDir: string, token: string, port = 4193)
     const office = officePath(body);
     busy = true;
     try {
-      return await resetLicense(licenseDirFor(office), { confirm: body?.confirm });
+      const location = await officeLocation(office);
+      return await resetLicense(location.licenseDir, { confirm: body?.confirm });
     } finally {
       busy = false;
     }
   });
   app.get('/tool/databases', async (req) => {
     const query = req.query as { office?: string };
-    return locateDatabases(query.office);
+    const location = await officeLocation(query.office);
+    return {
+      ...(await locateDatabases(query.office)),
+      officePath: location.path,
+      licenseDir: location.licenseDir,
+      installed: location.installed,
+      source: location.source,
+    };
   });
   app.post('/tool/create-demo', async (req) => {
     assertIdle();

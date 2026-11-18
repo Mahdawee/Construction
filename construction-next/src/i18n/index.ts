@@ -66,8 +66,14 @@ export function createI18n(prefs: Preferences): I18n {
   const dayNames = ['days.sun', 'days.mon', 'days.tue', 'days.wed', 'days.thu', 'days.fri', 'days.sat'].map(
     (k) => t(k as Key),
   );
-  const monthNames = (t('months.hijri') as string).split(',').map((s) => s.trim());
-  const gregorian = (t('months.gregorian') as string).split(',').map((s) => s.trim());
+  // The catalogue stores each calendar's twelve names in one string, separated by the Persian
+  // comma «،» in Dari/Pashto and by the Latin comma in English; both must split.
+  const names = (key: Key) =>
+    t(key)
+      .split(/[,،]/)
+      .map((s) => s.trim());
+  const monthNames = names('months.hijri');
+  const gregorian = names('months.gregorian');
   // Native numerals only make sense in the two Persian-script languages; English (and English
   // documents) always show Latin digits even if the stored preference says "native".
   const native = prefs.digits === 'native' && prefs.lang !== 'en';

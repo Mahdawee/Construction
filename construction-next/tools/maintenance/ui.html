@@ -32,8 +32,9 @@
           <span class="eyebrow">مرحله ۱ / انتخاب</span>
           <h2>هدف و عملیات</h2>
           <div class="inset" id="databases">
-            <small>دیتابیس دفتر (نصب‌شده)</small><code dir="ltr" id="office-db">…</code
-            ><small id="office-state">…</small><small>دیتابیس دمو</small
+            <small id="office-label">دیتابیس دفتر (نصب‌شده)</small
+            ><code dir="ltr" id="office-db">…</code><small id="office-state">…</small
+            ><small id="office-license">…</small><small>دیتابیس دمو</small
             ><code dir="ltr" id="demo-db">…</code><small id="demo-state">…</small>
             <div class="actions"><button type="button" id="locate">بررسی هر دو دیتابیس</button></div>
           </div>
@@ -48,7 +49,7 @@
               </select></label
             >
             <label id="path-field" hidden
-              >مسیر کامل دیتابیس بنیاد<input
+              >مسیر کامل دیتابیس بنیاد (پیش‌فرض: همان مسیر برنامهٔ نصب‌شده)<input
                 id="target-path"
                 dir="ltr"
                 placeholder="C:\…\data\db"
@@ -100,7 +101,7 @@
           سرویس است؛ «اجرای دوباره» با بازکردن دوبارهٔ بنیاد انجام می‌شود و هیچ داده‌ای پاک نمی‌شود.
         </p>
         <label
-          >مسیر کامل دیتابیس دفتر<input
+          >مسیر کامل دیتابیس دفتر (خالی = برنامهٔ نصب‌شده)<input
             id="service-path"
             dir="ltr"
             placeholder="C:\…\data\db"

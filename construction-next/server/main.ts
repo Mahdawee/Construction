@@ -39,9 +39,17 @@ let license: LicenseGate | undefined;
 try {
   if (!demo || licensedDemo) license = await openInstallationLicense();
   await migrate(db);
-  await initialize(db, demo);
+  // `--embedded` (and the licensed demo) is a single-process office on this machine: it owns its
+  // licence and creates its first administrator from the setup screen, exactly like the installed
+  // app, so it must not demand ADMIN_USER/ADMIN_PASSWORD from the environment.
+  await initialize(db, demo, { localSetup: embedded || licensedDemo });
   if (path) await registerEmbedded(path, db);
-  const app = await buildApp(db, { demo, license, logger: true });
+  const app = await buildApp(db, {
+    demo,
+    license,
+    installation: embedded || licensedDemo,
+    logger: true,
+  });
   app.addHook('onClose', async () => {
     try {
       await db.close();
@@ -55,6 +63,7 @@ try {
     });
   process.once('SIGTERM', close);
   process.once('SIGINT', close);
+  // Bind unchanged: HOST decides, and a single-machine office can set HOST=127.0.0.1 to stay local.
   await app.listen({ host: process.env.HOST || '0.0.0.0', port });
 } catch (error) {
   await db.close().catch(() => {});

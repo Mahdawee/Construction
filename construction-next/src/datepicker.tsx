@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { useI18n } from './i18n';
 import {
@@ -14,8 +14,18 @@ import {
 // The date field the app uses everywhere: a Jalali grid by default (Gregorian when the office
 // prefers it), keyboard accessible, RTL-aware, and always storing the Gregorian ISO value so the
 // server and the database never depend on the display calendar.
+//
+// The popup is positioned against the viewport (fixed) instead of the field box: a field inside a
+// scrollable table or near the bottom of the window used to have its calendar clipped or hidden
+// under the next card. It now flips above the field when there is no room below and stays inside
+// the window on every screen size.
 
 type Mode = 'date' | 'month';
+
+interface Placement {
+  top: number;
+  left: number;
+}
 
 export function DatePicker({
   value,
@@ -43,7 +53,9 @@ export function DatePicker({
   const i18n = useI18n();
   const { t, prefs } = i18n;
   const [open, setOpen] = useState(false);
+  const [placement, setPlacement] = useState<Placement | null>(null);
   const wrap = useRef<HTMLDivElement>(null);
+  const pop = useRef<HTMLDivElement>(null);
   const generated = useId();
   const fieldId = id ?? `date-${generated}`;
   const jalali = prefs.dates === 'jalali';
@@ -53,13 +65,16 @@ export function DatePicker({
     const base = selected || todayIso;
     return fromIso(base.length === 10 ? base : `${base.slice(0, 7)}-01`);
   }, [selected, todayIso]);
-  const [cursor, setCursor] = useState(() => toJalali(anchor));
-  useEffect(() => setCursor(toJalali(anchor)), [anchor.getTime()]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [cursor, setCursor] = useState(() => cursorFor(anchor, jalali));
+  // The calendar follows the setting, so switching Jalali ↔ Gregorian in Settings must re-anchor
+  // the grid on the same real day instead of keeping the old calendar's year and month.
+  useEffect(() => setCursor(cursorFor(anchor, jalali)), [anchor.getTime(), jalali]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!open) return;
     const away = (e: PointerEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+      const target = e.target as Node;
+      if (!wrap.current?.contains(target) && !pop.current?.contains(target)) setOpen(false);
     };
     const key = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
     document.addEventListener('pointerdown', away);
@@ -70,6 +85,37 @@ export function DatePicker({
     };
   }, [open]);
 
+  // Keep the calendar on-screen while the page scrolls, the window resizes, or a dialog moves.
+  useLayoutEffect(() => {
+    if (!open) {
+      setPlacement(null);
+      return;
+    }
+    const place = () => {
+      const field = wrap.current?.querySelector('.date-field');
+      if (!field) return;
+      const box = field.getBoundingClientRect();
+      const height = pop.current?.offsetHeight ?? 344;
+      const width = pop.current?.offsetWidth ?? 284;
+      const gap = 6;
+      const below = window.innerHeight - box.bottom - gap;
+      const above = box.top - gap;
+      const flip = below < height && above > below;
+      const top = flip
+        ? Math.max(8, Math.min(above - height, window.innerHeight - height - 8))
+        : Math.min(box.bottom + gap, Math.max(8, window.innerHeight - height - 8));
+      const left = Math.min(Math.max(8, box.left), Math.max(8, window.innerWidth - width - 8));
+      setPlacement({ top, left });
+    };
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [open, cursor.year, cursor.month]);
+
   const pick = (date: Date) => {
     onChange(mode === 'month' ? iso(date).slice(0, 7) : iso(date));
     setOpen(false);
@@ -79,14 +125,15 @@ export function DatePicker({
     if (mode === 'month') {
       if (jalali) {
         const p = toJalali(fromIso(`${value.slice(0, 7)}-01`));
-        return `${i18n.monthName(p.month)} ${i18n.n(p.year)}`;
+        return `${i18n.monthName(p.month)} ${i18n.n(p.year, { grouping: false })}`;
       }
-      return `${i18n.monthName(Number(value.slice(5, 7)))} ${i18n.n(Number(value.slice(0, 4)))}`;
+      return `${i18n.monthName(Number(value.slice(5, 7)))} ${i18n.n(Number(value.slice(0, 4)), {
+        grouping: false,
+      })}`;
     }
     return i18n.date(value);
   };
 
-  const todayParts = toJalali(fromIso(todayIso));
   const bounds = { min: min ? fromIso(min) : null, max: max ? fromIso(max) : null };
   const allowed = (d: Date) =>
     (!bounds.min || iso(d) >= iso(bounds.min)) && (!bounds.max || iso(d) <= iso(bounds.max));
@@ -133,13 +180,23 @@ export function DatePicker({
           </button>
         )}
         {open && (
-          <div className="date-pop" role="dialog" aria-modal="false" aria-label={label}>
+          <div
+            className={'date-pop' + (placement ? ' placed' : '')}
+            ref={pop}
+            role="dialog"
+            aria-modal="false"
+            aria-label={label}
+            style={
+              placement
+                ? { top: `${placement.top}px`, left: `${placement.left}px` }
+                : { top: 0, left: 0, visibility: 'hidden' }
+            }
+          >
             {mode === 'date' && (
               <CalendarGrid
                 cursor={cursor}
                 setCursor={setCursor}
                 selected={selected}
-                today={todayParts}
                 jalali={jalali}
                 allowed={allowed}
                 onPick={pick}
@@ -162,11 +219,22 @@ export function DatePicker({
   );
 }
 
+/** The grid cursor of whichever calendar the office chose. */
+function cursorFor(date: Date, jalali: boolean): DateParts {
+  if (jalali) return toJalali(date);
+  return { year: date.getFullYear(), month: date.getMonth() + 1, day: date.getDate() };
+}
+
+/** A weekday heading: one glyph in Dari/Pashto, two in English (Su, Mo, …). */
+const firstLetter = (name: string) => (/^[A-Za-z]/.test(name) ? name.slice(0, 2) : name.slice(0, 1));
+
+/** Kabul weeks start on Saturday, so Saturday is column 0 and Friday is the last column. */
+const column = (weekday: number) => (weekday + 1) % 7;
+
 function CalendarGrid({
   cursor,
   setCursor,
   selected,
-  today,
   jalali,
   allowed,
   onPick,
@@ -175,7 +243,6 @@ function CalendarGrid({
   cursor: DateParts;
   setCursor: (p: DateParts) => void;
   selected: string;
-  today: DateParts;
   jalali: boolean;
   allowed: (d: Date) => boolean;
   onPick: (d: Date) => void;
@@ -188,8 +255,8 @@ function CalendarGrid({
   const days = jalali
     ? jalaliMonthLength(cursor.year, cursor.month)
     : new Date(cursor.year, cursor.month, 0).getDate();
-  // Kabul weeks start on Saturday; other zones follow the locale's first day where sensible.
-  const start = jalali ? 6 : monthStart.getDay();
+  // The first day of a month is rarely a Saturday, so the offset is read from the real weekday.
+  const start = column(monthStart.getDay());
   const selectedParts = selected ? toJalali(fromIso(selected)) : null;
   const shift = (delta: number) => {
     if (!jalali) {
@@ -226,7 +293,7 @@ function CalendarGrid({
           <ChevronRight size={16} />
         </button>
         <strong>
-          {monthName(cursor.month)} {n(cursor.year)}
+          {monthName(cursor.month)} {n(cursor.year, { grouping: false })}
         </strong>
         <button
           type="button"
@@ -238,9 +305,11 @@ function CalendarGrid({
         </button>
       </div>
       <div className="date-week">
+        {/* Persian-script names are distinct in their first letter; English needs two
+            (Sunday/Saturday) so the row does not read as a single repeated glyph. */}
         {order.map((d) => (
-          <span key={d} title={d}>
-            {d.slice(0, 1)}
+          <span key={d} title={d} aria-label={d}>
+            {firstLetter(d)}
           </span>
         ))}
       </div>
@@ -250,24 +319,31 @@ function CalendarGrid({
           const date = jalali
             ? fromJalali({ year: cursor.year, month: cursor.month, day })
             : new Date(cursor.year, cursor.month - 1, day);
-          const parts = { year: cursor.year, month: cursor.month, day };
-          const isToday =
-            parts.year === today.year && parts.month === today.month && parts.day === today.day;
-          const isSelected =
-            !!selectedParts &&
-            selectedParts.year === parts.year &&
-            selectedParts.month === parts.month &&
-            selectedParts.day === parts.day;
-          const friday = jalali ? (start + day - 1) % 7 === 0 : date.getDay() === 5;
+          const value = iso(date);
+          const isToday = value === iso(new Date());
+          const isSelected = jalali
+            ? Boolean(
+                selectedParts &&
+                selectedParts.year === cursor.year &&
+                selectedParts.month === cursor.month &&
+                selectedParts.day === day,
+              )
+            : value === selected;
           return (
             <button
               key={i}
               type="button"
-              className={['date-cell', isToday && 'today', isSelected && 'selected', friday && 'holiday']
+              className={[
+                'date-cell',
+                isToday && 'today',
+                isSelected && 'selected',
+                date.getDay() === 5 && 'holiday',
+              ]
                 .filter(Boolean)
                 .join(' ')}
               disabled={!allowed(date)}
               aria-pressed={isSelected}
+              aria-current={isToday ? 'date' : undefined}
               onClick={() => onPick(date)}
             >
               {n(day)}
@@ -299,8 +375,8 @@ function MonthGrid({
   onPick: (d: Date) => void;
 }) {
   const { t, n, monthName } = useI18n();
-  const current = selected ? (jalali ? toJalali(fromIso(`${selected.slice(0, 7)}-01`)) : null) : null;
-  const yearOf = () => (jalali ? cursor.year : (selected && Number(selected.slice(0, 4))) || cursor.year);
+  const current = jalali ? (selected ? toJalali(fromIso(`${selected.slice(0, 7)}-01`)) : null) : null;
+  const gregorianYear = selected ? Number(selected.slice(0, 4)) : cursor.year;
   return (
     <>
       <div className="date-head">
@@ -312,7 +388,7 @@ function MonthGrid({
         >
           <ChevronRight size={16} />
         </button>
-        <strong>{n(cursor.year)}</strong>
+        <strong>{n(jalali ? cursor.year : gregorianYear, { grouping: false })}</strong>
         <button
           type="button"
           className="icon-btn small"
@@ -326,10 +402,10 @@ function MonthGrid({
         {Array.from({ length: 12 }, (_, i) => i + 1).map((month) => {
           const date = jalali
             ? fromJalali({ year: cursor.year, month, day: 1 })
-            : new Date(yearOf(), month - 1, 1);
+            : new Date(gregorianYear, month - 1, 1);
           const isSelected = jalali
             ? current?.year === cursor.year && current?.month === month
-            : selected.slice(0, 7) === iso(date).slice(0, 7);
+            : Boolean(selected) && selected.slice(0, 7) === iso(date).slice(0, 7);
           return (
             <button
               key={month}

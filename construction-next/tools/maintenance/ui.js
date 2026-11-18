@@ -49,9 +49,17 @@ async function locate() {
       ? `${entry.summary.name} · ${fa.format(BigInt(entry.summary.counts.projects))} پروژه · ${fa.format(BigInt(entry.summary.counts.users))} کاربر${entry.summary.samples ? ' · با نمونه' : ''}`
       : entry.note || 'دیتابیس شناسایی‌شده نیست';
   byId('office-db').textContent = state.office.path;
+  byId('office-label').textContent = state.installed
+    ? 'دیتابیس برنامهٔ نصب‌شده (پیش‌فرض)'
+    : state.source === 'custom'
+      ? 'دیتابیس سفارشی'
+      : 'دیتابیس توسعه (start:embedded)';
   byId('office-state').textContent = state.office.exists
     ? `موجود — ${describe(state.office)}`
     : describe(state.office);
+  byId('office-license').textContent = state.licenseDir
+    ? `پوشهٔ وضعیت مجوز: ${state.licenseDir}`
+    : 'پوشهٔ مجوز: برای این مسیر پیدا نشد.';
   byId('demo-db').textContent = state.demo.path;
   byId('demo-state').textContent = state.demo.exists
     ? `موجود — ${describe(state.demo)}`
@@ -153,7 +161,12 @@ void request('status')
     byId('publisher-file').textContent = state.publisher?.fingerprint
       ? `${state.publisher.file} · ${state.publisher.fingerprint}`
       : `${state.publisher?.file ?? 'publisher.pem'} · موجود نیست`;
-    if (state.localPath) byId('local-tip').textContent = `مسیر معمول نصب محلی: ${state.localPath}`;
+    if (state.localPath)
+      byId('local-tip').textContent = state.installed?.found
+        ? `برنامهٔ نصب‌شده پیدا شد: ${state.localPath} — همین مسیر به‌طور پیش‌فرض استفاده می‌شود.`
+        : state.installed?.path
+          ? `برنامهٔ نصب‌شده در ${state.installed.path} هنوز دیتابیس ندارد؛ یک بار بنیاد را باز کنید یا مسیر را دستی بدهید.`
+          : `مسیر معمول نصب محلی: ${state.localPath}`;
     path.value = state.localPath || path.value;
     servicePath.value = path.value;
     update();
@@ -178,6 +191,7 @@ const serviceState = async () => {
         ? `${label}: باز است — PID ${entry.owner.pid}`
         : `${label}: قفل باقی‌مانده از PID ${entry.owner.pid ?? '؟'} که دیگر اجرا نمی‌شود.`;
   byId('service-state').textContent = [
+    state.installed ? 'برنامهٔ نصب‌شده (LOCALAPPDATA)' : 'دیتابیس انتخاب‌شده',
     line(state.office, 'دیتابیس'),
     ...(state.license === null ? [] : [line(state.license, 'مجوز')]),
   ].join('\n');

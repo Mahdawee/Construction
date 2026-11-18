@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { MAX_LEASE_SECONDS } from '../shared/licensing';
@@ -476,4 +477,62 @@ test('key archive exports, refuses a silent overwrite and restores the same sign
   await assert.rejects(importKeyArchive(third, text, archive.fingerprint, pass + '-wrong'));
   await assert.rejects(Authority.unlock(third, pass), { statusCode: 404 });
   await rm(other, { recursive: true, force: true });
+});
+
+test('a single-process local installation activates, trials and sets up without a launch token', async (t) => {
+  // `start:embedded` and the installed app are local installations without the desktop token:
+  // the licence page, the trial and the first-admin screen must all be reachable there.
+  // A private folder: `scratch` deletes its directory too early for a gate that still holds
+  // `runtime.lock`, so this test removes its own folder after the gate is closed.
+  const dir = await mkdtemp(join(tmpdir(), 'bonyaad-local-install-'));
+  const gate = await LicenseGate.open({
+    dir,
+    machineKey: machine,
+    pub: publicKeyFromPem(await readPublisherFile(REPO_PUBLISHER_FILE)),
+    timers: false,
+  });
+  t.after(async () => {
+    await gate.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  const db = await openDb({ path: 'memory://' });
+  t.after(() => db.close());
+  await migrate(db);
+  await initialize(db, false, { localSetup: true });
+  const app = await buildApp(db, { license: gate, installation: true, dist: './no-such-dist' });
+  t.after(() => app.close());
+  const mark = { 'x-bonyaad-request': '1' };
+  const status = (await app.inject('/api/license/status')).json();
+  assert.equal(status.reason, 'missing');
+  assert.equal(status.desktop, true);
+  assert.equal(status.canImport, true);
+  assert.equal((await app.inject('/api/session')).json().setupRequired, true);
+  // Locked until the trial starts, then the first admin can be created.
+  assert.equal(
+    (await app.inject({ url: '/api/setup', method: 'POST', headers: mark, payload: {} })).statusCode,
+    423,
+  );
+  const trial = await app.inject({ url: '/api/license/trial', method: 'POST', headers: mark, payload: {} });
+  assert.equal(trial.statusCode, 200, trial.body);
+  assert.equal(trial.json().reason, 'trial');
+  assert.equal(
+    (await app.inject({ url: '/api/license/trial', method: 'POST', headers: mark, payload: {} }))
+      .statusCode,
+    200,
+  );
+  const admin = { name: 'مدیر دفتر', username: 'office.admin', password: 'synthetic-password-2026' };
+  assert.equal(
+    (await app.inject({ url: '/api/setup', method: 'POST', headers: mark, payload: admin })).statusCode,
+    200,
+  );
+  assert.equal((await app.inject('/api/session')).json().setupRequired, false);
+  // A shared server (no installation flag) keeps the trial and the setup route closed.
+  const remote = await buildApp(db, { license: gate, dist: './no-such-dist' });
+  t.after(() => remote.close());
+  assert.equal(
+    (await remote.inject({ url: '/api/license/trial', method: 'POST', headers: mark, payload: {} }))
+      .statusCode,
+    403,
+  );
+  assert.equal((await remote.inject('/api/license/status')).json().canImport, false);
 });

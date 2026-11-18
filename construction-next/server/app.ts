@@ -112,6 +112,12 @@ interface AppOptions {
   demo?: boolean;
   license?: LicenseGate;
   local?: { token: string };
+  /**
+   * A single-process office on this machine (the installed app, `start:embedded`, or the Windows
+   * launcher). It activates through the licence page, shows the first-admin screen, and never
+   * accepts a public binding — with or without the desktop launch token.
+   */
+  installation?: boolean;
   dist?: string;
   logger?: boolean;
 }
@@ -145,12 +151,15 @@ export async function buildApp(db: Database, opts: AppOptions) {
   if (opts.demo && opts.local) throw new Error('The desktop launch token requires an office database.');
   if (opts.local && !/^[A-Za-z0-9_-]{43}$/.test(opts.local.token))
     throw new Error('Invalid desktop launch token.');
+  // Anything that is not a shared server is a local installation: it owns the licence of this
+  // machine, so the trial, the import box and the first-admin screen are all available.
+  const local = Boolean(opts.local) || Boolean(opts.installation);
   const [installation] = await db.query('SELECT mode FROM app_installation WHERE singleton');
   if (installation?.mode !== (opts.demo ? 'demo' : 'office'))
     throw new Error('Application mode does not match the database.');
   const status = () => {
-    const value = opts.license?.status(Boolean(opts.local)) ?? demoLicense;
-    return opts.local ? { ...value, desktop: true } : { ...value, licenseId: undefined, label: undefined };
+    const value = opts.license?.status(local) ?? demoLicense;
+    return local ? { ...value, desktop: true } : { ...value, licenseId: undefined, label: undefined };
   };
   const app = Fastify({
     logger: opts.logger
@@ -239,7 +248,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
     { bodyLimit: 512, config: { rateLimit: { max: 5, timeWindow: '10 minutes' } } },
     async () => {
       const licence = opts.license;
-      if (!opts.local || !licence) fail(403, 'دورهٔ آزمایشی فقط در نصب محلی در دسترس است.');
+      if (!local || !licence) fail(403, 'دورهٔ آزمایشی فقط در نصب محلی در دسترس است.');
       return licence!.startTrial();
     },
   );
@@ -268,6 +277,8 @@ export async function buildApp(db: Database, opts: AppOptions) {
         return { ok: true };
       },
     );
+  }
+  if (local) {
     app.post(
       '/api/license/import',
       { bodyLimit: 16 * 1024, config: { rateLimit: { max: 8, timeWindow: '1 minute' } } },
@@ -295,7 +306,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
         projects: [],
         company: null,
         locked: true,
-        setupRequired: !!opts.local && !(await db.query('SELECT 1 FROM users LIMIT 1')).length,
+        setupRequired: local && !(await db.query('SELECT 1 FROM users LIMIT 1')).length,
       };
     if (!user)
       return {
@@ -303,7 +314,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
         demo: Boolean(opts.demo),
         projects: [],
         company: null,
-        setupRequired: !!opts.local && !(await db.query('SELECT 1 FROM users LIMIT 1')).length,
+        setupRequired: local && !(await db.query('SELECT 1 FROM users LIMIT 1')).length,
       };
     const [company] = await db.query(
       'SELECT name,address,phone,version,file_id IS NOT NULL AS logo FROM company WHERE id=1',

@@ -186,3 +186,62 @@ test('a damaged licence checkpoint can be archived and reset without touching th
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test('the tool finds and resets the installed app through LOCALAPPDATA without a typed path', async () => {
+  // The installed Windows app keeps data/db and license under %LOCALAPPDATA%\<identifier>; the
+  // operator should not have to reconstruct that path from memory.
+  const root = await mkdtemp(join(tmpdir(), 'bonyaad-installed-'));
+  const previous = process.env.BONYAAD_INSTALLED_DATA;
+  process.env.BONYAAD_INSTALLED_DATA = root;
+  const path = join(root, 'data', 'db'),
+    licenseDir = join(root, 'license');
+  const token = launchToken(),
+    app = buildHandoverTool(join(root, 'backups'), token);
+  const send = (route: string, payload?: object) =>
+    app.inject({
+      url: `/tool/${route}`,
+      method: payload ? 'POST' : 'GET',
+      ...(payload ? { payload } : {}),
+      headers: { host: '127.0.0.1:4193', 'x-bonyaad-tool': token },
+    });
+  try {
+    await mkdir(licenseDir, { recursive: true });
+    await writeFile(join(licenseDir, 'state.json'), 'licence survives a handover');
+    const status = (await send('status')).json();
+    assert.equal(status.installed.root, root);
+    assert.equal(status.installed.path, path);
+    assert.equal(status.localPath, path);
+    assert.equal(status.installed.found, false);
+    // Nothing exists yet: the screen says so instead of opening a folder somewhere else.
+    const located = (await send('databases')).json();
+    assert.equal(located.installed, true);
+    assert.equal(located.office.path, path);
+    assert.equal(located.office.exists, false);
+    assert.equal(located.licenseDir, licenseDir);
+    const data = await openDb({ path });
+    try {
+      await migrate(data);
+      await initialize(data, false, { localSetup: true });
+      await createFirstAdmin(data, { ...config, username: 'installed-admin' });
+      await registerEmbedded(path, data);
+    } finally {
+      await data.close();
+    }
+    const fresh = (await send('databases')).json();
+    assert.equal(fresh.office.exists, true);
+    assert.equal(fresh.office.summary.name, 'شرکت ساختمانی');
+    // No path in the body: the tool uses the installed folder it discovered.
+    const plan = (await send('inspect', { operation: 'reset-office' })).json();
+    assert.equal(plan.path, path);
+    assert.equal(plan.current.counts.users, '1');
+    const done = (await send('execute', { code: plan.code, reviewed: true })).json();
+    assert.equal(done.current.counts.users, '0');
+    assert.ok(done.backup.sha256);
+    assert.equal(await readFile(join(licenseDir, 'state.json'), 'utf8'), 'licence survives a handover');
+  } finally {
+    await app.close();
+    if (previous === undefined) delete process.env.BONYAAD_INSTALLED_DATA;
+    else process.env.BONYAAD_INSTALLED_DATA = previous;
+    await rm(root, { recursive: true, force: true });
+  }
+});

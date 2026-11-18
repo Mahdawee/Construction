@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, openAsBlob } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { checkMigrations, migrate, openDb, type Database, type Sql } from '../../server/db';
 import {
   DEMO_PATH,
@@ -61,6 +61,8 @@ export interface Target {
   operation: Operation;
   path: string;
   backupDir: string;
+  /** The licence state next to this database; a handover never touches it. */
+  licenseDir: string;
   current: Summary | null;
 }
 const conflict = (s: string): never => {
@@ -115,22 +117,31 @@ export async function inspectTarget(
   if (operation !== 'reset-office' && operation !== 'install-demo' && operation !== 'remove-demo')
     throw new ToolError(400, 'نوع عملیات را مشخص کنید.');
   const office = operation === 'reset-office';
-  if (office && (typeof userPath !== 'string' || userPath.length > 1200 || !isAbsolute(userPath.trim())))
+  const typed = typeof userPath === 'string' ? userPath.trim() : '';
+  if (typed.length > 1200 || (typed && !isAbsolute(typed)))
     throw new ToolError(400, 'مسیر کامل و مطلق پوشهٔ دیتابیس محلی را وارد کنید.');
-  const target = resolve(office ? (userPath as string).trim() : DEMO_PATH);
+  // No path means "the installed app", the folder this tool discovered for the operator.
+  const target = office ? (await officeLocation(typed)).path : resolve(DEMO_PATH);
   const path = await verifyEmbeddedPath(target, office ? 'office' : 'demo').catch((e) =>
     conflict(e.message),
   );
   const backupDir = await resolvedFolder(backupRoot);
   if (inside(path, backupDir) || inside(backupDir, path))
     return conflict('پوشهٔ پشتیبان و دیتابیس باید جدا باشند.');
+  // A local office carries its licence folder next to the database, never next to the demo.
+  const licenseDir = office ? (await officeLocation(path)).licenseDir : licenseDirFor(path);
   if (!(await optionalStat(path))) {
-    if (office || operation === 'remove-demo') return conflict('دیتابیس هدف پیدا نشد.');
-    return { operation, path, backupDir, current: null };
+    if (office || operation === 'remove-demo')
+      return conflict(
+        office && (await officeLocation(path)).installed
+          ? 'دیتابیس برنامهٔ نصب‌شده پیدا نشد. یک بار برنامه را باز کنید تا ساخته شود، یا مسیر را دستی بدهید.'
+          : 'دیتابیس هدف پیدا نشد.',
+      );
+    return { operation, path, backupDir, licenseDir, current: null };
   }
   const { db, state } = await identified(path, office ? 'office' : 'demo');
   try {
-    return { operation, path, backupDir, current: state };
+    return { operation, path, backupDir, licenseDir, current: state };
   } finally {
     await db.close();
   }
@@ -239,16 +250,62 @@ const located = async (path: string, mode: 'office' | 'demo') => {
   }
 };
 
+// ── The installed Windows app ───────────────────────────────────────────────────────────────
+// The local installer keeps everything under %LOCALAPPDATA%\com.bonyaad.construction.local:
+// data/db is the office database and license is the licence state next to it. The tool has to
+// recognise that folder itself instead of asking the operator to copy it out of memory, and it
+// must treat a running installed app as "in use" exactly like the dev servers.
+
+export const INSTALL_IDENTIFIER = 'com.bonyaad.construction.local';
+
+/** The installed app's root (its data folder). `BONYAAD_INSTALLED_DATA` wins for testing. */
+export function installedRoot(): string | undefined {
+  const configured = process.env.BONYAAD_INSTALLED_DATA?.trim();
+  if (configured) return resolve(configured);
+  const base = process.env.LOCALAPPDATA?.trim() || process.env.APPDATA?.trim();
+  return base ? join(base, INSTALL_IDENTIFIER) : undefined;
+}
+/** The office database of the installed app, or undefined when it is not installed here. */
+export function installedDbPath(): string | undefined {
+  const root = installedRoot();
+  return root ? join(root, 'data', 'db') : undefined;
+}
+/** The licence state that belongs to that database. */
+export const installedLicenseDir = (root = installedRoot()) => (root ? join(root, 'license') : undefined);
+
+/** How a database folder was chosen, so the screen can say where it came from. */
+export type Source = 'installed' | 'custom' | 'development';
+export interface TargetLocation {
+  path: string;
+  licenseDir: string;
+  source: Source;
+  installed: boolean;
+  exists: boolean;
+}
+
+/**
+ * Which office database the operator means. An explicit path always wins (the tool still refuses
+ * to guess about a folder it was not asked to touch); otherwise the installed app is preferred
+ * over the development folder, because that is the copy a customer actually uses.
+ */
+export async function officeLocation(officePath?: unknown): Promise<TargetLocation> {
+  const explicit = typeof officePath === 'string' ? officePath.trim() : '';
+  const installed = installedDbPath();
+  const path = resolve(explicit || installed || './var/main');
+  const isInstalled = Boolean(installed) && resolve(path) === resolve(installed!);
+  return {
+    path,
+    licenseDir: (isInstalled ? installedLicenseDir() : licenseDirFor(path)) ?? licenseDirFor(path),
+    source: isInstalled ? 'installed' : explicit ? 'custom' : 'development',
+    installed: isInstalled,
+    exists: Boolean(await optionalStat(path)),
+  };
+}
+
 // Both databases the desktop build actually uses, so an operator can see them before shipping.
 export async function locateDatabases(officePath?: unknown): Promise<Located> {
   const demo = resolve(DEMO_PATH);
-  const configured = typeof officePath === 'string' && officePath.trim() ? officePath.trim() : '';
-  const fallback = process.env.LOCALAPPDATA
-    ? join(process.env.LOCALAPPDATA, 'com.bonyaad.construction.local', 'data', 'db')
-    : '';
-  const office = resolve(configured || fallback || './var/main');
-  if (office === demo)
-    return { demo: await located(demo, 'demo'), office: await located(office, 'office') };
+  const office = (await officeLocation(officePath)).path;
   return { demo: await located(demo, 'demo'), office: await located(office, 'office') };
 }
 
@@ -294,8 +351,12 @@ const running = async (path: string, label: string): Promise<Running | null> => 
   return owner ? { label, path, owner } : null;
 };
 
-// The installed app keeps <data>/data/db and <data>/license next to each other.
-export const licenseDirFor = (dbPath: string) => join(dirname(dirname(resolve(dbPath))), 'license');
+// The installed app keeps <data>/data/db and <data>/license next to each other; a development
+// `--embedded` database at ./var/main keeps its state at ./var/license.
+export const licenseDirFor = (dbPath: string) =>
+  basename(dirname(resolve(dbPath))) === 'data'
+    ? join(dirname(dirname(resolve(dbPath))), 'license')
+    : resolve('./var/license');
 
 /** Both locks that keep the local app (or this tool) from opening the same office. */
 export async function runningService(dbPath: string, licenseDir?: string) {
