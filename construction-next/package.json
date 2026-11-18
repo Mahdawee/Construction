@@ -14,6 +14,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
     "desktop:build": "tsx scripts/desktop.mjs",
+    "desktop:preview": "tsx scripts/preview.mjs",
     "start:embedded": "tsx server/main.ts --embedded",
     "embedded:backup": "tsx scripts/embedded-backup.ts",
     "test:browser": "node --import tsx --test tests/*.test.mjs",
