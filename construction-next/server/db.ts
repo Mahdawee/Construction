@@ -2,6 +2,7 @@ import { mkdir, open, readdir, readFile, realpath, unlink } from 'node:fs/promis
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
+import { clearStaleLock } from './private-files';
 import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
 import pg from 'pg';
 
@@ -66,13 +67,21 @@ export async function openDb({
     await mkdir(location, { recursive: true, mode: 0o700 });
     location = await realpath(location);
     lock = `${location}.lock`;
-    const file = await open(lock, 'wx', 0o600).catch((error) => {
-      if (error.code === 'EEXIST')
+    const claim = () => open(lock!, 'wx', 0o600);
+    let file: Awaited<ReturnType<typeof claim>>;
+    try {
+      file = await claim();
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      // A crashed or killed process leaves the PID file behind; recover only if that PID is gone.
+      const cleared = await clearStaleLock(lock);
+      if (!cleared.removed)
         throw new Error(
-          `Embedded database is locked: ${location}. Stop the other process before reopening.`,
+          `Embedded database is locked: ${location}. Stop the other process before reopening.` +
+            (cleared.owner?.pid ? ` (PID ${cleared.owner.pid})` : ''),
         );
-      throw error;
-    });
+      file = await claim();
+    }
     try {
       await file.writeFile(`${process.pid}\n`);
     } catch (e) {

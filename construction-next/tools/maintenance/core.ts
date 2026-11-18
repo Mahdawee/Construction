@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream, openAsBlob } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { checkMigrations, migrate, openDb, type Database, type Sql } from '../../server/db';
 import {
   DEMO_PATH,
@@ -17,7 +17,7 @@ import {
 } from '../../server/embedded-site';
 import { DEFAULT_CATEGORIES, markInstallation, seedDemo } from '../../server/seed';
 import { writeEmbeddedArchive } from '../../scripts/embedded-backup';
-import { privateLock } from '../../server/private-files';
+import { clearStaleLock, lockOwner, privateLock, type LockOwner } from '../../server/private-files';
 import { ToolError } from '../local';
 
 const tables = [
@@ -276,4 +276,135 @@ export async function createDemo(path: unknown) {
   } finally {
     await unlock();
   }
+}
+
+// ── Stopping and restarting the local service ────────────────────────────────────────────────
+// The installed app runs one Node process per window; it owns `<db>.lock` (database) and
+// `<state>/runtime.lock` (licence). "Stopping the database" therefore means stopping that process.
+
+export interface Running {
+  label: string;
+  path: string;
+  owner: LockOwner;
+}
+
+const running = async (path: string, label: string): Promise<Running | null> => {
+  const owner = await lockOwner(path);
+  return owner ? { label, path, owner } : null;
+};
+
+// The installed app keeps <data>/data/db and <data>/license next to each other.
+export const licenseDirFor = (dbPath: string) => join(dirname(dirname(resolve(dbPath))), 'license');
+
+/** Both locks that keep the local app (or this tool) from opening the same office. */
+export async function runningService(dbPath: string, licenseDir?: string) {
+  const office = await running(dbPath + '.lock', 'دیتابیس دفتر');
+  const license = licenseDir ? await running(join(licenseDir, 'runtime.lock'), 'وضعیت مجوز') : null;
+  return { office, license };
+}
+
+const waitGone = async (path: string, pid: number | null, ms: number) => {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const owner = await lockOwner(path);
+    if (!owner) return true;
+    if (pid !== null && !owner.alive) return true; // crashed between the checks
+    if (Date.now() > deadline) return false;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+};
+
+export interface StopReport {
+  supported: boolean;
+  stopped: boolean;
+  path: string;
+  pid: number | null;
+  message: string;
+}
+
+/**
+ * Stops the local service that owns the database. The embedded app is one process, so the only
+ * safe lever is a signal to that exact PID; a lock whose owner is gone is released instead.
+ */
+export async function stopService(
+  dbPath: string,
+  options: { licenseDir?: string; force?: boolean; waitMs?: number } = {},
+): Promise<StopReport> {
+  const target = resolve(dbPath);
+  const found = await runningService(target, options.licenseDir);
+  const locks = [found.office, found.license].filter((x): x is Running => Boolean(x));
+  if (!locks.length)
+    return {
+      supported: true,
+      stopped: true,
+      path: target,
+      pid: null,
+      message: 'سرویس محلی روی این دیتابیس در حال اجرا نیست؛ نیازی به توقف نبود.',
+    };
+  const { pid } = locks[0].owner;
+  // Windows has no SIGTERM for a console-less process; ask the operator to close the window and
+  // use «آزادکردن قفل» only when the owner is really gone.
+  if (process.platform === 'win32')
+    return {
+      supported: false,
+      stopped: false,
+      path: target,
+      pid,
+      message: pid
+        ? `برنامه با PID ${pid} باز است. پنجرهٔ بنیاد را ببندید (یا در Task Manager همین PID را End task کنید)؛ سپس «بررسی وضعیت سرویس» و اگر لازم شد «آزادکردن قفل باقی‌مانده» را بزنید.`
+        : 'برنامه باز است ولی PID در فایل قفل نیست. آن را از Task Manager ببندید و سپس قفل را آزاد کنید.',
+    };
+  if (pid === null)
+    return {
+      supported: false,
+      stopped: false,
+      path: target,
+      pid,
+      message:
+        'PID در فایل قفل ثبت نشده است. برنامه را دستی ببندید و سپس «آزادکردن قفل باقی‌مانده» را بزنید.',
+    };
+  if (!options.force)
+    throw new ToolError(
+      409,
+      `برنامه اکنون با PID ${pid} روی این دیتابیس باز است. اول پنجرهٔ بنیاد را ببندید؛ اگر بسته شد و این پیام ماند، «توقف» را با تأیید دوباره انجام دهید.`,
+    );
+  try {
+    process.kill(pid, 'SIGTERM');
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code !== 'ESRCH') throw new ToolError(409, `ارسال فرمان توقف انجام نشد (${code ?? 'unknown'}).`);
+  }
+  const waitMs = options.waitMs ?? 12_000;
+  for (const lock of locks) await waitGone(lock.path, lock.owner.pid, waitMs);
+  const left = await runningService(target, options.licenseDir);
+  if ([left.office, left.license].filter(Boolean).length)
+    return {
+      supported: true,
+      stopped: false,
+      path: target,
+      pid,
+      message: `پروسه با PID ${pid} در ${Math.round(waitMs / 1000)} ثانیه بسته نشد. یک بار دیگر تأیید کنید یا از Task Manager استفاده کنید.`,
+    };
+  return {
+    supported: true,
+    stopped: true,
+    path: target,
+    pid,
+    message: `سرویس محلی (PID ${pid}) متوقف شد و قفل دیتابیس آزاد است. برای اجرای دوباره بنیاد را باز کنید.`,
+  };
+}
+
+/** Removes a lock only when the process that wrote it is gone; never touches a live lock. */
+export async function releaseStaleLocks(dbPath: string, licenseDir?: string) {
+  const target = resolve(dbPath);
+  const paths = [target + '.lock'];
+  if (licenseDir) paths.push(join(licenseDir, 'runtime.lock'));
+  const cleared: string[] = [];
+  const kept: string[] = [];
+  for (const path of paths) {
+    const result = await clearStaleLock(path);
+    if (result.removed) cleared.push(path);
+    else if (result.owner?.alive) kept.push(`${path} (PID ${result.owner.pid ?? '؟'} در حال اجرا)`);
+  }
+  return { cleared, kept };
 }

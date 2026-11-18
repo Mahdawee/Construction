@@ -1,11 +1,21 @@
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEMO_PATH } from '../../server/embedded-site';
 import { fingerprint, publicKeyFromPem } from '../../server/license/crypto';
 import { REPO_PUBLISHER_FILE, readPublisherFile } from '../../publisher-pem';
-import { createDemo, inspectTarget, locateDatabases, performTarget, type Target } from './core';
+import {
+  createDemo,
+  inspectTarget,
+  licenseDirFor,
+  locateDatabases,
+  performTarget,
+  releaseStaleLocks,
+  runningService,
+  stopService,
+  type Target,
+} from './core';
 import { ToolError, isEntrypoint, launchToken, launchTool, portNumber, toolApp } from '../local';
 
 const publisherInfo = async () => {
@@ -34,6 +44,47 @@ export function buildHandoverTool(backupDir: string, token: string, port = 4193)
       : undefined,
     publisher: await publisherInfo(),
   }));
+  const officePath = (body: { path?: unknown } | null) => {
+    const value = body?.path;
+    if (
+      typeof value !== 'string' ||
+      !value.trim().length ||
+      value.length > 1200 ||
+      !isAbsolute(value.trim())
+    )
+      throw new ToolError(400, 'مسیر کامل و مطلق پوشهٔ دیتابیس را وارد کنید.');
+    return resolve(value.trim());
+  };
+  // Stop = close the local service that holds the database lock, so the folder is free for
+  // maintenance/backup. Restart = reopen the app (or npm run start:embedded).
+  app.get('/tool/service', async (req) => {
+    const query = req.query as { office?: string };
+    const office = query.office?.trim() ? resolve(query.office.trim()) : undefined;
+    if (!office) return { office: null, license: null, licenseDir: null };
+    return { ...(await runningService(office, licenseDirFor(office))), licenseDir: licenseDirFor(office) };
+  });
+  app.post('/tool/stop-service', async (req) => {
+    assertIdle();
+    const body = req.body as { path?: unknown; force?: unknown } | null;
+    const office = officePath(body);
+    busy = true;
+    try {
+      return await stopService(office, { licenseDir: licenseDirFor(office), force: body?.force === true });
+    } finally {
+      busy = false;
+    }
+  });
+  app.post('/tool/release-locks', async (req) => {
+    assertIdle();
+    const body = req.body as { path?: unknown } | null;
+    const office = officePath(body);
+    busy = true;
+    try {
+      return await releaseStaleLocks(office, licenseDirFor(office));
+    } finally {
+      busy = false;
+    }
+  });
   app.get('/tool/databases', async (req) => {
     const query = req.query as { office?: string };
     return locateDatabases(query.office);

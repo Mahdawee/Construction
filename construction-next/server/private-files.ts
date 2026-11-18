@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdir, open, rename, unlink } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
 export async function ensurePrivateDir(path: string) {
@@ -23,13 +23,61 @@ export async function writePrivate(path: string, value: string | Buffer, replace
     throw e;
   }
 }
-export async function privateLock(path: string) {
+export interface LockOwner {
+  pid: number | null;
+  alive: boolean;
+}
+
+export function processAlive(pid: number) {
+  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  if (pid === process.pid) return true; // this process holds it
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+// A crash, power cut or "End task" leaves the PID file behind; without this the installation
+// could never open again. Only a lock whose owner is provably gone is removed.
+export async function lockOwner(path: string): Promise<LockOwner | null> {
+  const text = await readFile(path, 'utf8').catch(() => null);
+  if (text === null) return null;
+  const pid = Number(text.trim().split(/\s/)[0]);
+  return { pid: Number.isSafeInteger(pid) && pid > 0 ? pid : null, alive: processAlive(pid) };
+}
+
+export async function clearStaleLock(path: string) {
+  const owner = await lockOwner(path);
+  if (!owner) return { removed: false, owner: null };
+  if (owner.alive) return { removed: false, owner };
+  const gone = await unlink(path).then(
+    () => true,
+    () => false,
+  );
+  return { removed: gone, owner };
+}
+
+export async function privateLock(path: string, options: { recoverStale?: boolean } = {}) {
   await ensurePrivateDir(dirname(path));
-  const handle = await open(path, 'wx', 0o600).catch((e) => {
-    if (e.code === 'EEXIST')
+  const attempt = () => open(path, 'wx', 0o600);
+  let handle;
+  try {
+    handle = await attempt();
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e;
+    if (!options.recoverStale)
       throw new Error('این مسیر در حال استفاده است. ابتدا برنامه یا ابزار دیگر را ببندید.');
-    throw e;
-  });
+    const cleared = await clearStaleLock(path);
+    if (!cleared.removed)
+      throw new Error(
+        cleared.owner?.pid
+          ? `این مسیر توسط برنامهٔ در حال اجرا (PID ${cleared.owner.pid}) استفاده می‌شود. آن را ببندید و دوباره تلاش کنید.`
+          : 'این مسیر در حال استفاده است. ابتدا برنامه یا ابزار دیگر را ببندید.',
+      );
+    handle = await attempt();
+  }
   try {
     await handle.writeFile(`${process.pid}\n`);
   } catch (e) {

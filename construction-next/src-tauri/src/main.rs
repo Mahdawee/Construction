@@ -74,7 +74,11 @@ fn show_error(info: &str) {
     }
     let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<_>>();
     let title = wide("بنیاد / Bonyaad");
-    let text = wide(&format!("بنیاد باز نشد. اگر برنامه باز است آن را کاملاً ببندید.\n{info}"));
+    // Keep the dialog readable; the full message with the log path is written to the log file.
+    let shown: String = info.chars().take(1400).collect();
+    let text = wide(&format!("بنیاد باز نشد.\n\n{shown}"));
     // SAFETY: text and caption are live NUL-terminated UTF-16 buffers for the duration of the call.
-    unsafe { MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), 0x10); }
+    unsafe {
+        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), 0x10);
+    }
 }

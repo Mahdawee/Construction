@@ -32,6 +32,20 @@
         </div>
       </section>
     </div>
+    <section class="panel service" id="service-panel">
+      <span class="eyebrow">ابزار ۰۳ / توقف و اجرای دوباره</span>
+      <h2>توقف و اجرای دوبارهٔ دیتابیس</h2>
+      <p class="muted">برنامهٔ نصب‌شده خودش دیتابیس را با یک سرویس داخلی (پروسهٔ Node) باز می‌کند. «توقف» همان بستن آن سرویس است؛ «اجرای دوباره» با بازکردن دوبارهٔ بنیاد انجام می‌شود و هیچ داده‌ای پاک نمی‌شود.</p>
+      <label>مسیر کامل دیتابیس دفتر<input id="service-path" dir="ltr" placeholder="C:\…\data\db" spellcheck="false" maxlength="1200"></label>
+      <div class="inset"><small>وضعیت سرویس روی دیتابیس دفتر</small><code dir="ltr" id="service-state">…</code><small id="service-pid" class="muted"></small></div>
+      <div class="actions">
+        <button type="button" id="check-service">بررسی وضعیت سرویس</button>
+        <button type="button" id="stop-service">توقف برنامه (بستن مؤدبانه)</button>
+        <button type="button" id="stop-force" class="danger">توقف اجباری</button>
+        <button type="button" id="release-locks">آزادکردن قفل باقی‌مانده</button>
+      </div>
+      <p class="muted">برای اجرای دوباره در نصب ویندوز: میانبر بنیاد را باز کنید. در نسخهٔ سرویس محلی: <code dir="ltr">npm run start:embedded</code></p>
+    </section>
     <section id="result" class="panel result" hidden><span class="eyebrow">نتیجه</span><h2>عملیات کامل شد</h2><p id="result-count"></p><div id="result-backup" class="inset" hidden><small>فایل پشتیبان تأییدشده؛ آن را در محل امن نگه دارید.</small><code id="archive" dir="ltr"></code><small>SHA-256</small><code id="sha" dir="ltr"></code></div></section>
     <footer>فایل‌های مجوز، دفتر امضا و سیستم قبلی دست‌نخورده می‌مانند. این ابزار جایگزین سیاست نگهداری پشتیبان نیست.</footer>
   </main>

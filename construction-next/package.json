@@ -13,7 +13,7 @@
     "preview:demo": "tsx server/main.ts --demo",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
-    "desktop:build": "node scripts/desktop.mjs",
+    "desktop:build": "tsx scripts/desktop.mjs",
     "start:embedded": "tsx server/main.ts --embedded",
     "embedded:backup": "tsx scripts/embedded-backup.ts",
     "test:browser": "node --import tsx --test tests/*.test.mjs",
@@ -23,7 +23,8 @@
     "license:installation": "tsx scripts/license-install.ts",
     "data:tool": "tsx tools/maintenance/server.ts",
     "preview:license": "tsx server/main.ts --demo --license",
-    "publisher:check": "tsx scripts/publisher-check.ts"
+    "publisher:check": "tsx scripts/publisher-check.ts",
+    "bundle:check": "tsx scripts/bundle-check.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.16",

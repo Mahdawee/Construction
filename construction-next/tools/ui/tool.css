@@ -67,5 +67,8 @@ td strong { overflow-wrap:anywhere; }
 .stats dt { color:var(--muted); font-size:11px; }.stats dd { margin:1px 0; font-weight:bold; }
 .warning { border-radius:7px; padding:8px; }
 .result { margin-top:15px; }
+.service { margin-top:15px; }
+.service .actions { flex-wrap:wrap; }
+.service code { white-space:pre-wrap; }
 footer { color:var(--muted); margin-top:24px; font-size:11px; border-top:1px solid var(--line); padding-top:12px; }
 @media(max-width:850px) { .columns,.maintenance-columns { grid-template-columns:minmax(0,1fr); }.editor { grid-row:1; } }

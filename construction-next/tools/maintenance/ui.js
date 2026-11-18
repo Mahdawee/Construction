@@ -4,7 +4,9 @@ let busy = false;
 const actions = byId('operation'),
   path = byId('target-path');
 const inspect = byId('inspect'),
-  execute = byId('execute');
+  execute = byId('execute'),
+  servicePath = byId('service-path'),
+  serviceControls = ['check-service', 'stop-service', 'stop-force', 'release-locks'].map(byId);
 const visibleCounts = {
   users: 'کاربر',
   projects: 'پروژه',
@@ -67,6 +69,7 @@ async function run(fn, label) {
   if (busy) return;
   busy = true;
   for (const el of [actions, path, inspect, execute, byId('code'), byId('reviewed')]) el.disabled = true;
+  servicePath.disabled = true;
   notify(label, 'progress');
   try {
     await fn();
@@ -75,11 +78,16 @@ async function run(fn, label) {
   } finally {
     busy = false;
     for (const el of [actions, path, execute, byId('code'), byId('reviewed')]) el.disabled = false;
+    for (const el of serviceControls) el.disabled = false;
+    servicePath.disabled = false;
     inspect.disabled = !actions.value;
   }
 }
 actions.addEventListener('change', update);
-path.addEventListener('input', clear);
+path.addEventListener('input', () => {
+  clear();
+  servicePath.value = path.value;
+});
 byId('inspect-form').addEventListener('submit', (e) => {
   e.preventDefault();
   clear();
@@ -141,8 +149,73 @@ void request('status')
       : `${state.publisher?.file ?? 'publisher.pem'} · موجود نیست`;
     if (state.localPath) byId('local-tip').textContent = `مسیر معمول نصب محلی: ${state.localPath}`;
     path.value = state.localPath || path.value;
+    servicePath.value = path.value;
     update();
     return locate().catch((e) => notify(e.message, 'error'));
   })
   .catch((e) => notify(e.message, 'error'));
 byId('locate').addEventListener('click', () => void run(() => locate(), 'در حال بررسی دو دیتابیس…'));
+
+const serviceState = async () => {
+  const office = servicePath.value.trim();
+  if (!office) {
+    byId('service-state').textContent = 'مسیر دیتابیس دفتر را وارد کنید.';
+    return notify('اول مسیر دیتابیس دفتر را وارد کنید.', 'error');
+  }
+  const state = await request(`service?office=${encodeURIComponent(office)}`);
+  const line = (entry, label) =>
+    !entry
+      ? `${label}: قفل فعالی نیست (سرویس بسته است).`
+      : entry.owner.alive
+        ? `${label}: باز است — PID ${entry.owner.pid}`
+        : `${label}: قفل باقی‌مانده از PID ${entry.owner.pid ?? '؟'} که دیگر اجرا نمی‌شود.`;
+  byId('service-state').textContent = [
+    line(state.office, 'دیتابیس'),
+    ...(state.license === null ? [] : [line(state.license, 'مجوز')]),
+  ].join('\n');
+  byId('service-pid').textContent = state.licenseDir ? `پوشهٔ وضعیت مجوز: ${state.licenseDir}` : '';
+};
+byId('check-service').addEventListener(
+  'click',
+  () =>
+    void run(async () => {
+      await serviceState();
+      notify('وضعیت خوانده شد.');
+    }, 'در حال بررسی قفل‌ها…'),
+);
+const stopService = (force) =>
+  void run(async () => {
+    const office = servicePath.value.trim();
+    if (!office) throw new Error('اول مسیر دیتابیس دفتر را وارد کنید.');
+    if (
+      !window.confirm(
+        force
+          ? 'سرویس محلی به‌زور متوقف شود؟ فقط وقتی پنجرهٔ بنیاد بسته نشده و پاسخ نمی‌دهد این کار را بکنید.'
+          : 'سرویس محلی بنیاد متوقف شود؟ پنجرهٔ باز برنامه بسته می‌شود. هیچ داده‌ای پاک نمی‌شود.',
+      )
+    )
+      return;
+    const result = await request('stop-service', 'POST', { path: office, force });
+    notify(result.message, result.stopped || result.supported === false ? 'ok' : 'error');
+    await serviceState();
+  }, 'در حال توقف سرویس محلی…');
+byId('stop-service').addEventListener('click', () => stopService(false));
+byId('stop-force').addEventListener('click', () => stopService(true));
+byId('release-locks').addEventListener(
+  'click',
+  () =>
+    void run(async () => {
+      const office = path.value.trim();
+      if (!office) throw new Error('اول مسیر دیتابیس دفتر را وارد کنید.');
+      const result = await request('release-locks', 'POST', { path: office });
+      notify(
+        result.cleared.length
+          ? `قفل(های) باقی‌مانده آزاد شد: ${result.cleared.join(' , ')}`
+          : result.kept.length
+            ? `قفل مال پروسهٔ در حال اجراست و آزاد نشد: ${result.kept.join(' , ')}`
+            : 'قفل باقی‌مانده‌ای پیدا نشد.',
+        result.kept.length ? 'error' : 'ok',
+      );
+      await serviceState();
+    }, 'در حال بررسی قفل‌ها…'),
+);

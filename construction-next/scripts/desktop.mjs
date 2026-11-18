@@ -4,6 +4,7 @@ import { copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/p
 import { spawnSync } from 'node:child_process';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stageClosure } from './stage-closure.ts';
 
 const cwd = fileURLToPath(new URL('../', import.meta.url));
 const require = createRequire(import.meta.url);
@@ -59,25 +60,7 @@ const https = (value, path, variable) => {
     );
   }
 };
-const stageSources = [
-  'dist',
-  'shared',
-  'server/app.ts',
-  'server/db.ts',
-  'server/embedded-site.ts',
-  'server/guard.ts',
-  'server/install-license.ts',
-  'server/license/authority.ts',
-  'server/migrations',
-  'server/private-files.ts',
-  'server/records.ts',
-  'server/reports.ts',
-  'server/seed.ts',
-  'server/standalone.ts',
-  'server/license/crypto.ts',
-  'server/license/gate.ts',
-  'server/license/host.ts',
-];
+const stageSources = (directory) => stageClosure(directory);
 function call(executable, args, directory) {
   const r = spawnSync(executable, args, { cwd: directory, stdio: 'inherit' });
   if (r.error) throw r.error;
@@ -104,7 +87,9 @@ async function prepareBundle(dir, pem, renewalUrl) {
   if (!npm || !isAbsolute(npm)) throw new Error('Run this build from npm run desktop:build.');
   call(process.execPath, [npm, 'run', 'build'], cwd);
   await mkdir(join(dir, 'runtime'));
-  for (const relative of ['package.json', 'package-lock.json', ...stageSources]) {
+  // Fail the build if the bundled server would miss a module the installed app needs.
+  const sources = await stageSources(cwd);
+  for (const relative of ['package.json', 'package-lock.json', ...sources]) {
     await mkdir(dirname(join(dir, relative)), { recursive: true });
     await cp(join(cwd, relative), join(dir, relative), { recursive: true });
   }

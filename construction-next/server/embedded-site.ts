@@ -2,7 +2,7 @@ import { lstat, readFile, realpath } from 'node:fs/promises';
 import { join, relative, resolve, sep, isAbsolute } from 'node:path';
 import type { Sql } from './db';
 import { UUID } from './license/crypto';
-import { writePrivate } from './private-files';
+import { clearStaleLock, writePrivate } from './private-files';
 
 export const DEMO_PATH = './var/demo-workspace';
 const MARKER = '.bonyaad-embedded.json';
@@ -40,10 +40,18 @@ export async function verifyEmbeddedPath(path: string, mode: Mode) {
     if (mode === 'office' && (inside(reserved, target) || inside(target, reserved)))
       throw new Error('Choose a database folder separate from the demo directories.');
   }
-  if ((await optionalStat(join(target, 'postmaster.pid'))) || (await optionalStat(target + '.lock')))
-    throw new Error(
-      'Database in use (or lock remains after an interrupted shutdown). Stop the database first.',
-    );
+  if (await optionalStat(join(target, 'postmaster.pid')))
+    throw new Error('Database in use by PostgreSQL (postmaster.pid exists). Stop the database first.');
+  // A crash leaves the PID file behind; only a lock whose process is provably gone is removed.
+  if (await optionalStat(target + '.lock')) {
+    const cleared = await clearStaleLock(target + '.lock');
+    if (!cleared.removed)
+      throw new Error(
+        'Database in use' +
+          (cleared.owner?.pid ? ` by PID ${cleared.owner.pid}` : '') +
+          '. Stop the database first.',
+      );
+  }
   const marker = await readMarker(target);
   if (marker && marker.mode !== mode)
     throw new Error('This embedded database is registered for the other mode (office/demo).');

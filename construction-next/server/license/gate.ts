@@ -140,7 +140,7 @@ export class LicenseGate {
     )
       throw invalid();
     const url = renewalEndpoint(options.renewalUrl);
-    const unlock = await privateLock(join(options.dir, 'runtime.lock'));
+    const unlock = await privateLock(join(options.dir, 'runtime.lock'), { recoverStale: true });
     try {
       const keyPath = join(options.dir, 'checkpoint.key');
       const previousKey = await optional(keyPath);

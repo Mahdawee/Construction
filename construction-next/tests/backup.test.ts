@@ -6,6 +6,8 @@ import test from 'node:test';
 import { openDb, migrate } from '../server/db';
 import { initialize } from '../server/seed';
 import { backupEmbedded, restoreEmbedded } from '../scripts/embedded-backup';
+import { optionalStat, verifyEmbeddedPath } from '../server/embedded-site';
+import { releaseStaleLocks } from '../tools/maintenance/core';
 
 test(
   'embedded lock, checked migrations, backup/restore of ledger and attachments',
@@ -58,3 +60,66 @@ test(
     }
   },
 );
+
+test(
+  'a lock left by a crashed process is recovered, a live lock is respected',
+  { timeout: 40_000 },
+  async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'bonyaad-test-lock-'));
+    const path = join(dir, 'office');
+    try {
+      // 0 is never a live PID; a killed process leaves exactly this kind of file behind.
+      const dead = await mkdtemp(join(tmpdir(), 'bonyaad-no-such-process-'));
+      await rm(dead, { recursive: true, force: true });
+      const { spawn } = await import('node:child_process');
+      const child = spawn(process.execPath, ['-e', 'setTimeout(()=>{},5000)'], { stdio: 'ignore' });
+      await new Promise((r) => child.once('spawn', r));
+      const deadPid = child.pid!;
+      child.kill('SIGKILL');
+      await new Promise((r) => child.once('exit', r));
+      const { mkdir, writeFile } = await import('node:fs/promises');
+      await mkdir(path, { recursive: true });
+      await writeFile(path + '.lock', `${deadPid}\n`);
+      const db = await openDb({ path });
+      await db.close();
+      assert.equal(await optionalStat(path + '.lock'), null);
+
+      // A live holder (this process) must still be refused.
+      await writeFile(path + '.lock', `${process.pid}\n`);
+      await assert.rejects(openDb({ path }), /PID \d+/);
+      await assert.rejects(verifyEmbeddedPath(path, 'office'), /Stop the database first/);
+      await rm(path + '.lock');
+      assert.equal((await releaseStaleLocks(path)).cleared.length, 0);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+test('stopping the local service refuses a live owner and releases a dead lock', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'bonyaad-test-stop-'));
+  const dbPath = join(dir, 'data', 'db');
+  const licenseDir = join(dir, 'license');
+  try {
+    const { mkdir, writeFile } = await import('node:fs/promises');
+    await mkdir(dbPath, { recursive: true });
+    await mkdir(licenseDir, { recursive: true });
+    const { runningService, stopService, releaseStaleLocks } = await import('../tools/maintenance/core');
+    assert.deepEqual(await runningService(dbPath, licenseDir), { office: null, license: null });
+    const idle = await stopService(dbPath, { licenseDir });
+    assert.equal(idle.stopped, true);
+
+    await writeFile(dbPath + '.lock', `${process.pid}\n`);
+    await writeFile(join(licenseDir, 'runtime.lock'), `${process.pid}\n`);
+    const live = await runningService(dbPath, licenseDir);
+    assert.equal(live.office?.owner.pid, process.pid);
+    assert.equal(live.license?.owner.alive, true);
+    await assert.rejects(stopService(dbPath, { licenseDir }), /باز است/);
+    const kept = await releaseStaleLocks(dbPath, licenseDir);
+    assert.deepEqual(kept.cleared, []);
+    assert.equal(kept.kept.length, 2);
+    assert.ok((await readFile(dbPath + '.lock', 'utf8')).trim());
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});

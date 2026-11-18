@@ -46,6 +46,7 @@ npm run preview:demo
 - [راهنمای کار روزمره](docs/workflow.md)
 - [فرمول‌ها و چک‌لیست تطبیق با PHP و اکسل](docs/accounting.md)
 - [ساخت نصب‌کنندهٔ ویندوز](docs/windows.md)
+- [توقف و اجرای دوبارهٔ دیتابیس](docs/database.md)
 
 ## آزمون و ساختار
 
@@ -53,6 +54,7 @@ npm run preview:demo
 npm run build                       # بررسی نوع‌ها و ساخت فرانت‌اند
 npm test                            # قواعد پولی، API، مجوز/امضا و نگهداری داده
 npm run publisher:check             # وجود و اثر انگشت publisher.pem
+npm run bundle:check -- <مسیر> --run # آزمون بستهٔ standalone پیش از نصب/توزیع
 # اختیاری: اجرای همان آزمون‌های API روی PostgreSQL آزمایشی با TEST_DATABASE_URL
 npx playwright-core install chromium
 npm run test:browser                # خروجی مرورگر؛ اول build کنید

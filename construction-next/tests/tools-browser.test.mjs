@@ -271,6 +271,19 @@ test(
         await maintenance.getByRole('heading', { name: 'عملیات کامل شد' }).waitFor({ timeout: 25_000 });
         assert.equal(await maintenance.locator('#result-backup').isVisible(), op === 'remove-demo', name);
       }
+      // The stop/restart panel: a stale lock (dead PID) can be released without touching the data.
+      await maintenance.waitForFunction(() => !document.querySelector('#check-service').disabled);
+      await maintenance.getByRole('button', { name: 'بررسی وضعیت سرویس' }).click();
+      await maintenance.waitForFunction(() =>
+        /قفل فعالی نیست|باز است|قفل باقی‌مانده/.test(
+          document.querySelector('#service-state').textContent || '',
+        ),
+      );
+      await writeFile(join(data, 'data', 'db.lock'), '999999\n');
+      await maintenance.getByRole('button', { name: 'آزادکردن قفل باقی‌مانده' }).click();
+      await maintenance.getByText(/قفل\(های\) باقی‌مانده آزاد شد/).waitFor();
+      assert.equal(existsSync(join(data, 'data', 'db.lock')), false);
+      assert.ok((await readFile(join(data, 'data', 'db.lock'), 'utf8').catch(() => null)) === null);
       await maintenance.setViewportSize({ width: 390, height: 850 });
       assert.equal(
         await maintenance.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
