@@ -1,5 +1,5 @@
 import { createHmac, randomBytes, timingSafeEqual, type KeyObject } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { MACHINE_RE, type LicenseStatus } from '../../shared/licensing';
@@ -38,6 +38,7 @@ const systemClock = { wall: utcSeconds, monotonic: () => performance.now() };
 type RenewalTransport = (
   url: string,
   payload: { id: string; machineKey: string; credential: string },
+  signal?: AbortSignal,
 ) => Promise<unknown>;
 const integrity = () =>
   new LicenseError('integrity', 'وضعیت ذخیره‌شدهٔ مجوز معتبر نیست؛ مسئول نصب باید آن را بررسی کند.');
@@ -48,13 +49,17 @@ const optional = (path: string) =>
     throw e;
   });
 
-async function requestLease(url: string, payload: { id: string; machineKey: string; credential: string }) {
+async function requestLease(
+  url: string,
+  payload: { id: string; machineKey: string; credential: string },
+  signal?: AbortSignal,
+) {
   const response = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
     redirect: 'error',
-    signal: AbortSignal.timeout(6000),
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(6000)]) : AbortSignal.timeout(6000),
   });
   if (!response.ok || !response.body) return null;
   const reader = response.body.getReader();
@@ -374,12 +379,20 @@ export class LicenseGate {
       return Promise.resolve();
     this.lastAttempt = check;
     this.pendingRenewal = (async () => {
+      // A failed or slow issuer must never hold the traffic / API behind an offline network.
+      const abort = new AbortController();
+      let timer: ReturnType<typeof setTimeout> | undefined;
       try {
-        const token = await this.options.send(url, {
-          id: enrolled.id,
-          machineKey: enrolled.machineKey,
-          credential: enrolled.credential,
-        });
+        timer = setTimeout(() => abort.abort(), 8000);
+        const token = await this.options.send(
+          url,
+          {
+            id: enrolled.id,
+            machineKey: enrolled.machineKey,
+            credential: enrolled.credential,
+          },
+          abort.signal,
+        );
         if (typeof token !== 'string') return;
         const p = verified(token, this.options.pub);
         if (p.kind === 'enrollment' || p.id !== enrolled.id) return;
@@ -389,11 +402,40 @@ export class LicenseGate {
         });
       } catch {
         // An outage, untrusted reply, or refusal cannot extend a signed lease.
+      } finally {
+        if (timer) clearTimeout(timer);
       }
     })().finally(() => {
       this.pendingRenewal = null;
     });
     return this.pendingRenewal;
+  }
+  /**
+   * Drops a damaged checkpoint after a verified copy. Only the local date/anti-rollback state is
+   * lost: the installation must import a fresh licence again, and nothing else changes.
+   * The MAC key is removed too, because a key without state is itself treated as tampering.
+   */
+  static async resetCheckpoint(dir: string, backup: string) {
+    const files = ['state.json', 'checkpoint.key'];
+    const present = [];
+    for (const name of files) {
+      const body = await optional(join(dir, name));
+      if (body) present.push(name);
+    }
+    if (!present.length) return { reset: false, backup: null };
+    for (const name of present) {
+      const target = `${backup}.${name}`;
+      const body = await readFile(join(dir, name));
+      await writeFile(target, body, { mode: 0o600, flag: 'wx' }).catch((e) => {
+        throw new Error(
+          (e as NodeJS.ErrnoException).code === 'EEXIST'
+            ? 'A backup with this name already exists; choose another path.'
+            : `Backup failed: ${(e as Error).message}`,
+        );
+      });
+      await unlink(join(dir, name));
+    }
+    return { reset: true, backup };
   }
   async close() {
     if (this.closed) return;

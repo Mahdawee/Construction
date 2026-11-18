@@ -168,7 +168,7 @@ test(
       await client.getByLabel('رمز عبور', { exact: true }).fill(password);
       await client.getByLabel('تکرار رمز عبور', { exact: true }).fill(password);
       await client.getByRole('button', { name: 'ساخت حساب مدیر' }).click();
-      await client.getByRole('heading', { name: 'ورود به بنیاد' }).waitFor();
+      await client.getByRole('heading', { name: 'ورود به بنیاد' }).waitFor({ timeout: 20_000 });
       await client.getByLabel('نام کاربری', { exact: true }).fill('scratch-admin');
       await client.getByLabel('رمز عبور', { exact: true }).fill(password);
       await client.getByRole('button', { name: 'ورود به فضای کاری' }).click();
@@ -178,6 +178,55 @@ test(
       assert.ok(
         !existsSync(join(data, 'data', 'db.lock')) && !existsSync(join(data, 'license', 'runtime.lock')),
       );
+
+      // Recovery after a crash: the licence state and the database lock are both abandoned PIDs.
+      await writeFile(join(data, 'data', 'db.lock'), '999998\n');
+      await writeFile(join(data, 'license', 'runtime.lock'), '999998\n');
+      backend = boot(bundle, data);
+      const again = await backend.ready;
+      // The signed lease survived: the restarted installation is licensed without reactivation.
+      const connect = await fetch(again.url + '/api/desktop/connect', {
+        method: 'POST',
+        headers: { 'x-bonyaad-request': '1', 'content-type': 'application/json' },
+        body: JSON.stringify({ token: again.token }),
+      });
+      assert.equal(connect.status, 200);
+      const local = (connect.headers.get('set-cookie') || '').split(';')[0];
+      const status = await fetch(again.url + '/api/license/status', { headers: { cookie: local } })
+        .then((r) => r.json())
+        .catch((e) => ({ error: String(e) }));
+      assert.equal(status.active, true, JSON.stringify(status));
+      const session = await fetch(again.url + '/api/session', { headers: { cookie: local } }).then((r) =>
+        r.json(),
+      );
+      assert.equal(session.setupRequired, false);
+      await client.goto(again.url + '/#desktop=' + again.token);
+      // The old session cookie is still valid on 127.0.0.1, so the dashboard may open directly.
+      await client.waitForFunction(() =>
+        ['ورود به بنیاد', 'داشبورد مالی'].some((name) =>
+          [...document.querySelectorAll('h1,h2')].some((h) => h.textContent?.includes(name)),
+        ),
+      );
+      if (await client.getByRole('heading', { name: 'ورود به بنیاد' }).count()) {
+        await client.getByLabel('نام کاربری', { exact: true }).fill('scratch-admin');
+        await client.getByLabel('رمز عبور', { exact: true }).fill(password);
+        await client.getByRole('button', { name: 'ورود به فضای کاری' }).click();
+      }
+      await client.getByRole('heading', { name: 'داشبورد مالی' }).waitFor({ timeout: 20_000 });
+      // The maintenance tool can also release such a lock when the app is closed.
+      await backend.close();
+      backend = undefined;
+      await writeFile(join(data, 'data', 'db.lock'), '999997\n');
+      await maintenance.goto(tool + '/#' + resetToken);
+      await maintenance.waitForFunction(() => !document.querySelector('#check-service').disabled);
+      await maintenance.locator('#service-path').fill(join(data, 'data', 'db'));
+      await maintenance.getByRole('button', { name: 'آزادکردن قفل باقی‌مانده' }).click();
+      await maintenance.getByText(/قفل\(های\) باقی‌مانده آزاد شد/).waitFor();
+      assert.equal(existsSync(join(data, 'data', 'db.lock')), false);
+      backend = boot(bundle, data);
+      await backend.ready;
+      await backend.close();
+      backend = undefined;
 
       // Key management: self-test, then archive → wipe → restore with the same passphrase.
       await qa.getByRole('button', { name: 'آزمون امضا و تأیید' }).click();
@@ -271,19 +320,14 @@ test(
         await maintenance.getByRole('heading', { name: 'عملیات کامل شد' }).waitFor({ timeout: 25_000 });
         assert.equal(await maintenance.locator('#result-backup').isVisible(), op === 'remove-demo', name);
       }
-      // The stop/restart panel: a stale lock (dead PID) can be released without touching the data.
-      await maintenance.waitForFunction(() => !document.querySelector('#check-service').disabled);
+      // The stop/restart panel reports the service state of the office database.
+      await maintenance.locator('#service-path').fill(join(data, 'data', 'db'));
       await maintenance.getByRole('button', { name: 'بررسی وضعیت سرویس' }).click();
       await maintenance.waitForFunction(() =>
         /قفل فعالی نیست|باز است|قفل باقی‌مانده/.test(
           document.querySelector('#service-state').textContent || '',
         ),
       );
-      await writeFile(join(data, 'data', 'db.lock'), '999999\n');
-      await maintenance.getByRole('button', { name: 'آزادکردن قفل باقی‌مانده' }).click();
-      await maintenance.getByText(/قفل\(های\) باقی‌مانده آزاد شد/).waitFor();
-      assert.equal(existsSync(join(data, 'data', 'db.lock')), false);
-      assert.ok((await readFile(join(data, 'data', 'db.lock'), 'utf8').catch(() => null)) === null);
       await maintenance.setViewportSize({ width: 390, height: 850 });
       assert.equal(
         await maintenance.evaluate(() => document.documentElement.scrollWidth <= innerWidth),

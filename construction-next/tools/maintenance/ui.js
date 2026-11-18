@@ -6,7 +6,9 @@ const actions = byId('operation'),
 const inspect = byId('inspect'),
   execute = byId('execute'),
   servicePath = byId('service-path'),
-  serviceControls = ['check-service', 'stop-service', 'stop-force', 'release-locks'].map(byId);
+  serviceControls = ['check-service', 'stop-service', 'stop-force', 'release-locks', 'reset-license'].map(
+    byId,
+  );
 const visibleCounts = {
   users: 'کاربر',
   projects: 'پروژه',
@@ -156,8 +158,10 @@ void request('status')
   .catch((e) => notify(e.message, 'error'));
 byId('locate').addEventListener('click', () => void run(() => locate(), 'در حال بررسی دو دیتابیس…'));
 
+// The office path is entered once; the service panel falls back to it instead of asking again.
+const officePath = () => servicePath.value.trim() || path.value.trim();
 const serviceState = async () => {
-  const office = servicePath.value.trim();
+  const office = officePath();
   if (!office) {
     byId('service-state').textContent = 'مسیر دیتابیس دفتر را وارد کنید.';
     return notify('اول مسیر دیتابیس دفتر را وارد کنید.', 'error');
@@ -185,7 +189,7 @@ byId('check-service').addEventListener(
 );
 const stopService = (force) =>
   void run(async () => {
-    const office = servicePath.value.trim();
+    const office = officePath();
     if (!office) throw new Error('اول مسیر دیتابیس دفتر را وارد کنید.');
     if (
       !window.confirm(
@@ -205,7 +209,7 @@ byId('release-locks').addEventListener(
   'click',
   () =>
     void run(async () => {
-      const office = path.value.trim();
+      const office = officePath();
       if (!office) throw new Error('اول مسیر دیتابیس دفتر را وارد کنید.');
       const result = await request('release-locks', 'POST', { path: office });
       notify(
@@ -218,4 +222,21 @@ byId('release-locks').addEventListener(
       );
       await serviceState();
     }, 'در حال بررسی قفل‌ها…'),
+);
+
+byId('reset-license').addEventListener(
+  'click',
+  () =>
+    void run(async () => {
+      const office = officePath();
+      if (!office) throw new Error('اول مسیر دیتابیس دفتر را وارد کنید.');
+      if (
+        !window.confirm(
+          'وضعیت مجوز بایگانی و بازنشانی شود؟ بعد از آن باید فایل مجوز را دوباره وارد کنید. دادهٔ دفتر پاک نمی‌شود.',
+        )
+      )
+        return;
+      const result = await request('reset-license', 'POST', { path: office, confirm: true });
+      notify(result.message, 'ok');
+    }, 'در حال بایگانی وضعیت مجوز…'),
 );

@@ -5,6 +5,8 @@ import { spawnSync } from 'node:child_process';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stageClosure } from './stage-closure.ts';
+import { checkBundle } from './bundle-check.ts';
+import { copyRuntimeModules } from './offline-runtime.ts';
 
 const cwd = fileURLToPath(new URL('../', import.meta.url));
 const require = createRequire(import.meta.url);
@@ -93,12 +95,16 @@ async function prepareBundle(dir, pem, renewalUrl) {
     await mkdir(dirname(join(dir, relative)), { recursive: true });
     await cp(join(cwd, relative), join(dir, relative), { recursive: true });
   }
-  call(
-    process.execPath,
-    [npm, 'ci', '--omit=dev', '--ignore-scripts', '--no-fund', '--no-audit', '--bin-links=false'],
-    dir,
+  // No npm and no network: the runtime modules are copied from the build machine's node_modules,
+  // so the offline bundle is built identically on any machine that already ran `npm ci`.
+  const runtime = await copyRuntimeModules(join(cwd, 'node_modules'), join(dir, 'node_modules'));
+  if (runtime.missing.length)
+    throw new Error(`Runtime modules missing from node_modules: ${runtime.missing.join(', ')}`);
+  console.log(
+    `Bundled ${runtime.packages.length} runtime packages (${(runtime.bytes / 1e6).toFixed(1)} MB, offline).`,
   );
-  await cp(process.execPath, join(dir, 'runtime', 'node.exe'));
+  // The Windows launcher expects node.exe; a Linux/macOS preflight uses the same name.
+  await cp(process.execPath, join(dir, 'runtime', process.platform === 'win32' ? 'node.exe' : 'node'));
   if (bundled) await copyFile(bundled.path, join(dir, 'runtime', 'LICENSE.txt'));
   await writeFile(join(dir, 'publisher.pem'), pem);
   await writeFile(join(dir, 'local-installation.json'), JSON.stringify({ renewalUrl }, null, 2));
@@ -131,13 +137,21 @@ try {
   if (
     args.some(
       (a) =>
-        !['--check', '--local', '--shared', '--arm64', '--offline-webview', '--online-webview'].includes(a),
+        ![
+          '--check',
+          '--run',
+          '--local',
+          '--shared',
+          '--arm64',
+          '--offline-webview',
+          '--online-webview',
+        ].includes(a),
     ) ||
     (args.includes('--local') && args.includes('--shared')) ||
     (args.includes('--offline-webview') && args.includes('--online-webview'))
   )
     throw new Error(
-      'Usage: npm run desktop:build -- [--local|--shared] [--arm64] [--check] [--offline-webview|--online-webview]',
+      'Usage: npm run desktop:build -- [--local|--shared] [--arm64] [--check [--run]] [--offline-webview|--online-webview]',
     );
   const check = args.includes('--check'),
     local = args.includes('--local');
@@ -163,9 +177,15 @@ try {
   const remoteUrl = local ? undefined : https(process.env.CONSTRUCTION_URL, '/', 'CONSTRUCTION_URL');
   const offlineWebview =
     args.includes('--offline-webview') || (local && !args.includes('--online-webview'));
-  if (local && !check) {
+  if (local) {
+    // The bundle is also prepared for --check, so the preflight test runs on any host.
     staging = await mkdtemp(join(cwd, 'src-tauri', '.standalone-bundle-'));
     await prepareBundle(staging, pem, renewalUrl);
+    const report = await checkBundle(staging, { run: !check || args.includes('--run') });
+    // runtime/node.exe is the build host's own node, so a copy exists here too; only on Windows
+    // does it carry the .exe suffix expected by the launcher.
+    if (!report.ok) throw new Error('Standalone bundle check failed:\n- ' + report.problems.join('\n- '));
+    console.log(`Standalone bundle ready: ${staging} (${report.modules} files).`);
   }
   const config = configuration({
     local,

@@ -151,3 +151,38 @@ test(
     }
   },
 );
+
+test('a damaged licence checkpoint can be archived and reset without touching the ledger', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'bonyaad-test-license-reset-'));
+  const licenseDir = join(dir, 'license');
+  const dbPath = join(dir, 'data', 'db');
+  const token = launchToken(),
+    app = buildHandoverTool(join(dir, 'backups'), token);
+  const call = (body: object) =>
+    app.inject({
+      url: '/tool/reset-license',
+      method: 'POST',
+      payload: body,
+      headers: { host: '127.0.0.1:4193', 'x-bonyaad-tool': token },
+    });
+  try {
+    await mkdir(licenseDir, { recursive: true });
+    await mkdir(dbPath, { recursive: true });
+    assert.equal((await call({ path: dbPath })).statusCode, 400); // explicit confirmation only
+    assert.equal((await call({ path: dbPath, confirm: true })).statusCode, 200); // nothing to reset
+    await writeFile(join(licenseDir, 'state.json'), '{"contents":"{}","mac":"00"}');
+    await writeFile(join(licenseDir, 'runtime.lock'), `${process.pid}\n`);
+    assert.equal((await call({ path: dbPath, confirm: true })).statusCode, 409); // in use
+    await rm(join(licenseDir, 'runtime.lock'));
+    const done = await call({ path: dbPath, confirm: true });
+    assert.equal(done.statusCode, 200, done.body);
+    const body = done.json();
+    assert.equal(body.reset, true);
+    assert.match(body.backup, /licence-state-before-reset-/);
+    assert.equal(await readFile(`${body.backup}.state.json`, 'utf8'), '{"contents":"{}","mac":"00"}');
+    assert.equal(await optionalStat(join(licenseDir, 'state.json')), null);
+  } finally {
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

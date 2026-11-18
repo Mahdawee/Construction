@@ -23,7 +23,8 @@ export async function requiredFiles() {
     'package.json',
     'local-installation.json',
     'publisher.pem',
-    'runtime/node.exe',
+    // On Windows the launcher runs this exact binary; other hosts stage their own node instead.
+    process.platform === 'win32' ? 'runtime/node.exe' : 'runtime/node',
     'node_modules/tsx/package.json',
     'node_modules/fastify/package.json',
     'node_modules/@electric-sql/pglite/package.json',
@@ -49,11 +50,7 @@ export async function checkBundle(dir: string, { run = false }: { run?: boolean 
     problems.push(e instanceof Error ? e.message : String(e));
   }
   for (const relative of expected)
-    if (!relative.endsWith('runtime/node.exe') && !existsSync(join(directory, relative)))
-      problems.push(`missing: ${relative}`);
-  // runtime/node.exe is the build host's own node; on Linux/macOS only its absence is expected.
-  if (process.platform === 'win32' && !existsSync(join(directory, 'runtime', 'node.exe')))
-    problems.push('missing: runtime/node.exe');
+    if (!existsSync(join(directory, relative))) problems.push(`missing: ${relative}`);
   const report: BundleReport = {
     root: directory,
     ok: problems.length === 0,
@@ -66,7 +63,7 @@ export async function checkBundle(dir: string, { run = false }: { run?: boolean 
   try {
     const executable = existsSync(join(directory, 'runtime', 'node.exe'))
       ? join(directory, 'runtime', 'node.exe')
-      : process.execPath;
+      : join(directory, 'runtime', 'node');
     const child = spawn(executable, ['--import', 'tsx', 'server/standalone.ts', data], {
       cwd: directory,
       stdio: ['pipe', 'pipe', 'pipe'],

@@ -55,6 +55,7 @@ npm run build                       # بررسی نوع‌ها و ساخت فر�
 npm test                            # قواعد پولی، API، مجوز/امضا و نگهداری داده
 npm run publisher:check             # وجود و اثر انگشت publisher.pem
 npm run bundle:check -- <مسیر> --run # آزمون بستهٔ standalone پیش از نصب/توزیع
+npx tsx scripts/offline-runtime.ts node_modules /tmp/rt/node_modules  # چه بسته‌هایی در بستهٔ آفلاین می‌روند
 # اختیاری: اجرای همان آزمون‌های API روی PostgreSQL آزمایشی با TEST_DATABASE_URL
 npx playwright-core install chromium
 npm run test:browser                # خروجی مرورگر؛ اول build کنید

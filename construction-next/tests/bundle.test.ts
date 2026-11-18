@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { stageClosure } from '../scripts/stage-closure';
+import { copyRuntimeModules } from '../scripts/offline-runtime';
 import { checkBundle } from '../scripts/bundle-check';
 
 // The installed app cannot open if the staged `standalone/` folder misses a module that
@@ -23,7 +24,15 @@ async function stage() {
     await cp(join(root, relative), join(dir, relative), { recursive: true });
   }
   await copyFile(join(root, 'package.json'), join(dir, 'package.json'));
-  await symlink(join(root, 'node_modules'), join(dir, 'node_modules'), 'dir');
+  // Same offline copy the build makes: no npm, no network, only runtime packages.
+  await copyRuntimeModules(join(root, 'node_modules'), join(dir, 'node_modules'));
+  await mkdir(join(dir, 'runtime'), { recursive: true });
+  try {
+    await copyFile(process.execPath, join(dir, 'runtime', 'node'));
+  } catch {
+    // A sandboxed launcher is not copyable; a symlink to the same binary is enough here.
+    await symlink(process.execPath, join(dir, 'runtime', 'node'));
+  }
   // The bundled key is public material; any Ed25519 public key exercises the same code path.
   const { publicKey } = generateKeyPairSync('ed25519');
   await writeFile(join(dir, 'publisher.pem'), publicKey.export({ type: 'spki', format: 'pem' }).toString());

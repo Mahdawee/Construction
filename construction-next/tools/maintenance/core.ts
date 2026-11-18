@@ -18,6 +18,7 @@ import {
 import { DEFAULT_CATEGORIES, markInstallation, seedDemo } from '../../server/seed';
 import { writeEmbeddedArchive } from '../../scripts/embedded-backup';
 import { clearStaleLock, lockOwner, privateLock, type LockOwner } from '../../server/private-files';
+import { LicenseGate } from '../../server/license/gate';
 import { ToolError } from '../local';
 
 const tables = [
@@ -407,4 +408,28 @@ export async function releaseStaleLocks(dbPath: string, licenseDir?: string) {
     else if (result.owner?.alive) kept.push(`${path} (PID ${result.owner.pid ?? '؟'} در حال اجرا)`);
   }
   return { cleared, kept };
+}
+
+/**
+ * The licence checkpoint is MAC-protected; if it is ever damaged (disk error, manual edit, copying
+ * the folder between machines) the installation fails closed forever. This archives the damaged
+ * file and lets the operator import a fresh licence. A live service must be stopped first.
+ */
+export async function resetLicense(licenseDir: string, options: { confirm?: unknown } = {}) {
+  const dir = resolve(licenseDir);
+  if (options.confirm !== true) throw new ToolError(400, 'این کار باید با تأیید صریح انجام شود.');
+  const running = await runningService(join(dirname(dir), 'data', 'db'), dir);
+  if (running.office?.owner.alive || running.license?.owner.alive)
+    throw new ToolError(409, 'اول برنامه را کاملاً ببندید؛ وضعیت مجوز در حال استفاده است.');
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const backup = join(dir, `licence-state-before-reset-${new Date().toISOString().replace(/[:.]/g, '-')}`);
+  const result = await LicenseGate.resetCheckpoint(dir, backup);
+  if (!result.reset)
+    return { reset: false, backup: null, message: 'وضعیت مجوز موجود نبود؛ چیزی تغییر نکرد.' };
+  return {
+    reset: true,
+    backup,
+    message:
+      'وضعیت مجوز بایگانی و بازنشانی شد. حالا برنامه را باز کنید و فایل مجوز تازه را وارد کنید. داده‌های دفتر دست‌نخورده است.',
+  };
 }

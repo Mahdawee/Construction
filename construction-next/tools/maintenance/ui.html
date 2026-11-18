@@ -44,6 +44,11 @@
         <button type="button" id="stop-force" class="danger">توقف اجباری</button>
         <button type="button" id="release-locks">آزادکردن قفل باقی‌مانده</button>
       </div>
+      <div class="inset">
+        <small>اگر وضعیت مجوز آسیب دیده باشد («وضعیت محلی مجوز معتبر نیست»)</small>
+        <small class="muted">وضعیت تاریخ/قفل مجوز بایگانی و بازنشانی می‌شود تا فایل مجوز تازه دوباره پذیرفته شود. دادهٔ دفتر دست نمی‌خورد. اول برنامه را ببندید.</small>
+        <div class="actions"><button type="button" id="reset-license" class="danger">بازنشانی وضعیت مجوز</button></div>
+      </div>
       <p class="muted">برای اجرای دوباره در نصب ویندوز: میانبر بنیاد را باز کنید. در نسخهٔ سرویس محلی: <code dir="ltr">npm run start:embedded</code></p>
     </section>
     <section id="result" class="panel result" hidden><span class="eyebrow">نتیجه</span><h2>عملیات کامل شد</h2><p id="result-count"></p><div id="result-backup" class="inset" hidden><small>فایل پشتیبان تأییدشده؛ آن را در محل امن نگه دارید.</small><code id="archive" dir="ltr"></code><small>SHA-256</small><code id="sha" dir="ltr"></code></div></section>

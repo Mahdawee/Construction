@@ -12,6 +12,7 @@ import {
   locateDatabases,
   performTarget,
   releaseStaleLocks,
+  resetLicense,
   runningService,
   stopService,
   type Target,
@@ -81,6 +82,17 @@ export function buildHandoverTool(backupDir: string, token: string, port = 4193)
     busy = true;
     try {
       return await releaseStaleLocks(office, licenseDirFor(office));
+    } finally {
+      busy = false;
+    }
+  });
+  app.post('/tool/reset-license', async (req) => {
+    assertIdle();
+    const body = req.body as { path?: unknown; confirm?: unknown } | null;
+    const office = officePath(body);
+    busy = true;
+    try {
+      return await resetLicense(licenseDirFor(office), { confirm: body?.confirm });
     } finally {
       busy = false;
     }
