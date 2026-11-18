@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="fa-AF" dir="rtl">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>دفتر مجوز | بنیاد</title><link rel="stylesheet" href="/tool.css"><script type="module" src="/view.js"></script></head>
+<body>
+  <header class="top"><div class="top-inner"><div class="brand"><div class="mark">ب</div><div><b>بنیاد</b><small>ابزار کارفرما / مجوز</small></div></div><span class="local">● فقط روی همین دستگاه</span></div></header>
+  <main>
+    <section class="intro"><span class="eyebrow">ابزار ۰۱ / کلید، صدور و تمدید</span><h1>دفتر مجوز بنیاد</h1><p>جفت کلید ناشر را بسازید یا بازیابی کنید، مجوز هر نصب را به Machine Key همان دستگاه پیوند دهید و فایل امضاشده بگیرید.</p></section>
+    <div id="notice" class="message" role="status" aria-live="polite" hidden></div>
+    <section id="unlock-panel" class="panel gate" hidden>
+      <div><span class="eyebrow">دفتر خصوصی</span><h2 id="unlock-title">باز کردن دفتر</h2><p id="unlock-hint"></p></div>
+      <form id="unlock-form">
+        <label>عبارت محافظ دفتر<input id="passphrase" type="password" dir="ltr" minlength="16" maxlength="256" required autocomplete="current-password"></label>
+        <label id="repeat-block" hidden>تکرار عبارت محافظ<input id="repeat" type="password" dir="ltr" minlength="16" maxlength="256" autocomplete="new-password"></label>
+        <button class="primary" id="unlock-action">باز کردن دفتر</button>
+      </form>
+      <small>فقط کلید عمومی و فایل مجوز را بفرستید. کلید خصوصی و دفتر مجوز نباید در اختیار مشتری باشند.</small>
+    </section>
+    <section id="workspace" hidden>
+      <div class="panel toolbar"><div><span class="eyebrow">اثر انگشت کلید امضا</span><code dir="ltr" id="fingerprint"></code><small id="dir-line" dir="ltr"></small></div><div class="actions"><button type="button" id="public-key">کلید عمومی (public.pem)</button><button type="button" id="lock">قفل دفتر</button></div></div>
+      <div class="columns">
+        <section class="panel records">
+          <div class="section-head"><div><span class="eyebrow">دفتر نصب‌ها</span><h2>مجوزها <span class="pill" id="count">۰</span></h2></div><button id="refresh" type="button">تازه‌سازی</button></div>
+          <label>جست‌وجو<input id="search" type="search" placeholder="نام مشتری یا Machine Key"></label>
+          <div class="table-wrap"><table><thead><tr><th>مشتری / دستگاه</th><th>ختم قرارداد</th><th>وضعیت</th><th>عملیات</th></tr></thead><tbody id="rows"></tbody></table></div>
+          <p class="muted" id="empty" hidden>هنوز مجوزی در این فهرست نیست.</p>
+        </section>
+        <section class="panel editor" id="editor">
+          <div class="section-head"><div><span class="eyebrow">مشخصات مجوز</span><h2 id="editor-title">مجوز تازه</h2></div><button id="new" type="button">فرم تازه</button></div>
+          <form id="license-form">
+            <label>نام مشتری / محل نصب<input id="label" maxlength="150" required placeholder="دفتر مرکزی کابل"></label>
+            <label>Machine Key<input id="machine" dir="ltr" maxlength="69" required placeholder="BNY1-…" spellcheck="false"></label>
+            <label>ختم قرارداد به وقت کابل<input id="valid" type="datetime-local" dir="ltr" step="1" required></label>
+            <label class="check"><input id="online" type="checkbox">صدور فایل با امکان تمدید خودکار</label>
+            <label class="check" id="revoked-field" hidden><input id="revoked" type="checkbox">لغو مجوز</label>
+            <small>هر فایل حداکثر ۲۴ ساعت از زمان صدور اعتبار دارد؛ تاریخ بالا سقف قرارداد است، نه اعتبار یک فایل.</small>
+            <button id="save" class="primary">ذخیرهٔ مجوز</button>
+          </form>
+        </section>
+      </div>
+      <div class="columns">
+        <section class="panel">
+          <span class="eyebrow">مدیریت جفت کلید</span><h2>کلید، آرشیو و بازیابی</h2>
+          <p class="muted">آرشیو کلید شامل فایل <b>رمزگذاری‌شدهٔ</b> امضا، کلید عمومی و دفتر مجوزهاست؛ بدون عبارت محافظ قابل استفاده نیست. آن را جدا از عبارت محافظ و در جای امن نگه دارید.</p>
+          <div class="inset"><small>آرشیو کلید</small><code dir="ltr" id="archive-summary">—</code></div>
+          <div class="actions">
+            <button type="button" id="export-key" class="primary-soft">دریافت آرشیو کلید</button>
+            <button type="button" id="choose-key">بازگردانی از فایل…</button>
+            <button type="button" id="self-test">آزمون امضا و تأیید</button>
+          </div>
+          <input id="key-file" type="file" accept=".json,application/json" hidden>
+          <form id="import-form" hidden>
+            <div class="inset"><small>اثر انگشت داخل فایل</small><code dir="ltr" id="import-fingerprint"></code><small id="import-meta"></small></div>
+            <label>اثر انگشت بالا را عیناً بنویسید<input id="import-confirm" dir="ltr" required autocomplete="off" spellcheck="false"></label>
+            <label>عبارت محافظ همان کلید<input id="import-pass" type="password" dir="ltr" minlength="16" maxlength="256" required autocomplete="current-password"></label>
+            <p class="warning" id="import-warning" hidden>در این پوشه کلید دیگری وجود دارد. پیش از جایگزینی، از آن آرشیو بگیرید؛ بدون کلید قبلی مجوزهای آن دفتر دیگر تمدید نمی‌شوند.</p>
+            <label class="check" id="replace-field" hidden><input id="import-replace" type="checkbox">کلید موجود در این پوشه را جایگزین کن (از قبلی پشتیبان گرفته‌ام)</label>
+            <div class="actions"><button class="primary" id="import-action">بازیابی کلید</button><button type="button" id="import-cancel">لغو</button></div>
+          </form>
+        </section>
+        <section class="panel">
+          <span class="eyebrow">کلید نصب‌کننده</span><h2>publisher.pem در مخزن</h2>
+          <p class="muted">بستهٔ نصب و سرور، همین کلید عمومی را برای بررسی مجوزها می‌خوانند. با این دکمه فایل داخل مخزن (<span dir="ltr">construction-next/publisher.pem</span>) با کلید همین دفتر نوشته می‌شود تا ساخت بعدی همان کلید را داشته باشد.</p>
+          <div class="inset"><small>اثر انگشت publisher.pem فعلی</small><code dir="ltr" id="published-fp">—</code><code dir="ltr" id="published-file"></code></div>
+          <div class="actions"><button type="button" id="write-publisher" class="primary">نوشتن publisher.pem در مخزن</button><button type="button" id="test-publisher">آزمون با publisher.pem</button></div>
+          <small id="publisher-warning" class="warning" hidden>اثر انگشت publisher.pem با کلید این دفتر یکی نیست؛ نصب‌هایی که با آن ساخته شوند مجوز این دفتر را نمی‌پذیرند.</small>
+        </section>
+      </div>
+    </section>
+    <footer>اثر لغو روی نصب قطع از شبکه حداکثر تا مهلت فایل امضاشدهٔ قبلی به‌تعویق می‌افتد. فایل آرشیو کلید و عبارت محافظ را هرگز با هم و هرگز نزد مشتری نگه ندارید.</footer>
+  </main>
+</body>
+</html>

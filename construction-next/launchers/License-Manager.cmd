@@ -6,5 +6,5 @@ if not exist "node_modules\tsx\package.json" (
   pause
   exit /b 1
 )
-call npm run license:manager
+call npx tsx tools\license\start.ts
 if errorlevel 1 pause

@@ -1,11 +1,12 @@
 import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { DEMO_PATH } from '../server/embedded-site';
-import { fingerprint, publicKeyFromPem } from '../server/license/crypto';
-import { REPO_PUBLISHER_FILE, readPublisherFile } from '../publisher-pem';
-import { inspectTarget, performTarget, type Target } from './maintenance';
-import { ToolError, isEntrypoint, launchToken, launchTool, portNumber, toolApp } from './local';
+import { fileURLToPath } from 'node:url';
+import { DEMO_PATH } from '../../server/embedded-site';
+import { fingerprint, publicKeyFromPem } from '../../server/license/crypto';
+import { REPO_PUBLISHER_FILE, readPublisherFile } from '../../publisher-pem';
+import { createDemo, inspectTarget, locateDatabases, performTarget, type Target } from './core';
+import { ToolError, isEntrypoint, launchToken, launchTool, portNumber, toolApp } from '../local';
 
 const publisherInfo = async () => {
   try {
@@ -16,7 +17,10 @@ const publisherInfo = async () => {
   }
 };
 export function buildHandoverTool(backupDir: string, token: string, port = 4193) {
-  const app = toolApp(token, port, 'handover');
+  const app = toolApp(token, port, {
+    html: fileURLToPath(new URL('./ui.html', import.meta.url)),
+    js: fileURLToPath(new URL('./ui.js', import.meta.url)),
+  });
   let plan: { target: Target; code: string; until: number } | undefined;
   let busy = false;
   const assertIdle = () => {
@@ -30,6 +34,20 @@ export function buildHandoverTool(backupDir: string, token: string, port = 4193)
       : undefined,
     publisher: await publisherInfo(),
   }));
+  app.get('/tool/databases', async (req) => {
+    const query = req.query as { office?: string };
+    return locateDatabases(query.office);
+  });
+  app.post('/tool/create-demo', async (req) => {
+    assertIdle();
+    const body = req.body as { path?: unknown } | null;
+    busy = true;
+    try {
+      return await createDemo(body?.path);
+    } finally {
+      busy = false;
+    }
+  });
   app.post('/tool/inspect', async (req) => {
     assertIdle();
     plan = undefined;

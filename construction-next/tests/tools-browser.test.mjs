@@ -10,8 +10,8 @@ import test from 'node:test';
 import { chromium } from 'playwright-core';
 import { localMachineKey } from '../server/license/host.ts';
 import { openDb } from '../server/db.ts';
-import { buildLicenseTool } from '../tools/license.ts';
-import { buildHandoverTool } from '../tools/handover.ts';
+import { buildLicenseTool } from '../tools/license/server.ts';
+import { buildHandoverTool } from '../tools/maintenance/server.ts';
 import { launchToken } from '../tools/local.ts';
 import { activeFixture } from './fixtures-license.ts';
 import { buildApp } from '../server/app.ts';
@@ -78,6 +78,9 @@ test(
       backups = join(dir, 'backups');
     const prev = process.cwd();
     process.chdir(dir);
+    // The test must never overwrite the operator's checked-in publisher.pem.
+    const repoPublisher = join(repo, 'publisher.pem');
+    const previousPublisher = await readFile(repoPublisher, 'utf8').catch(() => null);
     const signToken = launchToken(),
       resetToken = launchToken();
     const manager = buildLicenseTool(join(dir, 'employer'), signToken),
@@ -106,11 +109,15 @@ test(
       await qa.getByRole('button', { name: 'ایجاد دفتر امضا' }).click();
       await qa.getByRole('heading', { name: /مجوزها/ }).waitFor();
       assert.equal(new URL(qa.url()).hash, '');
-      const pem = join(bundle, 'publisher.pem');
+      // The tool writes the checked-in publisher.pem; the bundle then copies the same file.
+      await qa.getByRole('button', { name: 'نوشتن publisher.pem در مخزن' }).click();
+      await qa.getByText(/publisher\.pem در مخزن نوشته شد/).waitFor();
+      assert.match(await readFile(repoPublisher, 'utf8'), /^-----BEGIN PUBLIC KEY-----/);
+      await cp(repoPublisher, join(bundle, 'publisher.pem'));
       await fileFrom(
         qa,
-        () => qa.getByRole('button', { name: 'دریافت کلید عمومی' }).click(),
-        pem,
+        () => qa.getByRole('button', { name: 'کلید عمومی (public.pem)' }).click(),
+        join(dir, 'public.pem'),
         /public\.pem$/,
       );
       // No local-installation.json: a manual-renewal install must start without one.
@@ -172,6 +179,57 @@ test(
         !existsSync(join(data, 'data', 'db.lock')) && !existsSync(join(data, 'license', 'runtime.lock')),
       );
 
+      // Key management: self-test, then archive → wipe → restore with the same passphrase.
+      await qa.getByRole('button', { name: 'آزمون امضا و تأیید' }).click();
+      await qa.getByText(/آزمون موفق/).waitFor();
+      const archiveFile = join(dir, 'key-archive.json');
+      await fileFrom(
+        qa,
+        () => qa.getByRole('button', { name: 'دریافت آرشیو کلید' }).click(),
+        archiveFile,
+        /^bonyaad-key-.*\.json$/,
+      );
+      const archiveJson = JSON.parse(await readFile(archiveFile, 'utf8'));
+      assert.equal(archiveJson.format, 'bonyaad-key-archive-v1');
+      assert.match(archiveJson.fingerprint, /^[0-9A-F]{24}$/);
+      assert.equal(archiveJson.counts.active >= 1, true);
+      // A restore into a folder that already holds a different key needs an explicit replace.
+      const otherDir = join(dir, 'other-desk');
+      const otherToken = launchToken();
+      const other = buildLicenseTool(otherDir, otherToken);
+      const otherUrl = await listen(other);
+      const otherPage = await ctx.newPage();
+      otherPage.setDefaultTimeout(8000);
+      otherPage.on('pageerror', (e) => errors.push(e.message));
+      otherPage.on('dialog', (d) => d.accept());
+      await otherPage.goto(otherUrl + '/#' + otherToken);
+      const otherSecret = 'a-second-desk-passphrase-not-real';
+      await otherPage.locator('#passphrase').fill(otherSecret);
+      await otherPage.locator('#repeat').fill(otherSecret);
+      await otherPage.getByRole('button', { name: 'ایجاد دفتر امضا' }).click();
+      await otherPage.getByRole('heading', { name: /مجوزها/ }).waitFor();
+      await otherPage.locator('#key-file').setInputFiles(archiveFile);
+      await otherPage.locator('#import-fingerprint').waitFor();
+      assert.equal(await otherPage.locator('#replace-field').isVisible(), true);
+      await otherPage.locator('#import-confirm').fill(archiveJson.fingerprint);
+      await otherPage.locator('#import-pass').fill(secret);
+      await otherPage.getByRole('button', { name: 'بازیابی کلید' }).click();
+      await otherPage.locator('#import-warning').waitFor();
+      await otherPage.locator('#import-replace').check();
+      await otherPage.getByRole('button', { name: 'بازیابی کلید' }).click();
+      await otherPage.getByText(/کلید بازیابی شد/).waitFor();
+      assert.equal(await otherPage.locator('#fingerprint').textContent(), archiveJson.fingerprint);
+      const restoredRows = await otherPage.getByRole('row').filter({ hasText: 'دفتر آزمون' }).count();
+      assert.ok(restoredRows >= 1);
+      await other.close();
+
+      await qa.getByRole('button', { name: 'قفل دفتر' }).click();
+      await qa.getByRole('heading', { name: 'دفتر قفل است' }).waitFor();
+      await qa.locator('#passphrase').fill(secret);
+      await qa.getByRole('button', { name: 'باز کردن دفتر' }).click();
+      await qa.getByRole('heading', { name: /مجوزها/ }).waitFor();
+      assert.equal(await qa.locator('#fingerprint').textContent(), archiveJson.fingerprint);
+
       await qa.getByRole('button', { name: 'ویرایش دفتر آزمون کابل' }).click();
       await qa.locator('#revoked').check();
       await qa.getByRole('button', { name: 'ذخیرهٔ مجوز' }).click();
@@ -220,6 +278,8 @@ test(
       );
       assert.deepEqual(errors, []);
     } finally {
+      if (previousPublisher === null) await rm(repoPublisher, { force: true });
+      else await writeFile(repoPublisher, previousPublisher);
       await browser?.close();
       await backend?.close().catch(() => backend?.proc.kill());
       await manager.close();

@@ -66,8 +66,17 @@ function display() {
           'primary-soft',
         );
         downloadButton.disabled = !available;
+        const testButton = button(
+          'آزمون',
+          () =>
+            void run(async () => {
+              const result = await request(`licenses/${r.id}/test`, 'POST', {});
+              notify(`امضا تأیید شد؛ اعتبار تا ${new Date(result.expiresAt * 1000).toISOString()}.`);
+            }),
+        );
+        testButton.disabled = !available;
         const rowActions = element('div', undefined, 'actions slim');
-        rowActions.append(editButton, downloadButton);
+        rowActions.append(editButton, downloadButton, testButton);
         actions.append(rowActions);
         tr.append(customer, element('td', kabuli.format(new Date(r.validThrough * 1000))), status, actions);
         return tr;
@@ -85,6 +94,12 @@ async function status() {
   byId('unlock-panel').hidden = state.unlocked;
   byId('workspace').hidden = !state.unlocked;
   byId('fingerprint').textContent = state.fingerprint || '';
+  byId('dir-line').textContent = state.dir || '';
+  byId('published-fp').textContent = state.publishedFingerprint || 'publisher.pem موجود نیست';
+  byId('published-file').textContent = state.publisherFile || '';
+  byId('publisher-warning').hidden =
+    !state.unlocked || !state.publishedFingerprint || state.publishedFingerprint === state.fingerprint;
+  byId('archive-summary').textContent = state.configured ? 'آرشیو شامل کلید رمزشده و دفتر مجوزهاست.' : '—';
   byId('repeat-block').hidden = configured;
   byId('repeat').required = !configured;
   byId('passphrase').autocomplete = configured ? 'current-password' : 'new-password';
@@ -142,19 +157,79 @@ byId('public-key').addEventListener(
   () =>
     void run(async () => {
       await request('public-key', 'GET', undefined, true);
-      notify('فقط کلید عمومی برای نصب مشتری دریافت شد.');
+      notify('کلید عمومی (public.pem) دریافت شد؛ راز نیست و می‌توانید آن را با مشتری هم بفرستید.');
     }),
 );
-byId('publisher-pem').addEventListener(
+byId('write-publisher').addEventListener(
   'click',
   () =>
     void run(async () => {
-      await request('publisher', 'GET', undefined, true);
-      notify(
-        'فایل publisher.pem دریافت شد. آن را در construction-next/publisher.pem بگذارید تا ساخت نصب‌کننده بدون متغیر محیطی کار کند.',
-      );
+      const saved = await request('publisher', 'POST', {});
+      notify(`publisher.pem در مخزن نوشته شد (${saved.fingerprint}).`);
+      await status();
     }),
 );
+byId('test-publisher').addEventListener(
+  'click',
+  () =>
+    void run(async () => {
+      const rows = (await request('licenses')).records;
+      const candidate = rows.find((r) => !r.revoked && r.validThrough > now());
+      if (!candidate) throw new Error('برای آزمون، نخست یک مجوز معتبر ثبت کنید.');
+      const result = await request(`licenses/${candidate.id}/test`, 'POST', {});
+      notify(`آزمون موفق: امضای فایل با کلید ${result.verifiedAgainst} این نصب تأیید شد.`);
+    }),
+);
+byId('export-key').addEventListener(
+  'click',
+  () =>
+    void run(async () => {
+      await request('key/archive', 'GET', undefined, true);
+      notify('آرشیو کلید دریافت شد. آن و عبارت محافظ را جدا و در جای امن نگه دارید.');
+    }),
+);
+byId('choose-key').addEventListener('click', () => byId('key-file').click());
+byId('key-file').addEventListener(
+  'change',
+  () =>
+    void run(async () => {
+      const file = byId('key-file').files?.[0];
+      if (!file) return;
+      const text = await file.text();
+      const info = await request('key/inspect', 'POST', { text });
+      byId('import-form').dataset.text = text;
+      byId('import-fingerprint').textContent = info.fingerprint;
+      byId('import-meta').textContent =
+        `صادرشده ${info.exportedAt} · مجوزها ${info.counts.licenses} (${info.counts.active} معتبر، ${info.counts.revoked} لغو)`;
+      byId('replace-field').hidden = !info.replacesExisting;
+      byId('import-warning').hidden = !info.replacesExisting;
+      byId('import-replace').checked = false;
+      byId('import-form').hidden = false;
+      byId('import-confirm').value = '';
+      byId('import-pass').value = '';
+    }),
+);
+byId('import-cancel').addEventListener('click', () => {
+  byId('import-form').hidden = true;
+  byId('key-file').value = '';
+});
+byId('import-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  void run(async () => {
+    const result = await request('key/import', 'POST', {
+      text: byId('import-form').dataset.text,
+      fingerprint: byId('import-confirm').value.trim(),
+      passphrase: byId('import-pass').value,
+      replace: byId('import-replace').checked,
+    });
+    byId('import-form').hidden = true;
+    byId('import-pass').value = '';
+    byId('key-file').value = '';
+    notify(`کلید بازیابی شد (${result.fingerprint})؛ ${fa.format(result.records)} مجوز در دفتر است.`);
+    await status();
+  });
+});
+byId('self-test').addEventListener('click', () => byId('test-publisher').click());
 byId('refresh').addEventListener('click', () => void run(refresh));
 byId('new').addEventListener('click', () => loadForm(undefined, true));
 byId('search').addEventListener('input', display);

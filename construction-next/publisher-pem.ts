@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { publicKeyFromPem } from './server/license/crypto';
 
@@ -23,3 +23,10 @@ export async function readPublisherFile(path: string) {
 
 export const resolvePublisherFile = (configured?: string) =>
   readPublisherFile(configured ? resolve(configured) : REPO_PUBLISHER_FILE);
+
+// Used by the licence tool so a rebuilt installer trusts the same key as the signing desk.
+export async function writePublisherFile(pem: string) {
+  publicKeyFromPem(pem);
+  await writeFile(REPO_PUBLISHER_FILE, pem.trim() + '\n', { mode: 0o644 });
+  return REPO_PUBLISHER_FILE;
+}

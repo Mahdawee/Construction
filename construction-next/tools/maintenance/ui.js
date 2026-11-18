@@ -14,6 +14,8 @@ const visibleCounts = {
   activity: 'فعالیت',
 };
 const descriptions = {
+  'create-demo':
+    'دموی تازه در مسیر ثابت با دادهٔ ساختگی و حساب آزمایشی ساخته می‌شود. اگر پوشهٔ دمو وجود داشته باشد، رد می‌شود؛ برای ساخت دوباره «نصب دوبارهٔ دادهٔ نمونه» را بزنید.',
   'reset-office':
     'همهٔ رکوردهای دفتر، کاربران، ضمیمه‌ها، تنظیمات شرکت و تاریخچه پس از پشتیبان و بازیابی آزمایشی پاک می‌شوند. فقط ساختار و تنظیمات پایه می‌ماند.',
   'install-demo':
@@ -21,6 +23,32 @@ const descriptions = {
   'remove-demo':
     'همهٔ داده‌ها و تغییرات دمو حذف می‌شوند. حساب ورود آزمایشی و تنظیمات پایه می‌مانند تا دمو دوباره خودکار نمونه‌گذاری نشود.',
 };
+function showResult(output) {
+  const counts = output.current.counts;
+  byId('result-count').textContent =
+    `پس از عملیات: ${fa.format(BigInt(counts.projects))} پروژه، ${fa.format(BigInt(counts.users))} کاربر، ${fa.format(BigInt(counts.files))} ضمیمه.`;
+  byId('result-backup').hidden = !output.backup;
+  if (output.backup) {
+    byId('archive').textContent = output.backup.path;
+    byId('sha').textContent = output.backup.sha256;
+  }
+  byId('result').hidden = false;
+}
+async function locate() {
+  const state = await request(`databases?office=${encodeURIComponent(path.value.trim())}`);
+  const describe = (entry) =>
+    entry.summary
+      ? `${entry.summary.name} · ${fa.format(BigInt(entry.summary.counts.projects))} پروژه · ${fa.format(BigInt(entry.summary.counts.users))} کاربر${entry.summary.samples ? ' · با نمونه' : ''}`
+      : entry.note || 'دیتابیس شناسایی‌شده نیست';
+  byId('office-db').textContent = state.office.path;
+  byId('office-state').textContent = state.office.exists
+    ? `موجود — ${describe(state.office)}`
+    : describe(state.office);
+  byId('demo-db').textContent = state.demo.path;
+  byId('demo-state').textContent = state.demo.exists
+    ? `موجود — ${describe(state.demo)}`
+    : describe(state.demo);
+}
 function clear() {
   byId('preview').hidden = true;
   byId('placeholder').hidden = false;
@@ -33,6 +61,7 @@ function update() {
   path.required = office;
   byId('local-tip').hidden = !office || !byId('local-tip').textContent;
   inspect.disabled = busy || !actions.value;
+  inspect.textContent = actions.value === 'create-demo' ? 'ساخت دمو از صفر' : 'بررسی هدف';
 }
 async function run(fn, label) {
   if (busy) return;
@@ -56,6 +85,14 @@ byId('inspect-form').addEventListener('submit', (e) => {
   clear();
   byId('result').hidden = true;
   void run(async () => {
+    if (actions.value === 'create-demo') {
+      if (!window.confirm('دموی تازه با دادهٔ ساختگی در مسیر ثابت ساخته شود؟')) return;
+      const made = await request('create-demo', 'POST', {});
+      notify('دمو ساخته و ثبت شد. با npm run preview:demo باز می‌شود.');
+      showResult(made);
+      await locate();
+      return;
+    }
     const state = await request('inspect', 'POST', { operation: actions.value, path: path.value });
     byId('resolved').textContent = state.path;
     byId('company').textContent = state.current?.name || 'دیتابیس دمو هنوز ساخته نشده است.';
@@ -86,18 +123,11 @@ byId('execute-form').addEventListener('submit', (e) => {
   void run(async () => {
     try {
       const output = await request('execute', 'POST', payload);
-      const counts = output.current.counts;
-      byId('result-count').textContent =
-        `پس از عملیات: ${fa.format(BigInt(counts.projects))} پروژه، ${fa.format(BigInt(counts.users))} کاربر، ${fa.format(BigInt(counts.files))} ضمیمه.`;
-      byId('result-backup').hidden = !output.backup;
-      if (output.backup) {
-        byId('archive').textContent = output.backup.path;
-        byId('sha').textContent = output.backup.sha256;
-      }
-      byId('result').hidden = false;
+      showResult(output);
       notify('عملیات موفق شد. حالا می‌توانید بنیاد را روی همان مسیر باز کنید.');
     } finally {
       clear();
+      await locate();
     }
   }, 'در حال پشتیبان‌گیری، بازیابی آزمایشی و اجرای عملیات… این پنجره را نبندید.');
 });
@@ -110,6 +140,9 @@ void request('status')
       ? `${state.publisher.file} · ${state.publisher.fingerprint}`
       : `${state.publisher?.file ?? 'publisher.pem'} · موجود نیست`;
     if (state.localPath) byId('local-tip').textContent = `مسیر معمول نصب محلی: ${state.localPath}`;
+    path.value = state.localPath || path.value;
     update();
+    return locate().catch((e) => notify(e.message, 'error'));
   })
   .catch((e) => notify(e.message, 'error'));
+byId('locate').addEventListener('click', () => void run(() => locate(), 'در حال بررسی دو دیتابیس…'));

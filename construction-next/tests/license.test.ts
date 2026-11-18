@@ -10,11 +10,14 @@ import { fingerprint, publicKeyFromPem, signed, verified } from '../server/licen
 import { LicenseGate } from '../server/license/gate';
 import { machineKeyFor } from '../server/license/host';
 import { readPublisherFile } from '../publisher-pem';
-import { buildIssuer } from '../tools/issuer';
+import { exportKeyArchive, importKeyArchive, inspectArchive } from '../tools/license/keyring';
+import { buildIssuer } from '../tools/license/issuer';
 import { buildApp } from '../server/app';
 import { migrate, openDb } from '../server/db';
 import { initialize } from '../server/seed';
 import { launchToken } from '../tools/local';
+import { buildLicenseTool } from '../tools/license/server';
+import { REPO_PUBLISHER_FILE } from '../publisher-pem';
 import { activeFixture, alternate, machine, scratch, start } from './fixtures-license';
 
 const pass = 'never-a-production-phrase-and-only-for-this-test';
@@ -352,4 +355,121 @@ test('cannot open license state copied from another machine', async (t) => {
   } finally {
     await foreign.close();
   }
+});
+
+test('licence tool offers key create/export/import, publisher write and a signed self-test', async (t) => {
+  // Never destroy an operator's real publisher.pem while exercising the write button.
+  const original = await readFile(REPO_PUBLISHER_FILE, 'utf8').catch(() => null);
+  t.after(async () => {
+    if (original === null) await rm(REPO_PUBLISHER_FILE, { force: true });
+    else await writeFile(REPO_PUBLISHER_FILE, original);
+  });
+  const dir = await scratch(t),
+    desk = join(dir, 'desk'),
+    publisher = join(dir, 'publisher.pem');
+  const token = launchToken(),
+    app = buildLicenseTool(desk, token);
+  t.after(() => app.close());
+  const call = (path: string, method: 'GET' | 'POST' = 'GET', payload?: object) =>
+    app.inject({
+      url: `/tool/${path}`,
+      method,
+      payload,
+      headers: { 'x-bonyaad-tool': token, host: '127.0.0.1:4191' },
+    });
+  assert.equal((await call('licenses')).statusCode, 423);
+  const created = await call('unlock', 'POST', { passphrase: pass, create: true });
+  assert.equal(created.statusCode, 200, created.body);
+  const pub = await call('public-key');
+  assert.equal(pub.statusCode, 200);
+  await writeFile(publisher, pub.body);
+  const written = await call('publisher', 'POST', {});
+  assert.equal(written.statusCode, 200, written.body);
+  assert.match(await readFile(REPO_PUBLISHER_FILE, 'utf8'), /^-----BEGIN PUBLIC KEY-----/);
+  const saved = await call('licenses', 'POST', {
+    label: 'میز آزمون',
+    machineKey: machine,
+    online: false,
+    revoked: false,
+    validThrough: start + 10 * MAX_LEASE_SECONDS,
+  });
+  assert.equal(saved.statusCode, 200, saved.body);
+  const id = saved.json().id;
+  const tested = await call(`licenses/${id}/test`, 'POST', {});
+  assert.equal(tested.statusCode, 200, tested.body);
+  assert.equal(tested.json().verifiedAgainst, 'publisher.pem');
+  const archive = await call('key/archive');
+  assert.equal(archive.statusCode, 200);
+  assert.match(archive.headers['content-disposition'] as string, /bonyaad-key-.*\.json/);
+  const parsed = JSON.parse(archive.body) as { fingerprint: string };
+  const inspected = await call('key/inspect', 'POST', { text: archive.body });
+  assert.equal(inspected.statusCode, 200);
+  assert.equal(inspected.json().fingerprint, parsed.fingerprint);
+  assert.equal(inspected.json().replacesExisting, true);
+  const restoredDesk = join(dir, 'restored');
+  const restoredApp = buildLicenseTool(restoredDesk, token);
+  t.after(() => restoredApp.close());
+  const restoreCall = (path: string, payload: object) =>
+    restoredApp.inject({
+      url: `/tool/${path}`,
+      method: 'POST',
+      payload,
+      headers: { 'x-bonyaad-tool': token, host: '127.0.0.1:4191' },
+    });
+  assert.equal(
+    (
+      await restoreCall('key/import', {
+        text: archive.body,
+        fingerprint: parsed.fingerprint,
+        passphrase: pass,
+      })
+    ).statusCode,
+    200,
+  );
+});
+
+test('key archive exports, refuses a silent overwrite and restores the same signing identity', async (t) => {
+  const dir = await scratch(t),
+    desk = join(dir, 'desk'),
+    other = join(dir, 'other');
+  const authority = await Authority.create(desk, pass, () => start);
+  const saved = await authority.save({
+    label: 'دفتر آرشیو',
+    machineKey: machine,
+    online: true,
+    revoked: false,
+    validThrough: start + 10 * MAX_LEASE_SECONDS,
+  });
+  const { text, archive } = await exportKeyArchive(authority, desk);
+  assert.equal(archive.format, 'bonyaad-key-archive-v1');
+  assert.equal(archive.fingerprint, authority.keyId);
+  assert.equal(archive.counts.licenses, 1);
+  assert.equal(archive.counts.active, 1);
+  assert.match(text, /"ciphertext"/);
+  assert.throws(
+    () => inspectArchive(text.replace(/"fingerprint": "[0-9A-F]+"/, '"fingerprint": "00"')),
+    /اثر انگشت/,
+  );
+  assert.throws(() => inspectArchive('{"format":"other"}'), /آرشیو کلید/);
+  await assert.rejects(importKeyArchive(other, text, 'WRONG', pass), /اثر انگشت/);
+  const restored = await importKeyArchive(other, text, archive.fingerprint, pass);
+  assert.equal(restored.keyId, authority.keyId);
+  assert.deepEqual(
+    (await (await Authority.unlock(other, pass)).list()).map((r) => r.id),
+    [saved.id],
+  );
+  // A second desk holding a different key needs an explicit replacement.
+  await Authority.create(join(dir, 'second'), pass);
+  await assert.rejects(
+    importKeyArchive(join(dir, 'second'), text, archive.fingerprint, pass),
+    /کلید دیگری/,
+  );
+  const replaced = await importKeyArchive(join(dir, 'second'), text, archive.fingerprint, pass, true);
+  assert.equal(replaced.keyId, authority.keyId);
+
+  // A wrong passphrase rolls the folder back rather than leaving a half-restored desk.
+  const third = join(dir, 'third');
+  await assert.rejects(importKeyArchive(third, text, archive.fingerprint, pass + '-wrong'));
+  await assert.rejects(Authority.unlock(third, pass), { statusCode: 404 });
+  await rm(other, { recursive: true, force: true });
 });

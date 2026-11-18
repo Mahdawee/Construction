@@ -18,10 +18,10 @@
     "embedded:backup": "tsx scripts/embedded-backup.ts",
     "test:browser": "node --import tsx --test tests/*.test.mjs",
     "format:check": "prettier --check \"{server,shared,src,scripts,tests,tools}/**/*.{ts,tsx,mjs,js}\" vite.config.ts",
-    "license:manager": "tsx tools/license.ts",
-    "license:issuer": "tsx tools/issuer.ts",
+    "license:manager": "tsx tools/license/server.ts",
+    "license:issuer": "tsx tools/license/issuer.ts",
     "license:installation": "tsx scripts/license-install.ts",
-    "data:tool": "tsx tools/handover.ts",
+    "data:tool": "tsx tools/maintenance/server.ts",
     "preview:license": "tsx server/main.ts --demo --license",
     "publisher:check": "tsx scripts/publisher-check.ts"
   },

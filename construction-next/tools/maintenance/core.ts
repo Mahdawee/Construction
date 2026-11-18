@@ -3,7 +3,7 @@ import { createReadStream, openAsBlob } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
-import { checkMigrations, migrate, openDb, type Database, type Sql } from '../server/db';
+import { checkMigrations, migrate, openDb, type Database, type Sql } from '../../server/db';
 import {
   DEMO_PATH,
   embeddedIdentity,
@@ -14,11 +14,11 @@ import {
   registerEmbedded,
   resolvedFolder,
   verifyEmbeddedPath,
-} from '../server/embedded-site';
-import { DEFAULT_CATEGORIES, markInstallation, seedDemo } from '../server/seed';
-import { writeEmbeddedArchive } from '../scripts/embedded-backup';
-import { privateLock } from '../server/private-files';
-import { ToolError } from './local';
+} from '../../server/embedded-site';
+import { DEFAULT_CATEGORIES, markInstallation, seedDemo } from '../../server/seed';
+import { writeEmbeddedArchive } from '../../scripts/embedded-backup';
+import { privateLock } from '../../server/private-files';
+import { ToolError } from '../local';
 
 const tables = [
   'activity',
@@ -92,7 +92,7 @@ async function summarize(db: Sql, mode: 'office' | 'demo'): Promise<Summary> {
   if (!company || !install) return unrecognized();
   return { id: identity.id, counts, samples: install.demo_samples, name: company.name };
 }
-async function identified(path: string, mode: 'office' | 'demo') {
+export async function identified(path: string, mode: 'office' | 'demo') {
   if (!(await optionalStat(join(path, 'PG_VERSION')))?.isFile()) return unrecognized();
   const marker = await readMarker(path);
   if (!marker || marker.mode !== mode) return unrecognized();
@@ -207,6 +207,69 @@ export async function performTarget(target: Target) {
         return summarize(tx, mode);
       });
       return { current, backup };
+    } finally {
+      await db.close();
+    }
+  } finally {
+    await unlock();
+  }
+}
+
+export interface Located {
+  demo: { path: string; exists: boolean; summary: Summary | null; note?: string };
+  office: { path: string; exists: boolean; summary: Summary | null; note?: string };
+}
+const located = async (path: string, mode: 'office' | 'demo') => {
+  if (!(await optionalStat(path)))
+    return { path, exists: false, summary: null, note: 'دیتابیس هنوز ساخته نشده است.' };
+  if (!(await optionalStat(join(path, 'PG_VERSION'))))
+    return { path, exists: true, summary: null, note: 'این پوشه دیتابیس PGlite نیست.' };
+  try {
+    const { db, state } = await identified(path, mode);
+    await db.close();
+    return { path, exists: true, summary: state };
+  } catch (e) {
+    return {
+      path,
+      exists: true,
+      summary: null,
+      note: e instanceof Error ? e.message : 'دیتابیس شناسایی نشد.',
+    };
+  }
+};
+
+// Both databases the desktop build actually uses, so an operator can see them before shipping.
+export async function locateDatabases(officePath?: unknown): Promise<Located> {
+  const demo = resolve(DEMO_PATH);
+  const configured = typeof officePath === 'string' && officePath.trim() ? officePath.trim() : '';
+  const fallback = process.env.LOCALAPPDATA
+    ? join(process.env.LOCALAPPDATA, 'com.bonyaad.construction.local', 'data', 'db')
+    : '';
+  const office = resolve(configured || fallback || './var/main');
+  if (office === demo)
+    return { demo: await located(demo, 'demo'), office: await located(office, 'office') };
+  return { demo: await located(demo, 'demo'), office: await located(office, 'office') };
+}
+
+export async function createDemo(path: unknown) {
+  if (path !== undefined && path !== '')
+    throw new ToolError(400, 'دمو فقط در مسیر ثابت ساخته می‌شود؛ مسیر دستی نپذیرفت.');
+  const target = resolve(DEMO_PATH);
+  await verifyEmbeddedPath(target, 'demo').catch((e) => conflict(e.message));
+  if (await optionalStat(target))
+    return conflict('پوشهٔ دمو از قبل وجود دارد؛ برای ساخت دوباره «نصب دوبارهٔ دادهٔ نمونه» را بزنید.');
+  const unlock = await privateLock(target + '.maintenance.lock').catch((e) => conflict(e.message));
+  try {
+    await mkdir(target, { mode: 0o700 });
+    const db = await openDb({ path: target });
+    try {
+      await migrate(db);
+      await db.transaction(async (tx) => {
+        await markInstallation(tx, 'demo', true);
+        await seedDemo(tx, true);
+      });
+      await registerEmbedded(target, db);
+      return { current: await summarize(db, 'demo'), backup: null };
     } finally {
       await db.close();
     }

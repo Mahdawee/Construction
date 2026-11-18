@@ -1,9 +1,9 @@
 import Fastify from 'fastify';
 import rateLimit from '@fastify/rate-limit';
 import { readFile } from 'node:fs/promises';
-import { Authority, AuthorityError } from '../server/license/authority';
-import { authorityDir } from './license';
-import { isEntrypoint, portNumber } from './local';
+import { Authority, AuthorityError } from '../../server/license/authority';
+import { authorityDir } from './server';
+import { isEntrypoint, portNumber } from '../local';
 
 export async function buildIssuer(authority: Authority) {
   const app = Fastify({ logger: false, bodyLimit: 4096, requestTimeout: 10_000, trustProxy: 'loopback' });

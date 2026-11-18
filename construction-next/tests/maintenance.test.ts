@@ -8,7 +8,7 @@ import { openDb, migrate } from '../server/db';
 import { DEMO_PATH, optionalStat, registerEmbedded, verifyEmbeddedPath } from '../server/embedded-site';
 import { createFirstAdmin, initialize } from '../server/seed';
 import { restoreEmbedded } from '../scripts/embedded-backup';
-import { buildHandoverTool } from '../tools/handover';
+import { buildHandoverTool } from '../tools/maintenance/server';
 import { launchToken } from '../tools/local';
 
 const config = {

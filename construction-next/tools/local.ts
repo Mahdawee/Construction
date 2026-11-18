@@ -5,7 +5,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { hostname } from 'node:os';
 import type { AddressInfo } from 'node:net';
-import { resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 export class ToolError extends Error {
   constructor(
@@ -16,8 +16,9 @@ export class ToolError extends Error {
   }
 }
 export const launchToken = () => randomBytes(32).toString('base64url');
+export const sharedUi = join(dirname(fileURLToPath(import.meta.url)), 'ui');
 
-export function toolApp(token: string, port: number, view: 'license' | 'handover') {
+export function toolApp(token: string, port: number, files: { html: string; js: string }) {
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw new Error('Invalid tool token.');
   const app = Fastify({ logger: false, bodyLimit: 24 * 1024, requestTimeout: 10_000 });
   app.addHook('onRequest', async (req, reply) => {
@@ -55,14 +56,19 @@ export function toolApp(token: string, port: number, view: 'license' | 'handover
             : 'درخواست معتبر نیست.',
     });
   });
-  const staticFile = (name: string, mime: string, route: string) =>
-    app.get(route, async (_req, reply) =>
-      reply.type(mime).send(await readFile(new URL(`./ui/${name}`, import.meta.url))),
-    );
-  staticFile(view + '.html', 'text/html; charset=utf-8', '/');
-  staticFile('tool.css', 'text/css; charset=utf-8', '/tool.css');
-  staticFile('client.js', 'text/javascript; charset=utf-8', '/client.js');
-  staticFile(view + '.js', 'text/javascript; charset=utf-8', '/view.js');
+  app.get('/', async (_req, reply) =>
+    reply.type('text/html; charset=utf-8').send(await readFile(files.html)),
+  );
+  // Shared assets live once in tools/ui; each tool folder owns only its own page and script.
+  app.get('/tool.css', async (_req, reply) =>
+    reply.type('text/css; charset=utf-8').send(await readFile(join(sharedUi, 'tool.css'))),
+  );
+  app.get('/client.js', async (_req, reply) =>
+    reply.type('text/javascript; charset=utf-8').send(await readFile(join(sharedUi, 'client.js'))),
+  );
+  app.get('/view.js', async (_req, reply) =>
+    reply.type('text/javascript; charset=utf-8').send(await readFile(files.js)),
+  );
   return app;
 }
 function openBrowser(url: string) {

@@ -6,5 +6,5 @@ if not exist "node_modules\tsx\package.json" (
   pause
   exit /b 1
 )
-call npm run data:tool
+call npx tsx tools\maintenance\start.ts
 if errorlevel 1 pause
