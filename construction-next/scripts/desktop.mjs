@@ -5,6 +5,7 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { prepareBundle, verifyBundle } from './bundle-build.ts';
 import { publicPem } from './bundle-flags.ts';
+import { toolsetStatus } from './bundler-cache.ts';
 
 const cwd = fileURLToPath(new URL('../', import.meta.url));
 const require = createRequire(import.meta.url);
@@ -91,13 +92,14 @@ try {
           '--arm64',
           '--offline-webview',
           '--online-webview',
+          '--offline',
         ].includes(a),
     ) ||
     (args.includes('--local') && args.includes('--shared')) ||
     (args.includes('--offline-webview') && args.includes('--online-webview'))
   )
     throw new Error(
-      'Usage: npm run desktop:build -- [--local|--shared] [--arm64] [--check [--run]] [--offline-webview|--online-webview]',
+      'Usage: npm run desktop:build -- [--local|--shared] [--arm64] [--check [--run]] [--offline-webview|--online-webview] [--offline]',
     );
   const check = args.includes('--check'),
     local = args.includes('--local');
@@ -123,6 +125,29 @@ try {
   const remoteUrl = local ? undefined : https(process.env.CONSTRUCTION_URL, '/', 'CONSTRUCTION_URL');
   const offlineWebview =
     args.includes('--offline-webview') || (local && !args.includes('--online-webview'));
+  // Tauri downloads NSIS and (for the offline WebView2 installer) the runtime once per machine.
+  // --offline refuses a build whose cache is incomplete instead of failing after the compile.
+  if (!check && offlineWebview) {
+    const tools = await toolsetStatus(cwd, { arch: arm ? 'arm64' : 'x64' });
+    if (!tools.complete)
+      console.warn(
+        `Warning: the Tauri tool cache is incomplete (${[!tools.nsis && 'NSIS', !tools.webview2 && 'WebView2 offline installer'].filter(Boolean).join(', ')} missing in ${tools.directory ?? 'an unknown folder'}). The first build on this machine needs a network for those files; docs/windows.md explains how to copy them from a machine that has built before.`,
+      );
+  }
+  if (!check && args.includes('--offline')) {
+    const tools = await toolsetStatus(cwd, { arch: arm ? 'arm64' : 'x64' });
+    if (!tools.complete)
+      throw new Error(
+        `--offline was requested but the Tauri tool cache is not ready: ${[
+          !tools.nsis && 'NSIS missing',
+          !tools.webview2 && 'WebView2 offline installer missing',
+        ]
+          .filter(Boolean)
+          .join(
+            ', ',
+          )} in ${tools.directory ?? 'an unknown folder'}. Copy that folder from a machine that has built once (docs/windows.md).`,
+      );
+  }
   if (local) {
     // The bundle is also prepared for --check, so the preflight test runs on any host.
     staging = await prepareBundle(cwd, pem, { renewalUrl });

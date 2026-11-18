@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { stageClosure } from './stage-closure';
+import { runtimePlatformProblem } from './bundler-cache';
 
 // Preflight for the installed app: the launcher, the bundled runtime and every module the
 // standalone server imports must be inside the installed `standalone/` folder before Windows
@@ -51,6 +52,10 @@ export async function checkBundle(dir: string, { run = false }: { run?: boolean 
   }
   for (const relative of expected)
     if (!existsSync(join(directory, relative))) problems.push(`missing: ${relative}`);
+  // tsx transpiles with esbuild, whose binary is per-OS/CPU: a bundle copied from another
+  // platform stage would otherwise fail only on the customer's machine.
+  const platform = runtimePlatformProblem(directory);
+  if (platform) problems.push(platform);
   const report: BundleReport = {
     root: directory,
     ok: problems.length === 0,
