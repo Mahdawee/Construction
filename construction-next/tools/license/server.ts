@@ -125,10 +125,23 @@ export function buildLicenseTool(dir: string, token: string, port = 4191) {
     return { fingerprint: authority.keyId, records: (await authority.list()).length };
   });
   app.post('/tool/publisher', async (req) => {
-    const body = req.body as { pem?: unknown } | null;
+    const body = req.body as { pem?: unknown; replace?: unknown } | null;
     const pem = typeof body?.pem === 'string' ? body.pem : unlocked().publicPem;
+    const next = fingerprint(publicKeyFromPem(pem));
+    // The checked-in publisher.pem is what every installed copy trusts. Overwriting it with a
+    // different desk key would orphan already-issued licences, so it needs an explicit replace.
+    const current = await publishedFingerprint().catch(() => undefined);
+    if (current && current !== next && body?.replace !== true)
+      throw new ToolError(
+        409,
+        `publisher.pem این مخزن کلید دیگری است (${current}). اگر آن را عوض کنید، مجوزهای صادرشدهٔ قبلی و نصب‌های موجود دیگر پذیرفته نمی‌شوند. برای تأیید دوباره بزنید.`,
+      );
     await writePublisherFile(pem);
-    return { publisherFile: REPO_PUBLISHER_FILE, fingerprint: fingerprint(publicKeyFromPem(pem)) };
+    return {
+      publisherFile: REPO_PUBLISHER_FILE,
+      fingerprint: next,
+      replaced: Boolean(current && current !== next),
+    };
   });
   app.post<{ Params: { id: string } }>('/tool/licenses/:id/test', async (req) => {
     const a = unlocked();
@@ -136,15 +149,29 @@ export function buildLicenseTool(dir: string, token: string, port = 4191) {
     if (!record) throw new ToolError(404, 'مجوز یافت نشد.');
     // Self-test: sign a lease, then verify it with the public key a customer build ships.
     const lease = await a.issue(record.id);
-    const key = publicKeyFromPem(await readPublisherFile(REPO_PUBLISHER_FILE));
-    const claim = verified(lease.lease, key) as Lease;
-    if (claim.kind !== 'lease' || claim.machineKey !== record.machineKey)
-      throw new ToolError(409, 'کلید عمومی داخل publisher.pem با این دفتر یکی نیست.');
+    // First, the file itself must be intact for this desk.
+    const own = verified(lease.lease, publicKeyFromPem(a.publicPem)) as Lease;
+    if (own.kind !== 'lease' || own.machineKey !== record.machineKey)
+      throw new ToolError(409, 'امضای فایل مجوز با این دفتر نمی‌خواند.');
+    // Then, the public key the customer build ships must accept it. If the repo file is another
+    // desk's key, the answer says so instead of claiming success.
+    const published = await publishedFingerprint().catch(() => undefined);
+    if (published !== a.keyId)
+      return {
+        ok: false,
+        verifiedAgainst: 'دفتر این ابزار',
+        publishedFingerprint: published,
+        expiresAt: own.expiresAt,
+        enrollment: Boolean(lease.enrollment),
+        note: published
+          ? 'publisher.pem داخل مخزن کلید دفتر دیگری است؛ برای این کلید، ساخت نصب با LICENSE_PUBLIC_KEY_FILE یا دکمهٔ «نوشتن publisher.pem در مخزن» لازم است.'
+          : 'publisher.pem در مخزن وجود ندارد؛ پیش از ساخت نصب آن را بنویسید.',
+      };
     return {
       ok: true,
       verifiedAgainst: 'publisher.pem',
-      expiresAt: claim.expiresAt,
-      enrollment: !!lease.enrollment,
+      expiresAt: own.expiresAt,
+      enrollment: Boolean(lease.enrollment),
     };
   });
   return app;

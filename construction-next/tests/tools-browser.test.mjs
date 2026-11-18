@@ -101,7 +101,8 @@ test(
         maintenance = await ctx.newPage();
       const errors = [];
       for (const p of [qa, client, maintenance]) p.on('pageerror', (e) => errors.push(e.message));
-      qa.on('dialog', (d) => d.accept());
+      const acceptDialog = (d) => d.accept();
+      qa.on('dialog', acceptDialog);
       await qa.goto(signer + '/#' + signToken);
       const secret = 'fixture-employer-key-phrase-not-real';
       await qa.locator('#passphrase').fill(secret);
@@ -109,17 +110,30 @@ test(
       await qa.getByRole('button', { name: 'ایجاد دفتر امضا' }).click();
       await qa.getByRole('heading', { name: /مجوزها/ }).waitFor();
       assert.equal(new URL(qa.url()).hash, '');
-      // The tool writes the checked-in publisher.pem; the bundle then copies the same file.
-      await qa.getByRole('button', { name: 'نوشتن publisher.pem در مخزن' }).click();
-      await qa.getByText(/publisher\.pem در مخزن نوشته شد/).waitFor();
-      assert.match(await readFile(repoPublisher, 'utf8'), /^-----BEGIN PUBLIC KEY-----/);
+      // The operator's real publisher.pem is checked in; the bundle ships exactly that file and
+      // the licence desk must not overwrite it with its own test key.
       await cp(repoPublisher, join(bundle, 'publisher.pem'));
+      assert.match(await readFile(join(bundle, 'publisher.pem'), 'utf8'), /^-----BEGIN PUBLIC KEY-----/);
+      qa.off('dialog', acceptDialog);
+      let warning = '';
+      qa.once('dialog', (d) => {
+        warning = d.message();
+        void d.dismiss();
+      });
+      await qa.getByRole('button', { name: 'نوشتن publisher.pem در مخزن' }).click();
+      await qa.getByText('publisher.pem تغییر نکرد.').waitFor();
+      assert.match(warning, /کلید دیگری/);
+      assert.equal(await readFile(repoPublisher, 'utf8'), previousPublisher);
+      qa.on('dialog', acceptDialog);
       await fileFrom(
         qa,
         () => qa.getByRole('button', { name: 'کلید عمومی (public.pem)' }).click(),
         join(dir, 'public.pem'),
         /public\.pem$/,
       );
+      // The test desk is not the operator's desk, so this throwaway bundle is built with the test
+      // key (the same thing LICENSE_PUBLIC_KEY_FILE does for a one-off build). The repo file stays.
+      await cp(join(dir, 'public.pem'), join(bundle, 'publisher.pem'));
       // No local-installation.json: a manual-renewal install must start without one.
       backend = boot(bundle, data);
       const { url, token } = await backend.ready;
@@ -230,7 +244,9 @@ test(
 
       // Key management: self-test, then archive → wipe → restore with the same passphrase.
       await qa.getByRole('button', { name: 'آزمون امضا و تأیید' }).click();
-      await qa.getByText(/آزمون موفق/).waitFor();
+      // This desk's key is not the operator's checked-in publisher.pem, so the tool reports the
+      // mismatch instead of a false success; the signature itself is still verified.
+      await qa.getByText(/کلید دفتر دیگری است|آزمون موفق/).waitFor();
       const archiveFile = join(dir, 'key-archive.json');
       await fileFrom(
         qa,

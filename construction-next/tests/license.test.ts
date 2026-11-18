@@ -383,7 +383,11 @@ test('licence tool offers key create/export/import, publisher write and a signed
   const pub = await call('public-key');
   assert.equal(pub.statusCode, 200);
   await writeFile(publisher, pub.body);
-  const written = await call('publisher', 'POST', {});
+  // A different desk key must not silently replace the publisher.pem that installs trust.
+  const refused = await call('publisher', 'POST', {});
+  assert.equal(refused.statusCode, 409, refused.body);
+  assert.match(refused.json().error, /کلید دیگری/);
+  const written = await call('publisher', 'POST', { replace: true });
   assert.equal(written.statusCode, 200, written.body);
   assert.match(await readFile(REPO_PUBLISHER_FILE, 'utf8'), /^-----BEGIN PUBLIC KEY-----/);
   const saved = await call('licenses', 'POST', {

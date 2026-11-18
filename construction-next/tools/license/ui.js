@@ -164,7 +164,17 @@ byId('write-publisher').addEventListener(
   'click',
   () =>
     void run(async () => {
-      const saved = await request('publisher', 'POST', {});
+      let saved;
+      try {
+        saved = await request('publisher', 'POST', {});
+      } catch (e) {
+        if (e.status !== 409) throw e;
+        if (!window.confirm(`${e.message}\n\npublisher.pem عوض شود؟`)) {
+          notify('publisher.pem تغییر نکرد.', 'error');
+          return;
+        }
+        saved = await request('publisher', 'POST', { replace: true });
+      }
       notify(`publisher.pem در مخزن نوشته شد (${saved.fingerprint}).`);
       await status();
     }),
@@ -177,7 +187,12 @@ byId('test-publisher').addEventListener(
       const candidate = rows.find((r) => !r.revoked && r.validThrough > now());
       if (!candidate) throw new Error('برای آزمون، نخست یک مجوز معتبر ثبت کنید.');
       const result = await request(`licenses/${candidate.id}/test`, 'POST', {});
-      notify(`آزمون موفق: امضای فایل با کلید ${result.verifiedAgainst} این نصب تأیید شد.`);
+      notify(
+        result.ok
+          ? `آزمون موفق: امضای فایل با کلید ${result.verifiedAgainst} این نصب تأیید شد.`
+          : `امضا سالم است، ولی ${result.note}`,
+        result.ok ? 'ok' : 'error',
+      );
     }),
 );
 byId('export-key').addEventListener(
