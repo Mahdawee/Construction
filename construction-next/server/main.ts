@@ -9,13 +9,19 @@ import type { LicenseGate } from './license/gate';
 if (existsSync('.env')) process.loadEnvFile('.env');
 const args = process.argv.slice(2);
 if (
-  args.some((v) => !['--demo', '--embedded'].includes(v)) ||
+  args.some((v) => !['--demo', '--embedded', '--license'].includes(v)) ||
   (args.includes('--demo') && args.includes('--embedded'))
 ) {
-  throw new Error('Use start for PostgreSQL, or choose exactly one of --demo and --embedded.');
+  throw new Error(
+    'Use start for PostgreSQL, --embedded for a single-process office, or --demo [--license].',
+  );
 }
 const demo = args.includes('--demo'),
-  embedded = args.includes('--embedded');
+  embedded = args.includes('--embedded'),
+  // Opt-in so the public preview stays a demo, while the activation flow can be tested locally.
+  licensedDemo = demo && args.includes('--license');
+if (licensedDemo && embedded)
+  throw new Error('--license applies to the demo or a real installation, not --embedded.');
 const url = demo || embedded ? undefined : process.env.DATABASE_URL;
 if (!demo && !embedded && !url)
   throw new Error('Set DATABASE_URL to a dedicated PostgreSQL database, or use npm run preview:demo.');
@@ -31,7 +37,7 @@ if (!Number.isInteger(port) || port < 1 || port > 65535)
 const db = await openDb({ url, path });
 let license: LicenseGate | undefined;
 try {
-  if (!demo) license = await openInstallationLicense();
+  if (!demo || licensedDemo) license = await openInstallationLicense();
   await migrate(db);
   await initialize(db, demo);
   if (path) await registerEmbedded(path, db);

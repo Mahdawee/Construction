@@ -123,6 +123,7 @@ const demoLicense: LicenseStatus = {
 };
 const publicRoutes = new Set([
   '/api/health',
+  '/api/session', // tells the UI whether the first local admin still has to be created
   '/api/license/status',
   '/api/license/import',
   '/api/license/renew',
@@ -136,8 +137,9 @@ function matchesToken(v: unknown, token: string) {
   );
 }
 export async function buildApp(db: Database, opts: AppOptions) {
-  if (Boolean(opts.demo) === Boolean(opts.license) || (opts.demo && opts.local))
-    throw new Error('Choose an isolated demo or a licensed installation.');
+  // `demo` + `license` is the opt-in licensed demo: demo data, real activation gate.
+  if (!opts.demo && !opts.license) throw new Error('Choose an isolated demo or a licensed installation.');
+  if (opts.demo && opts.local) throw new Error('The desktop launch token requires an office database.');
   if (opts.local && !/^[A-Za-z0-9_-]{43}$/.test(opts.local.token))
     throw new Error('Invalid desktop launch token.');
   const [installation] = await db.query('SELECT mode FROM app_installation WHERE singleton');
@@ -262,11 +264,24 @@ export async function buildApp(db: Database, opts: AppOptions) {
     app.post(
       '/api/setup',
       { bodyLimit: 4096, config: { rateLimit: { max: 8, timeWindow: '5 minutes' } } },
-      (req) => createFirstAdmin(db, obj(req.body)),
+      async (req) => {
+        if (!status().active) fail(423, 'مجوز فعال نیست؛ از کارفرما فایل مجوز معتبر بگیرید.');
+        return createFirstAdmin(db, obj(req.body));
+      },
     );
   }
   app.get('/api/session', async (req) => {
     const user = await currentActor(db, req);
+    // Public so the UI can ask whether a first admin exists; it never carries data while locked.
+    if (!status().active)
+      return {
+        user: null,
+        demo: Boolean(opts.demo),
+        projects: [],
+        company: null,
+        locked: true,
+        setupRequired: !!opts.local && !(await db.query('SELECT 1 FROM users LIMIT 1')).length,
+      };
     if (!user)
       return {
         user: null,

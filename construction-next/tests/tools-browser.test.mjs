@@ -113,7 +113,7 @@ test(
         pem,
         /public\.pem$/,
       );
-      await writeFile(join(bundle, 'local-installation.json'), '{}');
+      // No local-installation.json: a manual-renewal install must start without one.
       backend = boot(bundle, data);
       const { url, token } = await backend.ready;
       assert.equal((await fetch(url + '/api/license/status')).status, 401);

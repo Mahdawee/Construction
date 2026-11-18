@@ -21,7 +21,9 @@
     "license:manager": "tsx tools/license.ts",
     "license:issuer": "tsx tools/issuer.ts",
     "license:installation": "tsx scripts/license-install.ts",
-    "data:tool": "tsx tools/handover.ts"
+    "data:tool": "tsx tools/handover.ts",
+    "preview:license": "tsx server/main.ts --demo --license",
+    "publisher:check": "tsx scripts/publisher-check.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.16",

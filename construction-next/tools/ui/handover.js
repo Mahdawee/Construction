@@ -106,6 +106,9 @@ void request('status')
   .then((state) => {
     byId('demo-path').textContent = state.demoPath;
     byId('backup-dir').textContent = state.backupDir;
+    byId('publisher-file').textContent = state.publisher?.fingerprint
+      ? `${state.publisher.file} · ${state.publisher.fingerprint}`
+      : `${state.publisher?.file ?? 'publisher.pem'} · موجود نیست`;
     if (state.localPath) byId('local-tip').textContent = `مسیر معمول نصب محلی: ${state.localPath}`;
     update();
   })

@@ -14,26 +14,27 @@
 - Windows 10/11 و **Node.js 22.12+** با معماری برابر با هدف (x64 برای x64، arm64 برای `--arm64`).
 - [Rust با ابزار MSVC](https://www.rust-lang.org/tools/install)، [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) با «Desktop development with C++» و Windows SDK.
 - Microsoft Edge WebView2 Runtime (NSIS در صورت نبودن آن این Runtime را نصب می‌کند).
-- برای بستهٔ محلی: فایل کلید عمومی (`public.pem`) و فایل `LICENSE` همان نسخهٔ رسمی Node.js.
+- برای بستهٔ محلی: فایل `publisher.pem` در ریشهٔ `construction-next/` (از ابزار «دفتر مجوز»). فایل `LICENSE` همان نسخهٔ رسمی Node.js فقط برای توزیع رسمی توصیه می‌شود، نه شرط ساخت.
 - برای بستهٔ سرور مشترک: یک آدرس HTTPS در ریشهٔ دامنه. هیچ رمز یا اطلاعات اتصال PostgreSQL داخل بسته قرار نمی‌گیرد.
 
 ## بستهٔ دفتر محلی
 
-```powershell
+```bat
 cd construction-next
 npm ci
-$env:LICENSE_PUBLIC_KEY_FILE  = 'C:\safe\public.pem'
-$env:NODE_REDISTRIBUTION_LICENSE = 'C:\node-v22.x-win-x64\LICENSE'
-# اختیاری، برای تمدید خودکار:
-$env:LICENSE_RENEWAL_URL = 'https://license.example.com/v1/lease'
+rem کلید عمومی از publisher.pem خوانده می‌شود؛ هیچ متغیر اجباری نیست.
+set "NODE_REDISTRIBUTION_LICENSE=C:\node-v22.x-win-x64\LICENSE"   rem اختیاری؛ فقط برای توزیع رسمی
+set "LICENSE_RENEWAL_URL=https://license.example.com/v1/lease"     rem اختیاری؛ تمدید خودکار
 npm run desktop:build -- --local
 ```
 
+فقط اگر می‌خواهید برای یک ساخت استثنایی کلید دیگری بدهید: `set "LICENSE_PUBLIC_KEY_FILE=C:\safe\public.pem"` (مسیر مطلق، فقط کلید عمومی Ed25519).
+
 اسکریپت `scripts/desktop.mjs` این کارها را انجام می‌دهد:
 
-1. کلید عمومی را فقط اگر **Ed25519 PUBLIC KEY** باشد می‌پذیرد؛ کلید خصوصی یا فایل دیگر خطا می‌دهد.
-2. `dist/`، سرور و ماژول‌های لازم، `package.json`/`package-lock.json` و `node.exe` همراه `LICENSE` را در یک پوشهٔ موقت آماده می‌کند و `npm ci --omit=dev` را همان‌جا اجرا می‌کند. این پوشه بخشی از فایل‌های برنامه می‌شود (`standalone/`) و بعد از ساخت پاک می‌شود.
-3. `publisher.pem` و `local-installation.json` (شامل آدرس تمدید، اگر داده باشید) را در همان پوشه می‌گذارد.
+1. `publisher.pem` را می‌خواند و فقط اگر **Ed25519 PUBLIC KEY** باشد می‌پذیرد؛ کلید خصوصی یا فایل دیگر خطا می‌دهد. کلید عمومی راز نیست و در مخزن ثبت می‌شود.
+2. `dist/`، سرور و ماژول‌های لازم، `package.json`/`package-lock.json` و `node.exe` (و در صورت وجود، `LICENSE` آن) را در یک پوشهٔ موقت آماده می‌کند و `npm ci --omit=dev` را همان‌جا اجرا می‌کند. این پوشه بخشی از فایل‌های برنامه می‌شود (`standalone/`) و بعد از ساخت پاک می‌شود.
+3. `publisher.pem` را همیشه و `local-installation.json` را فقط اگر `LICENSE_RENEWAL_URL` داده باشید، در همان پوشه می‌گذارد. نبودن این فایل مانع بازشدن برنامه نیست؛ فقط تمدید دستی می‌شود.
 4. Tauri را با feature `local-installation` و هدف `x86_64-pc-windows-msvc` می‌سازد.
 
 هنگام بازشدن، برنامهٔ ویندوز `standalone/node.exe` را بدون پنجرهٔ کنسول در حالت فقط‌خواندنی اجرا می‌کند، منتظر سطر آماده‌شدن می‌ماند، آدرس و توکن را با بررسی سخت‌گیرانه (فقط `127.0.0.1`، پورت بالا، هیچ query/رمز) می‌پذیرد، و پنجرهٔ WebView2 را فقط روی همان origin باز می‌کند. با بستن برنامه، stdin بسته می‌شود تا دیتابیس و وضعیت مجوز درست بسته شوند. لاگ خطای سرویس محلی در `%LOCALAPPDATA%\com.bonyaad.construction.local\backend-error.log` نوشته می‌شود.
@@ -57,7 +58,7 @@ npm run desktop:build
 
 ```powershell
 npm run desktop:build -- --check                 # بستهٔ سرور مشترک
-npm run desktop:build -- --local --check         # بستهٔ محلی (نیاز به کلید عمومی معتبر)
+npm run desktop:build -- --local --check         # بستهٔ محلی (نیاز به publisher.pem)
 ```
 
 تنظیمات نهایی JSON را چاپ می‌کند و روی هر سیستم‌عاملی اجرا می‌شود؛ چیزی کامپایل یا نصب نمی‌شود. ساخت واقعی فقط روی ویندوز انجام می‌شود و اسکریپت روی Linux/macOS عمداً خطا می‌دهد.

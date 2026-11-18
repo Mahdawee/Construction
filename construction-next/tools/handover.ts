@@ -2,9 +2,19 @@ import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { DEMO_PATH } from '../server/embedded-site';
+import { fingerprint, publicKeyFromPem } from '../server/license/crypto';
+import { REPO_PUBLISHER_FILE, readPublisherFile } from '../publisher-pem';
 import { inspectTarget, performTarget, type Target } from './maintenance';
 import { ToolError, isEntrypoint, launchToken, launchTool, portNumber, toolApp } from './local';
 
+const publisherInfo = async () => {
+  try {
+    const pem = await readPublisherFile(REPO_PUBLISHER_FILE);
+    return { file: REPO_PUBLISHER_FILE, fingerprint: fingerprint(publicKeyFromPem(pem)) };
+  } catch {
+    return { file: REPO_PUBLISHER_FILE };
+  }
+};
 export function buildHandoverTool(backupDir: string, token: string, port = 4193) {
   const app = toolApp(token, port, 'handover');
   let plan: { target: Target; code: string; until: number } | undefined;
@@ -18,6 +28,7 @@ export function buildHandoverTool(backupDir: string, token: string, port = 4193)
     localPath: process.env.LOCALAPPDATA
       ? join(process.env.LOCALAPPDATA, 'com.bonyaad.construction.local', 'data', 'db')
       : undefined,
+    publisher: await publisherInfo(),
   }));
   app.post('/tool/inspect', async (req) => {
     assertIdle();

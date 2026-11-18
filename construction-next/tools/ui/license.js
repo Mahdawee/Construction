@@ -145,6 +145,16 @@ byId('public-key').addEventListener(
       notify('فقط کلید عمومی برای نصب مشتری دریافت شد.');
     }),
 );
+byId('publisher-pem').addEventListener(
+  'click',
+  () =>
+    void run(async () => {
+      await request('publisher', 'GET', undefined, true);
+      notify(
+        'فایل publisher.pem دریافت شد. آن را در construction-next/publisher.pem بگذارید تا ساخت نصب‌کننده بدون متغیر محیطی کار کند.',
+      );
+    }),
+);
 byId('refresh').addEventListener('click', () => void run(refresh));
 byId('new').addEventListener('click', () => loadForm(undefined, true));
 byId('search').addEventListener('input', display);

@@ -16,6 +16,8 @@ test-results/
 src-tauri/.standalone-bundle-*/
 *.bonyaad-license
 *.pem
+# The publisher PUBLIC key is checked in so builds need no secret; private keys never are.
+!publisher.pem
 .bonyaad-authority/
 .bonyaad-backups/
 signer.encrypted.json

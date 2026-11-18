@@ -1,10 +1,20 @@
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Authority, authorityExists } from '../server/license/authority';
+import { fingerprint, publicKeyFromPem } from '../server/license/crypto';
+import { REPO_PUBLISHER_FILE, readPublisherFile } from '../publisher-pem';
 import { ToolError, isEntrypoint, launchToken, launchTool, portNumber, toolApp } from './local';
 
 export const authorityDir = () =>
   resolve(process.env.BONYAAD_AUTHORITY_DIR || join(homedir(), '.bonyaad-authority'));
+// What a customer build will trust: the checked-in public key, if one exists.
+const publishedFingerprint = async () => {
+  try {
+    return fingerprint(publicKeyFromPem(await readPublisherFile(REPO_PUBLISHER_FILE)));
+  } catch {
+    return undefined;
+  }
+};
 export function buildLicenseTool(dir: string, token: string, port = 4191) {
   const app = toolApp(token, port, 'license');
   let authority: Authority | undefined,
@@ -30,7 +40,8 @@ export function buildLicenseTool(dir: string, token: string, port = 4191) {
   app.get('/tool/status', async () => ({
     configured: await authorityExists(dir),
     unlocked: !!authority,
-    fingerprint: authority?.keyId,
+    // While unlocked show the signing key; otherwise show the key the installer will trust.
+    fingerprint: authority?.keyId ?? (await publishedFingerprint()),
   }));
   app.post('/tool/unlock', async (req) => {
     if (Date.now() - lastAttempt < 1000) throw new ToolError(429, 'کمی صبر کنید و دوباره امتحان کنید.');
@@ -48,11 +59,17 @@ export function buildLicenseTool(dir: string, token: string, port = 4191) {
   });
   app.get('/tool/public-key', (_req, reply) =>
     reply
-      .header('Content-Disposition', 'attachment; filename="bonyaad-public.pem"')
+      .header('Content-Disposition', 'attachment; filename="public.pem"')
       .type('application/x-pem-file')
       .send(unlocked().publicPem),
   );
   app.get('/tool/licenses', async () => ({ records: await unlocked().list() }));
+  app.get('/tool/publisher', (_req, reply) =>
+    reply
+      .header('Content-Disposition', 'attachment; filename="publisher.pem"')
+      .type('application/x-pem-file')
+      .send(unlocked().publicPem),
+  );
   app.post('/tool/licenses', (req) => unlocked().save(req.body));
   app.patch<{ Params: { id: string } }>('/tool/licenses/:id', (req) =>
     unlocked().save(req.body, req.params.id),

@@ -1,16 +1,15 @@
 import { createRequire } from 'node:module';
 import { createPublicKey } from 'node:crypto';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { spawnSync } from 'node:child_process';
-import { basename, dirname, isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const cwd = fileURLToPath(new URL('../', import.meta.url));
 const require = createRequire(import.meta.url);
 const base = JSON.parse(await readFile(join(cwd, 'src-tauri', 'tauri.conf.json'), 'utf8'));
-const publisherMaterial = async (path) => {
-  if (!path || !isAbsolute(path))
-    throw new Error('Set LICENSE_PUBLIC_KEY_FILE to an absolute path to the employer’s public PEM.');
+const REPO_PUBLISHER = join(cwd, 'publisher.pem');
+const publicPem = async (path) => {
   const pem = (await readFile(path, 'utf8')).trim();
   if (
     pem.length > 2048 ||
@@ -19,6 +18,27 @@ const publisherMaterial = async (path) => {
   )
     throw new Error('Only the Ed25519 PUBLIC KEY is accepted. Never use the private key in a build.');
   return pem + '\n';
+};
+// The key is public material: the checked-in publisher.pem is the reproducible default and no
+// build secret is required. LICENSE_PUBLIC_KEY_FILE only overrides it for a one-off build.
+const publisherMaterial = async (configured) => {
+  if (!configured) {
+    try {
+      return await publicPem(REPO_PUBLISHER);
+    } catch (e) {
+      if (e.code === 'ENOENT')
+        throw new Error(
+          'Put the publisher’s public.pem at construction-next/publisher.pem (open the licence tool → «دریافت کلید عمومی»), or set LICENSE_PUBLIC_KEY_FILE to its absolute path.',
+        );
+      throw e;
+    }
+  }
+  const pem = await publicPem(configured);
+  if (configured !== REPO_PUBLISHER)
+    console.warn(
+      `Using ${configured} for this build; construction-next/publisher.pem stays the checked-in default.`,
+    );
+  return pem;
 };
 const https = (value, path, variable) => {
   try {
@@ -47,6 +67,7 @@ const stageSources = [
   'server/embedded-site.ts',
   'server/guard.ts',
   'server/install-license.ts',
+  'server/license/authority.ts',
   'server/migrations',
   'server/private-files.ts',
   'server/records.ts',
@@ -62,12 +83,22 @@ function call(executable, args, directory) {
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error(`Build step failed (${r.status ?? r.signal}).`);
 }
+async function nodeNotice() {
+  for (const candidate of [
+    process.env.NODE_REDISTRIBUTION_LICENSE,
+    join(dirname(process.execPath), 'LICENSE'),
+    join(dirname(process.execPath), 'LICENSE.md'),
+  ].filter(Boolean)) {
+    const notice = await readFile(candidate, 'utf8').catch(() => null);
+    if (notice && /Node\.js (is licensed|contributors)/i.test(notice)) return { notice, path: candidate };
+  }
+  return null;
+}
 async function prepareBundle(dir, pem, renewalUrl) {
-  const license = process.env.NODE_REDISTRIBUTION_LICENSE || join(dirname(process.execPath), 'LICENSE');
-  const notice = await readFile(license, 'utf8').catch(() => null);
-  if (!notice || !/Node\.js (is licensed|contributors)/i.test(notice))
-    throw new Error(
-      'Set NODE_REDISTRIBUTION_LICENSE to the LICENSE file from the same official Node.js distribution as node.exe.',
+  const bundled = await nodeNotice();
+  if (!bundled)
+    console.warn(
+      'Warning: no Node.js LICENSE file found. The bundle still builds, but before distributing it add the LICENSE of the same official Node.js release as runtime/node.exe (optional NODE_REDISTRIBUTION_LICENSE=<path>), see docs/windows.md.',
     );
   const npm = process.env.npm_execpath;
   if (!npm || !isAbsolute(npm)) throw new Error('Run this build from npm run desktop:build.');
@@ -83,9 +114,9 @@ async function prepareBundle(dir, pem, renewalUrl) {
     dir,
   );
   await cp(process.execPath, join(dir, 'runtime', 'node.exe'));
-  await writeFile(join(dir, 'runtime', 'LICENSE.txt'), notice);
+  if (bundled) await copyFile(bundled.path, join(dir, 'runtime', 'LICENSE.txt'));
   await writeFile(join(dir, 'publisher.pem'), pem);
-  await writeFile(join(dir, 'local-installation.json'), JSON.stringify({ renewalUrl }));
+  await writeFile(join(dir, 'local-installation.json'), JSON.stringify({ renewalUrl }, null, 2));
 }
 function configuration({ local, stage, remoteUrl, offlineWebview }) {
   return {
@@ -135,7 +166,11 @@ try {
     throw new Error(
       'For the local bundle install an official Node.js executable with the same architecture as the Windows target.',
     );
-  const pem = local ? await publisherMaterial(process.env.LICENSE_PUBLIC_KEY_FILE) : undefined;
+  const pem = local
+    ? await publisherMaterial(
+        process.env.LICENSE_PUBLIC_KEY_FILE && resolve(process.env.LICENSE_PUBLIC_KEY_FILE),
+      )
+    : undefined;
   const renewalUrl =
     local && process.env.LICENSE_RENEWAL_URL
       ? https(process.env.LICENSE_RENEWAL_URL, '/v1/lease', 'LICENSE_RENEWAL_URL')

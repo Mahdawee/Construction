@@ -11,7 +11,9 @@ import { buildApp } from './app';
 const data = process.argv[2];
 if (!data || !isAbsolute(data) || process.argv.length !== 3)
   throw new Error('The Windows launcher must pass an absolute app data folder.');
-const config = JSON.parse(await readFile('local-installation.json', 'utf8')) as { renewalUrl?: string };
+const config = await readFile('local-installation.json', 'utf8')
+  .then((text) => JSON.parse(text) as { renewalUrl?: string })
+  .catch(() => ({}) as { renewalUrl?: string });
 const home = resolve(data);
 process.env.SECURE_COOKIES = '0';
 delete process.env.DEBUG_SQL;

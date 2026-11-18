@@ -28,6 +28,7 @@
     "tests",
     "vite.config.ts",
     "scripts/**/*.ts",
+    "publisher-pem.ts",
     "tools"
   ]
 }

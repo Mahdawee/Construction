@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -8,6 +9,7 @@ import { Authority } from '../server/license/authority';
 import { fingerprint, publicKeyFromPem, signed, verified } from '../server/license/crypto';
 import { LicenseGate } from '../server/license/gate';
 import { machineKeyFor } from '../server/license/host';
+import { readPublisherFile } from '../publisher-pem';
 import { buildIssuer } from '../tools/issuer';
 import { buildApp } from '../server/app';
 import { migrate, openDb } from '../server/db';
@@ -204,6 +206,45 @@ test('reject wrong host, changed bytes, other publisher, oversize lease, clock r
   }
 });
 
+test('licensed demo keeps demo data but requires a real lease; --license never touches the public demo', async (t) => {
+  const { gate, file } = await activeFixture(t);
+  const db = await openDb({ path: 'memory://' });
+  t.after(() => db.close());
+  await migrate(db);
+  await initialize(db, true); // demo samples, mode=demo
+  const app = await buildApp(db, { demo: true, license: gate });
+  t.after(() => app.close());
+  const locked = await app.inject({ url: '/api/session', headers: { 'x-bonyaad-request': '1' } });
+  const before = locked.json();
+  assert.equal(locked.statusCode, 200);
+  assert.equal(before.setupRequired, false); // reachable so the UI can show the activation card
+  assert.equal(before.demo, true);
+  assert.equal((await app.inject('/api/license/status')).json().active, false);
+  assert.equal((await app.inject('/api/data/projects')).statusCode, 423);
+  await gate.activate(file);
+  assert.equal((await app.inject('/api/license/status')).json().active, true);
+  assert.equal((await app.inject('/api/data/projects')).statusCode, 401); // still needs a login
+  // A plain demo (no licence) never exposes the import route or locks the data.
+  const plain = await buildApp(db, { demo: true });
+  t.after(() => plain.close());
+  assert.equal((await plain.inject('/api/license/status')).json().mode, 'demo');
+  assert.equal(
+    (await plain.inject({ url: '/api/license/import', method: 'POST', payload: { file } })).statusCode,
+    404,
+  );
+});
+
+test('the checked-in publisher key is public material and private or absent files are rejected', async (t) => {
+  const dir = await scratch(t),
+    privatePath = join(dir, 'private.pem');
+  const { privateKey } = generateKeyPairSync('ed25519');
+  await writeFile(privatePath, privateKey.export({ type: 'pkcs8', format: 'pem' }).toString());
+  await assert.rejects(readPublisherFile(privatePath), /PUBLIC KEY/);
+  await assert.rejects(readPublisherFile(join(dir, 'missing.pem')), /publisher\.pem/);
+  if (existsSync('publisher.pem'))
+    assert.match(await readPublisherFile('publisher.pem'), /^-----BEGIN PUBLIC KEY-----/);
+});
+
 test('licensed routes fail closed before startup activation and after expiry, even with a signed-in cookie', async (t) => {
   const { gate, file, advance } = await activeFixture(t);
   const db = await openDb({ path: 'memory://' });
@@ -267,8 +308,12 @@ test('licensed routes fail closed before startup activation and after expiry, ev
   const c = local + `; ${logged.cookies[0].name}=${logged.cookies[0].value}`;
   assert.equal((await send('/api/data/projects', 'GET', undefined, c)).statusCode, 200);
   advance(MAX_LEASE_SECONDS);
+  const locked = await send('/api/session', 'GET', undefined, c);
+  assert.equal(locked.statusCode, 200);
+  assert.equal(locked.json().locked, true);
+  assert.equal(locked.json().user, null);
+  assert.equal(locked.json().company, null);
   for (const path of [
-    '/api/session',
     '/api/data/projects',
     '/api/file/company/1',
     '/api/overview',

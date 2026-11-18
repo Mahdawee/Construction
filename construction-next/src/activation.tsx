@@ -127,6 +127,10 @@ export function LicenseBoundary({ children }: { children: ReactNode }) {
         )}
       </main>
     );
+  // A local installation must activate before the first admin exists, so /license cannot be
+  // skipped by navigating away; the standalone demo simply shows the activation card.
+  if (status.mode === 'licensed' && status.desktop && !status.active)
+    return <Activation status={status} refresh={refresh} />;
   if (status.mode === 'licensed' && (!status.active || location.pathname === '/license'))
     return <Activation status={status} refresh={refresh} />;
   return children;
@@ -188,7 +192,11 @@ function Activation({ status, refresh }: { status: LicenseStatus; refresh: () =>
           {status.active ? 'فعال' : 'قفل'}
         </span>
         <h2 id="license-heading">{reasons[status.reason]}</h2>
-        <p>{guidance[status.reason] ?? 'مدت اعتبار این نوبت و روش تمدید را در پایین بررسی کنید.'}</p>
+        <p>
+          {status.mode === 'demo'
+            ? 'این یک فضای نمایشی است. برای دیدن جریان واقعی مجوز، برنامه را با گزینهٔ مجوز اجرا کنید.'
+            : (guidance[status.reason] ?? 'مدت اعتبار این نوبت و روش تمدید را در پایین بررسی کنید.')}
+        </p>
         <div className="license-info">
           <label htmlFor="machine-key">
             کلید دستگاه / <span dir="ltr">Machine Key</span>
