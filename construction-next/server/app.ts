@@ -58,6 +58,7 @@ import {
   generatePayroll,
   overview,
   saveAttendance,
+  setupProgress,
 } from './reports';
 
 const params = (req: FastifyRequest) => req.params as Record<string, string>;
@@ -561,6 +562,10 @@ export async function buildApp(db: Database, opts: AppOptions) {
   app.get('/api/overview', async (req) => {
     const u = await actor(req);
     return inSnapshot((sql) => overview(sql, u, query(req)));
+  });
+  app.get('/api/setup/progress', async (req) => {
+    const u = await actor(req);
+    return setupProgress(db, u, query(req));
   });
   app.get('/api/kahta/:id/summary', async (req) => {
     const u = await actor(req);

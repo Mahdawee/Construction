@@ -15,6 +15,11 @@ import { useI18n } from './i18n';
 import { fieldFor, type Module } from '../shared/catalog';
 import { query, useDebounce, useRemote, type Row } from './api';
 
+/** A chevron that follows the reading direction instead of the physical screen. */
+function DirChevron({ back }: { back: boolean }) {
+  const Icon = back ? ChevronLeft : ChevronRight;
+  return <Icon className="dir-arrow" size={16} />;
+}
 export function Brand({ tiny = false }: { tiny?: boolean }) {
   const { t } = useI18n();
   return (
@@ -234,10 +239,10 @@ export function Pager({
       </span>
       <div className="row-actions">
         <button className="btn compact" disabled={!page} onClick={previous}>
-          <ChevronRight size={16} /> {t('common.previous')}
+          <DirChevron back /> {t('common.previous')}
         </button>
         <button className="btn compact" disabled={!hasMore} onClick={next}>
-          {t('common.next')} <ChevronLeft size={16} />
+          {t('common.next')} <DirChevron back={false} />
         </button>
       </div>
     </div>

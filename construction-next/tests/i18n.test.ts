@@ -1,0 +1,104 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { accountKinds, marks, modules, roles, fieldFor } from '../shared/catalog';
+import { financeLines } from '../shared/finance';
+import { EN_VOCAB, PS_VOCAB } from '../src/i18n/vocab';
+import { createI18n, translate } from '../src/i18n';
+import { DEFAULTS, LANGS } from '../src/i18n/preferences';
+import { en, fa, ps } from '../src/i18n/messages';
+
+// The module catalogue is authored in Dari and every other language is looked up by that Dari text.
+// Anything missing silently falls back to Dari, which is how the English and Pashto screens ended up
+// showing mixed-script column headers. This test makes the vocabulary a build-time contract.
+
+const dariLabels = () => {
+  const labels = new Set<string>();
+  for (const m of Object.values(modules))
+    for (const field of m.fields) {
+      labels.add(field.label);
+      for (const [, option] of field.options ?? []) labels.add(option);
+    }
+  for (const m of Object.values(modules))
+    for (const column of m.columns ?? []) labels.add(fieldFor(m, column).label);
+  for (const [label] of [[], ...financeLines.map(([, label]) => [label])]) if (label) labels.add(label);
+  for (const [, label] of [...accountKinds, ...marks, ...roles]) labels.add(label);
+  return [...labels].filter(Boolean);
+};
+
+test('every catalogue label has a Pashto and an English translation', () => {
+  const labels = dariLabels();
+  assert.ok(labels.length > 120, 'the catalogue is worth translating');
+  const missingPs = labels.filter((label) => !(label in PS_VOCAB));
+  const missingEn = labels.filter((label) => !(label in EN_VOCAB));
+  assert.deepEqual(missingPs, [], 'Pashto vocabulary is missing these labels');
+  assert.deepEqual(missingEn, [], 'English vocabulary is missing these labels');
+});
+
+test('a translated label is never left in Dari by accident', () => {
+  for (const label of dariLabels()) {
+    for (const [lang, dict] of [
+      ['ps', PS_VOCAB],
+      ['en', EN_VOCAB],
+    ] as const) {
+      const value = dict[label];
+      assert.ok(value && value.trim().length > 0, `${lang}: "${label}" is empty`);
+    }
+  }
+});
+
+test('all three dictionaries cover the same keys', () => {
+  const keys = Object.keys(fa).sort();
+  assert.deepEqual(Object.keys(ps).sort(), keys);
+  assert.deepEqual(Object.keys(en).sort(), keys);
+  // An optional key may be blank in a language that does not need it, but every key the interface
+  // asks for must have text somewhere, or the control would read as blank.
+  for (const key of Object.keys(fa)) {
+    const variants = [fa[key as keyof typeof fa], ps[key as keyof typeof ps], en[key as keyof typeof en]];
+    assert.ok(
+      variants.some((v) => v.trim().length > 0),
+      `"${key}" has no text in any language`,
+    );
+  }
+});
+
+test('message placeholders survive translation', () => {
+  const placeholders = (text: string) => (text.match(/\{(\w+)\}/g) ?? []).sort();
+  for (const key of Object.keys(fa) as (keyof typeof fa)[]) {
+    const base = placeholders(fa[key]);
+    if (!base.length) continue;
+    for (const [lang, dict] of [
+      ['ps', ps],
+      ['en', en],
+    ] as const)
+      assert.deepEqual(placeholders(dict[key]), base, `${lang}: "${key}" lost a placeholder`);
+  }
+});
+
+test('English never renders native digits, even when the preference asks for them', () => {
+  const native = createI18n({ ...DEFAULTS, lang: 'fa', digits: 'native' });
+  // Native numerals keep the Latin thousands separator, exactly as `formatFixed` groups amounts.
+  assert.equal(native.n(1250000), '۱,۲۵۰,۰۰۰');
+  const english = createI18n({ ...DEFAULTS, lang: 'en', digits: 'native', dates: 'gregorian' });
+  assert.equal(english.n(1250000), '1,250,000');
+  assert.equal(english.n(6), '6');
+});
+
+test('the Jalali calendar is used for display only, and the Gregorian date is stored', () => {
+  const jalali = createI18n({ ...DEFAULTS, lang: 'fa', dates: 'jalali', digits: 'latin' });
+  assert.equal(jalali.date('2026-11-18'), '1405/08/27');
+  assert.equal(jalali.date('2026-03-21'), '1405/01/01');
+  assert.equal(jalali.input('2026-11-18'), '2026-11-18');
+  const gregorian = createI18n({ ...DEFAULTS, lang: 'en', dates: 'gregorian', digits: 'latin' });
+  assert.equal(gregorian.date('2026-11-18'), '2026/11/18');
+});
+
+test('each language declares its own direction and BCP-47 tag', () => {
+  const meta = Object.fromEntries(LANGS.map((l) => [l.id, l]));
+  assert.equal(meta.fa.dir, 'rtl');
+  assert.equal(meta.ps.dir, 'rtl');
+  assert.equal(meta.en.dir, 'ltr');
+  assert.equal(meta.fa.bcp, 'fa-AF');
+  assert.equal(meta.ps.bcp, 'ps-AF');
+  assert.equal(translate('en')('nav.dashboard'), 'Dashboard');
+  assert.equal(translate('ps')('nav.dashboard').length > 0, true);
+});

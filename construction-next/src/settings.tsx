@@ -244,7 +244,9 @@ export function AppSettings({ session }: { session: Session }) {
             <strong>{date(sample)}</strong>
             <span>{dateTime(sample)}</span>
             <span>
-              {monthName(i18n.prefs.dates === 'jalali' ? 8 : 11)} · {n(1404)} · {n(1250000)}
+              {monthName(i18n.prefs.dates === 'jalali' ? 8 : 11)} ·{' '}
+              {i18n.prefs.dates === 'jalali' ? `${n(1404)} · ` : ''}
+              {n(1250000)}
             </span>
           </div>
         </section>

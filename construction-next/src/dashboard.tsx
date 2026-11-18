@@ -7,9 +7,11 @@ import {
   ArrowUpRight,
   Building2,
   CalendarDays,
+  Check,
   ChevronDown,
   Clock3,
   Download,
+  ListChecks,
   Plus,
   Receipt,
   WalletCards,
@@ -18,6 +20,7 @@ import { canWrite, type Role } from '../shared/catalog';
 import { dayOffset, today } from '../shared/values';
 import { financeReader, type FlowTotal } from '../shared/finance';
 import { query, useRemote, type Project, type Row } from './api';
+import { toJalali } from './i18n/jalali';
 import { Badge, Empty, ErrorBox, Loading, Money, dateNode } from './ui';
 import { DatePicker } from './datepicker';
 import { useI18n, type Key } from './i18n';
@@ -83,8 +86,15 @@ export function Dates({
     </div>
   );
 }
+/**
+ * The money-flow chart, drawn by hand so the bundle stays free of a charting library and the page
+ * never waits for one. It follows the reference dashboards: hairline dashed grid, muted axis labels,
+ * two flat bar series and a hover readout that follows the pointer instead of a permanent legend.
+ */
 function Trend({ items, currency }: { items: Row[]; currency: string }) {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t, n, tt, monthNames } = i18n;
+  const [hover, setHover] = useState<number | null>(null);
   if (!items.length) return <Empty title={t('dashboard.noFlow')} description={t('dashboard.noFlowHint')} />;
   const rows = items,
     labelStep = Math.ceil(rows.length / 10);
@@ -94,6 +104,18 @@ function Trend({ items, currency }: { items: Row[]; currency: string }) {
   const step = 548 / rows.length,
     bar = Math.min(25, step * 0.28),
     factor = 145 / top;
+  // Buckets are stored Gregorian (`YYYY-MM` or `YYYY-MM-DD`). The axis wants a short label and the
+  // readout the full date, both in the calendar and numerals the office chose; a Jalali month is
+  // translated through the same break-table the date picker uses, never through `Intl`.
+  const monthIndex = (bucket: string) => {
+    const [year, month] = bucket.split('-').map(Number);
+    return i18n.prefs.dates === 'gregorian' ? month - 1 : toJalali(new Date(year, month - 1, 1)).month - 1;
+  };
+  const bucketLabel = (bucket: string) =>
+    bucket.length === 7 ? (monthNames[monthIndex(bucket)] ?? bucket.slice(5)) : i18n.date(bucket);
+  const bucketFull = (bucket: string) =>
+    bucket.length === 7 ? `${bucketLabel(bucket)} ${n(Number(bucket.slice(0, 4)))}` : i18n.date(bucket);
+  const active = hover == null ? null : rows[hover];
   return (
     <div className="trend" dir="ltr">
       <svg viewBox="0 0 612 202" role="img" aria-label={`${t('dashboard.flow')} ${currency}`}>
@@ -104,7 +126,7 @@ function Trend({ items, currency }: { items: Row[]; currency: string }) {
               x2="608"
               y1={18 + i * 36.25}
               y2={18 + i * 36.25}
-              stroke="#e7edee"
+              stroke="var(--line)"
               strokeDasharray={i === 4 ? '' : '4 5'}
             />
             <text x="37" y={22 + i * 36.25} textAnchor="end" className="chart-axis">
@@ -116,27 +138,54 @@ function Trend({ items, currency }: { items: Row[]; currency: string }) {
           const x = 52 + step * (i + 0.5);
           const a = (Number(row.receipt) / 100) * factor,
             b = (Number(row.expense) / 100) * factor;
-          const label = row.bucket.length === 7 ? row.bucket.slice(2) : row.bucket.slice(5);
           return (
-            <g key={row.bucket}>
+            <g
+              key={row.bucket}
+              className={'trend-col' + (hover === i ? ' on' : '')}
+              onPointerEnter={() => setHover(i)}
+              onPointerLeave={() => setHover(null)}
+            >
               <title>
-                {row.bucket} · {shortNum(Number(row.receipt) / 100)} {currency} /{' '}
+                {bucketLabel(row.bucket)} · {shortNum(Number(row.receipt) / 100)} {currency} /{' '}
                 {shortNum(Number(row.expense) / 100)} {currency}
               </title>
-              <rect x={x - bar - 2} y={163 - a} width={bar} height={a} rx="3" fill="#214762" />
-              <rect x={x + 2} y={163 - b} width={bar} height={b} rx="3" fill="#3C9D8A" />
+              <rect x={x - step / 2} y={10} width={step} height={166} fill="transparent" />
+              <rect
+                x={x - bar - 2}
+                y={163 - a}
+                width={bar}
+                height={a}
+                rx="3"
+                className="trend-bar receipt"
+              />
+              <rect x={x + 2} y={163 - b} width={bar} height={b} rx="3" className="trend-bar expense" />
               {i % labelStep === 0 && (
                 <text x={x} y="187" textAnchor="middle" className="chart-axis">
-                  {label}
+                  {bucketLabel(row.bucket)}
                 </text>
               )}
             </g>
           );
         })}
       </svg>
+      {active && (
+        <div className="trend-tip" role="status">
+          <strong>{bucketFull(active.bucket)}</strong>
+          <span>
+            <i className="receipt" /> {t('dashboard.receipts')}
+            <b dir="ltr">{n(Number(active.receipt) / 100)}</b>
+          </span>
+          <span>
+            <i className="expense" /> {t('dashboard.expenses')}
+            <b dir="ltr">{n(Number(active.expense) / 100)}</b>
+          </span>
+          <small>{tt(currency === 'USD' ? 'دالر' : 'افغانی')}</small>
+        </div>
+      )}
     </div>
   );
 }
+
 function Donut({ items, currency }: { items: Row[]; currency: string }) {
   const { t, tt } = useI18n();
   if (!items.length)
@@ -186,6 +235,190 @@ function Donut({ items, currency }: { items: Row[]; currency: string }) {
     </div>
   );
 }
+export interface SetupProgress {
+  projects: number;
+  company: boolean;
+  accounts: number;
+  staff: number;
+  contracts: number;
+  machines: number;
+  opening: number;
+  receipts: number;
+  expenses: number;
+}
+interface GuideStep {
+  title: Key;
+  body: Key;
+  action: Key;
+  to: string;
+  done: boolean;
+}
+const GUIDE_HIDDEN = 'bonyaad_guide_hidden';
+
+/**
+ * The first-run guide. Each step ticks off on its own once the matching records really exist, so a
+ * new office always knows the next step and a returning one never sees busywork. The whole card
+ * disappears when everything is done, and can be dismissed by hand at any time.
+ */
+function SetupGuide({ project }: { project: number | null }) {
+  const { t, n } = useI18n();
+  const [hidden, setHidden] = useState(() => {
+    try {
+      return localStorage.getItem(GUIDE_HIDDEN) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [collapsed, setCollapsed] = useState(false);
+  const { data } = useRemote<SetupProgress>(project ? '/api/setup/progress' : null);
+  if (!data || hidden) return null;
+  const steps: GuideStep[] = [
+    {
+      title: 'setup.step1.title',
+      body: 'setup.step1.body',
+      action: 'setup.step1.action',
+      to: '/m/company',
+      done: data.company,
+    },
+    {
+      title: 'setup.step2.title',
+      body: 'setup.step2.body',
+      action: 'setup.step2.action',
+      to: '/m/kahta',
+      done: data.projects > 0 && data.accounts > 0,
+    },
+    {
+      title: 'setup.step3.title',
+      body: 'setup.step3.body',
+      action: 'setup.step3.action',
+      to: '/m/advances',
+      done: data.opening > 0,
+    },
+    {
+      title: 'setup.step4.title',
+      body: 'setup.step4.body',
+      action: 'setup.step4.action',
+      to: '/m/receipts',
+      done: data.receipts > 0,
+    },
+    {
+      title: 'setup.step5.title',
+      body: 'setup.step5.body',
+      action: 'setup.step5.action',
+      to: '/m/expenses',
+      done: data.expenses > 0,
+    },
+    {
+      title: 'setup.step6.title',
+      body: 'setup.step6.body',
+      action: 'setup.step6.action',
+      to: '/m/employees',
+      done: data.staff > 0,
+    },
+    {
+      title: 'setup.step7.title',
+      body: 'setup.step7.body',
+      action: 'setup.step7.action',
+      to: '/reports',
+      done: data.receipts > 0 && data.expenses > 0,
+    },
+  ];
+  const done = steps.filter((s) => s.done).length;
+  const nextIndex = steps.findIndex((s) => !s.done);
+  const next = steps[nextIndex];
+  const dismiss = () => {
+    try {
+      localStorage.setItem(GUIDE_HIDDEN, '1');
+    } catch {
+      /* A private window may refuse storage; hiding still works for this session. */
+    }
+    setHidden(true);
+  };
+  // A finished workspace keeps one quiet line instead of disappearing without a trace, so the
+  // office can still see that the setup is complete and put the card away for good.
+  if (done === steps.length)
+    return (
+      <section className="guide guide-complete" aria-label={t('setup.title')}>
+        <span className="guide-icon">
+          <Check size={18} />
+        </span>
+        <div className="guide-copy">
+          <h2>{t('setup.completeTitle')}</h2>
+          <p>{t('setup.progress', { done: n(done), total: n(steps.length) })}</p>
+        </div>
+        <div className="row-actions">
+          <Link className="btn compact" to="/reports">
+            {t('setup.step7.action')}
+          </Link>
+          <button className="text-btn" onClick={dismiss}>
+            {t('setup.dismiss')}
+          </button>
+        </div>
+      </section>
+    );
+  return (
+    <section className={'guide' + (collapsed ? ' collapsed' : '')} aria-labelledby="guide-title">
+      <header className="guide-head">
+        <span className="guide-icon">
+          <ListChecks size={18} />
+        </span>
+        <div className="guide-copy">
+          <h2 id="guide-title">{t('setup.title')}</h2>
+          <p>{t('setup.progress', { done: n(done), total: n(steps.length) })}</p>
+        </div>
+        <div className="guide-meter" aria-hidden="true">
+          <i style={{ inlineSize: `${(done / steps.length) * 100}%` }} />
+        </div>
+        <div className="row-actions">
+          <button
+            className="btn compact"
+            aria-expanded={!collapsed}
+            onClick={() => setCollapsed((v) => !v)}
+          >
+            <ChevronDown size={15} className={'guide-chevron' + (collapsed ? ' flip' : '')} />
+            {collapsed ? t('setup.show') : t('setup.collapse')}
+          </button>
+        </div>
+      </header>
+      {!collapsed && (
+        <>
+          <ol className="guide-steps">
+            {steps.map((s, i) => (
+              <li
+                key={s.title}
+                className={s.done ? 'done' : i === nextIndex ? 'next' : 'todo'}
+                aria-current={i === nextIndex ? 'step' : undefined}
+              >
+                <span className="guide-mark" aria-hidden="true">
+                  {s.done ? <Check size={14} /> : <b>{n(i + 1)}</b>}
+                </span>
+                <div className="guide-step-copy">
+                  <strong>
+                    {t(s.title)}
+                    {s.done && <small className="guide-done-label">{t('setup.done')}</small>}
+                  </strong>
+                  <p>{t(s.body)}</p>
+                </div>
+                <Link className={'btn compact' + (i === nextIndex ? ' primary' : '')} to={s.to}>
+                  {t(s.action)}
+                </Link>
+              </li>
+            ))}
+          </ol>
+          <footer className="guide-foot">
+            <span>
+              {t('setup.next')}: <strong>{t(next.title)}</strong>
+            </span>
+            <button className="text-btn" onClick={dismiss}>
+              {t('setup.dismiss')}
+            </button>
+          </footer>
+        </>
+      )}
+    </section>
+  );
+}
+
 export function Dashboard({ project, role }: { project: number | null; role: Role }) {
   const i18n = useI18n();
   const { t, tt } = i18n;
@@ -251,6 +484,7 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
           )}
         </div>
       </section>
+      <SetupGuide project={project} />
       <section aria-label={t('dashboard.overview')}>
         <div className="section-head">
           <div>

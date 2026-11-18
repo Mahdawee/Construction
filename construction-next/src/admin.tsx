@@ -179,7 +179,7 @@ export function Users({ session, onReload }: { session: Session; onReload: () =>
       <PageTitle
         overline={t('admin.system')}
         title={t('admin.users')}
-        detail="ایجاد حساب، مدیریت {t('admin.role')}‌ها و تعیین دسترسی به پروژه‌های شرکت."
+        detail={t('admin.usersHint')}
         actions={
           <button className="btn primary" onClick={() => setEdit(null)}>
             <Plus size={18} /> {t('admin.newUser')}

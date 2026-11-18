@@ -292,3 +292,56 @@ export async function fuelReport(sql: Sql, user: Actor, q: Row, max = 500) {
   );
   return { detail, totals, rows: rows.slice(0, max), truncated: rows.length > max, start, end };
 }
+/**
+ * How far the workspace has been set up, for the first-run guide on the dashboard.
+ * Every step is a plain existence check, so the guide can never claim more than the data shows.
+ */
+export async function setupProgress(sql: Sql, user: Actor, q: Row = {}) {
+  const projects = await visibleProjects(sql, user);
+  // The guide sits on the dashboard, so it follows the same scope: one project when the workspace
+  // is narrowed to one, and everything the user may see otherwise.
+  const pids =
+    q.project && q.project !== 'all'
+      ? [await projectAccess(sql, user, q.project)]
+      : projects.map((p) => p.id);
+  const count = async (statement: string, params: unknown[]) => {
+    const [row] = await sql.query<{ n: number }>(statement, params);
+    return Number(row?.n ?? 0);
+  };
+  const scoped = (table: string, extra = '') =>
+    count(
+      `SELECT COUNT(*)::integer AS n FROM ${table} WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL${extra}`,
+      [pids],
+    );
+  const [accounts, receipts, expenses, staff, contracts, machines] = pids.length
+    ? await Promise.all([
+        scoped('kahta'),
+        scoped('receipts'),
+        scoped('expenses'),
+        scoped('employees'),
+        scoped('contracts'),
+        scoped('machinery'),
+      ])
+    : [0, 0, 0, 0, 0, 0];
+  const [company] = await sql.query(
+    "SELECT btrim(COALESCE(name,'')) <> '' AND btrim(COALESCE(address,'')) <> '' AS ready FROM company WHERE id=1",
+  );
+  const [opening] = pids.length
+    ? await sql.query(
+        `SELECT COUNT(*)::integer AS n FROM (SELECT project_id,account_id FROM advances WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL
+          UNION SELECT project_id,account_id FROM expenses WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL) t`,
+        [pids],
+      )
+    : [{ n: 0 }];
+  return {
+    projects: projects.length,
+    company: Boolean(company?.ready),
+    accounts,
+    staff,
+    contracts,
+    machines,
+    opening: Number(opening?.n ?? 0),
+    receipts,
+    expenses,
+  };
+}

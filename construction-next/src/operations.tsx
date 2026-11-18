@@ -269,7 +269,7 @@ export function Attendance({ project, session }: { project: number | null; sessi
   );
 }
 function Finance({ data }: { data: Overview }) {
-  const { t } = useI18n();
+  const { t, tt } = useI18n();
   const read = financeReader(data.totals);
   const byCategory = new Map<string, Map<string, string>>();
   for (const r of data.categories) {
@@ -290,7 +290,7 @@ function Finance({ data }: { data: Overview }) {
           <tbody>
             {financeLines.map(([key, label]) => (
               <tr key={key} className={['balance', 'sarafi'].includes(key) ? 'total-row' : ''}>
-                <td>{label}</td>
+                <td>{tt(label)}</td>
                 <td>
                   <Money currency="AFN" value={read(key, 'AFN')} />
                 </td>
@@ -317,7 +317,7 @@ function Finance({ data }: { data: Overview }) {
               <tbody>
                 {accountKinds.map(([k, l]) => (
                   <tr key={k}>
-                    <td>{l}</td>
+                    <td>{tt(l)}</td>
                     {['AFN', 'USD'].map((c) => (
                       <td key={c}>
                         <Money
