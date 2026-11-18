@@ -188,6 +188,7 @@ export function AppSettings({ session }: { session: Session }) {
                 { value: 'latin', label: t('settings.digits.latin') },
               ]}
             />
+            {prefs.lang === 'en' && <small className="muted">{t('settings.digits.englishHint')}</small>}
           </div>
         </section>
 

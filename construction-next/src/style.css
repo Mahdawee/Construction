@@ -2452,6 +2452,7 @@ pre {
 .live-sample {
   display: grid;
   gap: 3px;
+  margin-top: auto;
   padding: 12px 13px;
   border: 1px dashed var(--line);
   border-radius: 11px;
