@@ -150,7 +150,11 @@ export async function accountSummary(sql: Sql, user: Actor, project: unknown, ac
  */
 export async function attendanceList(sql: Sql, user: Actor, q: Row) {
   const p = await projectAccess(sql, user, q.project);
+  if (q.mode != null && q.mode !== 'month' && q.mode !== 'day') fail(400, 'نوع نمایش حاضری معتبر نیست.');
+  // A month view that asked for a month must get that month or an error: silently answering with
+  // today's single day would show an empty grid and look like a month with no attendance.
   const monthly = q.mode === 'month';
+  if (monthly && !q.month) fail(400, 'ماه را انتخاب کنید.');
   const { start, end, days } = monthly ? checkedMonth(q.month) : { ...dayRange(q), days: 1 };
   if (!monthly) {
     const rows = await sql.query(

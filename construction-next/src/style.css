@@ -28,6 +28,16 @@
   --ok-soft: #e9f5f1;
   --warn: #9a5a12;
   --warn-soft: #fdf3e2;
+  /* A panel inside a panel: a slightly sunken surface that is never hard-coded, so a nested box
+     follows the theme instead of staying office-white inside a dark screen. */
+  --panel-soft: #f7fafb;
+  --chip-blue: #e9f2fa;
+  --chip-green: #e6f4ef;
+  --chip-violet: #f0ebf9;
+  --chip-amber: #fff3df;
+  --chip-grey: #eaf3f4;
+  --chip-teal: #ecf7f3;
+  --on-accent: #ffffff;
   color: var(--ink);
   background: var(--canvas);
   font-synthesis: none;
@@ -87,6 +97,14 @@
   --ok-soft: #d9efe9;
   --warn: #7a4406;
   --warn-soft: #fdedd2;
+  --panel-soft: #f4f8fc;
+  --chip-blue: #dcebfb;
+  --chip-green: #d9efe9;
+  --chip-violet: #e6e0fb;
+  --chip-amber: #fdeacf;
+  --chip-grey: #dfe9f2;
+  --chip-teal: #d9efe9;
+  --on-accent: #ffffff;
   color-scheme: light;
 }
 :root[data-theme='daylight'][data-accent='emerald'] {
@@ -157,6 +175,16 @@
   --danger-soft: #2c181b;
   --ok-soft: #122724;
   --warn-soft: #2a2113;
+  --panel-soft: #1a222b;
+  --chip-blue: #17293b;
+  --chip-green: #122724;
+  --chip-violet: #221d33;
+  --chip-amber: #2e2314;
+  --chip-grey: #1c242c;
+  --chip-teal: #122724;
+  /* A filled button on a dark canvas: the accent is a bright tint here, so white text on it would
+     sit at 2:1. The button keeps the dark ink the palette is built around. */
+  --on-accent: #08131a;
   color-scheme: dark;
 }
 :root[data-theme='dark'][data-accent='emerald'] {
@@ -385,7 +413,7 @@ input[type='search']::-webkit-search-cancel-button {
 .btn.primary {
   background: var(--teal);
   border-color: var(--teal);
-  color: #fff;
+  color: var(--on-accent, #fff);
   box-shadow: 0 2px 4px #0f544629;
 }
 .btn.primary:hover:not(:disabled) {
@@ -417,7 +445,7 @@ input[type='search']::-webkit-search-cancel-button {
   font-size: 12px;
 }
 .btn.active-btn {
-  background: #edf7f4;
+  background: var(--chip-green);
   border-color: #b3d8d0;
   color: var(--accent);
 }
@@ -1079,7 +1107,7 @@ input[type='search']::-webkit-search-cancel-button {
   inline-size: 34px;
   block-size: 34px;
   color: #195777;
-  background: #e9f2fa;
+  background: var(--chip-blue);
   border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
   border-radius: 9px;
   flex: none;
@@ -1087,15 +1115,15 @@ input[type='search']::-webkit-search-cancel-button {
 .metric-icon.teal,
 .panel-icon {
   color: #137466;
-  background: #e6f4ef;
+  background: var(--chip-green);
 }
 .metric-icon.purple {
   color: #6c508d;
-  background: #f0ebf9;
+  background: var(--chip-violet);
 }
 .metric-icon.amber {
   color: #89571b;
-  background: #fff3df;
+  background: var(--chip-amber);
 }
 .metric-go {
   display: grid;
@@ -1196,7 +1224,7 @@ input[type='search']::-webkit-search-cancel-button {
 }
 .unit-chip {
   padding: 3px 9px;
-  color: #426477;
+  color: var(--muted);
   font-size: 10px;
   font-weight: 800;
   background: color-mix(in srgb, var(--canvas) 80%, var(--line));
@@ -1514,14 +1542,14 @@ td .money small {
   margin-inline-start: auto;
 }
 .feedback.error {
-  background: #ffeff0;
+  background: var(--danger-soft);
   border-color: #f3d5da;
   color: #8b293a;
 }
 .feedback.success,
 .good {
   color: #16644f;
-  background: #e8f6ef;
+  background: var(--ok-soft);
 }
 .good {
   display: inline-flex;
@@ -1564,7 +1592,7 @@ td .money small {
 .empty-icon {
   border-radius: 10px;
   padding: 9px;
-  background: #eaf3f4;
+  background: var(--chip-grey);
   color: #4c7b86;
 }
 .dialog {
@@ -1576,6 +1604,24 @@ td .money small {
   max-width: none;
   padding: 0;
   box-shadow: 0 20px 90px #0b26365c;
+  overscroll-behavior: contain;
+  /* A dialog is a column: the head and the foot hold their place and only the body scrolls.
+     Without this the body scrolled inside the same overflow box as the sticky foot, so the last
+     field slid underneath the buttons and could not be reached. */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.dialog > form {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-block-size: 0;
+}
+.dialog .dialog-body {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow-y: auto;
   overscroll-behavior: contain;
 }
 .dialog.wide {
@@ -1589,7 +1635,7 @@ body:has(.dialog[open]) {
 }
 .dialog-head,
 .dialog-foot {
-  position: sticky;
+  position: relative;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -1598,7 +1644,7 @@ body:has(.dialog[open]) {
   z-index: 2;
 }
 .dialog-head {
-  top: 0;
+  flex: 0 0 auto;
   justify-content: space-between;
   border-bottom: 1px solid var(--line);
 }
@@ -1610,7 +1656,7 @@ body:has(.dialog[open]) {
   font-size: 11.5px;
 }
 .dialog-foot {
-  bottom: 0;
+  flex: 0 0 auto;
   justify-content: flex-end;
   border-top: 1px solid var(--line);
   flex-wrap: wrap;
@@ -1762,7 +1808,7 @@ body:has(.dialog[open]) {
 }
 .danger-card .badge.temp {
   margin-inline-start: auto;
-  background: #fdf1e2;
+  background: var(--warn-soft);
   color: #8a5a18;
   font-size: 10px;
   padding: 2px 7px;
@@ -1817,7 +1863,7 @@ dd {
   margin-block: 10px 2px;
   border: 1px solid var(--line);
   border-radius: 9px;
-  background: #f7fafb;
+  background: var(--panel-soft);
 }
 .embedded-panel h3 {
   font-size: 13px;
@@ -1921,8 +1967,8 @@ pre {
   border-radius: 8px;
 }
 .total-row td {
-  color: #165c54;
-  background: #ecf7f3;
+  color: var(--teal);
+  background: var(--chip-teal);
   font-weight: 800;
 }
 .ministats {
@@ -1934,7 +1980,7 @@ pre {
   padding: 9px 11px;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #f8fbfb;
+  background: var(--panel-soft);
 }
 .ministats small,
 .ministats strong {
@@ -2245,7 +2291,7 @@ pre {
   }
   .login-layout {
     display: block;
-    background: #f4f8fa;
+    background: var(--panel-soft);
   }
   .login-art {
     display: none;
@@ -2378,14 +2424,14 @@ pre {
   align-items: center;
   gap: 6px 16px;
   flex-wrap: wrap;
-  background: #f1f8f6;
-  border-bottom: 1px solid #e1ece8;
+  background: var(--chip-teal);
+  border-bottom: 1px solid var(--line);
   padding: 7px 14px;
   font-size: 12px;
-  color: #215c56;
+  color: var(--teal);
 }
 .list-totals > span {
-  color: #466b66;
+  color: var(--teal);
   font-size: 11px;
 }
 .list-totals small {
@@ -2475,7 +2521,7 @@ pre {
   color: var(--teal-dark);
 }
 .license-pill.wait {
-  background: #fff2df;
+  background: var(--chip-amber);
   color: #784517;
 }
 .license-info,
@@ -4077,6 +4123,7 @@ td .date-stack {
   line-height: 1.4;
 }
 .theme-check {
+  color: var(--on-accent, #fff);
   position: absolute;
   inset-block-start: 12px;
   inset-inline-end: 12px;
@@ -4213,4 +4260,12 @@ td .date-stack {
   block-size: 12px;
   border-radius: 3px;
   background: #4a6b7e;
+}
+/* The faint equivalent date is meant to be quiet, not unreadable. Inside the dark hero and the
+   printed heading it inherits the panel's muted colour, which on a deep navy panel falls under 2:1,
+   so those two places set their own readable tint. */
+.hero .date-alt,
+.hero-date .date-alt {
+  color: #b9d2df;
+  opacity: 1;
 }

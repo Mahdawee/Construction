@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -50,9 +51,15 @@ function apply(prefs: Preferences) {
   root.style.colorScheme = dark ? 'dark' : 'light';
 }
 
+const same = (a: Preferences, b: Preferences) =>
+  (Object.keys(DEFAULTS) as (keyof Preferences)[]).every((k) => a[k] === b[k]);
+
 export function PreferencesProvider({ children }: { children: ReactNode }) {
   const [prefs, setPrefs] = useState<Preferences>(readPreferences);
   const [restored, setRestored] = useState(false);
+  // What the office store last held. Saving only when the value really differs keeps a plain page
+  // load from writing the settings back to the database on every refresh.
+  const stored = useRef<Preferences | null>(null);
   // The window's storage is keyed by origin and a new profile starts empty, so the copy kept with
   // the office is the authority: it is read once before the first paint and wins over the local one.
   // A failed read (signed out, offline) simply leaves the local settings in place.
@@ -72,6 +79,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
           const merged = { ...DEFAULTS, ...saved } as Preferences;
           apply(merged);
           writePreferences(merged);
+          stored.current = merged;
           setPrefs(merged);
         }
       })
@@ -85,13 +93,15 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     apply(prefs);
     writePreferences(prefs);
     // Before the restore finishes the local copy is all there is; posting it would overwrite the
-    // office's stored settings with a fresh profile's defaults.
-    if (restored)
-      fetch('/api/prefs', {
-        method: 'PUT',
-        headers: { 'content-type': 'application/json', 'x-bonyaad-request': '1' },
-        body: JSON.stringify({ prefs }),
-      }).catch(() => {});
+    // office's stored settings with a fresh profile's defaults. And a value the office already holds
+    // is not written again: only a real change is a save.
+    if (!restored || (stored.current && same(stored.current, prefs))) return;
+    stored.current = prefs;
+    fetch('/api/prefs', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json', 'x-bonyaad-request': '1' },
+      body: JSON.stringify({ prefs }),
+    }).catch(() => {});
   }, [prefs, restored]);
   useEffect(() => {
     if (prefs.theme !== 'system' || !window.matchMedia) return;
@@ -100,11 +110,14 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     media.addEventListener('change', listener);
     return () => media.removeEventListener('change', listener);
   }, [prefs]);
-  const update = useCallback(
-    (patch: Partial<Preferences>) => setPrefs((old) => ({ ...old, ...patch })),
-    [],
-  );
-  const reset = useCallback(() => setPrefs({ ...DEFAULTS }), []);
+  const update = useCallback((patch: Partial<Preferences>) => {
+    stored.current = null; // an explicit change is always saved, even if it matches the old value
+    setPrefs((old) => ({ ...old, ...patch }));
+  }, []);
+  const reset = useCallback(() => {
+    stored.current = null;
+    setPrefs({ ...DEFAULTS });
+  }, []);
   const i18n = useMemo(() => createI18n(prefs), [prefs]);
   return (
     <PrefsContext.Provider value={{ prefs, i18n, update, reset }}>

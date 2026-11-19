@@ -366,8 +366,19 @@ export function Lookup({
   const needle = useDebounce(term, 180);
   // `selected` rides along with the search, so a form never needs a second request just to name the
   // row it already holds.
+  // A picker that is closed is not asking anything. Opening it (or typing in it) is what fetches the
+  // list, so a form with four pickers costs no lookup requests until a list is actually looked at.
+  // The one exception is a form that already holds a choice: it asks once for that row's label, so the
+  // field can show the name without the whole list being pulled.
+  const [everOpened, setEverOpened] = useState(false);
+  const labelled = Boolean(value && !initial);
+  useEffect(() => {
+    if (labelled) setEverOpened(true);
+  }, [labelled]);
   const res = useRemote<{ id: number; label: string }[]>(
-    `/api/lookup/${target}` + query({ project, filter, q: needle, selected: value || undefined }),
+    open || everOpened
+      ? `/api/lookup/${target}` + query({ project, filter, q: needle, selected: value || undefined })
+      : null,
   );
   const opts = res.data ?? [];
   const chosen = picked && picked.id === value ? picked.label : (initial ?? '');
@@ -410,10 +421,14 @@ export function Lookup({
           aria-required={required || undefined}
           value={show}
           placeholder={`${t('common.search')} ${tt(label)}`}
-          onFocus={() => setOpen(true)}
+          onFocus={() => {
+            setOpen(true);
+            setEverOpened(true);
+          }}
           onChange={(e) => {
             setTerm(e.target.value);
             setOpen(true);
+            setEverOpened(true);
             if (!e.target.value) setPicked(null);
           }}
           onKeyDown={(e) => {

@@ -28,7 +28,7 @@ import {
   type Module,
   type Role,
 } from '../shared/catalog';
-import { formatFixed, parseFixed, roundDiv, today } from '../shared/values';
+import { digits, formatFixed, parseFixed, roundDiv, today } from '../shared/values';
 import { api, message, query, useDebounce, useRemote, type PageRows, type Row, type Session } from './api';
 import {
   Badge,
@@ -182,7 +182,21 @@ function FieldInput({
       maxLength={num ? 28 : 180}
       required={f.required}
       value={String(v ?? '')}
-      onChange={(e) => change(e.target.value)}
+      // A money field holds a number. Anything that is not a digit, a thousands separator, a decimal
+      // point or a sign is refused as it is typed, so a stray letter cannot reach the save button and
+      // come back as a server error. Persian and Arabic digits are folded to Latin as they are typed.
+      onBeforeInput={
+        num
+          ? (e) => {
+              const data = (e as unknown as InputEvent).data;
+              if (!data) return;
+              const plain = digits(data);
+              const allowed = f.type === 'int' ? /^[0-9,٬٬]*$/ : /^[0-9.,٬٫\-+]*$/;
+              if (!allowed.test(plain)) e.preventDefault();
+            }
+          : undefined
+      }
+      onChange={(e) => change(num ? digits(e.target.value) : e.target.value)}
     />
   );
 }

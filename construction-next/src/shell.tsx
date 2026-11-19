@@ -41,7 +41,7 @@ import { api, message, type Session } from './api';
 import { Brand, ErrorBox } from './ui';
 import { useI18n } from './i18n';
 import type { Key } from './i18n/messages';
-import type { LicenseStatus } from '../shared/licensing';
+import { useLicenseStatus } from './activation';
 import { usePrefs } from './prefs';
 import { LicenseBanner } from './license-banner';
 
@@ -195,31 +195,9 @@ export function Shell({
   const i18n = useI18n();
   const { t, tt } = i18n;
   const todayLabel = i18n.date(new Date());
-  const [license, setLicense] = useState<LicenseStatus | null>(null);
-  // The licence badge only needs to be right when the office is looking at the screen. Polling while
-  // the window sits in the background wasted a request every half minute for every open tab.
-  useEffect(() => {
-    let live = true,
-      timer: ReturnType<typeof setInterval> | undefined;
-    const read = () =>
-      api<LicenseStatus>('/api/license/status', 'GET', undefined, AbortSignal.timeout(8000))
-        .then((v) => live && setLicense(v))
-        .catch(() => {});
-    const sync = () => {
-      clearInterval(timer);
-      timer = undefined;
-      if (document.visibilityState === 'hidden') return;
-      void read();
-      timer = setInterval(read, 30_000);
-    };
-    sync();
-    document.addEventListener('visibilitychange', sync);
-    return () => {
-      live = false;
-      clearInterval(timer);
-      document.removeEventListener('visibilitychange', sync);
-    };
-  }, []);
+  // The licence badge reads the state the boundary already polls and keeps current (it refreshes
+  // on focus and on expiry). Asking the gate a second time from here was the same question twice.
+  const { status: license } = useLicenseStatus();
   const user = session.user!,
     current = session.projects.find((x) => x.id === project);
   const active = groups.flatMap((g) => g.entries).find((x) => x[0] === pathname);

@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type FormEvent } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type FormEvent,
+} from 'react';
 import {
   ArrowRight,
   BadgeCheck,
@@ -61,6 +71,17 @@ const guidance: Partial<Record<LicenseStatus['reason'], Key>> = {
 
 /** Where the licence gate is asked for the current state; shared by the banner and the page. */
 export const licenseUrl = '/api/license/status';
+
+/**
+ * The licence state, read once and shared. The boundary already holds it, so the shell badge and the
+ * warning banner read this instead of asking the gate a second time: two polls of the same endpoint
+ * every twelve seconds was the app talking to itself.
+ */
+const LicenseContext = createContext<{ status: LicenseStatus | null; refresh: () => Promise<void> }>({
+  status: null,
+  refresh: async () => {},
+});
+export const useLicenseStatus = () => useContext(LicenseContext);
 
 export function LicenseBoundary({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<LicenseStatus | null>(null),
@@ -143,7 +164,25 @@ export function LicenseBoundary({ children }: { children: ReactNode }) {
   // of falling through to "page not found".
   if (location.pathname === '/license' || (status.mode === 'licensed' && !status.active))
     return <Activation status={status} refresh={refresh} />;
-  return <>{children}</>;
+  return (
+    <LicenseProvider status={status} refresh={refresh}>
+      {children}
+    </LicenseProvider>
+  );
+}
+function LicenseProvider({
+  status,
+  refresh,
+  children,
+}: {
+  status: LicenseStatus;
+  refresh: () => Promise<void>;
+  children: ReactNode;
+}) {
+  // A new object every poll would re-render every consumer; the value only changes when the state
+  // itself does.
+  const value = useMemo(() => ({ status, refresh }), [status, refresh]);
+  return <LicenseContext.Provider value={value}>{children}</LicenseContext.Provider>;
 }
 
 function Activation({ status, refresh }: { status: LicenseStatus; refresh: () => Promise<void> }) {

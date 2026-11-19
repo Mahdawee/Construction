@@ -685,6 +685,22 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.deepEqual(foreign, []);
     });
 
+    await t.test('a page size above the cap is refused, and a month view needs its month', async () => {
+      // A list is paged by a cursor and capped; asking for more than the cap returns the cap, which
+      // hides a caller's mistake. It is refused instead.
+      await json('GET', `/api/data/receipts?project=${p1}&limit=999999`, 400, admin);
+      await json('GET', `/api/data/receipts?project=${p1}&limit=25`, 200, admin);
+      await json('GET', `/api/data/receipts?project=${p1}&limit=-1`, 400, admin);
+      // A month grid that asked for a month must get it or an error — never a silent single day,
+      // which would look exactly like a month with no attendance.
+      await json('GET', `/api/attendance?project=${p1}&mode=month`, 400, admin);
+      await json('GET', `/api/attendance?project=${p1}&mode=month&month=2026-13`, 400, admin);
+      await json('GET', `/api/attendance?project=${p1}&mode=fortnight`, 400, admin);
+      const ok = await json('GET', `/api/attendance?project=${p1}&mode=month&month=2026-10`, 200, admin);
+      assert.equal(ok.mode, 'month');
+      assert.ok(Array.isArray(ok.days) && ok.days.length === 31);
+    });
+
     await t.test('the sarafi picker is readable by writers and closed to viewers', async () => {
       // A receipt or an exchange names the sarafi it went through, so the accountant filling that
       // form must be able to see the list. A viewer only reads, and the record itself stays admin.

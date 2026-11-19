@@ -327,7 +327,22 @@ export async function buildApp(db: Database, opts: AppOptions) {
   await app.register(cookie);
   await app.register(rateLimit, { global: false });
   app.addHook('onRequest', async (req, res) => {
-    res.header('X-Content-Type-Options', 'nosniff').header('Referrer-Policy', 'same-origin');
+    res
+      .header('X-Content-Type-Options', 'nosniff')
+      .header('Referrer-Policy', 'same-origin')
+      // The app uses no camera, microphone, location, payment or USB: saying so stops a borrowed
+      // browser profile from prompting for them.
+      .header('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=()')
+      // Cross-origin isolation headers: nothing the office loads comes from another origin, and the
+      // browser is told so, which also blocks a cross-origin window from embedding a document.
+      .header('Cross-Origin-Opener-Policy', 'same-origin')
+      .header('Cross-Origin-Resource-Policy', 'same-origin');
+    // A shared server behind TLS learns that it must stay on HTTPS for a year. A local installation
+    // speaks plain HTTP to 127.0.0.1, where HSTS would be wrong (and ignored anyway).
+    const secure =
+      req.protocol === 'https' || (req.headers['x-forwarded-proto'] as string | undefined) === 'https';
+    if (secure && !opts.local)
+      res.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     if (!opts.demo) res.header('X-Frame-Options', 'DENY');
     if (opts.local) {
       // The native window speaks to its own local process; no proxy or arbitrary Host is trusted.
@@ -1308,7 +1323,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
       setHeaders: (res, path) => {
         res.header(
           'Content-Security-Policy',
-          `default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'${opts.demo ? '' : "; frame-ancestors 'none'"}`,
+          `default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'self'`,
         );
         res.header(
           'Cache-Control',

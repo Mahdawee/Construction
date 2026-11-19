@@ -49,7 +49,11 @@ export function checkedMonth(v: unknown) {
   }
 }
 export function limit(v: unknown, fallback = 25, max = 100) {
-  return v == null ? fallback : Math.min(id(v, 'تعداد'), max);
+  const n = v == null || v === '' ? fallback : id(v, 'تعداد');
+  // A page size above the cap is a typo or a probe, not a request for a million rows: ask for it to
+  // be corrected instead of quietly returning the cap and leaving the caller to guess.
+  if (n > max) return fail(400, `تعداد ردیف نباید بیشتر از ${max} باشد.`);
+  return n;
 }
 export function searchTerm(v: unknown) {
   const s = text(v, 100, 'جست‌وجو');
