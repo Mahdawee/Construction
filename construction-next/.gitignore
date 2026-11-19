@@ -22,3 +22,7 @@ src-tauri/.standalone-bundle-*/
 .bonyaad-backups/
 signer.encrypted.json
 registry.json
+
+# Scratch scripts used while auditing the app with a browser.
+pw*.tmp.mjs
+perf*.tmp.mjs
