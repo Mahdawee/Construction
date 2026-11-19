@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
-import { Archive, Check, Eye, LockKeyhole, Pencil, Plus, Save, UserRound } from 'lucide-react';
+import { Archive, Check, Eye, LockKeyhole, Pencil, Plus, RotateCcw, Save, UserRound } from 'lucide-react';
 import { modules, roles } from '../shared/catalog';
 import { api, message, query, useDebounce, useRemote, type PageRows, type Row, type Session } from './api';
-import { Badge, Dialog, Empty, ErrorBox, Loading, PageTitle, Pager, SearchBox, dateNode } from './ui';
+import { Badge, Dialog, Empty, ErrorBox, Loading, PageTitle, Pager, SearchBox } from './ui';
 import { useI18n, type Key, type Lang, type Translate } from './i18n';
 import { auditActionLabel, auditEntityLabel, type AuditEntity } from '../shared/audit';
 
@@ -325,106 +325,355 @@ export function Users({ session, onReload }: { session: Session; onReload: () =>
     </main>
   );
 }
+/**
+ * The activity log, read like a history instead of a dump of JSON.
+ *
+ * Every line says who did what, where and when; opening one shows only the fields that changed, with
+ * the value before and after. A line that can be put back carries a «بازگرداندن» button: a deletion is
+ * restored from the copy the server kept, and an edit is walked back to the values it replaced. A line
+ * whose row has moved on since is shown as no longer reversible rather than pretending it can be
+ * applied.
+ */
+const hidden = new Set(['password_hash', 'bytes', 'token_hash', 'version']);
+const diffOf = (before: Row | null, after: Row | null) => {
+  const a = before ?? {},
+    b = after ?? {};
+  const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => !hidden.has(k));
+  return keys
+    .filter((k) => JSON.stringify(a[k] ?? null) !== JSON.stringify(b[k] ?? null))
+    .map((k) => ({ key: k, before: a[k] ?? null, after: b[k] ?? null }));
+};
+/**
+ * A column name written the way the module names it on its form («نام حساب», not `name`). The
+ * catalogue's own label is used, so the log, the table and the form all say the same word.
+ */
+const fieldOf = (entity: string, key: string) =>
+  Object.hasOwn(modules, entity) ? modules[entity].fields.find((f) => f.key === key) : undefined;
+const fieldLabel = (tt: (dari: string) => string, entity: string, key: string) => {
+  const field = fieldOf(entity, key);
+  return field ? tt(field.label) : tt(key);
+};
+/**
+ * A stored value written the way the form writes it: `company` reads «حقوقی», a choice is its own
+ * label, a date is the office's calendar and a yes/no is «بله»/«نه». A log that showed raw codes
+ * would be readable only to a programmer.
+ */
+const fieldValue = (
+  i18n: { date: (v: string) => string; t: (k: Key) => string },
+  entity: string,
+  key: string,
+  v: unknown,
+) => {
+  if (v == null || v === '') return '—';
+  const field = fieldOf(entity, key);
+  if (field?.options) {
+    const option = field.options.find(([code]) => code === String(v));
+    if (option) return option[1];
+  }
+  if (field?.type === 'date' || field?.type === 'month') return i18n.date(String(v));
+  if (typeof v === 'boolean') return v ? i18n.t('common.yes') : i18n.t('common.no');
+  return readable(v);
+};
+/** Fields that only say *when* something was written, not *what* — noise in a change list. */
+const STAMP = new Set(['updated_at', 'created_at', 'archived_at']);
+
+/**
+ * The words a record is known by. A customer, a worker and a document each carry their own label, so
+ * the undo list can name what it is about to put back instead of only its number.
+ */
+const LABELS = ['name', 'title', 'doc_no', 'code', 'number', 'label', 'plate_no'];
+const labelOf = (row: Row | null) => {
+  if (!row) return '';
+  const key = LABELS.find((k) => typeof row[k] === 'string' && row[k]);
+  return key ? String(row[key]) : '';
+};
+/** The fields an undo would put back: where the stored values and the current row disagree. */
+const changedFrom = (entry: Row) =>
+  entry.values && entry.current
+    ? Object.keys(entry.values).filter(
+        (k) =>
+          !hidden.has(k) &&
+          !STAMP.has(k) &&
+          JSON.stringify(entry.values[k] ?? null) !== JSON.stringify(entry.current[k] ?? null),
+      )
+    : [];
+const readable = (v: unknown) =>
+  v == null || v === '' ? '—' : typeof v === 'object' ? JSON.stringify(v) : String(v);
 export function Audit({ session }: { session: Session }) {
   const i18n = useI18n();
-  const { t, tt, lang } = i18n;
+  const { t, tt, lang, dateTime, n } = i18n;
   const [find, setFind] = useState(''),
     [cursor, setCursor] = useState<(number | string | null)[]>([null]),
-    [modal, setModal] = useState<Row | null>(null);
+    [modal, setModal] = useState<Row | null>(null),
+    [rev, setRev] = useState(0);
+  const [only, setOnly] = useState('');
+  const [undoing, setUndoing] = useState<Row | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [flash, setFlash] = useState('');
   const needle = useDebounce(find),
     allowed = session.user?.role === 'super_admin';
-  useEffect(() => setCursor([null]), [needle]);
+  useEffect(() => setCursor([null]), [needle, only]);
   const r = useRemote<PageRows>(
     allowed ? '/api/audit' + query({ q: needle, before: cursor.at(-1) }) : null,
+    rev,
   );
+  const undoable = useRemote<{ rows: Row[]; next: unknown }>(
+    allowed && only === 'undo' ? '/api/undo' + query({ limit: 60 }) : null,
+    rev,
+  );
+  const apply = async (entry: Row) => {
+    setBusy(true);
+    setError('');
+    try {
+      await api(`/api/undo/${entry.activity_id}`, 'POST');
+      setFlash(t('audit.restored'));
+      setUndoing(null);
+      setRev((v) => v + 1);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   if (!allowed)
     return (
       <main className="page">
         <ErrorBox text={t('admin.noAuditAccess')} />
       </main>
     );
+  const rows = only === 'undo' ? (undoable.data?.rows ?? []) : (r.data?.rows ?? []);
+  const loading = only === 'undo' ? undoable.loading : r.loading;
+  const failure = only === 'undo' ? undoable.error : r.error;
   return (
-    <main className="page">
+    <main className="page audit-page">
       <PageTitle overline={t('admin.system')} title={t('admin.audit')} detail={t('admin.auditHint')} />
       <div className="panel listing">
         <div className="tool-row">
-          <SearchBox value={find} onChange={setFind} label={t('admin.searchUserModule')} />
+          <div className="segments">
+            <button className={only === '' ? 'on' : ''} onClick={() => setOnly('')}>
+              {t('audit.all')}
+            </button>
+            <button className={only === 'undo' ? 'on' : ''} onClick={() => setOnly('undo')}>
+              {t('audit.reversible')}
+            </button>
+          </div>
+          {only === '' && <SearchBox value={find} onChange={setFind} label={t('admin.searchUserModule')} />}
         </div>
-        {r.loading ? (
+        {flash && (
+          <div role="status" className="feedback success">
+            <Check size={18} />
+            {flash}
+          </div>
+        )}
+        {error && <ErrorBox text={error} onRetry={() => setError('')} />}
+        {loading ? (
           <Loading />
-        ) : r.error ? (
-          <ErrorBox text={r.error} />
-        ) : r.data?.rows.length ? (
+        ) : failure ? (
+          <ErrorBox text={failure} />
+        ) : rows.length ? (
           <>
             <div className="table-scroll">
-              <table>
+              <table className="audit-table">
                 <thead>
                   <tr>
+                    {/* In the undo tab the last column is the action itself, so it is not called
+                        «جزئیات» there. */}
                     <th>{t('admin.time')}</th>
                     <th>{t('admin.user')}</th>
                     <th>{t('admin.actions')}</th>
                     <th>{t('admin.section')}</th>
-                    <th>{t('admin.recordId')}</th>
-                    <th>{t('admin.details')}</th>
+                    <th>{t('audit.record')}</th>
+                    <th>{t('audit.summary')}</th>
+                    <th>{only === 'undo' ? t('audit.undo') : t('admin.details')}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {r.data.rows.map((a) => (
-                    <tr key={a.id}>
-                      <td>
-                        {dateNode(a.created_at)} <bdi className="date-time">{i18n.time(a.created_at)}</bdi>
-                      </td>
-                      <td>{a.actor || '—'}</td>
-                      <td>
-                        <Badge
-                          value="audit"
-                          label={
-                            auditActionLabel(a.action, lang)
-                              ? t(`audit.action.${a.action}` as Key)
-                              : a.action_label
-                          }
-                        />
-                      </td>
-                      <td>{auditEntity(t, tt, lang, a.entity)}</td>
-                      <td className="number">{a.record_id ?? '—'}</td>
-                      <td>
-                        <button
-                          className="icon-btn"
-                          aria-label={t('admin.changeDetails')}
-                          onClick={() => setModal(a)}
-                        >
-                          <Eye size={17} />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+                  {rows.map((a) =>
+                    only === 'undo' ? (
+                      <tr key={`u-${a.activity_id}`}>
+                        <td>{dateTime(a.created_at)}</td>
+                        <td>{a.actor || '—'}</td>
+                        <td>
+                          <Badge
+                            value="audit"
+                            label={
+                              a.kind === 'deleted' ? t('audit.action.archive') : t('audit.action.update')
+                            }
+                          />
+                        </td>
+                        <td>{auditEntity(t, tt, lang, a.entity)}</td>
+                        <td className="number">{a.record_id ?? '—'}</td>
+                        <td className="audit-summary">
+                          <b>{a.kind === 'deleted' ? t('audit.wasDeleted') : t('audit.wasEdited')}</b>
+                          {/* What would come back, in words: the record's own label, and for an
+                              edit the columns that would be put back. */}
+                          {labelOf(a.values) && <> — {labelOf(a.values)}</>}
+                          {a.kind === 'edited' && changedFrom(a).length ? (
+                            <small>
+                              {' · '}
+                              {changedFrom(a)
+                                .slice(0, 3)
+                                .map((k) => fieldLabel(tt, a.entity, k))
+                                .join('، ')}
+                            </small>
+                          ) : null}
+                          {a.stale && <span className="badge warn"> {t('audit.stale')}</span>}
+                        </td>
+                        <td>
+                          <button
+                            className="btn compact"
+                            disabled={busy || a.stale}
+                            onClick={() => setUndoing(a)}
+                          >
+                            <RotateCcw size={15} /> {t('audit.undo')}
+                          </button>
+                        </td>
+                      </tr>
+                    ) : (
+                      <tr key={a.id}>
+                        <td>{dateTime(a.created_at)}</td>
+                        <td>{a.actor || '—'}</td>
+                        <td>
+                          <Badge
+                            value="audit"
+                            label={
+                              auditActionLabel(a.action, lang)
+                                ? t(`audit.action.${a.action}` as Key)
+                                : a.action_label
+                            }
+                          />
+                        </td>
+                        <td>{auditEntity(t, tt, lang, a.entity)}</td>
+                        <td className="number">{a.record_id ?? '—'}</td>
+                        <td className="audit-summary">
+                          {diffOf(a.before_data, a.after_data)
+                            .slice(0, 2)
+                            .map((d) =>
+                              d.after == null
+                                ? `${fieldLabel(tt, a.entity, d.key)}: —`
+                                : `${fieldLabel(tt, a.entity, d.key)}: ${fieldValue(i18n, a.entity, d.key, d.after)}`,
+                            )
+                            .join('، ') || '—'}
+                        </td>
+                        <td>
+                          <button
+                            className="icon-btn"
+                            aria-label={t('admin.changeDetails')}
+                            onClick={() => setModal(a)}
+                          >
+                            <Eye size={17} />
+                          </button>
+                        </td>
+                      </tr>
+                    ),
+                  )}
                 </tbody>
               </table>
             </div>
-            <Pager
-              page={cursor.length - 1}
-              count={r.data.rows.length}
-              hasMore={!!r.data.next}
-              previous={() => setCursor((a) => a.slice(0, -1))}
-              next={() => setCursor((a) => [...a, r.data!.next])}
-            />
+            {only === '' && (
+              <Pager
+                page={cursor.length - 1}
+                count={rows.length}
+                hasMore={!!r.data?.next}
+                previous={() => setCursor((a) => a.slice(0, -1))}
+                next={() => setCursor((a) => [...a, r.data!.next])}
+              />
+            )}
           </>
         ) : (
-          <Empty />
+          <Empty title={t('audit.empty')} description={t('audit.emptyHint')} />
         )}
       </div>
       {modal && (
         <Dialog title={t('admin.activityDetails')} onClose={() => setModal(null)} wide>
-          <div className="dialog-body form-grid">
-            {[
-              [t('admin.before'), modal.before_data],
-              [t('admin.after'), modal.after_data],
-            ].map(([name, value]) => (
-              <div key={name}>
-                <h3>{name}</h3>
-                <pre dir="ltr">{JSON.stringify(value, null, 2)}</pre>
+          <div className="dialog-body audit-detail">
+            <dl className="audit-facts">
+              <div>
+                <dt>{t('admin.time')}</dt>
+                <dd>{dateTime(modal.created_at)}</dd>
               </div>
-            ))}
+              <div>
+                <dt>{t('admin.user')}</dt>
+                <dd>{modal.actor || '—'}</dd>
+              </div>
+              <div>
+                <dt>{t('admin.actions')}</dt>
+                <dd>
+                  {auditActionLabel(modal.action, lang)
+                    ? t(`audit.action.${modal.action}` as Key)
+                    : modal.action_label}
+                </dd>
+              </div>
+              <div>
+                <dt>{t('admin.section')}</dt>
+                <dd>{auditEntity(t, tt, lang, modal.entity)}</dd>
+              </div>
+              <div>
+                <dt>{t('audit.record')}</dt>
+                <dd className="number">{modal.record_id ?? '—'}</dd>
+              </div>
+            </dl>
+            {(() => {
+              const changes = diffOf(modal.before_data, modal.after_data);
+              // A sign-in or an export keeps no row values, so it gets no «field» table at all; an
+              // edit that touched nothing gets a sentence instead of an empty box.
+              if (!changes.length && modal.action !== 'update') return null;
+              return changes.length ? (
+                <table className="audit-diff">
+                  <thead>
+                    <tr>
+                      <th>{t('audit.field')}</th>
+                      <th>{t('admin.before')}</th>
+                      <th>{t('admin.after')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {changes.map((d) => (
+                      <tr key={d.key}>
+                        <td>{fieldLabel(tt, modal.entity, d.key)}</td>
+                        <td className="before">{fieldValue(i18n, modal.entity, d.key, d.before)}</td>
+                        <td className="after">{fieldValue(i18n, modal.entity, d.key, d.after)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : (
+                <p className="muted">{t('audit.noFieldChange')}</p>
+              );
+            })()}
+          </div>
+        </Dialog>
+      )}
+      {undoing && (
+        <Dialog title={t('audit.undoTitle')} hint={t('audit.undoHint')} onClose={() => setUndoing(null)}>
+          <div className="dialog-body">
+            <p>
+              {t('audit.undoAsk')
+                .replace('{section}', String(auditEntity(t, tt, lang, undoing.entity)))
+                .replace('{id}', n(Number(undoing.record_id ?? 0)))}
+            </p>
+            {undoing.values && (
+              <dl className="audit-facts">
+                {Object.entries(undoing.values)
+                  .filter(([k]) => !hidden.has(k) && !STAMP.has(k))
+                  .slice(0, 6)
+                  .map(([k, v]) => (
+                    <div key={k}>
+                      <dt>{fieldLabel(tt, undoing.entity, k)}</dt>
+                      <dd>{fieldValue(i18n, undoing.entity, k, v)}</dd>
+                    </div>
+                  ))}
+              </dl>
+            )}
+            <div className="dialog-foot">
+              <button className="btn primary" disabled={busy} onClick={() => void apply(undoing)}>
+                {busy ? t('common.saving') : t('audit.undo')}
+              </button>
+              <button className="btn" onClick={() => setUndoing(null)}>
+                {t('common.cancel')}
+              </button>
+            </div>
           </div>
         </Dialog>
       )}

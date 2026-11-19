@@ -3292,3 +3292,339 @@ td .date-stack {
 .trend-col.on .trend-bar.expense {
   fill: color-mix(in srgb, var(--accent) 72%, var(--surface));
 }
+
+/* ── Attendance grid ──────────────────────────────────────────────────────────────────────────
+   A whole month on one screen. The mark of a day is a colour, not a word: a month of Persian
+   letters in 31 columns cannot be read at a glance, a colour can. Fri (the office's rest day) is
+   tinted in the header and in every cell so the weekends line up by sight. */
+.attendance-page .attendance-panel {
+  padding-bottom: 8px;
+}
+.att-note {
+  margin: 0 16px 8px;
+  font-size: 12px;
+}
+.att-grid-wrap {
+  padding: 0 4px 6px;
+}
+.att-grid {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 11.5px;
+  /* The 31 day columns are 30px each; the remaining width goes to the name column, and the empty
+     space is never stretched inside a cell. */
+  inline-size: max-content;
+}
+.att-grid th,
+.att-grid td {
+  padding: 0;
+  border-bottom: 1px solid var(--line);
+}
+.att-grid thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface);
+  padding: 4px 2px;
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--muted);
+  text-align: center;
+  border-bottom: 1px solid var(--line);
+}
+.att-grid thead th small {
+  display: block;
+  font-size: 8.5px;
+  font-weight: 600;
+  opacity: 0.7;
+}
+.att-grid .att-name {
+  position: sticky;
+  inset-inline-start: 0;
+  z-index: 3;
+  min-width: 172px;
+  max-width: 200px;
+  padding: 4px 9px;
+  text-align: start;
+  background: var(--surface);
+  border-inline-end: 1px solid var(--line);
+}
+.att-grid thead .att-name {
+  z-index: 4;
+}
+.att-grid .att-name b {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.att-grid .att-name small {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+  min-inline-size: 0;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+.att-grid .att-day,
+.att-grid .att-cell {
+  width: 27px;
+  min-width: 27px;
+  text-align: center;
+}
+.att-grid .att-cell button,
+.att-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 30px;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+}
+.att-grid .att-cell button:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.att-grid .att-cell i,
+.att-pill i {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 5px;
+}
+.att-grid .att-cell.att-blank i {
+  display: none;
+}
+.att-grid .att-cell.att-blank:hover i {
+  display: block;
+  background: color-mix(in srgb, var(--muted) 22%, transparent);
+}
+.att-grid .in i {
+  background: color-mix(in srgb, #1f9d74 82%, var(--surface));
+}
+.att-grid .out i {
+  background: color-mix(in srgb, #c2453d 78%, var(--surface));
+}
+.att-grid .leave i {
+  background: color-mix(in srgb, #d8a13a 82%, var(--surface));
+}
+.att-grid .holiday i {
+  background: color-mix(in srgb, #7c6bb0 76%, var(--surface));
+}
+.att-grid .friday {
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+.att-grid tbody tr:hover .att-name {
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface));
+}
+.att-group td {
+  padding: 10px 10px 4px;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+}
+.att-grid .att-total {
+  width: 42px;
+  text-align: center;
+  font-weight: 800;
+  font-size: 11.5px;
+  color: var(--ink);
+  border-inline-start: 1px solid var(--line);
+}
+.att-fill {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  min-inline-size: 0;
+}
+.att-fill button {
+  white-space: nowrap;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+  text-decoration: underline dotted;
+}
+.att-tools-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 0 16px 10px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.att-tools-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+.att-tools-legend i {
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+  display: block;
+  flex: none;
+}
+/* The legend borrows the grid's own tones, so a colour on screen is the colour in the table. */
+.att-tools-legend i.in {
+  background: color-mix(in srgb, #1f9d74 82%, var(--surface));
+}
+.att-tools-legend i.out {
+  background: color-mix(in srgb, #c2453d 78%, var(--surface));
+}
+.att-tools-legend i.leave {
+  background: color-mix(in srgb, #d8a13a 82%, var(--surface));
+}
+.att-tools-legend i.holiday {
+  background: color-mix(in srgb, #7c6bb0 76%, var(--surface));
+}
+.att-tools-legend i.att-blank {
+  border: 1px dashed color-mix(in srgb, var(--muted) 45%, transparent);
+  background: transparent;
+}
+
+/* ── Activity log and undo ─────────────────────────────────────────────────────────────────────── */
+/* The log is read like a sentence: what, by whom, on which record, and what inside it changed. The
+   columns are sized from the content so a long Persian description never squeezes the record id. */
+.audit-table td,
+.audit-table th {
+  vertical-align: top;
+}
+.audit-table .audit-summary,
+.audit-summary {
+  color: var(--muted);
+  font-size: 11.5px;
+  max-inline-size: 220px;
+  overflow-wrap: anywhere;
+}
+.audit-detail {
+  display: grid;
+  gap: 14px;
+}
+.audit-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--canvas);
+}
+.audit-facts > div {
+  display: grid;
+  gap: 3px;
+  min-inline-size: 0;
+}
+.audit-facts dt {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.audit-facts dd {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+/* Before and after sit in the same row, the old value struck through so the change reads at a glance. */
+.audit-diff {
+  inline-size: 100%;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.audit-diff th {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.audit-diff td {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.audit-diff .before {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--muted) 55%, transparent);
+}
+.audit-diff .after {
+  color: #16644f;
+  font-weight: 700;
+}
+:root[data-theme='dark'] .audit-diff .after {
+  color: #55c3a1;
+}
+.badge.warn {
+  --badge: #b0303f;
+}
+
+/* ── Backups ───────────────────────────────────────────────────────────────────────────────────── */
+.backup-card {
+  display: grid;
+  gap: 10px;
+}
+.backup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.backup-actions small {
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
+.backup-table td {
+  vertical-align: middle;
+}
+.backup-table small {
+  font-size: 10.5px;
+}
+.backup-inspect {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--canvas);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+}
+.backup-inspect > div {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+.backup-inspect dt {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.backup-inspect dd {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+/* A file name is long and has no spaces; it wraps inside the fact box instead of widening the row. */
+.backup-inspect dd[dir='ltr'] {
+  font-size: 11px;
+  font-weight: 600;
+  word-break: break-all;
+}
+/* The confirm word sits beside the buttons, quietly, so the buttons stay the last thing read. */
+.backup-card .dialog-foot .muted {
+  margin-inline-end: auto;
+  font-size: 10.5px;
+  text-align: start;
+}

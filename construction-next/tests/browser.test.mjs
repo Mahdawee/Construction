@@ -92,11 +92,14 @@ test('RTL browser flows, XLSX/print, and no cached accounting data', { timeout: 
     await page.getByLabel('جست‌وجو…').fill('آزمایش مرورگر');
     const row = page.getByRole('row').filter({ hasText: 'رسید آزمایش مرورگر' });
     await row.waitFor();
+    // The export is a button that reports what it wrote: the office asked for a visible result, so
+    // the test checks the file *and* the line on screen instead of a silent download.
     const downloaded = page.waitForEvent('download');
-    await page.getByRole('link', { name: 'خروجی اکسل', exact: true }).click();
+    await page.getByRole('button', { name: /خروجی/ }).first().click();
     const file = await downloaded;
     assert.match(file.suggestedFilename(), /receipts\.xlsx$/);
     assert.equal(await file.failure(), null);
+    await page.getByText(/فایل «receipts.*\.xlsx» ذخیره شد/).waitFor();
     await row.getByRole('button', { name: 'مشاهده' }).click();
     await page.getByRole('dialog', { name: 'رسید پول', exact: true }).locator('.print-sheet').waitFor();
     await page.emulateMedia({ media: 'print' });
@@ -105,6 +108,11 @@ test('RTL browser flows, XLSX/print, and no cached accounting data', { timeout: 
     assert.equal(pdf.toString('ascii', 0, 5), '%PDF-');
     assert.ok(pdf.length > 10_000);
     await page.emulateMedia({ media: 'screen' });
+    // The saved-file line above also carries a «بستن», so the dialog's own close is named here.
+    await page
+      .getByRole('dialog', { name: 'رسید پول', exact: true })
+      .getByRole('button', { name: 'بستن', exact: true })
+      .click();
     await page.getByRole('button', { name: 'بستن', exact: true }).click();
 
     await page.locator('.side-nav').getByRole('link', { name: 'مصارف', exact: true }).click();
@@ -183,10 +191,13 @@ test('RTL browser flows, XLSX/print, and no cached accounting data', { timeout: 
         await m.getByRole('button', { name: 'باز کردن منو' }).click();
         await m.locator('.side-nav').getByRole('link', { name: 'حاضری روزانه', exact: true }).click();
         await m.getByRole('heading', { name: 'حاضری کارمندان' }).waitFor();
-        const mary = m.getByLabel('وضعیت مریم حسینی', { exact: true });
-        await mary.selectOption('present');
+        // One cell is one click: the month grid cycles the mark, then the whole page is saved in a
+        // single call that reports how many cells were written.
+        const row = m.getByRole('row').filter({ hasText: 'مریم حسینی' });
+        await row.locator('.att-cell').first().click();
         await expectMutation(m, 'POST', '/api/attendance', m.getByRole('button', { name: 'ذخیرهٔ حاضری' }));
-        await m.getByRole('status').filter({ hasText: 'کارمند ذخیره شد' }).waitFor();
+        await m.getByRole('status').filter({ hasText: 'حاضری ثبت شد' }).first().waitFor();
+
         await m.goto(origin);
       }
     }

@@ -13,6 +13,12 @@ export const AUDIT_ACTIONS = {
   upsert: { fa: 'ثبت حاضری', ps: 'حاضري ثبت', en: 'Attendance saved' },
   generate: { fa: 'تولید معاش', ps: 'معاش جوړول', en: 'Payroll run' },
   data_reset: { fa: 'پاک‌سازی داده‌های نمونه', ps: 'د نمونې معلومات پاکول', en: 'Sample data reset' },
+  restore: { fa: 'بازگرداندن حذف‌شده', ps: 'د ړنګ شوي راګرځول', en: 'Restore deleted' },
+  undo: { fa: 'بازگرداندن ویرایش', ps: 'د سمون راګرځول', en: 'Undo edit' },
+  backup: { fa: 'پشتیبان‌گیری', ps: 'بیک‌اپ اخیستل', en: 'Backup' },
+  restore_backup: { fa: 'بازیابی از پشتیبان', ps: 'له بیک‌اپ راګرځول', en: 'Restore from backup' },
+  import: { fa: 'ورودی اکسل', ps: 'د اکسل ننوت', en: 'Excel import' },
+  export: { fa: 'خروجی', ps: 'صادرات', en: 'Export' },
 } as const;
 
 export type AuditAction = keyof typeof AUDIT_ACTIONS;
@@ -23,6 +29,8 @@ export const AUDIT_ENTITIES = {
   auth: { fa: 'ورود و خروج', ps: 'ننوتل او وتل', en: 'Sessions' },
   users: { fa: 'کاربران', ps: 'کاروونکي', en: 'Users' },
   installation: { fa: 'داده‌های نصب', ps: 'د نصب معلومات', en: 'Installation data' },
+  backups: { fa: 'نسخه‌های پشتیبان', ps: 'بیک‌اپونه', en: 'Backups' },
+  attendance: { fa: 'حاضری', ps: 'حاضري', en: 'Attendance' },
 } as const;
 
 export type AuditEntity = keyof typeof AUDIT_ENTITIES;

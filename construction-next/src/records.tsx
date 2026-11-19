@@ -44,6 +44,7 @@ import {
   DateNode,
 } from './ui';
 import { Dates } from './dashboard';
+import { fileSize, useDownload } from './download';
 import { DatePicker } from './datepicker';
 import { useI18n } from './i18n';
 
@@ -933,6 +934,8 @@ export function Records({
     [flash, setFlash] = useState(''),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
+  const [saved_file, setSavedFile] = useState<{ name: string; bytes: number } | null>(null);
+  const download = useDownload();
   const [modal, setModal] = useState<{ action: string; row: Row | null } | null>(null);
   const currentProject = session.projects.find((p) => p.id === project);
   const q = useDebounce(find),
@@ -1051,10 +1054,11 @@ export function Records({
         file: base64,
         project,
       });
+      setSavedFile(null);
       setFlash(t('records.imported').replace('{n}', i18n.n(r.imported)));
       setRev((v) => v + 1);
     } catch (e) {
-      setError(message(e));
+      setError(t('records.importOf').replace('{name}', file.name) + ' ' + message(e));
     } finally {
       setBusy(false);
     }
@@ -1072,6 +1076,19 @@ export function Records({
       setBusy(false);
     }
   }
+  // Every file this screen saves says so afterwards: which name, how big, and — for an import — what
+  // came of it. A button that quietly writes something in the downloads folder is not an answer.
+  async function save(url: string, key: string) {
+    setError('');
+    setFlash('');
+    setSavedFile(null);
+    try {
+      const file = await download.run(key, url);
+      setSavedFile(file);
+    } catch (e) {
+      setError(message(e));
+    }
+  }
   const add = canWrite(role) && kind !== 'company' && kind !== 'payroll';
   const statuses = m.status ? fieldFor(m, m.status).options : null;
   return (
@@ -1082,12 +1099,30 @@ export function Records({
         detail={tt(m.hint)}
         actions={
           <>
-            <a className="btn" href={`/api/export/${kind}` + query(filters)} download>
-              <Download size={17} /> {t('common.export')}
-            </a>
-            <a className="btn" href={`/api/export-csv/${kind}` + query(filters)} download>
+            <button
+              className="btn"
+              disabled={download.busy === 'xlsx'}
+              onClick={() => void save(`/api/export/${kind}` + query(filters), 'xlsx')}
+            >
+              <Download size={17} /> {download.busy === 'xlsx' ? t('common.preparing') : t('common.export')}
+            </button>
+            <button
+              className="btn"
+              disabled={download.busy === 'csv'}
+              onClick={() => void save(`/api/export-csv/${kind}` + query(filters), 'csv')}
+            >
               <FileSpreadsheet size={17} /> {t('records.csv')}
-            </a>
+            </button>
+            {importable(kind) && (
+              <button
+                className="btn"
+                title={t('records.templateHint')}
+                disabled={download.busy === 'template'}
+                onClick={() => void save(`/api/import-template/${kind}`, 'template')}
+              >
+                <FileSpreadsheet size={17} /> {t('records.template')}
+              </button>
+            )}
             {canWrite(role) && importable(kind) && (
               <label className="btn import-btn" title={t('records.importHint')}>
                 <Upload size={17} /> {t('records.import')}
@@ -1116,6 +1151,19 @@ export function Records({
           </>
         }
       />
+      {saved_file && (
+        <div role="status" className="feedback success">
+          <Check size={18} />
+          <span>
+            {t('records.fileSaved')
+              .replace('{name}', saved_file.name)
+              .replace('{size}', fileSize(saved_file.bytes, t('common.kb'), t('common.mb')))}
+          </span>
+          <button type="button" className="btn compact" onClick={() => setSavedFile(null)}>
+            {t('common.hide')}
+          </button>
+        </div>
+      )}
       {flash && (
         <div role="status" className="feedback success">
           <Check size={18} />

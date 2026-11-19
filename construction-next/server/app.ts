@@ -26,6 +26,15 @@ import { financeLines, financeReader } from '../shared/finance';
 import { digits, formatFixed } from '../shared/values';
 import { audit, openDb, type Database, type Row, type Sql } from './db';
 import { clearData, createFirstAdmin } from './seed';
+import {
+  inspectBackup,
+  lastRestore,
+  pendingRestore,
+  stageRestore,
+  visibleBackups,
+  writeBackup,
+} from './backup';
+import { undoApply, undoList } from './undo';
 import { LicenseError } from './license/crypto';
 import type { LicenseGate } from './license/gate';
 import { say, serverLang } from './messages';
@@ -78,6 +87,8 @@ import {
 } from './reports';
 
 const params = (req: FastifyRequest) => req.params as Record<string, string>;
+/** The folder the office can open in its file manager, shown on the backup screen. */
+const backupDirectoryLabel = () => join(homedir(), 'Bonyaad', 'backups');
 const query = (req: FastifyRequest) => req.query as Record<string, unknown>;
 const quoteName = (name: string) =>
   encodeURIComponent(name).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
@@ -113,7 +124,14 @@ function xlsx(
 ) {
   const stream = new PassThrough();
   const book = new ExcelJS.stream.xlsx.WorkbookWriter({ stream, useStyles: true });
-  res.header('Content-Disposition', `attachment; filename="${name}.xlsx"`).type(exportType).send(stream);
+  // The name carries both scripts: an old client keeps the Latin one, and the office's file manager
+  // shows the Persian one.
+  const persian = encodeURIComponent(`${name}.xlsx`);
+  res
+    .header('Content-Disposition', `attachment; filename="${name}.xlsx"; filename*=UTF-8''${persian}`)
+    .header('Access-Control-Expose-Headers', 'Content-Disposition')
+    .type(exportType)
+    .send(stream);
   void (async () => {
     await fill(book, () => stream.destroyed);
     if (!stream.destroyed) await book.commit();
@@ -747,6 +765,96 @@ export async function buildApp(db: Database, opts: AppOptions) {
       next: rows.length > n ? rows[n - 1].id : null,
     };
   });
+  // ── Undo ─────────────────────────────────────────────────────────────────────────────────────
+  // The activity log already records what every change replaced. These two endpoints turn that
+  // record into a button: the list names what can be put back, and the post puts it back.
+  app.get('/api/undo', async (req) => {
+    const u = await actor(req);
+    admin(u);
+    return undoList(db, query(req));
+  });
+  app.post('/api/undo/:id', { config: { rateLimit: { max: 30, timeWindow: '1 minute' } } }, async (req) => {
+    const u = await actor(req);
+    admin(u);
+    // Undoing is editing the books, not reading them: the reviewer role is the minimum.
+    writer(u);
+    const id = Number(params(req).id);
+    if (!Number.isInteger(id) || id < 1) fail(400, 'شناسهٔ سابقه معتبر نیست.');
+    return db.transaction((sql) => undoApply(sql, u, id));
+  });
+  // ── Backups of this installation ─────────────────────────────────────────────────────────────
+  // A single-machine office keeps its database as a folder; a backup is that folder in one verified
+  // archive. Only a real local installation has such a folder, and only an administrator may touch it.
+  const backupsAvailable = local && db.engine === 'embedded' && Boolean(db.path);
+  app.get('/api/backups', async (req) => {
+    const u = await actor(req);
+    admin(u);
+    const install = await db.query('SELECT name FROM company WHERE id=1');
+    return {
+      available: backupsAvailable,
+      directory: backupsAvailable ? backupDirectoryLabel() : null,
+      installation: install[0]?.name ?? null,
+      // `all=1` also lists the copies the app itself takes before a reset or a sample install.
+      files: backupsAvailable ? await visibleBackups({ all: String(query(req).all ?? '') === '1' }) : [],
+      // A queued restore is only half the story: the folder is swapped at the next start, so the
+      // screen also reports the last restore that really happened.
+      last: backupsAvailable && db.path ? await lastRestore(db.path) : null,
+      pending: backupsAvailable && db.path ? await pendingRestore(db.path) : null,
+    };
+  });
+  app.post(
+    '/api/backups',
+    { bodyLimit: 4096, config: { rateLimit: { max: 6, timeWindow: '5 minutes' } } },
+    async (req) => {
+      const u = await actor(req);
+      admin(u);
+      if (!backupsAvailable) fail(403, 'پشتیبان‌گیری فقط در نصب محلی در دسترس است.');
+      const [company] = await db.query('SELECT name FROM company WHERE id=1');
+      const file = await writeBackup(db, {
+        kind: String(obj(req.body).kind ?? 'manual').slice(0, 20),
+        label: company?.name ?? '',
+      });
+      await audit(db, u.id, 'backup', 'backups', null, null, null, { name: file.name, bytes: file.size });
+      return file;
+    },
+  );
+  app.post(
+    '/api/backups/inspect',
+    { bodyLimit: 4096, config: { rateLimit: { max: 20, timeWindow: '1 minute' } } },
+    async (req) => {
+      const u = await actor(req);
+      admin(u);
+      if (!backupsAvailable) fail(403, 'بازیابی فقط در نصب محلی در دسترس است.');
+      return inspectBackup(obj(req.body).name);
+    },
+  );
+  app.post(
+    '/api/backups/restore',
+    { bodyLimit: 4096, config: { rateLimit: { max: 4, timeWindow: '5 minutes' } } },
+    async (req) => {
+      const u = await actor(req);
+      admin(u);
+      if (!backupsAvailable) fail(403, 'بازیابی فقط در نصب محلی در دسترس است.');
+      const body = obj(req.body);
+      if (String(body.confirm ?? '') !== 'RESTORE') fail(400, 'تأیید بازیابی ارسال نشد.');
+      const [account] = await db.query('SELECT password_hash FROM users WHERE id=$1', [u.id]);
+      if (!(await verifyPassword(body.password, account?.password_hash)))
+        fail(403, 'رمز عبور شما درست نیست.');
+      // The copy that is about to be replaced is itself backed up first: a restore of the wrong file is
+      // one more restore away from being undone.
+      const [company] = await db.query('SELECT name FROM company WHERE id=1');
+      const safety = await writeBackup(db, {
+        kind: 'restore',
+        label: `${company?.name ?? ''} — پیش از بازیابی`,
+      });
+      const queued = await stageRestore(body.name, u.id, db.path);
+      await audit(db, u.id, 'restore_backup', 'backups', null, null, null, {
+        name: queued.archive,
+        safety: safety.name,
+      });
+      return { ...queued, safety: safety.name };
+    },
+  );
   app.get('/api/lookup/:key', async (req) => lookup(db, await actor(req), params(req).key, query(req)));
   // The number the next save would get, shown in the form before it is written. Read-only: a form
   // that is cancelled never skips a number.
@@ -955,6 +1063,58 @@ export async function buildApp(db: Database, opts: AppOptions) {
   // over instead of retyping it. The header row is the same label the export writes; every row goes
   // through the validation a typed record goes through. A row that cannot be saved is reported with
   // its line number and nothing is written — a half-imported ledger is worse than a rejected file.
+  // A small file with the right header row and one worked example, so the office can fill a sheet in
+  // and hand it back instead of guessing what the columns are called.
+  app.get('/api/import-template/:key', exportLimit, async (req, res) => {
+    const u = await actor(req),
+      key = params(req).key,
+      m = spec(key);
+    await actor(req);
+    if (!importable(key)) fail(400, 'برای این بخش ورودی اکسل در دسترس نیست.');
+    const columns = fieldsForExport(key, m);
+    return xlsx(res, `${key}-template`, async (book) => {
+      const sheet = workbookSheet(
+        book,
+        'قالب',
+        columns.map((k) => (k === 'currency' ? 'واحد پولی' : fieldFor(m, k).label)),
+      );
+      // One example row per required field, so the sheet shows the shape a row must have. Values are
+      // written as text on purpose: a reader is expected to replace them, not to import them.
+      const example = columns.map((k) => {
+        const f = fieldFor(m, k);
+        if (k === 'currency') return 'افغانی';
+        if (f.type === 'option') return f.options?.[0]?.[1] ?? '';
+        if (f.type === 'bool') return 'بلی';
+        if (f.type === 'date') return '۲۰۲۶-۱۱-۱۸';
+        if (f.type === 'money' || f.type === 'decimal' || f.type === 'rate') return '0';
+        if (f.type === 'ref') return 'نام کامل همان ردیف';
+        return f.required ? 'الزامی' : '';
+      });
+      sheet.addRow(example).commit();
+      // The sheet is a template, not a document: it is not counted as a real import.
+      const guide = book.addWorksheet('راهنما', { views: [{ rightToLeft: true }] });
+      guide.addRow(['راهنمای ورود داده از اکسل']).commit();
+      guide.addRow(['۱. تنها برگهٔ «قالب» خوانده می‌شود؛ عنوان ستون‌ها را تغییر ندهید.']).commit();
+      guide.addRow(['۲. ردیف نمونه را پاک کنید و ردیف‌های خودتان را بنویسید.']).commit();
+      guide
+        .addRow([
+          '۳. هر ردیف با همان قواعد فورم بررسی می‌شود؛ اگر یک ردیف خطا داشته باشد هیچ‌چیز ثبت نمی‌شود و شمارهٔ خط گفته می‌شود.',
+        ])
+        .commit();
+      guide
+        .addRow([
+          '۴. خانه‌های الزامی خالی نمانند: ' +
+            m.fields
+              .filter((f) => f.required)
+              .map((f) => f.label)
+              .join('، '),
+        ])
+        .commit();
+      guide.commit();
+      sheet.commit();
+      void u;
+    });
+  });
   app.post(
     '/api/import/:key',
     { bodyLimit: 24 * 1024 * 1024, config: { rateLimit: { max: 6, timeWindow: '1 minute' } } },

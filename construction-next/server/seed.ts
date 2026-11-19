@@ -344,6 +344,8 @@ const SAMPLE_TABLES = [
   'counters',
   'create_requests',
   'attendance',
+  'machine_attendance',
+  'deleted_records',
   'leaves',
   'payroll',
   'machine_logs',

@@ -19,7 +19,8 @@ import {
 import { canWrite, fieldFor, modules, type Role } from '../shared/catalog';
 import { dayOffset, today } from '../shared/values';
 import { financeReader, type FlowTotal } from '../shared/finance';
-import { query, useRemote, type Project, type Row } from './api';
+import { message, query, useRemote, type Project, type Row } from './api';
+import { fileSize, useDownload } from './download';
 import { toJalali } from './i18n/jalali';
 import { Badge, Empty, ErrorBox, Loading, Money, dateNode } from './ui';
 import { DatePicker } from './datepicker';
@@ -447,6 +448,19 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
     refresh,
   );
   const read = useMemo(() => financeReader(data?.totals ?? []), [data]);
+  // The export button reports its own result: the name of the file and its size, or why it failed.
+  const download = useDownload();
+  const [savedFile, setSavedFile] = useState<{ name: string; bytes: number } | null>(null);
+  const [fileError, setFileError] = useState('');
+  const saveFinance = async () => {
+    setFileError('');
+    setSavedFile(null);
+    try {
+      setSavedFile(await download.run('finance', '/api/report-export/finance' + query(filters)));
+    } catch (e) {
+      setFileError(message(e));
+    }
+  };
   const metrics = [
     {
       label: t('dashboard.receipts'),
@@ -647,6 +661,20 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
           {loading ? <Loading /> : <Donut items={data?.categories ?? []} currency={unit} />}
         </article>
       </section>
+      {savedFile && (
+        <div role="status" className="feedback success">
+          <Check size={18} />
+          <span>
+            {t('records.fileSaved')
+              .replace('{name}', savedFile.name)
+              .replace('{size}', fileSize(savedFile.bytes, t('common.kb'), t('common.mb')))}
+          </span>
+          <button type="button" className="btn compact" onClick={() => setSavedFile(null)}>
+            {t('common.hide')}
+          </button>
+        </div>
+      )}
+      {fileError && <ErrorBox text={fileError} />}
       <section className="panel project-section">
         <div className="panel-head">
           <div className="panel-title">
@@ -658,9 +686,15 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
               <p>{t('dashboard.projectsHint')}</p>
             </div>
           </div>
-          <a className="btn compact" href={'/api/report-export/finance' + query(filters)} download>
-            <Download size={16} /> {t('common.export')}
-          </a>
+          <button
+            className="btn compact"
+            disabled={download.busy === 'finance'}
+            onClick={() => void saveFinance()}
+            title={t('dashboard.exportHint')}
+          >
+            <Download size={16} />{' '}
+            {download.busy === 'finance' ? t('common.preparing') : t('common.export')}
+          </button>
         </div>
         <div className="table-scroll">
           <table>

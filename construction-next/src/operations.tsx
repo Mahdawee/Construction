@@ -3,12 +3,13 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { BookOpenCheck, CalendarDays, Check, Download, FileText, Printer, Save, Truck } from 'lucide-react';
 import { accountKinds, canWrite, marks, modules } from '../shared/catalog';
 import { formatFixed, today } from '../shared/values';
-import { api, message, query, useRemote, type PageRows, type Row, type Session } from './api';
+import { api, message, query, useRemote, type Row, type Session } from './api';
 import { Dates, type Overview } from './dashboard';
-import { useI18n } from './i18n';
+import { useI18n, type Key } from './i18n';
 import { DatePicker } from './datepicker';
 import { financeLines, financeReader } from '../shared/finance';
 import { DocumentHeading, Signatures } from './records';
+import { fileSize, useDownload } from './download';
 import {
   Badge,
   Cell,
@@ -19,79 +20,128 @@ import {
   Money,
   NoProject,
   PageTitle,
-  Pager,
   dateNode,
   monthNode,
 } from './ui';
 
+/**
+ * Attendance of a whole month, edited a cell at a time.
+ *
+ * People and machines share one grid: a click on a day walks that cell through the marks
+ * (حاضر → غایب → مرخصی → رخصتی → خالی), a right click goes back one step, and the header of a row fills
+ * the whole month with one mark. Nothing reaches the server until «ثبت حاضری» is pressed, so a month is
+ * one deliberate save — and the payroll that reads it can only ever see a whole month.
+ */
+const markTone: Record<string, string> = {
+  present: 'in',
+  absent: 'out',
+  leave: 'leave',
+  holiday: 'holiday',
+};
+const nextMark = (current: string | null | undefined) => {
+  const order = ['present', 'absent', 'leave', 'holiday'];
+  if (!current) return order[0];
+  const i = order.indexOf(current);
+  return i === -1 || i === order.length - 1 ? null : order[i + 1];
+};
+type Cell = { status: string | null; version: number | null };
+type Grid = {
+  mode: string;
+  date?: string;
+  month?: string;
+  days?: { date: string; weekday: number }[];
+  rows: Row[];
+  machines: Row[];
+};
 export function Attendance({ project, session }: { project: number | null; session: Session }) {
   const i18n = useI18n();
   const { t, tt } = i18n;
-  const [mode, setMode] = useState('day'),
+  const [mode, setMode] = useState('month'),
     [date, setDate] = useState(today()),
     [month, setMonth] = useState(today().slice(0, 7)),
-    [cursor, setCursor] = useState<(number | string | null)[]>([null]),
     [rev, setRev] = useState(0);
-  const [edits, setEdits] = useState<Record<number, { status: string; notes: string }>>({}),
+  // The edits live here until they are saved: `person:date` → the mark to write (null clears it).
+  const [edits, setEdits] = useState<Record<string, Cell>>({}),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [flash, setFlash] = useState('');
   const editable = canWrite(session.user!.role);
   useEffect(() => {
-    setCursor([null]);
     setEdits({});
     setError('');
     setFlash('');
   }, [mode, date, month, project]);
-  const r = useRemote<PageRows>(
+  const r = useRemote<Grid>(
     project && (mode === 'day' ? date : month)
-      ? '/api/attendance' + query({ project, date, mode, month, after: cursor.at(-1) })
+      ? '/api/attendance' + query({ project, date, mode, month })
       : null,
     rev,
   );
-  const change = (person: Row, patch: Partial<{ status: string; notes: string }>) =>
+  const dirty = Object.keys(edits).length > 0;
+  // A row's own record decides a cell; an edit in this session wins over it.
+  const markOf = (row: Row, day: string) =>
+    edits[`${row.kind}:${row.id}:${day}`]?.status ?? row.marks?.[day] ?? null;
+  const versionOf = (row: Row, day: string) =>
+    edits[`${row.kind}:${row.id}:${day}`]?.version ?? row.versions?.[day] ?? null;
+  const setMark = (row: Row, day: string, status: string | null) =>
     setEdits((old) => ({
       ...old,
-      [person.id]: {
-        ...(old[person.id] ?? { status: person.status ?? '', notes: person.notes ?? '' }),
-        ...patch,
-      },
+      [`${row.kind}:${row.id}:${day}`]: { status, version: versionOf(row, day) },
     }));
-  const dirty = Object.values(edits).some((v) => v.status);
+  const cycle = (row: Row, day: string) => setMark(row, day, nextMark(markOf(row, day)));
+  const backwards = (row: Row, day: string) => {
+    const order = ['present', 'absent', 'leave', 'holiday'];
+    const i = order.indexOf(markOf(row, day) ?? '');
+    setMark(row, day, i <= 0 ? null : order[i - 1]);
+  };
+  /** Fill a whole row, a whole day, or the whole month with one mark. */
+  const fill = (rows: Row[], days: string[], status: string | null) =>
+    setEdits((old) => {
+      const next = { ...old };
+      for (const row of rows)
+        for (const day of days)
+          next[`${row.kind}:${row.id}:${day}`] = { status, version: versionOf(row, day) };
+      return next;
+    });
   const save = async () => {
     setBusy(true);
     setError('');
     setFlash('');
     try {
-      const data = await api('/api/attendance' + query({ project }), 'POST', {
-        date,
-        rows: Object.entries(edits)
-          .filter(([, x]) => x.status)
-          .map(([id, v]) => ({
-            id,
-            ...v,
-            version: r.data?.rows.find((x) => String(x.id) === id)?.version ?? null,
-          })),
+      const cells = Object.entries(edits).map(([key, cell]) => {
+        const [kind, id, day] = key.split(':');
+        return { kind, id, status: cell.status, date: day, version: cell.version };
       });
+      const data = await api<{ saved: number; cleared: number }>(
+        '/api/attendance' + query({ project }),
+        'POST',
+        { mode, month, date, cells },
+      );
       setEdits({});
       setRev((v) => v + 1);
-      setFlash(t('ops.attendanceSaved').replace('{n}', i18n.n(data.saved)));
+      setFlash(
+        t('ops.attendanceSaved')
+          .replace('{n}', i18n.n(data.saved))
+          .replace('{c}', i18n.n(data.cleared ?? 0)),
+      );
     } catch (e) {
       setError(message(e));
     } finally {
       setBusy(false);
     }
   };
+  const days = mode === 'month' ? (r.data?.days ?? []) : [];
+  const everyone = [...(r.data?.rows ?? []), ...(r.data?.machines ?? [])];
   return (
-    <main className="page">
+    <main className="page attendance-page">
       <PageTitle
         overline={t('ops.hr')}
         title={t('ops.attendanceTitle')}
         detail={t('ops.attendanceHint')}
         actions={
-          editable && mode === 'day' && project ? (
+          editable && project ? (
             <button className="btn primary" disabled={busy || !dirty} onClick={() => void save()}>
-              <Save size={18} /> {t('ops.saveAttendance')}
+              <Save size={18} /> {busy ? t('common.saving') : t('ops.saveAttendance')}
             </button>
           ) : null
         }
@@ -116,7 +166,7 @@ export function Attendance({ project, session }: { project: number | null; sessi
               {flash}
             </div>
           )}
-          <section className="panel listing">
+          <section className="panel listing attendance-panel">
             <div className="tool-row">
               <div className="segments">
                 <button className={mode === 'day' ? 'on' : ''} onClick={() => setMode('day')}>
@@ -128,19 +178,7 @@ export function Attendance({ project, session }: { project: number | null; sessi
               </div>
               <div className="row-actions">
                 {mode === 'day' ? (
-                  <>
-                    <DatePicker label={t('ops.attendanceDate')} value={date} onChange={setDate} />
-                    {editable && r.data?.rows.length ? (
-                      <button
-                        className="btn compact"
-                        onClick={() => {
-                          for (const person of r.data!.rows) change(person, { status: 'present' });
-                        }}
-                      >
-                        {t('ops.allPresent')}
-                      </button>
-                    ) : null}
-                  </>
+                  <DatePicker label={t('ops.attendanceDate')} value={date} onChange={setDate} />
                 ) : (
                   <DatePicker
                     mode="month"
@@ -149,13 +187,50 @@ export function Attendance({ project, session }: { project: number | null; sessi
                     onChange={setMonth}
                   />
                 )}
+                {editable && everyone.length > 0 && (
+                  <button
+                    className="btn compact"
+                    onClick={() =>
+                      fill(everyone, mode === 'month' ? days.map((d) => d.date) : [date], 'present')
+                    }
+                  >
+                    {t('ops.allPresent')}
+                  </button>
+                )}
+                {dirty && (
+                  <button className="btn compact" onClick={() => setEdits({})}>
+                    {t('ops.discardEdits')}
+                  </button>
+                )}
               </div>
             </div>
+            {mode === 'month' && (
+              <>
+                <p className="muted att-note">{t('ops.gridHint')}</p>
+                <div className="att-tools-legend" aria-label={t('ops.status')}>
+                  {marks.map(([key, label]) => (
+                    <span key={key}>
+                      <i className={markTone[key] ?? ''} />
+                      {tt(label)}
+                    </span>
+                  ))}
+                  <span>
+                    <i className="att-blank" />
+                    {t('ops.notRecorded')}
+                  </span>
+                </div>
+              </>
+            )}
+            {dirty && (
+              <p className="muted att-note">
+                {t('ops.unsavedEdits').replace('{n}', i18n.n(Object.keys(edits).length))}
+              </p>
+            )}
             {r.loading ? (
               <Loading />
             ) : r.error ? (
               <ErrorBox text={r.error} />
-            ) : !r.data?.rows.length ? (
+            ) : !everyone.length ? (
               <Empty
                 title={t('ops.noEmployee')}
                 description={t('ops.noEmployeeHint')}
@@ -165,108 +240,214 @@ export function Attendance({ project, session }: { project: number | null; sessi
                   </Link>
                 }
               />
-            ) : (
-              <>
-                <div className="table-scroll">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>{t('ops.employee')}</th>
-                        <th>{t('ops.position')}</th>
-                        {mode === 'day' ? (
-                          <>
-                            <th>{t('ops.status')}</th>
-                            <th>{t('ops.note')}</th>
-                          </>
-                        ) : (
-                          <>
-                            <th>{t('ops.present')}</th>
-                            <th>{t('ops.absent')}</th>
-                            <th>{t('ops.leave')}</th>
-                            <th>{t('ops.holiday')}</th>
-                            <th>{t('ops.recordedDays')}</th>
-                          </>
-                        )}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {r.data.rows.map((p) => (
-                        <tr key={p.id}>
-                          <td>
-                            <b>{p.name}</b>
-                          </td>
-                          <td>{p.position || '—'}</td>
-                          {mode === 'day' ? (
-                            <>
-                              <td>
-                                {editable ? (
-                                  <select
-                                    aria-label={`${t('ops.status')} ${p.name}`}
-                                    value={edits[p.id]?.status ?? p.status ?? ''}
-                                    onChange={(e) => change(p, { status: e.target.value })}
-                                  >
-                                    <option value="" disabled={Boolean(p.status)}>
-                                      {t('ops.notRecorded')}
-                                    </option>
-                                    {marks.map(([key, label]) => (
-                                      <option key={key} value={key}>
-                                        {tt(label)}
-                                      </option>
-                                    ))}
-                                  </select>
-                                ) : p.status ? (
-                                  <Badge
-                                    value={p.status}
-                                    label={marks.find(([s]) => s === p.status)?.[1]}
-                                  />
-                                ) : (
-                                  <>{t('ops.notRecorded')}</>
-                                )}
-                              </td>
-                              <td>
-                                {editable ? (
-                                  <input
-                                    aria-label={`${t('ops.note')} ${p.name}`}
-                                    maxLength={500}
-                                    value={edits[p.id]?.notes ?? p.notes ?? ''}
-                                    onChange={(e) => change(p, { notes: e.target.value })}
-                                  />
-                                ) : (
-                                  p.notes || '—'
-                                )}
-                              </td>
-                            </>
+            ) : mode === 'day' ? (
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>{t('ops.attendanceRow')}</th>
+                      <th>{t('ops.position')}</th>
+                      <th>{t('ops.status')}</th>
+                      <th>{t('ops.note')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {[...(r.data?.rows ?? []), ...(r.data?.machines ?? [])].map((p) => (
+                      <tr key={`${p.kind}-${p.id}`}>
+                        <td>
+                          <b>{p.name}</b>
+                        </td>
+                        <td>{p.position || p.machine_type || '—'}</td>
+                        <td>
+                          {editable ? (
+                            <select
+                              aria-label={`${t('ops.status')} ${p.name}`}
+                              value={markOf(p, date) ?? ''}
+                              onChange={(e) => setMark(p, date, e.target.value || null)}
+                            >
+                              <option value="">{t('ops.notRecorded')}</option>
+                              {marks.map(([key, label]) => (
+                                <option key={key} value={key}>
+                                  {tt(label)}
+                                </option>
+                              ))}
+                            </select>
+                          ) : markOf(p, date) ? (
+                            <Badge
+                              value={markOf(p, date)!}
+                              label={marks.find(([s]) => s === markOf(p, date))?.[1]}
+                            />
                           ) : (
-                            ['present', 'absent', 'leave', 'holiday', 'marked'].map((k) => (
-                              <td className="number" key={k}>
-                                {p[k]}
-                              </td>
-                            ))
+                            <>{t('ops.notRecorded')}</>
                           )}
-                        </tr>
+                        </td>
+                        <td>{p.notes || '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="table-scroll att-grid-wrap">
+                <table className="att-grid">
+                  <thead>
+                    <tr>
+                      <th className="att-name">{t('ops.attendanceRow')}</th>
+                      {days.map((d) => (
+                        <th
+                          key={d.date}
+                          className={'att-day' + (d.weekday === 5 ? ' friday' : '')}
+                          title={d.date}
+                        >
+                          <span>{i18n.n(Number(d.date.slice(8, 10)))}</span>
+                          <small>{weekdayShort(t(`ops.weekday.${d.weekday}` as Key))}</small>
+                        </th>
                       ))}
-                    </tbody>
-                  </table>
-                </div>
-                <Pager
-                  page={cursor.length - 1}
-                  hasMore={!!r.data.next}
-                  count={r.data.rows.length}
-                  previous={() => {
-                    setEdits({});
-                    setCursor((a) => a.slice(0, -1));
-                  }}
-                  next={() => {
-                    setEdits({});
-                    setCursor((a) => [...a, r.data!.next]);
-                  }}
-                />
-              </>
+                      <th className="att-total">{t('ops.present')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {r.data?.rows.length ? (
+                      <tr className="att-group">
+                        <td className="att-name">{t('ops.staffGroup')}</td>
+                        <td colSpan={days.length} />
+                        <td className="att-total" />
+                      </tr>
+                    ) : null}
+                    {(r.data?.rows ?? []).map((p) => (
+                      <AttendanceRow
+                        key={`e-${p.id}`}
+                        row={p}
+                        days={days}
+                        editable={editable}
+                        markOf={markOf}
+                        cycle={cycle}
+                        backwards={backwards}
+                        fillRow={(status) =>
+                          fill(
+                            [p],
+                            days.map((d) => d.date),
+                            status,
+                          )
+                        }
+                      />
+                    ))}
+                    {r.data?.machines.length ? (
+                      <tr className="att-group">
+                        <td className="att-name">{t('ops.machineGroup')}</td>
+                        <td colSpan={days.length} />
+                        <td className="att-total" />
+                      </tr>
+                    ) : null}
+                    {(r.data?.machines ?? []).map((p) => (
+                      <AttendanceRow
+                        key={`m-${p.id}`}
+                        row={p}
+                        days={days}
+                        editable={editable}
+                        markOf={markOf}
+                        cycle={cycle}
+                        backwards={backwards}
+                        fillRow={(status) =>
+                          fill(
+                            [p],
+                            days.map((d) => d.date),
+                            status,
+                          )
+                        }
+                      />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </section>
         </>
       )}
     </main>
+  );
+}
+/**
+ * A day column is 30px wide, so the weekday is written in the fewest letters that still identify it
+ * («شنبه», «یکشنبه», … → «ش», «ی», …). The full name stays in the cell's title.
+ */
+const weekdayShort = (name: string) => name.replace(/\u200c/g, '').slice(0, 2);
+
+function AttendanceRow({
+  row,
+  days,
+  editable,
+  markOf,
+  cycle,
+  backwards,
+  fillRow,
+}: {
+  row: Row;
+  days: { date: string; weekday: number }[];
+  editable: boolean;
+  markOf: (row: Row, day: string) => string | null;
+  cycle: (row: Row, day: string) => void;
+  backwards: (row: Row, day: string) => void;
+  fillRow: (status: string | null) => void;
+}) {
+  const { t, tt } = useI18n();
+  const present = days.filter((d) => markOf(row, d.date) === 'present').length;
+  return (
+    <tr>
+      <td className="att-name">
+        <b>{row.name}</b>
+        <small>
+          {row.position || row.machine_type || '—'}
+          {editable && (
+            <span className="att-fill">
+              <button type="button" title={t('ops.fillMonth')} onClick={() => fillRow('present')}>
+                {t('ops.fillMonth')}
+              </button>
+              <button type="button" title={t('ops.clearMonth')} onClick={() => fillRow(null)}>
+                {t('ops.clearMonth')}
+              </button>
+            </span>
+          )}
+        </small>
+      </td>
+      {days.map((d) => {
+        const mark = markOf(row, d.date);
+        const label = mark ? tt(marks.find(([m]) => m === mark)?.[1] ?? mark) : t('ops.notRecorded');
+        return (
+          <td
+            key={d.date}
+            className={
+              'att-cell' +
+              // `att-blank`, not `empty`: the shared `.empty` class is the empty-state block's own.
+              (mark ? ` ${markTone[mark] ?? ''}` : ' att-blank') +
+              (d.weekday === 5 ? ' friday' : '')
+            }
+          >
+            {editable ? (
+              <button
+                type="button"
+                // Left click walks forward through the marks, right click walks back: one control per
+                // choice, and no dropdown opened for a whole month of clicks.
+                onClick={() => cycle(row, d.date)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  backwards(row, d.date);
+                }}
+                aria-label={`${row.name} · ${d.date} · ${label}`}
+                title={label}
+              >
+                {mark ? <i /> : null}
+              </button>
+            ) : mark ? (
+              <span className={`att-pill ${markTone[mark] ?? ''}`} title={label}>
+                <i />
+              </span>
+            ) : null}
+          </td>
+        );
+      })}
+      <td className="att-total">{present}</td>
+    </tr>
   );
 }
 function Finance({ data }: { data: Overview }) {
@@ -516,6 +697,9 @@ function Fuel({ data }: { data: Row }) {
 export function Reports({ project, session }: { project: number | null; session: Session }) {
   const { t } = useI18n();
   const [params, setParams] = useSearchParams();
+  const download = useDownload();
+  const [saved_file, setSavedFile] = useState<{ name: string; bytes: number } | null>(null);
+  const [fileError, setFileError] = useState('');
   const tab = ['ledger', 'fuel'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'finance';
   const [contract, setContract] = useState(params.get('contract') ?? ''),
     [machine, setMachine] = useState(params.get('machine') ?? ''),
@@ -529,6 +713,16 @@ export function Reports({ project, session }: { project: number | null; session:
     month: tab === 'finance' ? null : month,
     from: tab === 'finance' ? from : null,
     to: tab === 'finance' ? to : null,
+  };
+  // Every saved file says so, and a failed export says why instead of writing an error page.
+  const saveReport = async () => {
+    setFileError('');
+    setSavedFile(null);
+    try {
+      setSavedFile(await download.run('report', `/api/report-export/${tab}` + qs));
+    } catch (e) {
+      setFileError(message(e));
+    }
   };
   const qs = query(filters),
     path = `/api/reports/${tab}`;
@@ -551,9 +745,14 @@ export function Reports({ project, session }: { project: number | null; session:
           actions={
             r.data ? (
               <>
-                <a className="btn" href={`/api/report-export/${tab}` + qs} download>
-                  <Download size={17} /> {t('ops.exportExcel')}
-                </a>
+                <button
+                  className="btn"
+                  disabled={download.busy === 'report'}
+                  onClick={() => void saveReport()}
+                >
+                  <Download size={17} />{' '}
+                  {download.busy === 'report' ? t('common.preparing') : t('ops.exportExcel')}
+                </button>
                 <button className="btn primary" onClick={() => window.print()}>
                   <Printer size={17} /> {t('ops.printPdf')}
                 </button>
@@ -562,6 +761,24 @@ export function Reports({ project, session }: { project: number | null; session:
           }
         />
       </div>
+      {saved_file && (
+        <div role="status" className="feedback success no-print">
+          <Check size={18} />
+          <span>
+            {t('records.fileSaved')
+              .replace('{name}', saved_file.name)
+              .replace('{size}', fileSize(saved_file.bytes, t('common.kb'), t('common.mb')))}
+          </span>
+          <button type="button" className="btn compact" onClick={() => setSavedFile(null)}>
+            {t('common.hide')}
+          </button>
+        </div>
+      )}
+      {fileError && (
+        <div className="no-print">
+          <ErrorBox text={fileError} />
+        </div>
+      )}
       {!project ? (
         <NoProject />
       ) : (

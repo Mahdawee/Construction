@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { applyPendingRestore } from './backup';
 import { openDb, migrate } from './db';
 import { initialize } from './seed';
 import { DEMO_PATH, registerEmbedded, verifyEmbeddedPath } from './embedded-site';
@@ -25,12 +26,22 @@ if (licensedDemo && embedded)
 const url = demo || embedded ? undefined : process.env.DATABASE_URL;
 if (!demo && !embedded && !url)
   throw new Error('Set DATABASE_URL to a dedicated PostgreSQL database, or use npm run preview:demo.');
-const path = url
-  ? undefined
-  : await verifyEmbeddedPath(
-      demo ? DEMO_PATH : process.env.DB_PATH || './var/main',
-      demo ? 'demo' : 'office',
-    );
+const requested = url ? undefined : demo ? DEMO_PATH : process.env.DB_PATH || './var/main';
+// A restore asked for from inside the running app is queued: the folder cannot be swapped while this
+// process holds it open. The next start swaps it in *before* the database is opened, so the office
+// sees the restored books from its first screen. The replaced folder stays beside the new one.
+const path = url ? undefined : await verifyEmbeddedPath(requested!, demo ? 'demo' : 'office');
+if (path) {
+  const applied = await applyPendingRestore(path).catch((error: Error) => {
+    console.error('Restore failed: ' + error.message);
+    return null;
+  });
+  // The restored folder is checked like any other, so a bad archive cannot leave a broken office.
+  if (applied) {
+    await verifyEmbeddedPath(path, demo ? 'demo' : 'office');
+    console.error(`Restored ${applied.restored}; the previous folder is kept as ${applied.replaced}.`);
+  }
+}
 const port = Number(process.env.PORT || '4173');
 if (!Number.isInteger(port) || port < 1 || port > 65535)
   throw new Error('PORT must be between 1 and 65535.');

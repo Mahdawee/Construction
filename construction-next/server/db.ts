@@ -168,6 +168,12 @@ export function bind(params: unknown[], value: unknown) {
   params.push(value);
   return `$${params.length}`;
 }
+export interface AuditOptions {
+  /** The log line this change reverses, when the office undid something. */
+  undoOf?: number | null;
+  /** Whether the log line offers an undo. Destructive and restorable changes set it. */
+  reversible?: boolean;
+}
 export async function audit(
   sql: Sql,
   actor: number | null,
@@ -177,6 +183,7 @@ export async function audit(
   project?: number | null,
   before?: Row | null,
   after?: Row | null,
+  options: AuditOptions = {},
 ) {
   const safe = (r?: Row | null) =>
     r
@@ -187,7 +194,18 @@ export async function audit(
         )
       : null;
   await sql.query(
-    'INSERT INTO activity(actor_id,action,entity,record_id,project_id,before_data,after_data) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb)',
-    [actor, action, entity, id ?? null, project ?? null, safe(before), safe(after)],
+    `INSERT INTO activity(actor_id,action,entity,record_id,project_id,before_data,after_data,undo_of,reversible)
+     VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb,$8,$9)`,
+    [
+      actor,
+      action,
+      entity,
+      id ?? null,
+      project ?? null,
+      safe(before),
+      safe(after),
+      options.undoOf ?? null,
+      options.reversible ?? false,
+    ],
   );
 }

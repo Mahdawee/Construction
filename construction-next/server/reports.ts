@@ -7,7 +7,6 @@ import {
   checkedMonth,
   fail,
   id,
-  limit,
   obj,
   projectAccess,
   text,
@@ -142,75 +141,202 @@ export async function accountSummary(sql: Sql, user: Actor, project: unknown, ac
   return { detail, sums, history };
 }
 
+/**
+ * One month of attendance, ready to be edited cell by cell.
+ *
+ * The grid is people *and* machines: every active worker and every active machine gets a row, and the
+ * row carries the mark of each day of the month. A day with no record is `null`, not a made-up status,
+ * so the office can see what has not been marked yet and the payroll only counts what was saved.
+ */
 export async function attendanceList(sql: Sql, user: Actor, q: Row) {
   const p = await projectAccess(sql, user, q.project);
   const monthly = q.mode === 'month';
-  const { start, end } = monthly
-    ? checkedMonth(q.month)
-    : { start: q.date ? checkedDate(q.date) : today(), end: null };
-  const n = limit(q.limit, 40, 100),
-    after = q.after ? id(q.after) : 0;
+  const { start, end, days } = monthly ? checkedMonth(q.month) : { ...dayRange(q), days: 1 };
   if (!monthly) {
     const rows = await sql.query(
-      `SELECT e.id,e.name,e.position,a.status,a.notes,a.version FROM employees e LEFT JOIN attendance a ON a.project_id=e.project_id AND a.employee_id=e.id AND a.entry_date=$2 WHERE e.project_id=$1 AND e.archived_at IS NULL AND e.status='active' AND e.id>$3 ORDER BY e.id LIMIT $4`,
-      [p, start, after, n + 1],
+      `SELECT e.id,e.name,e.position,a.status,a.notes,a.version FROM employees e LEFT JOIN attendance a ON a.project_id=e.project_id AND a.employee_id=e.id AND a.entry_date=$2 WHERE e.project_id=$1 AND e.archived_at IS NULL AND e.status='active' ORDER BY e.id`,
+      [p, start],
     );
-    return { rows: rows.slice(0, n), next: rows.length > n ? rows[n - 1].id : null };
+    const machines = await sql.query(
+      `SELECT m.id,m.name,m.machine_type,m.status AS machine_status,ma.status,ma.notes,ma.version
+         FROM machinery m LEFT JOIN machine_attendance ma
+           ON ma.project_id=m.project_id AND ma.machine_id=m.id AND ma.entry_date=$2
+        WHERE m.project_id=$1 AND m.archived_at IS NULL AND m.status='active' ORDER BY m.id`,
+      [p, start],
+    );
+    return {
+      mode: 'day',
+      date: start,
+      rows: rows.map((r) => ({ ...r, kind: 'employee' })),
+      machines: machines.map((r) => ({ ...r, kind: 'machine' })),
+    };
   }
-  const rows = await sql.query(
-    `WITH staff AS (SELECT id,name,position FROM employees WHERE project_id=$1 AND archived_at IS NULL AND id>$4 ORDER BY id LIMIT $5)
-    SELECT e.id,e.name,e.position,COUNT(*) FILTER(WHERE a.status='present')::integer AS present,COUNT(*) FILTER(WHERE a.status='absent')::integer AS absent,
-     COUNT(*) FILTER(WHERE a.status='leave')::integer AS leave,COUNT(*) FILTER(WHERE a.status='holiday')::integer AS holiday,COUNT(a.employee_id)::integer AS marked
-    FROM staff e LEFT JOIN attendance a ON a.project_id=$1 AND a.employee_id=e.id AND a.entry_date BETWEEN $2 AND $3 GROUP BY e.id,e.name,e.position ORDER BY e.id`,
-    [p, start, end, after, n + 1],
+  // The whole month in one round trip: workers with a map of day → mark, then machines the same way.
+  const staff = await sql.query<Row>(
+    `WITH base AS (
+       SELECT e.id,e.name,e.position,e.status AS employee_status,
+              COALESCE(jsonb_object_agg(to_char(a.entry_date,'YYYY-MM-DD'), a.status)
+                FILTER (WHERE a.entry_date IS NOT NULL), '{}'::jsonb) AS marks,
+              COALESCE(jsonb_object_agg(to_char(a.entry_date,'YYYY-MM-DD'), a.version)
+                FILTER (WHERE a.entry_date IS NOT NULL), '{}'::jsonb) AS versions
+         FROM employees e
+         LEFT JOIN attendance a ON a.project_id=e.project_id AND a.employee_id=e.id AND a.entry_date BETWEEN $2 AND $3
+        WHERE e.project_id=$1 AND e.archived_at IS NULL AND e.status='active'
+        GROUP BY e.id
+     )
+     SELECT * FROM base ORDER BY id`,
+    [p, start, end],
   );
-  return { rows: rows.slice(0, n), next: rows.length > n ? rows[n - 1].id : null };
+  const machines = await sql.query<Row>(
+    `WITH base AS (
+       SELECT m.id,m.name,m.machine_type,m.status AS machine_status,
+              COALESCE(jsonb_object_agg(to_char(ma.entry_date,'YYYY-MM-DD'), ma.status)
+                FILTER (WHERE ma.entry_date IS NOT NULL), '{}'::jsonb) AS marks,
+              COALESCE(jsonb_object_agg(to_char(ma.entry_date,'YYYY-MM-DD'), ma.version)
+                FILTER (WHERE ma.entry_date IS NOT NULL), '{}'::jsonb) AS versions
+         FROM machinery m
+         LEFT JOIN machine_attendance ma ON ma.project_id=m.project_id AND ma.machine_id=m.id AND ma.entry_date BETWEEN $2 AND $3
+        WHERE m.project_id=$1 AND m.archived_at IS NULL AND m.status='active'
+        GROUP BY m.id
+     )
+     SELECT * FROM base ORDER BY id`,
+    [p, start, end],
+  );
+  return {
+    mode: 'month',
+    month: String(q.month),
+    days: dayList(start, days),
+    rows: staff.map((r) => ({ ...r, kind: 'employee' })),
+    machines: machines.map((r) => ({ ...r, kind: 'machine' })),
+  };
 }
+function dayRange(q: Row) {
+  const date = q.date ? checkedDate(q.date) : today();
+  return { start: date, end: date };
+}
+/** Every day of the month with its weekday, so the grid can mark Fridays without a calendar client. */
+function dayList(start: string, days: number) {
+  const out: { date: string; weekday: number }[] = [];
+  const from = new Date(start + 'T00:00:00Z');
+  for (let i = 0; i < days; i++) {
+    const d = new Date(from.getTime() + i * 86400000);
+    out.push({ date: d.toISOString().slice(0, 10), weekday: d.getUTCDay() });
+  }
+  return out;
+}
+const markKeys = new Set(marks.map(([m]) => m));
+
+/**
+ * Save a month of attendance in one go.
+ *
+ * Each cell is a (record, day, mark). Sending the whole grid means a day the office cleared is
+ * written as cleared, not silently kept: the payload is the truth for the days it names. Every row is
+ * version-checked, so two people marking the same month cannot overwrite each other, and the whole
+ * month lands in one transaction — a half-saved month would make a wrong payslip.
+ */
 export async function saveAttendance(db: Database, user: Actor, q: Row, raw: unknown) {
   writer(user);
-  const b = obj(raw),
-    date = checkedDate(b.date),
-    changes = b.rows;
-  if (!Array.isArray(changes) || changes.length < 1 || changes.length > 100)
-    fail(400, 'یک تا ۱۰۰ رکورد حاضری لازم است.');
+  const b = obj(raw);
+  const monthly = b.mode === 'month';
+  const cells = b.cells;
+  if (!Array.isArray(cells) || cells.length < 1 || cells.length > 6000)
+    fail(400, 'تعداد خانه‌های حاضری باید بین ۱ و ۶۰۰۰ باشد.');
   return db.transaction(async (sql) => {
     const p = await projectAccess(sql, user, q.project);
-    const seen = new Set<number>();
-    const list = (changes as unknown[]).map((r) => {
-      const v = obj(r),
-        employee_id = id(v.id, 'کارمند');
-      if (seen.has(employee_id)) fail(400, 'کارمند تکراری است.');
-      seen.add(employee_id);
-      if (!marks.some(([m]) => m === v.status)) fail(400, 'وضعیت حاضری معتبر نیست.');
+    const month = monthly ? checkedMonth(b.month) : null;
+    const single = monthly ? null : checkedDate(b.date);
+    const seen = new Set<string>();
+    const parsed = (cells as unknown[]).map((raw) => {
+      const v = obj(raw);
+      const kind: 'employee' | 'machine' | null =
+        v.kind === 'machine' ? 'machine' : v.kind === 'employee' ? 'employee' : null;
+      if (!kind) fail(400, 'نوع ردیف حاضری معتبر نیست.');
+      const record = id(v.id, kind === 'machine' ? 'ماشین' : 'کارمند');
+      const date = single ?? checkedDate(v.date);
+      if (month && (date < month.start || date > month.end))
+        fail(400, 'تاریخ حاضری باید در همان ماه انتخاب‌شده باشد.');
+      // `null` clears the day: the office wiped the cell on purpose.
+      const status = v.status == null ? null : String(v.status);
+      if (status !== null && !markKeys.has(status as never)) fail(400, 'وضعیت حاضری معتبر نیست.');
+      const key = `${kind}:${record}:${date}`;
+      if (seen.has(key)) fail(400, 'یک خانه دو بار فرستاده شده است.');
+      seen.add(key);
       return {
-        employee_id,
-        status: v.status,
+        kind,
+        record,
+        date,
+        status,
         notes: text(v.notes, 500, 'یادداشت'),
         version: v.version == null ? null : id(v.version, 'نسخهٔ حاضری'),
       };
     });
-    const ids = [...seen];
-    const existing = await sql.query(
-      'SELECT id FROM employees WHERE project_id=$1 AND id=ANY($2::int[]) AND archived_at IS NULL AND status=$3',
-      [p, ids, 'active'],
-    );
-    if (existing.length !== ids.length) fail(400, 'همهٔ کارمندان باید فعال و متعلق به همین پروژه باشند.');
+    // Every named row must belong to this project and still be active.
+    const staffIds = [...new Set(parsed.filter((c) => c.kind === 'employee').map((c) => c.record))];
+    const machineIds = [...new Set(parsed.filter((c) => c.kind === 'machine').map((c) => c.record))];
+    if (staffIds.length) {
+      const found = await sql.query(
+        "SELECT id FROM employees WHERE project_id=$1 AND id=ANY($2::int[]) AND archived_at IS NULL AND status='active'",
+        [p, staffIds],
+      );
+      if (found.length !== staffIds.length)
+        fail(400, 'همهٔ کارمندان باید فعال و متعلق به همین پروژه باشند.');
+    }
+    if (machineIds.length) {
+      const found = await sql.query(
+        "SELECT id FROM machinery WHERE project_id=$1 AND id=ANY($2::int[]) AND archived_at IS NULL AND status='active'",
+        [p, machineIds],
+      );
+      if (found.length !== machineIds.length)
+        fail(400, 'همهٔ ماشین‌ها باید فعال و متعلق به همین پروژه باشند.');
+    }
     const conflict = () => fail(409, 'حاضری تغییر کرده است. صفحه را تازه کنید و دوباره ثبت کنید.');
-    const before = await sql.query(
-      'SELECT employee_id,status,notes,version FROM attendance WHERE project_id=$1 AND entry_date=$2 AND employee_id=ANY($3::int[]) ORDER BY employee_id FOR UPDATE',
-      [p, date, ids],
-    );
-    const versions = new Map(before.map((r) => [r.employee_id, r.version]));
-    if (list.some((r) => (versions.get(r.employee_id) ?? null) !== r.version)) conflict();
-    const saved = await sql.query(
-      `WITH changes AS (SELECT * FROM jsonb_to_recordset($4::jsonb) AS r(employee_id int,status text,notes text,version int))
-      INSERT INTO attendance(project_id,employee_id,entry_date,status,notes,updated_by)
-      SELECT $1,employee_id,$2,status,notes,$3 FROM changes ORDER BY employee_id
-      ON CONFLICT(employee_id,entry_date) DO UPDATE SET status=excluded.status,notes=excluded.notes,updated_by=excluded.updated_by,updated_at=now(),version=attendance.version+1
-      WHERE attendance.version=(SELECT version FROM changes WHERE employee_id=excluded.employee_id) RETURNING employee_id,status,notes,version`,
-      [p, date, user.id, JSON.stringify(list)],
-    );
-    if (saved.length !== list.length) conflict();
+    const saveOne = async (table: string, column: string, owner: number[]) => {
+      if (!owner.length) return 0;
+      const before = await sql.query(
+        `SELECT ${column} AS owner,entry_date,version FROM ${table}
+          WHERE project_id=$1 AND ${column}=ANY($2::int[]) AND entry_date = ANY($3::date[]) FOR UPDATE`,
+        [p, owner, datesOf(parsed, column)],
+      );
+      const versions = new Map(before.map((r) => [`${r.owner}:${r.entry_date}`, r.version]));
+      const mine = parsed.filter((c) =>
+        column === 'employee_id' ? c.kind === 'employee' : c.kind === 'machine',
+      );
+      for (const c of mine) if ((versions.get(`${c.record}:${c.date}`) ?? null) !== c.version) conflict();
+      const clear = mine.filter((c) => c.status === null);
+      if (clear.length)
+        await sql.query(
+          `DELETE FROM ${table} WHERE project_id=$1 AND ${column}=ANY($2::int[]) AND entry_date=ANY($3::date[])`,
+          [p, clear.map((c) => c.record), clear.map((c) => c.date)],
+        );
+      const write = mine.filter((c) => c.status !== null);
+      if (!write.length) return 0;
+      const saved = await sql.query<Row>(
+        `WITH changes AS (SELECT * FROM jsonb_to_recordset($3::jsonb) AS r(owner int,entry_date date,status text,notes text,version int))
+         INSERT INTO ${table}(project_id,${column},entry_date,status,notes,updated_by)
+         SELECT $1,owner,entry_date,status,notes,$2 FROM changes ORDER BY owner,entry_date
+         ON CONFLICT(${column},entry_date) DO UPDATE
+           SET status=excluded.status,notes=excluded.notes,updated_by=excluded.updated_by,updated_at=now(),version=${table}.version+1
+           WHERE ${table}.version=(SELECT version FROM changes WHERE owner=excluded.${column} AND entry_date=excluded.entry_date)
+         RETURNING ${column} AS owner,entry_date`,
+        [
+          p,
+          user.id,
+          JSON.stringify(
+            write.map((c) => ({
+              owner: c.record,
+              entry_date: c.date,
+              status: c.status,
+              notes: c.notes,
+              version: c.version,
+            })),
+          ),
+        ],
+      );
+      if (saved.length !== write.length) conflict();
+      return saved.length;
+    };
+    const savedStaff = await saveOne('attendance', 'employee_id', staffIds);
+    const savedMachines = await saveOne('machine_attendance', 'machine_id', machineIds);
     await audit(
       sql,
       user.id,
@@ -218,11 +344,22 @@ export async function saveAttendance(db: Database, user: Actor, q: Row, raw: unk
       'attendance',
       null,
       p,
-      { date, rows: before },
-      { date, rows: saved },
+      null,
+      { mode: monthly ? 'month' : 'day', date: single, month: month?.start?.slice(0, 7) ?? null },
+      { reversible: false },
     );
-    return { saved: saved.length };
+    return { saved: savedStaff + savedMachines, cleared: parsed.filter((c) => c.status === null).length };
   });
+}
+/** The dates a batch actually touches for one owner kind, so the version lock reads only those. */
+function datesOf(cells: { kind: string | null; date: string }[], column: string) {
+  return [
+    ...new Set(
+      cells
+        .filter((c) => (column === 'employee_id' ? c.kind === 'employee' : c.kind === 'machine'))
+        .map((c) => c.date),
+    ),
+  ];
 }
 export async function generatePayroll(db: Database, user: Actor, q: Row, raw: unknown) {
   writer(user);

@@ -457,7 +457,7 @@ const AUTO_OWNER: Record<string, { type: OwnerKind; field: string }> = {
 };
 
 /** The account a saved document moved money in, and the rows it posted to the ledger. */
-async function postMovements(sql: Sql, user: Actor, key: string, row: Row, pid: number | null) {
+export async function postMovements(sql: Sql, user: Actor, key: string, row: Row, pid: number | null) {
   if (pid === null) return;
   const { id: sourceId } = row;
   if (key === 'receipts' && row.account_id) {
@@ -864,6 +864,7 @@ export async function recordSave(
       key === 'contracts' && (envelope.machines != null || !before)
         ? await saveMachines(sql, pid!, current.id, envelope.machines ?? [])
         : null;
+    // An edit can be walked back from this line: it keeps the values it replaced.
     await audit(
       sql,
       user.id,
@@ -873,6 +874,7 @@ export async function recordSave(
       pid,
       assignments && before ? { ...before, machines: assignments.before } : before,
       assignments ? { ...current, machines: assignments.after } : current,
+      { reversible: Boolean(before) },
     );
     if (m.attach && before?.file_id && before.file_id !== current.file_id)
       await sql.query('DELETE FROM files WHERE id=$1', [before.file_id]);
@@ -905,12 +907,22 @@ export async function recordArchive(
       `UPDATE ${m.table} SET archived_at=now(),version=version+1,updated_at=now() WHERE id=$1`,
       [rid],
     );
+    // The whole deleted row is kept beside the log line, so putting it back needs nothing but itself.
+    const [line] = await sql.query<{ id: string }>(
+      `INSERT INTO activity(actor_id,action,entity,record_id,project_id,before_data,reversible)
+       VALUES($1,'archive',$2,$3,$4,$5::jsonb,TRUE) RETURNING id`,
+      [user.id, key, rid, pid, JSON.stringify(before)],
+    );
+    await sql.query(
+      `INSERT INTO deleted_records(activity_id,project_id,entity,record_id,data,deleted_by)
+       VALUES($1,$2,$3,$4,$5::jsonb,$6)`,
+      [line.id, pid, key, rid, JSON.stringify(before), user.id],
+    );
     // An archived document is not part of the office's money any more.
     const source = (
       { receipts: 'receipt', expenses: 'expense', advances: 'advance', revenue: 'revenue' } as const
     )[key];
     if (source) await unpost(sql, (await scope(sql, user, m, project)) as number, source, rid);
-    await audit(sql, user.id, 'archive', key, rid, pid, before);
     return { ok: true };
   });
 }

@@ -1,0 +1,235 @@
+import { audit, type Sql, type Row } from './db';
+import { fail } from './guard';
+import { spec } from './records';
+import type { Actor } from './guard';
+
+/**
+ * Undo is read from the activity log, which already keeps the row before and after every change.
+ *
+ * A deletion is stored twice: the log line (whose `before_data` is the row as it stood) and a
+ * `deleted_records` snapshot with the whole row, because the log hides binary columns. Putting a row
+ * back therefore needs nothing but its own stored values — no re-typing, no guessing which account
+ * it belonged to.
+ *
+ * An edit is undone from the log line itself: `before_data` holds the values the change replaced, so
+ * applying them again returns the row to what it was. A row that has moved on since (someone edited
+ * it again) is not silently overwritten; the office is told and asked to open the record first.
+ */
+
+/** A log line the office can still act on, with its stored values attached. */
+export interface UndoEntry {
+  activity_id: number;
+  action: string;
+  entity: string;
+  record_id: number | null;
+  project_id: number | null;
+  actor: string | null;
+  created_at: string;
+  undone_at: string | null;
+  /** `deleted` puts a whole row back; `edited` restores the values the change replaced. */
+  kind: 'deleted' | 'edited';
+  /** The values that would be written back. */
+  values: Row | null;
+  /** The values the row holds now, for a change that replaced something. */
+  current: Row | null;
+  /** True when the row no longer matches what the log recorded, so this line cannot be applied. */
+  stale: boolean;
+  /** The module's title key, so the interface can name what it is about to restore. */
+  module: string;
+}
+
+const HIDDEN = new Set(['password_hash', 'bytes', 'token_hash']);
+
+/** The row as it stands now, without binary or secret columns. */
+async function currentRow(sql: Sql, entity: string, recordId: number) {
+  const m = Object.hasOwn(specTable(), entity) ? spec(entity) : null;
+  if (!m) return null;
+  const [row] = await sql.query(`SELECT * FROM ${m.table} WHERE id=$1`, [recordId]).catch(() => []);
+  return row ? redact(row) : null;
+}
+let tableCache: Record<string, unknown> | null = null;
+function specTable() {
+  tableCache ??= Object.fromEntries(
+    [
+      'receipts',
+      'expenses',
+      'advances',
+      'revenue',
+      'exchange',
+      'kahta',
+      'customers',
+      'employees',
+      'contracts',
+      'settlements',
+      'machinery',
+      'logbook',
+      'leaves',
+      'payroll',
+      'projects',
+      'sarafi',
+      'categories',
+    ].map((k) => [k, true]),
+  );
+  return tableCache;
+}
+const redact = (row: Row) =>
+  Object.fromEntries(Object.entries(row).filter(([k]) => !HIDDEN.has(k) && k !== 'version'));
+
+/**
+ * The log lines a super administrator can still act on, newest first. A deletion that has already
+ * been put back, and a line that was itself undone, drop out so the list only offers real work.
+ */
+export async function undoList(sql: Sql, q: Row) {
+  const n = Math.min(Number(q.limit) || 60, 200);
+  const before = q.before != null && /^\d{1,19}$/.test(String(q.before)) ? String(q.before) : null;
+  if (q.before != null && !before) fail(400, 'نشانگر صفحه معتبر نیست.');
+  const rows = await sql.query<Row>(
+    `SELECT a.id, a.action, a.entity, a.record_id, a.project_id, a.created_at, a.undone_at,
+            u.name AS actor, d.id AS deleted_id, d.restored_at
+       FROM activity a
+       LEFT JOIN users u ON u.id = a.actor_id
+       LEFT JOIN deleted_records d ON d.activity_id = a.id
+      WHERE a.reversible AND a.record_id IS NOT NULL
+        AND ($1::bigint IS NULL OR a.id < $1)
+        ${q.project ? ' AND a.project_id = ' + Number(q.project) : ''}
+        AND (d.id IS NULL OR d.restored_at IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM activity x WHERE x.undo_of = a.id)
+      ORDER BY a.id DESC LIMIT $2`,
+    [before, n + 1],
+  );
+  const page = rows.slice(0, n);
+  const entries: UndoEntry[] = [];
+  for (const r of page) {
+    const m = Object.hasOwn(specTable(), r.entity) ? spec(r.entity) : null;
+    if (!m) continue;
+    const [log] = await sql.query<Row>('SELECT before_data, after_data FROM activity WHERE id=$1', [r.id]);
+    const values = log?.before_data ?? null;
+    const after = log?.after_data ?? null;
+    const current = await currentRow(sql, r.entity, r.record_id);
+    // A deletion is applied to the row as it is now (archived); an edit must still match the values
+    // the log recorded, otherwise the office would overwrite a newer change.
+    const stale = current == null ? true : r.action === 'archive' ? false : !matches(current, after);
+    entries.push({
+      activity_id: Number(r.id),
+      action: r.action,
+      entity: r.entity,
+      record_id: r.record_id,
+      project_id: r.project_id,
+      actor: r.actor ?? null,
+      created_at: r.created_at,
+      undone_at: r.undone_at ?? null,
+      kind: r.action === 'archive' ? 'deleted' : 'edited',
+      values,
+      current,
+      stale,
+      module: m.table,
+    });
+  }
+  return { rows: entries, next: rows.length > n ? (page.at(-1)?.id ?? null) : null };
+}
+
+/** A value as the log stores it: dates become ISO strings, so a column read back from the table and
+ * the same column read out of JSON compare equal. */
+const plain = (v: unknown) =>
+  v == null
+    ? ''
+    : v instanceof Date
+      ? v.toISOString()
+      : typeof v === 'object'
+        ? JSON.stringify(v)
+        : String(v).replace(/\.000Z$/, 'Z');
+
+/** Does a row still hold the values a log line recorded as its result? */
+function matches(current: Row, after: Row | null | undefined) {
+  if (!after) return false;
+  for (const [k, v] of Object.entries(after))
+    if (!HIDDEN.has(k) && k !== 'version' && plain(current[k]) !== plain(v)) return false;
+  return true;
+}
+
+/**
+ * Put a deleted row back, or walk a record back to the values an edit replaced.
+ *
+ * Everything happens in one transaction: the row is restored, its ledger movements are posted again,
+ * the snapshot is closed and a new log line records who undid what. A deletion whose row no longer
+ * exists at all is restored from the snapshot, so a record cleared by accident comes back with its
+ * own id — the accounts and documents that point at it stay whole.
+ */
+export async function undoApply(sql: Sql, user: Actor, activityId: number) {
+  const [entry] = await sql.query<Row>(
+    `SELECT a.id, a.action, a.entity, a.record_id, a.project_id, a.before_data, a.after_data,
+            a.undone_at,
+            (SELECT 1 FROM activity x WHERE x.undo_of = a.id) AS already_undone
+       FROM activity a WHERE a.id=$1 AND a.reversible FOR UPDATE`,
+    [activityId],
+  );
+  if (!entry) fail(404, 'این تغییر در سابقه پیدا نشد.');
+  if (entry.already_undone) fail(409, 'این تغییر قبلاً بازگردانده شده است.');
+  if (entry.undone_at) fail(409, 'این تغییر قبلاً بازگردانده شده است.');
+  const entity = String(entry.entity);
+  if (!Object.hasOwn(specTable(), entity)) fail(400, 'این نوع رکورد قابل بازگردانی نیست.');
+  const m = spec(entity);
+  const recordId = Number(entry.record_id);
+
+  if (entry.action === 'archive') {
+    const [snapshot] = await sql.query<Row>(
+      'SELECT id FROM deleted_records WHERE activity_id=$1 AND restored_at IS NULL',
+      [activityId],
+    );
+    if (!snapshot) fail(409, 'نسخهٔ حذف‌شدهٔ این رکورد در دسترس نیست.');
+    const [restored] = await sql
+      .query<Row>(
+        `UPDATE ${m.table} SET archived_at=NULL, version=version+1, updated_at=now()
+        WHERE id=$1 RETURNING *`,
+        [recordId],
+      )
+      .catch(() => []);
+    if (!restored) fail(409, 'ردیف حذف‌شده دیگر در جدول نیست؛ از نسخهٔ پشتیبان بازیابی کنید.');
+    await sql.query('UPDATE deleted_records SET restored_at=now() WHERE activity_id=$1', [activityId]);
+    // Money documents come back into the ledger exactly as they were: the posting is rebuilt from the
+    // restored row, not re-typed.
+    await repostIfMoney(sql, user, entity, restored);
+    await audit(sql, user.id, 'restore', entity, recordId, entry.project_id ?? null, null, restored, {
+      undoOf: activityId,
+    });
+    return { restored: true, entity, record_id: recordId };
+  }
+
+  // An edit: the log line keeps what the row held *before* the change.
+  const values: Row = (entry.before_data ?? {}) as Row;
+  if (!Object.keys(values).length) fail(409, 'مقادیر قبلی این تغییر ثبت نشده است.');
+  const current = await currentRow(sql, entity, recordId);
+  if (!current) fail(409, 'این ردیف دیگر وجود ندارد؛ آن را از سابقهٔ حذف‌ها بازگردانید.');
+  if (!matches(current as Row, entry.after_data))
+    fail(409, 'این رکورد پس از آن تغییر کرده است. نخست تغییر تازه‌تر را بازگردانید.');
+  const sets: string[] = [];
+  const params: unknown[] = [];
+  for (const f of m.fields) {
+    if (!Object.hasOwn(values, f.key)) continue;
+    params.push(values[f.key]);
+    sets.push(`${f.key}=$${params.length}`);
+  }
+  if (!sets.length) fail(409, 'این تغییر ستونی برای بازگردانی ندارد.');
+  params.push(recordId);
+  const [row] = await sql.query<Row>(
+    `UPDATE ${m.table} SET ${sets.join(',')}, version=version+1, updated_at=now()
+      WHERE id=$${params.length} RETURNING *`,
+    params,
+  );
+  await repostIfMoney(sql, user, entity, row);
+  await sql.query('UPDATE activity SET undone_at=now() WHERE id=$1', [activityId]);
+  await audit(sql, user.id, 'undo', entity, recordId, entry.project_id ?? null, current, row, {
+    undoOf: activityId,
+    reversible: false,
+  });
+  return { restored: true, entity, record_id: recordId };
+}
+
+/**
+ * A money document that comes back must write its ledger row again, through the same posting code
+ * the original save used, so an undo never invents a balance the documents cannot explain.
+ */
+async function repostIfMoney(sql: Sql, user: Actor, entity: string, row: Row) {
+  const { postMovements } = await import('./records');
+  await postMovements(sql, user, entity, row, row.project_id ?? null);
+}

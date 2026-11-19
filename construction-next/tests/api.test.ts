@@ -535,11 +535,17 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         'S',
       );
       const a = `/api/attendance?project=${p1}`;
-      const att = (day: string, status: string, version?: number) => ({
+      // One cell is one record, one day and one mark; clearing a day sends `status: null`.
+      const att = (day: string, status: string | null, version?: number) => ({
+        mode: 'day',
         date: day,
-        rows: [{ id: emp.id, status, version }],
+        cells: [{ kind: 'employee', id: emp.id, status, date: day, version }],
       });
-      await json('POST', a, 400, accountant, { date, rows: [{ id: ext.id, status: 'present' }] });
+      await json('POST', a, 400, accountant, {
+        mode: 'day',
+        date,
+        cells: [{ kind: 'employee', id: ext.id, status: 'present', date }],
+      });
       await json('POST', a, 200, accountant, att(date, 'present'));
       const nextDay = '2026-11-09';
       await json('POST', a, 200, accountant, att(nextDay, 'absent'));
@@ -547,7 +553,31 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       await json('POST', a, 200, accountant, att(nextDay, 'present', 1));
       await json('POST', a, 409, accountant, att(nextDay, 'absent', 1));
       const monthly = await json('GET', a + '&mode=month&month=2026-11', 200, viewer);
-      assert.equal(monthly.rows.find((r: Row) => r.id === emp.id).present, 2);
+      assert.equal(monthly.rows.find((r: Row) => r.id === emp.id).marks['2026-11-09'], 'present');
+      assert.equal(monthly.days.length, 30, 'November has a day grid of its own');
+      // A month is saved in one call, and a cleared cell really clears the day.
+      await json('POST', a, 200, accountant, {
+        mode: 'month',
+        month: '2026-11',
+        cells: [
+          { kind: 'employee', id: emp.id, status: 'present', date: '2026-11-09', version: 2 },
+          { kind: 'employee', id: emp.id, status: 'holiday', date: '2026-11-13' },
+        ],
+      });
+      let marks = (await json('GET', a + '&mode=month&month=2026-11', 200, viewer)).rows.find(
+        (r: Row) => r.id === emp.id,
+      ).marks;
+      assert.equal(marks['2026-11-13'], 'holiday');
+      await json('POST', a, 200, accountant, {
+        mode: 'month',
+        month: '2026-11',
+        cells: [{ kind: 'employee', id: emp.id, status: null, date: '2026-11-13', version: 1 }],
+      });
+      marks = (await json('GET', a + '&mode=month&month=2026-11', 200, viewer)).rows.find(
+        (r: Row) => r.id === emp.id,
+      ).marks;
+      assert.equal(marks['2026-11-13'], undefined);
+      assert.equal(marks['2026-11-09'], 'present');
       const leave = await post('leaves', {
         employee_id: emp.id,
         start_date: '2026-11-10',
