@@ -322,6 +322,15 @@ export function Dialog({
     </dialog>
   );
 }
+/**
+ * One control for choosing a related record — a Kahta account, a machine, a contract, a category.
+ *
+ * It used to be a search box *plus* a dropdown side by side: the dropdown was already a search (the
+ * browser filters a <select> as you type its first letters) so the two boxes competed for the same
+ * label and the same width. Now the field itself is the search: type and it filters the list, pick a
+ * row and the field shows that row's name, `Esc` or the × clears it. The list is still fetched while
+ * you type, so a long ledger with hundreds of accounts stays usable.
+ */
 export function Lookup({
   target,
   filter,
@@ -331,6 +340,7 @@ export function Lookup({
   initial,
   onChange,
   required,
+  clearable = true,
 }: {
   target: string;
   filter?: string;
@@ -340,40 +350,118 @@ export function Lookup({
   initial?: string;
   onChange: (s: string) => void;
   required?: boolean;
+  /** Some pickers are a required choice with no "none" answer (a payroll month, a report subject). */
+  clearable?: boolean;
 }) {
   const { t, tt } = useI18n();
-  const [term, set] = useState(''),
-    needle = useDebounce(term, 180);
-  // `selected` rides along with the search, so a form never needs a second request just to name
-  // the row it already holds.
+  const [term, setTerm] = useState('');
+  // The text the user is typing is kept apart from the committed choice: while it is non-empty the
+  // list follows it, and as soon as a row is picked the field goes back to showing that row.
+  const [picked, setPicked] = useState<{ id: string; label: string } | null>(
+    value && initial ? { id: value, label: initial } : null,
+  );
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const wrap = useRef<HTMLDivElement>(null);
+  const needle = useDebounce(term, 180);
+  // `selected` rides along with the search, so a form never needs a second request just to name the
+  // row it already holds.
   const res = useRemote<{ id: number; label: string }[]>(
     `/api/lookup/${target}` + query({ project, filter, q: needle, selected: value || undefined }),
   );
-  const opts = res.data ?? [],
-    missing = value && !opts.some((x) => String(x.id) === value);
+  const opts = res.data ?? [];
+  const chosen = picked && picked.id === value ? picked.label : (initial ?? '');
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => {
+      if (!wrap.current?.contains(e.target as Node)) {
+        setOpen(false);
+        setTerm('');
+      }
+    };
+    document.addEventListener('pointerdown', away);
+    return () => document.removeEventListener('pointerdown', away);
+  }, [open]);
+  // A late answer must not overwrite a choice the user just made for a different record.
+  useEffect(() => {
+    setActive(0);
+  }, [needle]);
+  const pick = (o: { id: number; label: string }) => {
+    setPicked({ id: String(o.id), label: o.label });
+    onChange(String(o.id));
+    setTerm('');
+    setOpen(false);
+  };
+  const clear = () => {
+    setPicked(null);
+    onChange('');
+  };
+  const show = open ? term : chosen;
   return (
-    <div className="lookup">
-      <input
-        type="search"
-        value={term}
-        onChange={(e) => set(e.target.value)}
-        placeholder={`${t('common.search')} ${tt(label)}`}
-        aria-label={`${t('common.search')} ${label}`}
-      />
-      <select
-        aria-label={label}
-        value={value}
-        required={required}
-        onChange={(e) => onChange(e.target.value)}
-      >
-        <option value="">{res.loading ? t('common.loading') : `${t('common.search')} ${tt(label)}`}</option>
-        {missing && <option value={value}>{initial || `#${value}`}</option>}
-        {opts.map((o) => (
-          <option key={o.id} value={o.id}>
-            {o.label}
-          </option>
-        ))}
-      </select>
+    <div className="lookup" ref={wrap}>
+      <div className={'picker' + (open ? ' open' : '') + (required && !value ? ' needed' : '')}>
+        <input
+          type="text"
+          dir="auto"
+          role="combobox"
+          aria-expanded={open}
+          aria-controls={`${target}-${label}-list`}
+          autoComplete="off"
+          aria-label={label}
+          aria-required={required || undefined}
+          value={show}
+          placeholder={`${t('common.search')} ${tt(label)}`}
+          onFocus={() => setOpen(true)}
+          onChange={(e) => {
+            setTerm(e.target.value);
+            setOpen(true);
+            if (!e.target.value) setPicked(null);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault();
+              setOpen(true);
+              setActive((i) =>
+                Math.min(Math.max(i + (e.key === 'ArrowDown' ? 1 : -1), 0), Math.max(opts.length - 1, 0)),
+              );
+            } else if (e.key === 'Enter' && open && opts[active]) {
+              e.preventDefault();
+              pick(opts[active]);
+            } else if (e.key === 'Escape') {
+              setOpen(false);
+              setTerm('');
+            }
+          }}
+        />
+        {clearable && value && !open && (
+          <button type="button" className="picker-clear" aria-label={t('common.clear')} onClick={clear}>
+            <X size={14} />
+          </button>
+        )}
+        {open && (
+          <ul className="picker-list" id={`${target}-${label}-list`} role="listbox" aria-label={label}>
+            {res.loading && !opts.length && <li className="picker-note">{t('common.loading')}</li>}
+            {!res.loading && !opts.length && <li className="picker-note">{t('common.none')}</li>}
+            {opts.map((o, i) => (
+              <li key={o.id}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={String(o.id) === value}
+                  className={i === active ? 'active' : String(o.id) === value ? 'chosen' : ''}
+                  onPointerDown={(e) => {
+                    // Pointer-down, not click: the input's blur would close the list first.
+                    e.preventDefault();
+                    pick(o);
+                  }}
+                >
+                  {o.label}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
       {res.error && <small className="field-error">{res.error}</small>}
     </div>
   );

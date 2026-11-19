@@ -118,6 +118,8 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
     // by the window's origin: a launch on a different port looked like a new machine and every
     // setting fell back to its default. They are stored with the office now, so the test covers the
     // round trip, the per-person scope and the refusal of anything that is not a known setting.
+    // The form shows the number the save would receive, without claiming it; and a section can be
+    // filled from the spreadsheet the export writes, in one transaction.
     await t.test('interface settings are stored per person and survive a new window', async () => {
       await json('GET', '/api/prefs', 401);
       assert.deepEqual((await json('GET', '/api/prefs', 200, admin)).prefs, null);
@@ -185,6 +187,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         exchange_rate: '.۰۱',
         equivalent_currency: 'USD',
         sender: 'دفتر کابل',
+        receiver: 'دفتر مرکزی',
         description: 'رسید 50% قرارداد',
       },
       accountant,
@@ -206,6 +209,8 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       entry_date: date,
       currency: 'USD',
       amount: '15',
+      submitter: 'دفتر ساحه',
+      receiver: 'صرافی اعتبار',
       description: 'عواید آزمایشی',
     });
     const otherReceipt = await post(
@@ -218,6 +223,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         equivalent_amount: '1.23',
         exchange_rate: '0.01',
         sender: 'فقط پروژه دوم',
+        receiver: 'دفتر مرکزی',
       },
       admin,
       p2,
@@ -229,6 +235,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         amount: '300.50',
         account_id: account.id,
         category_id: 1,
+        payer: 'دفتر ساحه',
         description: 'مصرف تاییدی نمونه',
       },
       accountant,
@@ -302,15 +309,19 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
     await t.test('number allocation under concurrent writes, search, cursor, and actual XLSX', async () => {
       await post(
         'receipts',
-        { entry_date: '2026-11-07', amount: '12', doc_no: '900', sender: 'کابل' },
+        { entry_date: '2026-11-07', amount: '12', doc_no: '900', sender: 'کابل', receiver: 'دفتر مرکزی' },
         accountant,
       );
       await json('POST', `/api/data/receipts?project=${p1}`, 409, accountant, {
-        data: { entry_date: date, amount: '1', doc_no: '900' },
+        data: { entry_date: date, amount: '1', doc_no: '900', sender: 'کابل', receiver: 'دفتر مرکزی' },
       });
       const generated = await Promise.all(
         Array.from({ length: 6 }, (_, i) =>
-          post('receipts', { entry_date: date, amount: `${i + 1}`, sender: 'دفتر کابل' }, accountant),
+          post(
+            'receipts',
+            { entry_date: date, amount: `${i + 1}`, sender: 'دفتر کابل', receiver: 'دفتر مرکزی' },
+            accountant,
+          ),
         ),
       );
       assert.deepEqual(generated.map((r) => r.doc_no).sort(), ['901', '902', '903', '904', '905', '906']);
@@ -365,7 +376,10 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
     await t.test('retrying a create after a lost reply does not duplicate a document', async () => {
       const requestId = randomUUID(),
         path = `/api/data/receipts?project=${p1}`;
-      const payload = { requestId, data: { entry_date: date, amount: '23.01', sender: 'فقط یک ثبت' } };
+      const payload = {
+        requestId,
+        data: { entry_date: date, amount: '23.01', sender: 'فقط یک ثبت', receiver: 'دفتر مرکزی' },
+      };
       const replies = await Promise.all([
         json('POST', path, 201, accountant, payload),
         json('POST', path, 201, accountant, payload),
@@ -382,17 +396,27 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
     await t.test('contract transactions, rental price snapshot, running ledger, and fuel', async () => {
       const machine = await post('machinery', {
         name: 'لودر آزمایشی',
+        machine_type: 'لودر',
+        serial_no: 'QA-1',
         ownership: 'rented',
         rental_type: 'monthly',
         monthly_rate: '37.50',
         currency: 'USD',
       });
-      const foreign = await post('machinery', { name: 'ماشین پروژه دوم' }, admin, p2);
+      const foreign = await post(
+        'machinery',
+        { name: 'ماشین پروژه دوم', machine_type: 'لودر', serial_no: 'QA-2' },
+        admin,
+        p2,
+      );
       const draft = {
         title: 'کارکرد نمونه',
         party_type: 'kahta',
         new_party: 'پیمانکار نمونه',
         currency: 'USD',
+        entry_date: '2026-11-01',
+        start_date: '2026-11-01',
+        amount: '5000',
       };
       await json('POST', `/api/data/contracts?project=${p1}`, 400, admin, {
         data: draft,
@@ -487,12 +511,23 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
     await t.test('attendance, payroll preservation, leaves, protected attachments, and audit', async () => {
       const emp = await post(
         'employees',
-        { name: 'کارمند آزمایشی', salary: '30000', account_id: account.id },
+        {
+          name: 'کارمند آزمایشی',
+          position: 'کارگر',
+          identity_no: 'QA-1400-1',
+          salary: '30000',
+          account_id: account.id,
+        },
         admin,
         p1,
         { attachment: { name: 'سند.png', base64: png.toString('base64') } },
       );
-      const ext = await post('employees', { name: 'کارمند پروژه دوم' }, admin, p2);
+      const ext = await post(
+        'employees',
+        { name: 'کارمند پروژه دوم', position: 'کارگر', identity_no: 'QA-1400-2', salary: '25000' },
+        admin,
+        p2,
+      );
       assert.ok(ext.account_id, 'auto staff account');
       assert.equal(
         (await list('kahta', admin, p2)).rows.find((r: Row) => r.id === ext.account_id).kind,
@@ -516,6 +551,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         employee_id: emp.id,
         start_date: '2026-11-10',
         end_date: '2026-11-12',
+        reason: 'مرخصی سالانه',
         status: 'approved',
       });
       assert.equal(leave.days, 3);
@@ -689,6 +725,72 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       const mine = (await json('GET', '/api/session', 200, admin)).user.id;
       await json('DELETE', `/api/users/${mine}`, 409, admin, { version: 1 });
       assert.equal(accountantUser.role, 'accountant');
+    });
+
+    await t.test('the next number is previewed and CSV/XLSX round-trip', async () => {
+      const peek = (key: string, more = '') =>
+        json('GET', `/api/next/${key}?project=${p1}${more}`, 200, admin);
+      const before = (await peek('receipts')).value as string;
+      assert.equal((await peek('receipts')).value, before, 'reading a number never consumes it');
+      const first = await post('receipts', {
+        entry_date: date,
+        amount: '10',
+        sender: 'دفتر کابل',
+        receiver: 'دفتر مرکزی',
+      });
+      // The form showed exactly the number the save then used, and the next form moves on by one.
+      assert.equal(first.doc_no, before);
+      assert.equal((await peek('receipts')).value, String(Number(before) + 1));
+      // A supplied number is what the save would keep, not the counter.
+      assert.deepEqual(await peek('receipts', '&doc_no=555'), { field: 'doc_no', value: '555' });
+      assert.equal(typeof (await peek('kahta', '&kind=V')).value, 'string');
+      const csvResponse = await send('GET', `/api/export-csv/receipts?project=${p1}`, admin);
+      assert.equal(csvResponse.statusCode, 200);
+      assert.match(csvResponse.headers['content-type'] as string, /text\/csv/);
+      const csv = csvResponse.rawPayload.toString('utf8');
+      assert.ok(csv.startsWith('\uFEFF'), 'the BOM makes Excel read Persian correctly');
+      assert.match(csv.split('\r\n')[0], /نمبر سند/);
+      assert.ok(csv.includes('دفتر کابل'));
+      // A cell that starts like a formula is defused instead of being evaluated by the spreadsheet.
+      await post('receipts', {
+        entry_date: date,
+        amount: '1',
+        sender: '=1+1',
+        receiver: 'دفتر مرکزی',
+      });
+      assert.ok(
+        (await send('GET', `/api/export-csv/receipts?project=${p1}`, admin)).rawPayload
+          .toString('utf8')
+          .includes("'=1+1"),
+      );
+      // An Excel file with the exported headers fills the section, and a bad row rejects all of it.
+      const book = new ExcelJS.Workbook(),
+        sheet = book.addWorksheet('داده‌ها');
+      sheet.addRow(['نام ماشین', 'نوع ماشین', 'پلیت / سریال', 'واحد پولی']);
+      sheet.addRow(['تراکتور وارد‌شده', 'تراکتور', 'IMP-1', 'AFN']);
+      const upload = async (workbook: ExcelJS.Workbook) =>
+        json('POST', '/api/import/machinery', 200, admin, {
+          project: p1,
+          file: Buffer.from(await workbook.xlsx.writeBuffer()).toString('base64'),
+        });
+      assert.deepEqual(await upload(book), { imported: 1 });
+      assert.ok((await list('machinery')).rows.some((r: Row) => r.name === 'تراکتور وارد‌شده'));
+      const broken = new ExcelJS.Workbook(),
+        brokenSheet = broken.addWorksheet('داده‌ها');
+      brokenSheet.addRow(['نام ماشین', 'نوع ماشین', 'پلیت / سریال']);
+      brokenSheet.addRow(['درست', 'لودر', 'OK-1']);
+      brokenSheet.addRow(['بی‌نوع', '', 'OK-2']);
+      await json('POST', '/api/import/machinery', 400, admin, {
+        project: p1,
+        file: Buffer.from(await broken.xlsx.writeBuffer()).toString('base64'),
+      });
+      assert.equal(
+        (await list('machinery')).rows.some((r: Row) => r.name === 'درست'),
+        false,
+        'a rejected sheet writes nothing, not even its good rows',
+      );
+      await json('POST', '/api/import/company', 400, admin, { project: p1, file: 'AA==' });
+      await json('GET', `/api/next/receipts?project=${p1}`, 401);
     });
   });
 }

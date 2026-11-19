@@ -8,6 +8,7 @@ import {
   Download,
   Eye,
   FilePlus2,
+  FileSpreadsheet,
   FileText,
   Filter,
   Paperclip,
@@ -15,6 +16,7 @@ import {
   Plus,
   Printer,
   RefreshCw,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -46,6 +48,9 @@ import { Dates } from './dashboard';
 import { DatePicker } from './datepicker';
 import { useI18n } from './i18n';
 
+/** Sections that accept a filled sheet; the rest are documents, not lists. */
+const importable = (kind: string) =>
+  !['company', 'payroll', 'projects', 'sarafi', 'categories', 'contracts'].includes(kind);
 type FormValue = string | boolean;
 function toInput(f: Field, v: unknown) {
   if (v == null) return '';
@@ -89,6 +94,7 @@ function FieldInput({
   project,
   change,
   auto,
+  nextHint,
 }: {
   f: Field;
   v: FormValue;
@@ -96,6 +102,8 @@ function FieldInput({
   project: number | null;
   change: (v: FormValue) => void;
   auto?: boolean;
+  /** The number this save would receive, shown as a placeholder while the field is empty. */
+  nextHint?: string;
 }) {
   const { t, tt } = useI18n();
   if (f.type === 'ref')
@@ -167,7 +175,7 @@ function FieldInput({
       type={inputType}
       dir={num || inputType !== 'text' || f.key.endsWith('_no') ? 'ltr' : undefined}
       inputMode={num ? (f.type === 'int' ? 'numeric' : 'decimal') : undefined}
-      placeholder={auto ? t('records.auto') : num ? '0' : undefined}
+      placeholder={nextHint ? nextHint : auto ? t('records.auto') : num ? '0' : undefined}
       maxLength={num ? 28 : 180}
       required={f.required}
       value={String(v ?? '')}
@@ -201,6 +209,30 @@ function RecordEditor({
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   const [machines, setMachines] = useState<Row[]>(row?.machines ?? []);
+  // What the number will be if this form is saved now (`107`, `C4`). Shown in the empty field, and
+  // re-read whenever the choice that decides it changes — the account kind picks the series, the
+  // project picks the counter. A new form never invents a number: the server hands it over.
+  const [auto, setAuto] = useState({ field: '', value: '' });
+  const counterKind = kind === 'kahta' ? String(data.kind ?? '') : '';
+  useEffect(() => {
+    if (row) return;
+    let live = true;
+    const t = setTimeout(
+      () => {
+        api<{ field: string; value: string } | null>(
+          `/api/next/${kind}` + query({ project, kind: counterKind || undefined }),
+          'GET',
+        )
+          .then((r) => live && setAuto(r ?? { field: '', value: '' }))
+          .catch(() => {});
+      },
+      kind === 'kahta' ? 120 : 0,
+    );
+    return () => {
+      live = false;
+      clearTimeout(t);
+    };
+  }, [kind, project, counterKind, row]);
   const valueChange = (key: string, v: FormValue) => set((d) => ({ ...d, [key]: v }));
   const show = (key: string) =>
     kind !== 'contracts' ||
@@ -280,6 +312,11 @@ function RecordEditor({
                       project={project}
                       change={(v) => valueChange(f.key, v)}
                       auto={m.counter === f.key && !row}
+                      nextHint={
+                        auto.field === f.key && auto.value
+                          ? t('records.nextNumber').replace('{n}', auto.value)
+                          : undefined
+                      }
                     />
                     {suggested &&
                       ((kind === 'receipts' && f.key === 'equivalent_amount') ||
@@ -480,7 +517,7 @@ function RecordView({
       wide
     >
       <div className="dialog-body">
-        <div className={m.print ? 'print-sheet' : 'document'}>
+        <div className="print-sheet">
           <DocumentHeading
             title={tt(m.singular)}
             company={session.company}
@@ -582,11 +619,12 @@ function RecordView({
             {t('records.customerAdvances')}
           </Link>
         )}
-        {m.print && (
-          <button className="btn primary" onClick={() => window.print()}>
-            <Printer size={17} /> {t('records.printPdf')}
-          </button>
-        )}
+        {/* Almost every document leaves the office on paper: the view of every section prints, and
+            the sections that are real documents (a receipt, an expense, a payslip) also carry the
+            signature lines. */}
+        <button className="btn primary" onClick={() => window.print()}>
+          <Printer size={17} /> {t('records.printPdf')}
+        </button>
       </div>
     </Dialog>
   );
@@ -958,6 +996,32 @@ export function Records({
       setBusy(false);
     }
   };
+  // The file is read in the browser and posted as base64; the server opens it, checks every row the
+  // same way a typed record is checked, and saves the whole sheet in one transaction.
+  async function importSheet(file: File) {
+    setBusy(true);
+    setError('');
+    setFlash('');
+    try {
+      if (file.size > 20 * 1024 * 1024) throw new Error(t('records.fileTooLarge'));
+      const base64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result).split(',')[1] ?? '');
+        reader.onerror = () => reject(new Error(t('records.importFailed')));
+        reader.readAsDataURL(file);
+      });
+      const r = await api<{ imported: number }>('/api/import/' + kind, 'POST', {
+        file: base64,
+        project,
+      });
+      setFlash(t('records.imported').replace('{n}', i18n.n(r.imported)));
+      setRev((v) => v + 1);
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  }
   async function payroll() {
     setBusy(true);
     setError('');
@@ -984,6 +1048,24 @@ export function Records({
             <a className="btn" href={`/api/export/${kind}` + query(filters)} download>
               <Download size={17} /> {t('common.export')}
             </a>
+            <a className="btn" href={`/api/export-csv/${kind}` + query(filters)} download>
+              <FileSpreadsheet size={17} /> {t('records.csv')}
+            </a>
+            {canWrite(role) && importable(kind) && (
+              <label className="btn import-btn" title={t('records.importHint')}>
+                <Upload size={17} /> {t('records.import')}
+                <input
+                  type="file"
+                  accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                  hidden
+                  onChange={(e) => {
+                    const picked = e.target.files?.[0];
+                    e.target.value = '';
+                    if (picked) void importSheet(picked);
+                  }}
+                />
+              </label>
+            )}
             {add && (
               <button className="btn primary" onClick={() => setModal({ action: 'edit', row: null })}>
                 <Plus size={18} /> {tt(m.singular)} {t('records.newBadge')}

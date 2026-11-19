@@ -88,6 +88,17 @@ export async function initialize(
 export async function seedDemo(sql: Sql, samples: boolean) {
   const user = { id: await addAdmin(sql, 'احمد رحیمی', 'demo', randomBytes(30).toString('hex')) };
   if (!samples) return;
+  await fillSamples(sql, user.id);
+}
+/**
+ * The sample ledger every section of the app can be tried against: two active projects with
+ * receipts, expenses in both approval states, an exchange-rate receipt, accounts of every kind,
+ * machines and logbook rows, contracts with rental lines, settlements, revenue, advances, payroll and
+ * attendance. Shared by the demo launcher, the maintenance tool and the temporary data screen in
+ * Settings, so "fill with samples" and "start the demo" produce the same office.
+ */
+export async function fillSamples(sql: Sql, actor: number) {
+  const user = { id: actor };
   const day = today(),
     offset = (n: number) => dayOffset(day, n);
   await sql.query("UPDATE company SET name='شرکت ساختمانی بنیاد',address='کابل، افغانستان' WHERE id=1");
@@ -235,4 +246,66 @@ export async function seedDemo(sql: Sql, samples: boolean) {
         key,
         value,
       ]);
+}
+
+/**
+ * Every table a sample ledger writes to. Users, their settings and their sign-in sessions stay: the
+ * screen is used by the person who is already working, and being thrown back to the login page in the
+ * middle of a reset would look like a crash.
+ */
+const SAMPLE_TABLES = [
+  'activity',
+  'counters',
+  'create_requests',
+  'attendance',
+  'leaves',
+  'payroll',
+  'machine_logs',
+  'settlements',
+  'contract_machines',
+  'contracts',
+  'revenue',
+  'advances',
+  'expenses',
+  'receipts',
+  'customers',
+  'machinery',
+  'employees',
+  'kahta',
+  'projects',
+  'sarafi',
+  'files',
+];
+
+/**
+ * Temporary tool for the build phase: wipe the sample/trial data of every section but keep the
+ * office's skeleton — the company card, the category list, the people who sign in, their settings
+ * and the licence — then optionally write a fresh sample ledger. The caller wraps this in one
+ * transaction and takes a backup first.
+ */
+export async function clearData(
+  sql: Sql,
+  { samples = false, categories = true }: { samples?: boolean; categories?: boolean } = {},
+) {
+  // The company logo is one of the files, so it is detached before the file store is emptied.
+  await sql.query('UPDATE company SET file_id=NULL');
+  // PostgreSQL has no multi-table DELETE without a join, so each table is emptied on its own.
+  for (const table of SAMPLE_TABLES) await sql.query(`DELETE FROM ${table}`);
+  // The samples address categories 1..7 by number, so the list is rebuilt first and keeps its ids.
+  if (categories) {
+    await sql.query('DELETE FROM categories');
+    await sql.query(
+      `INSERT INTO categories(id,name) SELECT n, name FROM unnest($1::text[]) WITH ORDINALITY AS t(name,n)`,
+      [DEFAULT_CATEGORIES],
+    );
+    await sql.query(
+      "SELECT setval(pg_get_serial_sequence('categories','id'), (SELECT max(id) FROM categories))",
+    );
+  }
+  await sql.query("UPDATE company SET name='شرکت ساختمانی',address=NULL,phone=NULL");
+  if (samples)
+    await fillSamples(
+      sql,
+      (await sql.query<{ id: number }>('SELECT id FROM users ORDER BY id LIMIT 1'))[0].id,
+    );
 }

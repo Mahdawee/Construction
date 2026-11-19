@@ -20,11 +20,16 @@ import {
   History,
   Wrench,
   Type,
+  Database,
+  FlaskConical,
+  Trash2,
+  Download,
 } from 'lucide-react';
 import { usePrefs } from './prefs';
+import { useI18n } from './i18n';
 import { ACCENTS, LANGS, TIMEZONES, type Lang, type Preferences } from './i18n/preferences';
-import { PageTitle } from './ui';
-import type { Session } from './api';
+import { Dialog, PageTitle } from './ui';
+import { api, message, type Session } from './api';
 
 function Segmented<T extends string | number>({
   value,
@@ -52,6 +57,107 @@ function Segmented<T extends string | number>({
         </button>
       ))}
     </div>
+  );
+}
+
+/**
+ * Temporary build-phase screen: fill every section with a sample ledger, clear the samples again, or
+ * empty the whole installation. It exists so the app can be shown and tested before it is finished;
+ * it disappears together with the server block it calls (`/api/data-lab/*`).
+ */
+function DataLab({ session }: { session: Session }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState<'' | 'fill' | 'clear' | 'reset'>('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [done, setDone] = useState('');
+  if (session.user?.role !== 'super_admin') return null;
+  const act = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const r = await api<{ backup: string; samples: boolean }>(`/api/data-lab/${open}`, 'POST', {
+        confirm: 'DATALAB',
+        password,
+      });
+      setDone(t('dataLab.done').replace('{file}', r.backup));
+      setOpen('');
+      setPassword('');
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const label =
+    open === 'fill' ? t('dataLab.fill') : open === 'clear' ? t('dataLab.clear') : t('dataLab.reset');
+  return (
+    <section className="panel settings-card wide danger-card">
+      <header>
+        <FlaskConical size={18} />
+        <h2>{t('dataLab.title')}</h2>
+        <span className="badge temp">{t('dataLab.temp')}</span>
+      </header>
+      <p className="muted">{t('dataLab.hint')}</p>
+      <div className="datalab-actions">
+        <button className="btn" type="button" onClick={() => setOpen('fill')}>
+          <Download size={16} /> {t('dataLab.fill')}
+        </button>
+        <button className="btn" type="button" onClick={() => setOpen('clear')}>
+          <Trash2 size={16} /> {t('dataLab.clear')}
+        </button>
+        <button className="btn danger" type="button" onClick={() => setOpen('reset')}>
+          <Database size={16} /> {t('dataLab.reset')}
+        </button>
+      </div>
+      <small className="muted">{t('dataLab.keep')}</small>
+      {done && (
+        <div role="status" className="feedback success">
+          <Check size={18} />
+          <span>{done}</span>
+          {/* The screen keeps its cached lists, so the reload is a button the reader presses once
+              they have read which backup was written. */}
+          <button type="button" className="btn compact" onClick={() => window.location.reload()}>
+            {t('common.refresh')}
+          </button>
+        </div>
+      )}
+      {open && (
+        <Dialog title={label} hint={t('dataLab.confirmHint')} onClose={() => setOpen('')}>
+          <form
+            className="dialog-body"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void act();
+            }}
+          >
+            <label>
+              {t('dataLab.password')}
+              <input
+                type="password"
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </label>
+            {error && <small className="field-error">{error}</small>}
+            <div className="dialog-foot">
+              <button
+                className={'btn ' + (open === 'fill' ? 'primary' : 'danger')}
+                disabled={busy || !password}
+              >
+                {busy ? t('common.saving') : label}
+              </button>
+              <button type="button" className="btn" onClick={() => setOpen('')}>
+                {t('common.cancel')}
+              </button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+    </section>
   );
 }
 
@@ -359,6 +465,7 @@ export function AppSettings({ session }: { session: Session }) {
           </div>
           <small className="muted">{t('settings.docsHint')}</small>
         </section>
+        <DataLab session={session} />
       </div>
     </main>
   );

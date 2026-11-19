@@ -12,6 +12,7 @@ export const AUDIT_ACTIONS = {
   review: { fa: 'بررسی مصرف', ps: 'د لګښت کتنه', en: 'Expense review' },
   upsert: { fa: 'ثبت حاضری', ps: 'حاضري ثبت', en: 'Attendance saved' },
   generate: { fa: 'تولید معاش', ps: 'معاش جوړول', en: 'Payroll run' },
+  data_reset: { fa: 'پاک‌سازی داده‌های نمونه', ps: 'د نمونې معلومات پاکول', en: 'Sample data reset' },
 } as const;
 
 export type AuditAction = keyof typeof AUDIT_ACTIONS;
@@ -21,6 +22,7 @@ export type AuditLang = 'fa' | 'ps' | 'en';
 export const AUDIT_ENTITIES = {
   auth: { fa: 'ورود و خروج', ps: 'ننوتل او وتل', en: 'Sessions' },
   users: { fa: 'کاربران', ps: 'کاروونکي', en: 'Users' },
+  installation: { fa: 'داده‌های نصب', ps: 'د نصب معلومات', en: 'Installation data' },
 } as const;
 
 export type AuditEntity = keyof typeof AUDIT_ENTITIES;

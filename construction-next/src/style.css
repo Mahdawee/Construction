@@ -1473,16 +1473,127 @@ body:has(.dialog[open]) {
 }
 .lookup {
   display: grid;
-  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1fr);
   gap: 5px;
   min-width: 0;
 }
 .lookup small {
   grid-column: 1/-1;
 }
-.lookup :is(input, select) {
-  width: 100%;
+/* One searchable field instead of a search box beside a dropdown: the field shows the chosen name
+   and, while it is open, the list of matching rows. */
+.picker {
+  position: relative;
+  min-width: 0;
 }
+.picker input {
+  width: 100%;
+  padding-inline-end: 26px;
+}
+.picker.needed input {
+  border-color: #d9a2a8;
+}
+.picker-clear {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 4px;
+  margin-block: auto;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.picker-clear:hover {
+  background: var(--line);
+  color: var(--text);
+}
+.picker-list {
+  position: absolute;
+  z-index: 40;
+  inset-inline: 0;
+  top: calc(100% + 4px);
+  max-height: 232px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: 0 12px 28px rgb(15 30 40 / 16%);
+}
+.picker-list li {
+  margin: 0;
+}
+.picker-list button {
+  display: block;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  text-align: start;
+  cursor: pointer;
+}
+.picker-list button:hover,
+.picker-list button.active {
+  background: var(--accent-soft, #e6f2ee);
+}
+.picker-list button.chosen {
+  font-weight: 700;
+}
+.picker-note {
+  padding: 7px 9px;
+  color: var(--muted);
+  font-size: 12px;
+}
+/* A label that opens the file picker looks like the buttons beside it. */
+.import-btn {
+  position: relative;
+  cursor: pointer;
+}
+.import-btn input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+/* The build-phase data screen. Deliberately marked as temporary and visually set apart from the
+   settings that stay. */
+.danger-card {
+  border-color: #e3c9cc;
+}
+.danger-card header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.danger-card .badge.temp {
+  margin-inline-start: auto;
+  background: #fdf1e2;
+  color: #8a5a18;
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+.datalab-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 10px 8px;
+}
+.btn.danger {
+  background: #9e323e;
+  border-color: #9e323e;
+  color: #fff;
+}
+
 .help {
   color: var(--muted);
   font-size: 11.5px;
@@ -1923,7 +2034,7 @@ pre {
     margin-inline-start: auto;
   }
   .lookup {
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr);
   }
   .report-controls .lookup {
     max-width: 100%;

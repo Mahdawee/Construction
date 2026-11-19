@@ -283,6 +283,40 @@ async function next(sql: Sql, pid: number, key: string, explicit?: bigint) {
   );
   return String(r.value);
 }
+/**
+ * The number the next save in this project would receive, without claiming it. The form shows it
+ * beside the empty field so the office can see what is about to be written — `107`, `C4`, `S2` —
+ * instead of finding out after saving. Nothing is written: a cancelled form must not burn a number.
+ */
+export async function peekCounter(
+  sql: Sql,
+  pid: number | null,
+  key: string,
+  m: Module,
+  data: Row,
+): Promise<{ field: string; value: string } | null> {
+  if (pid === null) return null;
+  if (m.counter === 'doc_no' || m.counter === 'code') {
+    const supplied = data[m.counter];
+    if (supplied) return { field: m.counter, value: String(supplied) };
+  }
+  if (m.counter === 'doc_no') {
+    const [row] = await sql.query('SELECT value FROM counters WHERE project_id=$1 AND namespace=$2', [
+      pid,
+      key,
+    ]);
+    return { field: 'doc_no', value: String(Number(row?.value ?? 0) + 1) };
+  }
+  if (key === 'kahta') {
+    const kind = data.kind ?? 'S';
+    const [row] = await sql.query('SELECT value FROM counters WHERE project_id=$1 AND namespace=$2', [
+      pid,
+      `kahta:${kind}`,
+    ]);
+    return { field: 'code', value: `${kind}${Number(row?.value ?? 0) + 1}` };
+  }
+  return null;
+}
 async function allocate(sql: Sql, pid: number, key: string, manual: string | null, prefix = '') {
   if (!manual) return prefix + (await next(sql, pid, key));
   const normalized = digits(manual);
@@ -397,6 +431,8 @@ export async function recordSave(
   project: unknown,
   recordId: number | null,
   raw: unknown,
+  /** An open transaction to save inside (a bulk import), instead of one transaction per record. */
+  outer?: Sql,
 ) {
   writer(user);
   const envelope = obj(raw),
@@ -414,7 +450,7 @@ export async function recordSave(
         .digest('hex')
     : null;
   if ((key === 'company' || key === 'payroll') && !recordId) fail(405, 'ثبت مستقیم در این بخش مجاز نیست.');
-  return db.transaction(async (sql) => {
+  const save = async (sql: Sql) => {
     const pid = await scope(sql, user, m, project);
     if (requestId) {
       const [claimed] = await sql.query(
@@ -600,7 +636,8 @@ export async function recordSave(
         requestId,
       ]);
     return fullRecord(sql, m, current.id, pid);
-  });
+  };
+  return outer ? save(outer) : db.transaction(save);
 }
 export async function recordArchive(
   db: Database,

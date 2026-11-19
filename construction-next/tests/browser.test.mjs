@@ -49,7 +49,9 @@ test('RTL browser flows, XLSX/print, and no cached accounting data', { timeout: 
     await page.getByRole('link', { name: 'ثبت رسید جدید' }).click();
     const receipt = page.getByRole('dialog', { name: 'ثبت رسید پول' });
     await receipt.waitFor();
+    // A receipt now also names who received the money: the paper trail needs both sides.
     await receipt.getByLabel('فرستنده', { exact: true }).fill('رسید آزمایش مرورگر');
+    await receipt.getByLabel('گیرنده', { exact: true }).fill('دفتر مرکزی');
     await receipt.getByLabel('مبلغ', { exact: true }).fill('۱۲٬۰۰۰');
     await receipt.getByLabel('نرخ تبدیل', { exact: true }).fill('۰٫۰۱');
     await receipt.getByLabel('واحد پولی معادل', { exact: true }).selectOption('USD');
@@ -106,6 +108,10 @@ test('RTL browser flows, XLSX/print, and no cached accounting data', { timeout: 
     await page.getByRole('button', { name: 'مصرف جدید', exact: true }).click();
     const expense = page.getByRole('dialog', { name: 'ثبت مصرف', exact: true });
     await expense.getByLabel('مبلغ', { exact: true }).fill('218.90');
+    await expense.getByLabel('مصرف‌کننده / پرداخت‌کننده', { exact: true }).fill('دفتر ساحه');
+    // A category is what the expense reports are grouped by, so it is no longer optional.
+    await expense.locator('[aria-label="کتگوری مصرف"]').click();
+    await expense.locator('.picker-list button').first().click();
     await expense.getByLabel('شرح / تفصیل', { exact: true }).fill('مصرف آزمایش مرورگر');
     const e = await expectMutation(
       page,
@@ -141,18 +147,17 @@ test('RTL browser flows, XLSX/print, and no cached accounting data', { timeout: 
     await page.getByRole('heading', { name: 'راپور مالی پروژه', exact: true }).waitFor();
     assert.ok(await page.getByText('طرف صرافی: صرافی اعتبار', { exact: true }).isVisible());
     await page.getByRole('button', { name: 'دفتر قراردادی' }).click();
-    await page
-      .getByLabel('قرارداد', { exact: true })
-      .locator('option[value="1"]')
-      .waitFor({ state: 'attached' });
-    await page.getByLabel('قرارداد', { exact: true }).selectOption('1');
+    // The reply picker is one searchable field now: open it and choose the contract from the list.
+    await page.getByLabel('قرارداد', { exact: true }).click();
+    const contractOption = page.locator('.picker-list button').filter({ hasText: 'خاک‌برداری' });
+    await contractOption.first().waitFor();
+    await contractOption.first().click();
     await page.getByRole('heading', { name: /خاک‌برداری/ }).waitFor();
     await page.getByRole('button', { name: 'تیل و کارکرد' }).click();
-    await page
-      .getByLabel('ماشین', { exact: true })
-      .locator('option[value="1"]')
-      .waitFor({ state: 'attached' });
-    await page.getByLabel('ماشین', { exact: true }).selectOption('1');
+    await page.getByLabel('ماشین', { exact: true }).click();
+    const machineOption = page.locator('.picker-list button').filter({ hasText: 'CAT 320D' });
+    await machineOption.first().waitFor();
+    await machineOption.first().click();
     await page.getByRole('heading', { name: /CAT 320D/ }).waitFor();
 
     const mobile = await browser.newContext({

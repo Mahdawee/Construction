@@ -16,6 +16,8 @@ export interface Database extends Sql {
   close(): Promise<void>;
   engine: 'postgres' | 'embedded';
   dumpDataDir?(): Promise<Blob>;
+  /** The embedded data folder, when this database is a file on this machine. */
+  path?: string;
 }
 const asText = (s: string) => s;
 const parsers = { 20: asText, 1082: asText, 1700: asText }; // bigint, date and numeric do not lose precision
@@ -103,6 +105,7 @@ export async function openDb({
     return {
       ...adapter(db),
       engine: 'embedded',
+      path: location,
       dumpDataDir: () => db.dumpDataDir('gzip'),
       transaction: (fn) => db.transaction((tx) => fn(adapter(tx))),
       async close() {

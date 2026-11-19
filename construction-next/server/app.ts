@@ -3,18 +3,29 @@ import cookie from '@fastify/cookie';
 import rateLimit from '@fastify/rate-limit';
 import staticFiles from '@fastify/static';
 import { existsSync } from 'node:fs';
-import { timingSafeEqual } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
-import { relative, resolve, sep } from 'node:path';
+import { basename, join, relative, resolve, sep } from 'node:path';
+import { homedir } from 'node:os';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { openAsBlob } from 'node:fs';
 import { PassThrough } from 'node:stream';
 import ExcelJS from 'exceljs';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { PREF_KEYS, accountKinds, currencies, fieldFor, roles } from '../shared/catalog';
+import {
+  PREF_KEYS,
+  accountKinds,
+  currencies,
+  fieldFor,
+  roles,
+  type Field,
+  type Module,
+} from '../shared/catalog';
 import { AUDIT_ACTIONS, AUDIT_ENTITIES } from '../shared/audit';
 import { financeLines, financeReader } from '../shared/finance';
-import { formatFixed } from '../shared/values';
-import { audit, type Database } from './db';
-import { createFirstAdmin } from './seed';
+import { digits, formatFixed } from '../shared/values';
+import { audit, openDb, type Database, type Row, type Sql } from './db';
+import { clearData, createFirstAdmin } from './seed';
 import { LicenseError } from './license/crypto';
 import type { LicenseGate } from './license/gate';
 import { say, serverLang } from './messages';
@@ -30,12 +41,14 @@ import {
   loginSession,
   logoutSession,
   obj,
+  projectAccess,
   requireActor,
   searchTerm,
   text,
   username,
   verifyPassword,
   visibleProjects,
+  writer,
   type Actor,
 } from './guard';
 import {
@@ -47,6 +60,7 @@ import {
   recordList,
   recordSave,
   recordTotals,
+  peekCounter,
   reviewExpense,
   scope,
   spec,
@@ -113,6 +127,117 @@ function workbookSheet(book: ExcelJS.stream.xlsx.WorkbookWriter, title: string, 
   row.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF183147' } };
   row.commit();
   return sheet;
+}
+/** The columns a section exports: what the table shows, plus every field of its form. */
+function fieldsForExport(key: string, m: Module) {
+  return [
+    ...new Set([
+      ...m.columns,
+      ...m.fields.map((f) => f.key),
+      ...(m.fields.some((f) => f.key === 'currency') || key === 'payroll' ? ['currency'] : []),
+    ]),
+  ];
+}
+/** A document written by a machine, not a list to be filled from a sheet. */
+const importable = (key: string) =>
+  !['company', 'payroll', 'projects', 'sarafi', 'categories', 'contracts'].includes(key);
+/** One cell of a CSV, safe in Excel: no leading formula, no stray quote, no broken line. */
+function csvCell(cell: string) {
+  const text = String(cell ?? '').replace(/[\r\n]+/g, ' ');
+  // A leading =, +, - or @ would be read as a formula by a spreadsheet: prefix a quote.
+  const safe = /^[=+\-@]/.test(text) ? `'${text}` : text;
+  return /[",;]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+}
+async function csvRows(
+  sql: Sql,
+  m: Module,
+  pid: number | null,
+  q: Row,
+  columns: string[],
+): Promise<string[][]> {
+  const out: string[][] = [columns.map((k) => (k === 'currency' ? 'واحد پولی' : fieldFor(m, k).label))];
+  let before: null | string | number = null;
+  do {
+    const page = await recordList(sql, m, pid, { ...q, before, limit: 1000 }, 1000);
+    for (const row of page.rows) {
+      out.push(
+        columns.map((k) => {
+          const f = fieldFor(m, k),
+            v = row[k];
+          if (v == null) return '';
+          if (f.type === 'ref') return String(row[k + '_label'] ?? v);
+          if (f.type === 'option') return f.options?.find(([val]) => val === v)?.[1] ?? String(v);
+          if (f.type === 'bool') return v ? 'بلی' : 'نخیر';
+          return String(v);
+        }),
+      );
+      if (out.length > 50000) return out;
+    }
+    before = page.next;
+  } while (before !== null);
+  return out;
+}
+/**
+ * An uploaded sheet as the records it describes: the header row names the fields (by the labels the
+ * export writes) and every following row becomes one record, with its line number for the message
+ * that comes back if the server refuses it.
+ */
+function sheetRows(sheet: ExcelJS.Worksheet, m: Module): [number, Row][] {
+  const labels = new Map<string, string>();
+  for (const f of [...m.fields, ...m.columns.map((k) => fieldFor(m, k))])
+    if (!labels.has(f.label)) labels.set(f.label, f.key);
+  const header = (sheet.getRow(1).values as unknown[]).slice(1).map((v) => String(v ?? '').trim());
+  const keys = header.map((h) => labels.get(h) ?? null);
+  if (!keys.some(Boolean)) fail(400, 'عنوان ستون‌ها با قالب این بخش نمی‌خواند؛ نخست خروجی اکسل بگیرید.');
+  const lines: [number, Row][] = [];
+  sheet.eachRow((row, index) => {
+    if (index === 1 || lines.length >= 1000) return;
+    const data: Row = {};
+    (row.values as unknown[]).slice(1).forEach((raw, i) => {
+      const field = keys[i] ? fieldFor(m, keys[i]!) : null;
+      if (!field) return;
+      // A rich-text cell and a formula both count as their displayed text.
+      const raw2 = raw as { text?: string; result?: unknown; richText?: { text: string }[] } | null;
+      const value =
+        raw2 && typeof raw2 === 'object'
+          ? (raw2.richText?.map((x) => x.text).join('') ??
+            raw2.text ??
+            (raw2.result == null ? '' : String(raw2.result)))
+          : raw;
+      if (value == null || value === '') return;
+      const text = String(value).trim();
+      if (!text) return;
+      if (field.type === 'option')
+        data[field.key] =
+          field.options?.find(([, label]) => label === text)?.[0] ??
+          field.options?.find(([code]) => code === text)?.[0] ??
+          text;
+      else if (field.type === 'bool') data[field.key] = /^(بلی|بله|yes|true|1)$/i.test(text);
+      else if (field.type === 'ref')
+        // A reference is written by its name; the numeric id still works.
+        data[field.key] = /^\d+$/.test(text) ? text : `=${text}`;
+      else if (field.type === 'date')
+        data[field.key] = value instanceof Date ? value.toISOString().slice(0, 10) : text.slice(0, 10);
+      else if (field.type === 'month')
+        data[field.key] = value instanceof Date ? value.toISOString().slice(0, 7) : text.slice(0, 7);
+      else data[field.key] = text;
+    });
+    if (Object.keys(data).length) lines.push([index, data]);
+  });
+  return lines;
+}
+/** A named reference inside the same project (or a shared list such as the exchange offices). */
+async function referenceByName(sql: Sql, user: Actor, f: Field, name: string, project: unknown) {
+  const target = spec(f.ref!);
+  const where = target.scope ? 'name=$1' : 'name=$1 AND project_id=$2';
+  const [found] = await sql.query(
+    `SELECT id FROM ${target.table} WHERE ${where} AND archived_at IS NULL ORDER BY id LIMIT 1`,
+    target.scope ? [name] : [name, await projectAccess(sql, user, project)],
+  );
+  return found ? (found.id as number) : null;
+}
+function error_log(e: Error, req: FastifyRequest) {
+  console.error(JSON.stringify({ url: req.url, code: (e as { code?: string }).code, message: e.message }));
 }
 function asNumber(s: string, places = 2) {
   const exact = formatFixed(s, places).replace('−', '-');
@@ -224,8 +349,10 @@ export async function buildApp(db: Database, opts: AppOptions) {
     if (e.code === '57014')
       return send(503, 'راپور طول کشید. بازهٔ کوتاه‌تر یا فیلتر دقیق‌تر انتخاب کنید.');
     if (e.code === '23505') return send(409, 'این کد، نمبر یا نام قبلاً ثبت شده است.');
-    if (['23503', '23502', '23514', '22003', '22008', '22P02'].includes(e.code ?? ''))
+    if (['23503', '23502', '23514', '22003', '22008', '22P02'].includes(e.code ?? '')) {
+      if (process.env.DEBUG_SQL || local) error_log(e, resReq);
       return send(400, 'اطلاعات با قواعد این رکورد سازگار نیست. مقادیر و ارتباط‌ها را بررسی کنید.');
+    }
     if (e.statusCode && e.statusCode < 500)
       return send(
         e.statusCode,
@@ -307,6 +434,53 @@ export async function buildApp(db: Database, opts: AppOptions) {
       },
     );
   }
+  // ── Temporary build-phase data screen ────────────────────────────────────────────────────────
+  // Installs a sample ledger that covers every section, clears it again, or empties the whole
+  // installation, so the app can be tried and demonstrated before it is finished. It is reachable
+  // only on a local installation (the installed app or `start:embedded`), needs the administrator's
+  // own password for anything destructive, and takes a verified backup before it touches a row.
+  // Remove this block together with the Settings page once the build phase is over.
+  const labRoutes = local && db.engine === 'embedded' && db.path;
+  const dataLab = async (
+    req: FastifyRequest,
+    action: 'fill' | 'clear' | 'reset',
+  ): Promise<{ backup: string | null; samples: boolean }> => {
+    const u = await actor(req);
+    writer(u);
+    if (!labRoutes) fail(403, 'بخش داده‌های نمونه فقط در نصب محلی در دسترس است.');
+    const body = obj(req.body);
+    if (String(body.confirm ?? '') !== 'DATALAB') fail(400, 'تأیید عملیات ارسال نشد.');
+    // A password, not just a click: emptying an installation cannot be undone by accident.
+    const [account] = await db.query('SELECT password_hash FROM users WHERE id=$1', [u.id]);
+    if (!(await verifyPassword(body.password, account?.password_hash)))
+      fail(403, 'رمز عبور شما درست نیست.');
+    const directory = join(homedir(), 'Bonyaad', 'backups');
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const file = join(
+      directory,
+      `bonyaad-before-${action}-${new Date().toISOString().replace(/[:.]/g, '-')}.tar.gz`,
+    );
+    // The archive is written and read back before anything changes: a failed backup stops the reset.
+    const archive = await db.dumpDataDir!();
+    await writeFile(file, Buffer.from(await archive.arrayBuffer()), { mode: 0o600 });
+    const check = await openDb({
+      path: join(directory, `.verify-${process.pid}`),
+      loadDataDir: await openAsBlob(file),
+    });
+    try {
+      await check.query('SELECT 1 FROM schema_migrations LIMIT 1');
+    } finally {
+      await check.close();
+      await rm(join(directory, `.verify-${process.pid}`), { recursive: true, force: true });
+    }
+    const samples = action !== 'clear';
+    await db.transaction((sql) => clearData(sql, { samples }));
+    await audit(db, u.id, 'data_reset', 'installation', null, null, null, { samples, action });
+    return { backup: basename(file), samples };
+  };
+  app.post('/api/data-lab/fill', async (req) => dataLab(req, 'fill'));
+  app.post('/api/data-lab/clear', async (req) => dataLab(req, 'clear'));
+  app.post('/api/data-lab/reset', async (req) => dataLab(req, 'reset'));
   // The office's own interface settings. The window keeps a copy in localStorage and posts it here
   // after each change; on start the interface asks for this copy first, so the language, calendar and
   // theme survive a new browser profile, a reinstalled window or a recycled loopback port.
@@ -570,6 +744,19 @@ export async function buildApp(db: Database, opts: AppOptions) {
     };
   });
   app.get('/api/lookup/:key', async (req) => lookup(db, await actor(req), params(req).key, query(req)));
+  // The number the next save would get, shown in the form before it is written. Read-only: a form
+  // that is cancelled never skips a number.
+  app.get('/api/next/:key', async (req) => {
+    const u = await actor(req),
+      m = spec(params(req).key),
+      q = query(req);
+    const pid = await scope(db, u, m, q.project);
+    const data: Row = {};
+    if (typeof q.kind === 'string') data.kind = q.kind;
+    if (typeof q.doc_no === 'string') data.doc_no = digits(q.doc_no);
+    if (typeof q.code === 'string') data.code = digits(q.code);
+    return peekCounter(db, pid, params(req).key, m, data);
+  });
   app.get('/api/data/:key', async (req) => {
     const u = await actor(req),
       m = spec(params(req).key),
@@ -731,6 +918,87 @@ export async function buildApp(db: Database, opts: AppOptions) {
       }),
     );
   });
+  // CSV for a spreadsheet the office already has open, and for the tools that cannot read XLSX.
+  // Same columns, same filters and the same snapshot as the XLSX export; values stay as the file
+  // shows them (a label instead of a raw id, a readable option instead of a code).
+  app.get('/api/export-csv/:key', exportLimit, async (req, res) => {
+    const u = await actor(req),
+      key = params(req).key,
+      q = query(req),
+      m = spec(key),
+      p = await scope(db, u, m, q.project);
+    filter(m, p, q);
+    const columns = fieldsForExport(key, m);
+    const rows = await inSnapshot((sql) => csvRows(sql, m, p, q, columns));
+    const csv = rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
+    // The BOM makes Excel open a UTF-8 CSV with Persian text instead of mojibake.
+    return res
+      .type('text/csv; charset=utf-8')
+      .header('Content-Disposition', `attachment; filename="${key}.csv"`)
+      .send('\uFEFF' + csv);
+  });
+  // Filling a section from an Excel sheet: the office already keeps the list, so it hands the sheet
+  // over instead of retyping it. The header row is the same label the export writes; every row goes
+  // through the validation a typed record goes through. A row that cannot be saved is reported with
+  // its line number and nothing is written — a half-imported ledger is worse than a rejected file.
+  app.post(
+    '/api/import/:key',
+    { bodyLimit: 24 * 1024 * 1024, config: { rateLimit: { max: 6, timeWindow: '1 minute' } } },
+    async (req) => {
+      const u = await actor(req),
+        key = params(req).key,
+        m = spec(key);
+      writer(u);
+      if (!importable(key)) fail(400, 'برای این بخش ورودی اکسل در دسترس نیست؛ رکوردها را دستی ثبت کنید.');
+      const body = obj(req.body),
+        project = body.project;
+      const bytes = Buffer.from(String(body.file ?? ''), 'base64');
+      if (!bytes.length || bytes.length > 20 * 1024 * 1024)
+        fail(400, 'حجم فایل اکسل باید کمتر از ۲۰ مگابایت باشد.');
+      const book = new ExcelJS.Workbook();
+      try {
+        await book.xlsx.load(bytes as unknown as ExcelJS.Buffer);
+      } catch {
+        fail(400, 'فایل اکسل خوانده نشد؛ خروجی اکسل همین بخش را به‌عنوان قالب استفاده کنید.');
+      }
+      const sheet = book.worksheets[0];
+      if (!sheet) fail(400, 'فایل اکسل هیچ برگه‌ای ندارد.');
+      const lines = sheetRows(sheet, m);
+      if (!lines.length) fail(400, 'فایل اکسل هیچ ردیف داده‌ای ندارد.');
+      if (lines.length > 1000) fail(400, 'در هر بار حداکثر ۱۰۰۰ ردیف وارد کنید.');
+      const imported = await db.transaction(async (sql) => {
+        await scope(sql, u, m, project);
+        const ids: number[] = [];
+        for (const [line, data] of lines) {
+          // A reference is written by its name in the sheet and resolved before the normal save path.
+          for (const f of m.fields) {
+            const v = data[f.key];
+            if (f.type !== 'ref' || typeof v !== 'string' || !v.startsWith('=')) continue;
+            const found = await referenceByName(sql, u, f, v.slice(1), project);
+            if (!found) fail(400, `ردیف ${line}: ${f.label} «${v.slice(1)}» در این پروژه پیدا نشد.`);
+            data[f.key] = String(found);
+          }
+          try {
+            const row = await recordSave(
+              db,
+              u,
+              key,
+              m,
+              project,
+              null,
+              { data, requestId: randomUUID() },
+              sql,
+            );
+            if (row?.id) ids.push(row.id as number);
+          } catch (error) {
+            throw new AppError(400, `ردیف ${line}: ${(error as Error).message}`);
+          }
+        }
+        return ids.length;
+      });
+      return { imported };
+    },
+  );
   app.get('/api/report-export/:kind', exportLimit, async (req, res) => {
     const u = await actor(req),
       q = query(req),
