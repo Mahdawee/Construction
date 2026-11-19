@@ -294,9 +294,13 @@ export function Dialog({
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
+    // Whatever opened the dialog gets the focus back when it closes, so closing a record form does
+    // not drop a keyboard user at the top of the page with the whole rail to tab through again.
+    const opener = document.activeElement as HTMLElement | null;
     d.showModal();
     return () => {
       d.close();
+      opener?.focus?.();
     };
   }, []);
   return (

@@ -68,6 +68,7 @@ import {
   recordGet,
   recordList,
   recordSave,
+  oneProject,
   recordTotals,
   peekCounter,
   reviewExpense,
@@ -170,14 +171,15 @@ function csvCell(cell: string) {
 async function csvRows(
   sql: Sql,
   m: Module,
-  pid: number | null,
+  pid: number | null | 'all',
   q: Row,
   columns: string[],
+  allowed: number[] = [],
 ): Promise<string[][]> {
   const out: string[][] = [columns.map((k) => (k === 'currency' ? 'واحد پولی' : fieldFor(m, k).label))];
   let before: null | string | number = null;
   do {
-    const page = await recordList(sql, m, pid, { ...q, before, limit: 1000 }, 1000);
+    const page = await recordList(sql, m, pid, { ...q, before, limit: 1000 }, 1000, false, allowed);
     for (const row of page.rows) {
       out.push(
         columns.map((k) => {
@@ -877,30 +879,36 @@ export async function buildApp(db: Database, opts: AppOptions) {
     const u = await actor(req),
       m = spec(params(req).key),
       q = query(req);
-    const pid = await scope(db, u, m, q.project);
+    const field = oneProject(await scope(db, u, m, q.project), 'برای ثبت، یک پروژه انتخاب کنید.');
     const data: Row = {};
     if (typeof q.kind === 'string') data.kind = q.kind;
     if (typeof q.doc_no === 'string') data.doc_no = digits(q.doc_no);
     if (typeof q.code === 'string') data.code = digits(q.code);
-    return peekCounter(db, pid, params(req).key, m, data);
+    return peekCounter(db, field, params(req).key, m, data);
   });
+  // A list that carries its own project picker can ask for every project the reader can see; the
+  // ids come from that reader's own project list, so `all` never reaches a project they cannot open.
+  const readable = async (u: Actor) => (await visibleProjects(db, u)).map((p: Row) => p.id);
   app.get('/api/data/:key', async (req) => {
     const u = await actor(req),
       m = spec(params(req).key),
-      q = query(req);
-    return recordList(db, m, await scope(db, u, m, q.project), q, 100, q.totals === '1');
+      q = query(req),
+      pid = await scope(db, u, m, q.project);
+    return recordList(db, m, pid, q, 100, q.totals === '1', pid === 'all' ? await readable(u) : []);
   });
   app.get('/api/totals/:key', async (req) => {
     const u = await actor(req),
       m = spec(params(req).key),
-      q = query(req);
-    return recordTotals(db, m, await scope(db, u, m, q.project), q);
+      q = query(req),
+      pid = await scope(db, u, m, q.project);
+    return recordTotals(db, m, pid, q, pid === 'all' ? await readable(u) : []);
   });
   app.get('/api/data/:key/:id', async (req) => {
     const u = await actor(req),
       m = spec(params(req).key),
       q = query(req);
-    return fullRecord(db, m, id(params(req).id), await scope(db, u, m, q.project));
+    const pid = oneProject(await scope(db, u, m, q.project), 'برای دیدن یک سند، یک پروژه انتخاب کنید.');
+    return fullRecord(db, m, id(params(req).id), pid);
   });
   app.post('/api/data/:key', { bodyLimit: UPLOAD_LIMIT }, async (req, res) => {
     const key = params(req).key;
@@ -979,12 +987,14 @@ export async function buildApp(db: Database, opts: AppOptions) {
       m = spec(key),
       rid = id(params(req).id);
     if (!m.attach) fail(404, 'ضمیمه یافت نشد.');
-    const row = await recordGet(
-      db,
-      m,
-      rid,
-      key === 'company' ? null : await scope(db, u, m, query(req).project),
-    );
+    const pid =
+      key === 'company'
+        ? null
+        : oneProject(
+            await scope(db, u, m, query(req).project),
+            'برای دیدن یک ضمیمه، یک پروژه انتخاب کنید.',
+          );
+    const row = await recordGet(db, m, rid, pid);
     const [f] = row.file_id
       ? await db.query('SELECT name,mime,bytes FROM files WHERE id=$1', [row.file_id])
       : [];
@@ -1003,7 +1013,8 @@ export async function buildApp(db: Database, opts: AppOptions) {
       key = params(req).key,
       q = query(req),
       m = spec(key),
-      p = await scope(db, u, m, q.project);
+      p = await scope(db, u, m, q.project),
+      allowed = p === 'all' ? await readable(u) : [];
     const columns = [
       ...new Set([
         ...m.columns,
@@ -1011,7 +1022,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
         ...(m.fields.some((f) => f.key === 'currency') || key === 'payroll' ? ['currency'] : []),
       ]),
     ];
-    filter(m, p, q); // Validate filters before sending download headers.
+    filter(m, p, q, allowed); // Validate filters before sending download headers.
     return xlsx(res, key, (book, closed) =>
       inSnapshot(async (sql) => {
         await scope(sql, u, m, q.project);
@@ -1024,7 +1035,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
           exported = 0,
           truncated = false;
         do {
-          const page = await recordList(sql, m, p, { ...q, before, limit: 1000 }, 1000);
+          const page = await recordList(sql, m, p, { ...q, before, limit: 1000 }, 1000, false, allowed);
           for (const row of page.rows) {
             if (exported === 50000) {
               truncated = true;
@@ -1063,10 +1074,11 @@ export async function buildApp(db: Database, opts: AppOptions) {
       key = params(req).key,
       q = query(req),
       m = spec(key),
-      p = await scope(db, u, m, q.project);
-    filter(m, p, q);
+      p = await scope(db, u, m, q.project),
+      allowed = p === 'all' ? await readable(u) : [];
+    filter(m, p, q, allowed);
     const columns = fieldsForExport(key, m);
-    const rows = await inSnapshot((sql) => csvRows(sql, m, p, q, columns));
+    const rows = await inSnapshot((sql) => csvRows(sql, m, p, q, columns, allowed));
     const csv = rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
     // The BOM makes Excel open a UTF-8 CSV with Persian text instead of mojibake.
     return res

@@ -1093,13 +1093,17 @@ export function Records({
     account = params.get('account'),
     contract = params.get('contract'),
     machine = params.get('machine'),
-    allowed = m && (m.scope ? role === 'super_admin' : Boolean(project));
+    // A list can be opened across every project the reader can see — that is what the dashboard's
+    // «pending» figure counts, so the link into this page asks for the same scope and the number the
+    // reader clicked matches the rows they land on.
+    everyone = params.get('scope') === 'all' && !m?.scope,
+    allowed = m && (m.scope ? role === 'super_admin' : everyone || Boolean(project));
   useEffect(() => {
     setFilter(params.get('status') ?? '');
   }, [url.search]);
   useEffect(() => {
     setCursor([null]);
-  }, [q, filter, dates.from, dates.to, month, project, account, contract, machine, category]);
+  }, [q, filter, dates.from, dates.to, month, project, everyone, account, contract, machine, category]);
   useEffect(() => {
     if (
       params.get('new') === '1' &&
@@ -1117,7 +1121,7 @@ export function Records({
     }
   }, [flash]);
   const filters = {
-    project: m?.scope ? null : project,
+    project: m?.scope ? null : everyone ? 'all' : project,
     q,
     status: filter,
     ...dates,
@@ -1179,7 +1183,11 @@ export function Records({
     }
     setBusy(true);
     try {
-      const fresh = await api(`/api/data/${kind}/${row.id}` + query({ project }));
+      // A row read from an all-project list belongs to its own project: ask for it there, not in
+      // whichever project the header happens to have selected.
+      const fresh = await api(
+        `/api/data/${kind}/${row.id}` + query({ project: everyone ? row.project_id : project }),
+      );
       setModal({ action, row: fresh });
     } catch (e) {
       setError(message(e));
@@ -1438,6 +1446,7 @@ export function Records({
               <table>
                 <thead>
                   <tr>
+                    {everyone && <th>{t('records.project')}</th>}
                     {m.columns.map((k) => (
                       <th key={k}>{tt(fieldFor(m, k).label)}</th>
                     ))}
@@ -1447,6 +1456,11 @@ export function Records({
                 <tbody>
                   {res.data.rows.map((row) => (
                     <tr key={row.id}>
+                      {everyone && (
+                        <td className="leading-cell">
+                          {session.projects.find((p) => p.id === row.project_id)?.name ?? '—'}
+                        </td>
+                      )}
                       {m.columns.map((k, i) => (
                         <td className={i === 0 ? 'leading-cell' : ''} key={k}>
                           <Cell module={m} name={k} row={row} />

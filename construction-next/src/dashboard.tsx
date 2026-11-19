@@ -589,8 +589,9 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
               <span className="metric-icon amber">
                 <Clock3 size={21} />
               </span>
+              {/* The count is the whole office; the list it opens must be the same set. */}
               <Link
-                to="/m/expenses?status=pending"
+                to="/m/expenses?status=pending&scope=all"
                 aria-label={t('dashboard.pendingAria')}
                 className="metric-go"
               >

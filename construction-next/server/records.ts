@@ -34,13 +34,32 @@ export function spec(key: string): Module {
 }
 const ints = (n: unknown, title: string) => id(n, title);
 const validVersion = (body: Row) => id(body.version, 'نسخهٔ رکورد');
-export async function scope(tx: Sql, user: Actor, m: Module, project: unknown): Promise<number | null> {
+/**
+ * Which projects a request may read from: one project, or — for a list that carries its own project
+ * picker — every project the reader can see, when they ask for `all`.
+ *
+ * A list without a project used to be refused outright, so a screen that counts documents across
+ * the whole office (the dashboard) had no list to link to: its «pending» figure said six while the
+ * page it opened showed the two of the current project. `all` is what such a link asks for now.
+ */
+export async function scope(
+  tx: Sql,
+  user: Actor,
+  m: Module,
+  project: unknown,
+): Promise<number | 'all' | null> {
   if (m.scope === 'admin') {
     admin(user);
     return null;
   }
+  if (project === 'all') return 'all';
   return projectAccess(tx, user, project);
 }
+/** A request that acts on one document needs one project; `all` is only a reading scope. */
+export const oneProject = (
+  pid: number | 'all' | null,
+  message = 'برای این کار یک پروژه را انتخاب کنید.',
+): number | null => (pid === 'all' ? fail(400, message) : pid);
 function positive(v: unknown, title: string) {
   if (v == null || BigInt(String(v)) <= 0n) fail(400, `${title} باید بزرگ‌تر از صفر باشد.`);
 }
@@ -131,10 +150,12 @@ export async function recordGet(sql: Sql, m: Module, rid: number, pid: number | 
   );
   return row ?? fail(404, 'رکورد یافت نشد.');
 }
-export function filter(m: Module, pid: number | null, q: Row) {
+export function filter(m: Module, pid: number | null | 'all', q: Row, allowed: number[] = []) {
   const p: unknown[] = [];
   const conditions = ['t.archived_at IS NULL'];
-  if (pid !== null) conditions.push(`t.project_id=${bind(p, pid)}`);
+  // `all` means the projects this reader can see, never every project in the office.
+  if (pid === 'all') conditions.push(`t.project_id=ANY(${bind(p, allowed)}::integer[])`);
+  else if (pid !== null) conditions.push(`t.project_id=${bind(p, pid)}`);
   const term = searchTerm(q.q);
   if (term && m.search.length) {
     const document = m.search.map((c) => `coalesce(t.${c},'')`).join(' || chr(31) || ');
@@ -187,12 +208,13 @@ function addCursor(m: Module, token: unknown, conditions: string[], p: unknown[]
 export async function recordList(
   sql: Sql,
   m: Module,
-  pid: number | null,
+  pid: number | null | 'all',
   q: Row,
   max = 100,
   withTotals = false,
+  allowed: number[] = [],
 ) {
-  const { conditions, p } = filter(m, pid, q);
+  const { conditions, p } = filter(m, pid, q, allowed);
   if (q.before) addCursor(m, q.before, conditions, p);
   const size = limit(q.limit, 25, max),
     order = recordOrder(m);
@@ -220,7 +242,7 @@ export async function recordList(
   // statements are in flight together instead of one after the other.
   const [pageRows, totals] = await Promise.all([
     sql.query(statement, p),
-    wants ? recordTotals(sql, m, pid, q) : Promise.resolve(null),
+    wants ? recordTotals(sql, m, pid, q, allowed) : Promise.resolve(null),
   ]);
   const data = pageRows.slice(0, size),
     last = data.at(-1);
@@ -242,12 +264,20 @@ const totalled: Record<string, true> = {
   revenue: true,
   payroll: true,
 };
-export async function recordTotals(sql: Sql, m: Module, pid: number | null, q: Row) {
+export async function recordTotals(
+  sql: Sql,
+  m: Module,
+  pid: number | null | 'all',
+  q: Row,
+  allowed: number[] = [],
+) {
   if (!Object.hasOwn(totalled, m.table)) fail(404, 'جمع برای این بخش تعریف نشده است.');
-  const { conditions, p } = filter(m, pid, {
-    ...q,
-    status: m.table === 'expenses' ? 'approved' : q.status,
-  });
+  const { conditions, p } = filter(
+    m,
+    pid,
+    { ...q, status: m.table === 'expenses' ? 'approved' : q.status },
+    allowed,
+  );
   const amount = m.table === 'payroll' ? 'net' : 'amount';
   return sql.query(
     `SELECT t.currency,SUM(t.${amount}) AS total FROM ${m.table} t WHERE ${conditions.join(' AND ')} GROUP BY t.currency`,
@@ -674,7 +704,8 @@ export async function recordSave(
     : null;
   if ((key === 'company' || key === 'payroll') && !recordId) fail(405, 'ثبت مستقیم در این بخش مجاز نیست.');
   const save = async (sql: Sql) => {
-    const pid = await scope(sql, user, m, project);
+    // A save is always inside one project; `all` is a reading scope, not a place to write.
+    const pid = oneProject(await scope(sql, user, m, project), 'برای ثبت، یک پروژه انتخاب کنید.');
     if (requestId) {
       const [claimed] = await sql.query(
         `INSERT INTO create_requests (user_id,request_id,entity,project_id,payload_hash)
@@ -919,7 +950,10 @@ export async function recordArchive(
   archiver(user);
   if (key === 'company') fail(405, 'شرکت قابل بایگانی نیست.');
   return db.transaction(async (sql) => {
-    const pid = await scope(sql, user, m, project);
+    const pid = oneProject(
+      await scope(sql, user, m, project),
+      'برای بایگانی یک سند، یک پروژه انتخاب کنید.',
+    );
     const before = await recordGet(sql, m, rid, pid, true);
     if (validVersion(obj(raw)) !== before.version) fail(409, 'رکورد تغییر کرده است؛ فهرست را تازه کنید.');
     await sql.query(

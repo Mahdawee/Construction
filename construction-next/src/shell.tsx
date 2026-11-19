@@ -126,9 +126,6 @@ const subPages: Record<string, Key> = {
   '/audit': 'nav.audit',
   '/profile': 'nav.profile',
 };
-/** Which rail group a sub-page belongs to, so the group opens on it. */
-const subPageGroup = (path: string) =>
-  ['/m/sarafi'].includes(path) ? 'admin' : Object.hasOwn(subPages, path) ? 'admin' : null;
 export function Shell({
   session,
   project,
@@ -170,6 +167,31 @@ export function Shell({
   const { pathname, search } = useLocation(),
     nav = useNavigate(),
     menus = useRef<HTMLDivElement>(null);
+  // Moving to a page from somewhere else opens the group that holds it, so a link never lands on a
+  // page whose section is shut. The first render is skipped: a reload must not undo a fold the
+  // reader made, and a folded group still marks its caption when the page inside it is the one in
+  // view (see `holdsPage` below), so nothing is ever hidden without a sign.
+  const arrived = useRef(pathname);
+  useEffect(() => {
+    if (arrived.current === pathname) return;
+    arrived.current = pathname;
+    const group = groups.find(
+      (g) =>
+        g.entries.some(([u]) => u === pathname) ||
+        (g.id === 'admin' && adminExtra.some(([u]) => u === pathname)),
+    );
+    if (!group) return;
+    setFolded((old) => {
+      if (old[group.id] !== true) return old;
+      const next = { ...old, [group.id]: false };
+      try {
+        localStorage.setItem('bonyaad_nav_folded', JSON.stringify(next));
+      } catch {
+        /* A private window may refuse storage; opening still works for this visit. */
+      }
+      return next;
+    });
+  }, [pathname]);
   useEffect(() => {
     setOpen(false);
     setMenu('');
@@ -248,18 +270,21 @@ export function Shell({
             const extra = g.id === 'admin' ? adminExtra : [];
             // The group that contains the page in view is never folded away, whichever kind of
             // entry it is: the page must keep a visible mark in the rail.
+            // The group holding the page in view, kept as a mark so a folded group still says where
+            // the reader is. It no longer pins the group open: folding used to be ignored for
+            // exactly that group, so the one section you wanted out of the way could not be shut.
             const holdsPage =
               g.entries.some(([u]) => u === pathname) ||
-              subPageGroup(pathname) === g.id ||
-              extra.some(([u]) => u === pathname);
-            const isFolded = folded[g.id] === true && !holdsPage;
+              (g.id === 'admin' &&
+                (Object.hasOwn(subPages, pathname) || extra.some(([u]) => u === pathname)));
+            const isFolded = folded[g.id] === true;
             const GroupIcon = g.icon;
             const count = g.entries.length + extra.filter(([u]) => u !== '/settings').length;
             return (
               <div className={`nav-group ${isFolded ? 'folded' : ''}`} key={g.id}>
                 <button
                   type="button"
-                  className="nav-caption"
+                  className={'nav-caption' + (holdsPage ? ' holds-page' : '')}
                   aria-expanded={!isFolded}
                   aria-controls={`nav-${g.id}`}
                   title={t(g.label)}
@@ -408,7 +433,9 @@ export function Shell({
             {menu === 'bell' && (
               <div className="top-pop notify">
                 <div className="pop-note">{t('top.followUp')}</div>
-                <Link to="/m/expenses?status=pending">
+                {/* The count on the dashboard covers every project; this link asks for the same
+                    scope so the page it opens does not show a smaller number than the one clicked. */}
+                <Link to="/m/expenses?status=pending&scope=all">
                   <Bell size={16} /> {t('top.pendingReviews')} <ArrowLeft size={15} />
                 </Link>
                 <span className="pop-note">

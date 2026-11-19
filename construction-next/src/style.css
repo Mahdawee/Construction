@@ -585,6 +585,7 @@ input[type='search']::-webkit-search-cancel-button {
   border-top: 1px solid #ffffff0d;
 }
 .nav-caption {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -605,6 +606,19 @@ input[type='search']::-webkit-search-cancel-button {
 .nav-caption:hover {
   background: #ffffff09;
   color: #d7e4ee;
+}
+/* The caption of a folded group still says it holds the page on screen. */
+.nav-caption.holds-page {
+  color: #d7e4ee;
+}
+.nav-caption.holds-page::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  inline-size: 2px;
+  block-size: 15px;
+  border-radius: 2px;
+  background: var(--accent);
 }
 .nav-caption > span {
   flex: 1;

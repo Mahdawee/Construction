@@ -395,7 +395,10 @@ function MonthGrid({
 }) {
   const { t, n, monthName } = useI18n();
   const current = jalali ? (selected ? toJalali(fromIso(`${selected.slice(0, 7)}-01`)) : null) : null;
-  const gregorianYear = selected ? Number(selected.slice(0, 4)) : cursor.year;
+  // The year on screen is the grid's own cursor in both calendars. It used to be read back out of
+  // the chosen value in Gregorian mode, so the year arrows moved a number nothing displayed and
+  // picking a month always wrote the year the field already had.
+  const year = cursor.year;
   return (
     <>
       <div className="date-head">
@@ -407,7 +410,7 @@ function MonthGrid({
         >
           <ChevronRight size={16} />
         </button>
-        <strong>{n(jalali ? cursor.year : gregorianYear, { grouping: false })}</strong>
+        <strong>{n(year, { grouping: false })}</strong>
         <button
           type="button"
           className="icon-btn small"
@@ -419,11 +422,9 @@ function MonthGrid({
       </div>
       <div className="month-grid">
         {Array.from({ length: 12 }, (_, i) => i + 1).map((month) => {
-          const date = jalali
-            ? fromJalali({ year: cursor.year, month, day: 1 })
-            : new Date(gregorianYear, month - 1, 1);
+          const date = jalali ? fromJalali({ year, month, day: 1 }) : new Date(year, month - 1, 1);
           const isSelected = jalali
-            ? current?.year === cursor.year && current?.month === month
+            ? current?.year === year && current?.month === month
             : Boolean(selected) && selected.slice(0, 7) === iso(date).slice(0, 7);
           return (
             <button

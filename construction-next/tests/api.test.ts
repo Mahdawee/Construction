@@ -701,6 +701,48 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.ok(Array.isArray(ok.days) && ok.days.length === 31);
     });
 
+    await t.test('a list can span the projects the reader sees, and never anyone else’s', async () => {
+      // The dashboard counts pending bills across the whole office, so the page it links to must be
+      // able to list the same set — otherwise the number clicked and the rows shown disagree.
+      // Two bills, one in each project, so the office-wide list has something to span.
+      const acc = await post('kahta', { name: 'حساب بین‌پروژه‌ای', kind: 'S' });
+      await post(
+        'expenses',
+        { entry_date: date, payer: 'دفتر ساحه', account_id: acc.id, category_id: 1, amount: '50' },
+        admin,
+        p1,
+      );
+      await post(
+        'expenses',
+        { entry_date: date, payer: 'دفتر ساحه', account_id: otherAccount.id, category_id: 1, amount: '60' },
+        admin,
+        p2,
+      );
+      const office = await json(
+        'GET',
+        `/api/data/expenses?project=all&status=pending&totals=1`,
+        200,
+        admin,
+      );
+      const single = await json('GET', `/api/data/expenses?project=${p1}&status=pending`, 200, admin);
+      assert.ok(office.rows.length >= single.rows.length);
+      assert.ok(
+        office.rows.some((r: Row) => r.project_id === p2),
+        'the other project is included',
+      );
+      // A reader who only holds one project sees only that one, whatever they ask for.
+      const mine = await json('GET', `/api/data/expenses?project=all&status=pending&totals=1`, 200, viewer);
+      assert.ok(mine.rows.length > 0);
+      assert.ok(mine.rows.every((r: Row) => r.project_id === p1));
+      const ledger = await json('GET', `/api/data/receipts?project=all&totals=1`, 200, viewer);
+      assert.ok(ledger.rows.every((r: Row) => r.project_id === p1));
+      assert.ok(ledger.totals.length > 0, 'the currency totals follow the same scope');
+      // `all` is a reading scope: nothing is written or opened through it.
+      await json('GET', `/api/data/expenses/${single.rows[0].id}?project=all`, 400, admin);
+      await json('GET', `/api/next/expenses?project=all`, 400, admin);
+      await json('POST', `/api/data/kahta?project=all`, 400, admin, { data: { name: 'حساب بی‌پروژه' } });
+    });
+
     await t.test('the sarafi picker is readable by writers and closed to viewers', async () => {
       // A receipt or an exchange names the sarafi it went through, so the accountant filling that
       // form must be able to see the list. A viewer only reads, and the record itself stays admin.
