@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { modules, type Field, type Module } from '../shared/catalog';
+import { canWrite, modules, type Field, type Module } from '../shared/catalog';
 import { digits, inclusiveDays, parseFixed, roundDiv } from '../shared/values';
 import { bind, audit, type Sql, type Database, type Row } from './db';
 import {
@@ -263,7 +263,10 @@ export async function lookup(sql: Sql, user: Actor, key: string, q: Row) {
   if (!['kahta', 'customers', 'employees', 'contracts', 'machinery', 'categories', 'sarafi'].includes(key))
     fail(404, 'فهرست در دسترس نیست.');
   const m = spec(key);
-  if (key === 'sarafi') admin(user);
+  // Reading the sarafi list is how a receipt, an exchange or a revenue names the house it was paid
+  // through, so anyone allowed to write those forms has to be able to pick from it. Managing the
+  // record itself — creating, editing, archiving — stays with the administrator.
+  if (key === 'sarafi' && !canWrite(user.role)) fail(403, 'دسترسی شما فقط برای مشاهده است.');
   const p: unknown[] = [];
   const where = ['t.archived_at IS NULL'];
   if (!m.scope) where.push(`t.project_id=${bind(p, await projectAccess(sql, user, q.project))}`);
@@ -438,6 +441,22 @@ async function saveMachines(sql: Sql, pid: number, cid: number, raw: unknown) {
 }
 export async function fullRecord(sql: Sql, m: Module, rid: number, pid: number | null) {
   const row = await recordGet(sql, m, rid, pid);
+  // A sarafi lives outside any one project but keeps an account in each, so its detail carries the
+  // name of every account it holds and the standing balance per currency. That is what makes the
+  // page a management screen for the sarafi rather than a second copy of its name.
+  if (m.table === 'sarafi')
+    row.accounts = await sql.query(
+      `SELECT k.id, k.code, k.project_id, p.name AS project_label,
+              COALESCE(SUM(l.debit - l.credit) FILTER (WHERE l.currency='AFN'), 0)::text AS afn,
+              COALESCE(SUM(l.debit - l.credit) FILTER (WHERE l.currency='USD'), 0)::text AS usd
+         FROM kahta k
+         LEFT JOIN projects p ON p.id = k.project_id
+         LEFT JOIN ledger l ON l.account_id = k.id AND l.project_id = k.project_id
+        WHERE k.owner_type = 'sarafi' AND k.owner_id = $1 AND k.archived_at IS NULL
+        GROUP BY k.id, k.code, k.project_id, p.name
+        ORDER BY p.name NULLS LAST, k.code`,
+      [rid],
+    );
   if (m.table === 'contracts')
     row.machines = await sql.query(
       'SELECT a.*,m.name AS machine_label FROM contract_machines a JOIN machinery m ON m.id=a.machine_id WHERE a.contract_id=$1 AND a.project_id=$2 ORDER BY m.name,m.id',

@@ -12,8 +12,11 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sun,
+  SunMedium,
   Moon,
   Monitor,
+  Landmark,
+  UserRound,
   Users,
   Building2,
   FolderKanban,
@@ -27,7 +30,7 @@ import {
 } from 'lucide-react';
 import { usePrefs } from './prefs';
 import { useI18n, type Key } from './i18n';
-import { ACCENTS, LANGS, TIMEZONES, type Lang, type Preferences } from './i18n/preferences';
+import { ACCENTS, LANGS, THEMES, TIMEZONES, type Lang, type Preferences } from './i18n/preferences';
 import { Dialog, Empty, ErrorBox, Loading, PageTitle } from './ui';
 import { api, message, useRemote, type Row, type Session } from './api';
 
@@ -420,6 +423,54 @@ function Backups({ session }: { session: Session }) {
   );
 }
 
+/** A small drawing of what a theme looks like, so the choice is made by eye and not by name. */
+function ThemePreview({ id }: { id: string }) {
+  return (
+    <span className={`theme-preview ${id}`} aria-hidden="true">
+      <i className="tp-side" />
+      <i className="tp-bar" />
+      <i className="tp-line" />
+      <i className="tp-line short" />
+      <i className="tp-pill" />
+    </span>
+  );
+}
+
+/** One settings area: a heading, an explanation and its controls, in a card the rail can jump to. */
+function SettingsSection({
+  id,
+  icon,
+  title,
+  hint,
+  children,
+}: {
+  id: string;
+  icon: React.ReactNode;
+  title: string;
+  hint: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="panel settings-card" id={`set-${id}`}>
+      <header>
+        {icon}
+        <div>
+          <h2>{title}</h2>
+          <p>{hint}</p>
+        </div>
+      </header>
+      {children}
+    </section>
+  );
+}
+
+const THEME_ICONS = {
+  sun: Sun,
+  moon: Moon,
+  monitor: Monitor,
+  'sun-medium': SunMedium,
+} as const;
+
 export function AppSettings({ session }: { session: Session }) {
   const { prefs, update, reset, i18n } = usePrefs();
   const { t, n, date, dateTime, otherDate, monthName } = i18n;
@@ -430,6 +481,21 @@ export function AppSettings({ session }: { session: Session }) {
     setTimeout(() => setSaved(false), 1600);
   };
   const sample = new Date();
+  // The sections are listed once and used twice: as the rail on the side and as the cards below,
+  // so a new section cannot end up in one place and be missing from the other.
+  const sections: { id: string; label: string; icon: React.ReactNode }[] = [
+    { id: 'look', label: t('settings.appearance'), icon: <Palette size={17} /> },
+    { id: 'language', label: t('settings.language'), icon: <Languages size={17} /> },
+    { id: 'time', label: t('settings.datetime'), icon: <CalendarClock size={17} /> },
+    { id: 'behaviour', label: t('settings.logic'), icon: <SlidersHorizontal size={17} /> },
+    { id: 'pages', label: t('settings.pagesTitle'), icon: <LayoutGrid size={17} /> },
+    { id: 'data', label: t('settings.dataTitle'), icon: <Database size={17} /> },
+  ];
+  const jump = (id: string) => {
+    const target = document.getElementById(`set-${id}`);
+    target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    target?.querySelector<HTMLElement>('h2')?.focus?.();
+  };
   return (
     <main className="page settings-page">
       <PageTitle
@@ -453,279 +519,340 @@ export function AppSettings({ session }: { session: Session }) {
         }
       />
 
-      <div className="settings-grid" id="settings-cards">
-        <section className="panel settings-card">
-          <header>
-            <Palette size={18} />
-            <h2>{t('settings.appearance')}</h2>
-          </header>
-          <div className="setting">
-            <span>{t('settings.theme')}</span>
-            <Segmented
-              label={t('settings.theme')}
-              value={prefs.theme}
-              onChange={(theme) => change({ theme })}
-              options={[
-                { value: 'light', label: t('settings.theme.light'), icon: <Sun size={15} /> },
-                { value: 'dark', label: t('settings.theme.dark'), icon: <Moon size={15} /> },
-                { value: 'system', label: t('settings.theme.system'), icon: <Monitor size={15} /> },
-              ]}
-            />
-          </div>
-          <div className="setting">
-            <span>{t('settings.accent')}</span>
-            <div className="swatches">
-              {ACCENTS.map((a) => (
-                <button
-                  key={a.id}
-                  type="button"
-                  className={`swatch ${a.id} ${prefs.accent === a.id ? 'selected' : ''}`}
-                  aria-label={a.label}
-                  aria-pressed={prefs.accent === a.id}
-                  title={a.label}
-                  onClick={() => change({ accent: a.id })}
-                >
-                  {prefs.accent === a.id && <Check size={14} />}
-                </button>
-              ))}
-            </div>
-          </div>
-          <div className="setting">
-            <span>
-              <Type size={15} /> {t('settings.fontSize')}
-            </span>
-            <Segmented
-              label={t('settings.fontSize')}
-              value={prefs.fontSize}
-              onChange={(fontSize) => change({ fontSize })}
-              options={[
-                { value: 13, label: t('settings.fontSize.small') },
-                { value: 14, label: t('settings.fontSize.normal') },
-                { value: 16, label: t('settings.fontSize.large') },
-              ]}
-            />
-          </div>
-          <div className="setting">
-            <span>{t('settings.density')}</span>
-            <Segmented
-              label={t('settings.density')}
-              value={prefs.density}
-              onChange={(density) => change({ density })}
-              options={[
-                { value: 'comfortable', label: t('settings.density.comfortable') },
-                { value: 'compact', label: t('settings.density.compact') },
-              ]}
-            />
-          </div>
-        </section>
-
-        <section className="panel settings-card">
-          <header>
-            <Languages size={18} />
-            <h2>{t('settings.language')}</h2>
-          </header>
-          <p className="muted">{t('settings.languageHint')}</p>
-          <div className="lang-grid">
-            {LANGS.map((l) => (
-              <button
-                key={l.id}
-                type="button"
-                className={`lang-card ${prefs.lang === l.id ? 'selected' : ''}`}
-                aria-pressed={prefs.lang === l.id}
-                onClick={() => change({ lang: l.id as Lang })}
-              >
-                <strong>{l.native}</strong>
-                <small>{l.dir === 'rtl' ? t('settings.direction.rtl') : t('settings.direction.ltr')}</small>
-                {prefs.lang === l.id && <Check size={15} />}
-              </button>
-            ))}
-          </div>
-          <div className="setting">
-            <span>
-              <Globe2 size={15} /> {t('settings.digits')}
-            </span>
-            <Segmented
-              label={t('settings.digits')}
-              value={prefs.digits}
-              onChange={(digits) => change({ digits })}
-              options={[
-                { value: 'native', label: t('settings.digits.native') },
-                { value: 'latin', label: t('settings.digits.latin') },
-              ]}
-            />
-            {prefs.lang === 'en' && <small className="muted">{t('settings.digits.englishHint')}</small>}
-          </div>
-        </section>
-
-        <section className="panel settings-card">
-          <header>
-            <CalendarClock size={18} />
-            <h2>{t('settings.datetime')}</h2>
-          </header>
-          <div className="setting">
-            <span>{t('settings.calendar')}</span>
-            <Segmented
-              label={t('settings.calendar')}
-              value={prefs.dates}
-              onChange={(dates) => change({ dates })}
-              options={[
-                { value: 'jalali', label: t('settings.calendar.jalali') },
-                { value: 'gregorian', label: t('settings.calendar.gregorian') },
-              ]}
-            />
-          </div>
-          <div className="setting">
-            <span>
-              <Globe2 size={15} /> {t('settings.timezone')}
-            </span>
-            <select
-              value={prefs.timezone}
-              aria-label={t('settings.timezone')}
-              onChange={(e) => change({ timezone: e.target.value })}
-            >
-              {TIMEZONES.map((z) => (
-                <option key={z} value={z}>
-                  {z.replace('_', ' ')}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="setting">
-            <span>
-              <Clock3 size={15} /> {t('settings.clock')}
-            </span>
-            <Segmented
-              label={t('settings.clock')}
-              value={prefs.clock}
-              onChange={(clock) => change({ clock })}
-              options={[
-                { value: 24 as const, label: t('settings.clock.24') },
-                { value: 12 as const, label: t('settings.clock.12') },
-              ]}
-            />
-          </div>
-          <div className="live-sample">
-            <small>{t('settings.previewHint')}</small>
-            <strong>
-              {date(sample)} <small className="date-alt">{otherDate(sample)}</small>
-            </strong>
-            <span>{dateTime(sample)}</span>
-            <span>
-              {monthName(i18n.prefs.dates === 'jalali' ? 8 : 11)} ·{' '}
-              {i18n.prefs.dates === 'jalali' ? `${n(1404)} · ` : ''}
-              {n(1250000)}
-            </span>
-          </div>
-        </section>
-
-        <section className="panel settings-card">
-          <header>
-            <SlidersHorizontal size={18} />
-            <h2>{t('settings.logic')}</h2>
-          </header>
-          <div className="setting">
-            <span>{t('settings.startPage')}</span>
-            <Segmented
-              label={t('settings.startPage')}
-              value={prefs.startPage}
-              onChange={(startPage) => change({ startPage })}
-              options={[
-                { value: 'remember', label: t('settings.startPage.remember') },
-                { value: 'dashboard', label: t('settings.startPage.dashboard') },
-              ]}
-            />
-          </div>
-          <div className="setting">
-            <span>{t('settings.notifyLicense')}</span>
-            <button
-              type="button"
-              className={`switch ${prefs.licenseBanner ? 'on' : ''}`}
-              role="switch"
-              aria-checked={prefs.licenseBanner}
-              aria-label={t('settings.notifyLicense')}
-              onClick={() => change({ licenseBanner: !prefs.licenseBanner })}
-            >
-              <i />
+      <div className="settings-layout">
+        <nav className="settings-rail" aria-label={t('settings.title')}>
+          {sections.map((s) => (
+            <button key={s.id} type="button" onClick={() => jump(s.id)}>
+              {s.icon}
+              <span>{s.label}</span>
             </button>
-          </div>
-          <div className="setting">
-            <span>{t('settings.docs')}</span>
-            <div className="row-actions">
-              <Link className="btn compact" to="/license">
-                <ShieldCheck size={15} /> {t('nav.license')}
-              </Link>
-              <a className="btn compact" href="bonyaad://tools/data">
-                <Wrench size={15} /> {t('settings.dataTool')}
-              </a>
-            </div>
-          </div>
-          <small className="muted">{t('settings.docsHint')}</small>
-        </section>
+          ))}
+        </nav>
 
-        <section className="panel settings-card wide">
-          <header>
-            <LayoutGrid size={18} />
-            <h2>{t('nav.settings')}</h2>
-          </header>
-          <div className="settings-links">
-            <Link to="/settings">
-              <SlidersHorizontal size={18} />
-              <span>
-                <strong>{t('nav.appSettings')}</strong>
-                <small>{t('settings.subtitle')}</small>
-              </span>
-            </Link>
-            {session.user?.role === 'super_admin' && (
-              <>
-                <Link to="/m/company">
-                  <Building2 size={18} />
+        <div className="settings-grid" id="settings-cards">
+          <div className="settings-flow">
+            <SettingsSection
+              id="look"
+              icon={<Palette size={18} />}
+              title={t('settings.appearance')}
+              hint={t('settings.appearanceHint')}
+            >
+              {/* The theme is chosen by looking at it: each option draws the canvas, the rail and a
+                few lines in its own colours under the name. */}
+              <div className="theme-grid" role="group" aria-label={t('settings.theme')}>
+                {THEMES.map((th) => {
+                  const Icon = THEME_ICONS[th.icon];
+                  const on = prefs.theme === th.id;
+                  return (
+                    <button
+                      key={th.id}
+                      type="button"
+                      aria-pressed={on}
+                      className={`theme-card ${on ? 'selected' : ''}`}
+                      onClick={() => change({ theme: th.id })}
+                    >
+                      <ThemePreview id={th.id} />
+                      <span className="theme-meta">
+                        <strong>
+                          <Icon size={14} /> {t(th.label as Key)}
+                        </strong>
+                        <small>{t(th.hint as Key)}</small>
+                      </span>
+                      {on && <Check className="theme-check" size={15} />}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="setting inline">
+                <span>
+                  <Palette size={15} /> {t('settings.accent')}
+                </span>
+                <div className="swatches">
+                  {ACCENTS.map((a) => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      className={`swatch ${a.id} ${prefs.accent === a.id ? 'selected' : ''}`}
+                      aria-label={a.label}
+                      aria-pressed={prefs.accent === a.id}
+                      title={a.label}
+                      onClick={() => change({ accent: a.id })}
+                    >
+                      {prefs.accent === a.id && <Check size={14} />}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="setting-row">
+                <div className="setting">
                   <span>
-                    <strong>{t('nav.company')}</strong>
-                    <small>{t('nav.companySettings')}</small>
+                    <Type size={15} /> {t('settings.fontSize')}
+                  </span>
+                  <Segmented
+                    label={t('settings.fontSize')}
+                    value={prefs.fontSize}
+                    onChange={(fontSize) => change({ fontSize })}
+                    options={[
+                      { value: 13, label: t('settings.fontSize.small') },
+                      { value: 14, label: t('settings.fontSize.normal') },
+                      { value: 16, label: t('settings.fontSize.large') },
+                    ]}
+                  />
+                </div>
+                <div className="setting">
+                  <span>{t('settings.density')}</span>
+                  <Segmented
+                    label={t('settings.density')}
+                    value={prefs.density}
+                    onChange={(density) => change({ density })}
+                    options={[
+                      { value: 'comfortable', label: t('settings.density.comfortable') },
+                      { value: 'compact', label: t('settings.density.compact') },
+                    ]}
+                  />
+                </div>
+              </div>
+            </SettingsSection>
+
+            <SettingsSection
+              id="language"
+              icon={<Languages size={18} />}
+              title={t('settings.language')}
+              hint={t('settings.languageHint')}
+            >
+              <div className="lang-grid">
+                {LANGS.map((l) => (
+                  <button
+                    key={l.id}
+                    type="button"
+                    className={`lang-card ${prefs.lang === l.id ? 'selected' : ''}`}
+                    aria-pressed={prefs.lang === l.id}
+                    onClick={() => change({ lang: l.id as Lang })}
+                  >
+                    <strong>{l.native}</strong>
+                    <small>
+                      {l.dir === 'rtl' ? t('settings.direction.rtl') : t('settings.direction.ltr')}
+                    </small>
+                    {prefs.lang === l.id && <Check size={15} />}
+                  </button>
+                ))}
+              </div>
+              <div className="setting">
+                <span>
+                  <Globe2 size={15} /> {t('settings.digits')}
+                </span>
+                <Segmented
+                  label={t('settings.digits')}
+                  value={prefs.digits}
+                  onChange={(digits) => change({ digits })}
+                  options={[
+                    { value: 'native', label: t('settings.digits.native') },
+                    { value: 'latin', label: t('settings.digits.latin') },
+                  ]}
+                />
+                {prefs.lang === 'en' && <small className="muted">{t('settings.digits.englishHint')}</small>}
+              </div>
+            </SettingsSection>
+
+            <SettingsSection
+              id="time"
+              icon={<CalendarClock size={18} />}
+              title={t('settings.datetime')}
+              hint={t('settings.datetimeHint')}
+            >
+              <div className="setting">
+                <span>{t('settings.calendar')}</span>
+                <Segmented
+                  label={t('settings.calendar')}
+                  value={prefs.dates}
+                  onChange={(dates) => change({ dates })}
+                  options={[
+                    { value: 'jalali', label: t('settings.calendar.jalali') },
+                    { value: 'gregorian', label: t('settings.calendar.gregorian') },
+                  ]}
+                />
+              </div>
+              <div className="setting-row">
+                <div className="setting">
+                  <span>
+                    <Globe2 size={15} /> {t('settings.timezone')}
+                  </span>
+                  <select
+                    value={prefs.timezone}
+                    aria-label={t('settings.timezone')}
+                    onChange={(e) => change({ timezone: e.target.value })}
+                  >
+                    {TIMEZONES.map((z) => (
+                      <option key={z} value={z}>
+                        {z.replace('_', ' ')}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="setting">
+                  <span>
+                    <Clock3 size={15} /> {t('settings.clock')}
+                  </span>
+                  <Segmented
+                    label={t('settings.clock')}
+                    value={prefs.clock}
+                    onChange={(clock) => change({ clock })}
+                    options={[
+                      { value: 24 as const, label: t('settings.clock.24') },
+                      { value: 12 as const, label: t('settings.clock.12') },
+                    ]}
+                  />
+                </div>
+              </div>
+              <div className="live-sample">
+                <small>{t('settings.previewHint')}</small>
+                <strong>
+                  {date(sample)} <small className="date-alt">{otherDate(sample)}</small>
+                </strong>
+                <span>{dateTime(sample)}</span>
+                <span>
+                  {monthName(i18n.prefs.dates === 'jalali' ? 8 : 11)} ·{' '}
+                  {i18n.prefs.dates === 'jalali' ? `${n(1404)} · ` : ''}
+                  {n(1250000)}
+                </span>
+              </div>
+            </SettingsSection>
+
+            <SettingsSection
+              id="behaviour"
+              icon={<SlidersHorizontal size={18} />}
+              title={t('settings.logic')}
+              hint={t('settings.logicHint')}
+            >
+              <div className="setting">
+                <span>{t('settings.startPage')}</span>
+                <Segmented
+                  label={t('settings.startPage')}
+                  value={prefs.startPage}
+                  onChange={(startPage) => change({ startPage })}
+                  options={[
+                    { value: 'remember', label: t('settings.startPage.remember') },
+                    { value: 'dashboard', label: t('settings.startPage.dashboard') },
+                  ]}
+                />
+              </div>
+              <div className="setting switch-row">
+                <span>{t('settings.notifyLicense')}</span>
+                <button
+                  type="button"
+                  className={`switch ${prefs.licenseBanner ? 'on' : ''}`}
+                  role="switch"
+                  aria-checked={prefs.licenseBanner}
+                  aria-label={t('settings.notifyLicense')}
+                  onClick={() => change({ licenseBanner: !prefs.licenseBanner })}
+                >
+                  <i />
+                </button>
+              </div>
+              <div className="setting switch-row">
+                <span>{t('settings.navHints')}</span>
+                <button
+                  type="button"
+                  className={`switch ${prefs.navHints ? 'on' : ''}`}
+                  role="switch"
+                  aria-checked={prefs.navHints}
+                  aria-label={t('settings.navHints')}
+                  onClick={() => change({ navHints: !prefs.navHints })}
+                >
+                  <i />
+                </button>
+              </div>
+              <small className="muted">{t('settings.navHintsHint')}</small>
+            </SettingsSection>
+
+            <SettingsSection
+              id="pages"
+              icon={<LayoutGrid size={18} />}
+              title={t('settings.pagesTitle')}
+              hint={t('settings.pagesHint')}
+            >
+              <div className="settings-links">
+                {session.user?.role === 'super_admin' && (
+                  <>
+                    <Link to="/m/company">
+                      <Building2 size={18} />
+                      <span>
+                        <strong>{t('nav.company')}</strong>
+                        <small>{t('nav.companySettings')}</small>
+                      </span>
+                    </Link>
+                    <Link to="/m/sarafi">
+                      <Landmark size={18} />
+                      <span>
+                        <strong>{t('nav.sarafi')}</strong>
+                        <small>{t('settings.sarafiHint')}</small>
+                      </span>
+                    </Link>
+                    <Link to="/m/categories">
+                      <SlidersHorizontal size={18} />
+                      <span>
+                        <strong>{t('nav.categories')}</strong>
+                        <small>{t('nav.ledger')}</small>
+                      </span>
+                    </Link>
+                    <Link to="/m/projects">
+                      <FolderKanban size={18} />
+                      <span>
+                        <strong>{t('nav.projects')}</strong>
+                        <small>{t('nav.accessSettings')}</small>
+                      </span>
+                    </Link>
+                    <Link to="/users">
+                      <Users size={18} />
+                      <span>
+                        <strong>{t('nav.users')}</strong>
+                        <small>{t('nav.accessSettings')}</small>
+                      </span>
+                    </Link>
+                    <Link to="/audit">
+                      <History size={18} />
+                      <span>
+                        <strong>{t('nav.audit')}</strong>
+                        <small>{t('nav.activities')}</small>
+                      </span>
+                    </Link>
+                  </>
+                )}
+                <Link to="/profile">
+                  <UserRound size={18} />
+                  <span>
+                    <strong>{t('nav.profile')}</strong>
+                    <small>{t('settings.profileHint')}</small>
                   </span>
                 </Link>
-                <Link to="/m/categories">
-                  <SlidersHorizontal size={18} />
+                <Link to="/license">
+                  <ShieldCheck size={18} />
                   <span>
-                    <strong>{t('nav.categories')}</strong>
-                    <small>{t('nav.ledger')}</small>
+                    <strong>{t('nav.license')}</strong>
+                    <small>{t('license.title')}</small>
                   </span>
                 </Link>
-                <Link to="/m/projects">
-                  <FolderKanban size={18} />
+                <a href="bonyaad://tools/data">
+                  <Wrench size={18} />
                   <span>
-                    <strong>{t('nav.projects')}</strong>
-                    <small>{t('nav.accessSettings')}</small>
+                    <strong>{t('settings.dataTool')}</strong>
+                    <small>{t('settings.docsHint')}</small>
                   </span>
-                </Link>
-                <Link to="/users">
-                  <Users size={18} />
-                  <span>
-                    <strong>{t('nav.users')}</strong>
-                    <small>{t('nav.accessSettings')}</small>
-                  </span>
-                </Link>
-                <Link to="/audit">
-                  <History size={18} />
-                  <span>
-                    <strong>{t('nav.audit')}</strong>
-                    <small>{t('nav.activities')}</small>
-                  </span>
-                </Link>
-              </>
-            )}
-            <Link to="/license">
-              <ShieldCheck size={18} />
-              <span>
-                <strong>{t('nav.license')}</strong>
-                <small>{t('license.title')}</small>
-              </span>
-            </Link>
+                </a>
+              </div>
+            </SettingsSection>
           </div>
-          <small className="muted">{t('settings.docsHint')}</small>
-        </section>
-        <Backups session={session} />
-        <DataLab session={session} />
+          <section className="settings-section wide" id="set-data">
+            <h2 className="settings-band">
+              <Database size={17} /> {t('settings.dataTitle')}
+              <small>{t('settings.dataHint')}</small>
+            </h2>
+            <div className="settings-grid inner">
+              <Backups session={session} />
+              <DataLab session={session} />
+            </div>
+          </section>
+        </div>
       </div>
     </main>
   );

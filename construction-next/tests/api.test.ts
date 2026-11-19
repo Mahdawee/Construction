@@ -685,6 +685,16 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.deepEqual(foreign, []);
     });
 
+    await t.test('the sarafi picker is readable by writers and closed to viewers', async () => {
+      // A receipt or an exchange names the sarafi it went through, so the accountant filling that
+      // form must be able to see the list. A viewer only reads, and the record itself stays admin.
+      const list = await json('GET', `/api/lookup/sarafi?project=${p1}`, 200, manager);
+      assert.ok(Array.isArray(list));
+      await json('GET', `/api/lookup/sarafi?project=${p1}`, 200, accountant);
+      await json('GET', `/api/lookup/sarafi?project=${p1}`, 403, viewer);
+      await json('POST', '/api/data/sarafi', 403, accountant, { data: { name: 'صرافی بدون اجازه' } });
+    });
+
     await t.test('first-run guide reads real progress and never borrows another project', async () => {
       const p3 = (
         await json('POST', '/api/data/projects', 201, admin, {
@@ -879,6 +889,32 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
 
       assert.equal(sarafiPage.balance_afn, '500000', 'the sarafi holds the afghanis we handed over');
       assert.equal(sarafiPage.balance_usd, '-7000', 'and has paid out the dollars it sold us');
+
+      // The sarafi is a managed party: its full profile is editable, searchable, and its card
+      // reports every account it holds with the same balance the account list shows.
+      const profile = await patch('sarafi', sarafi, {
+        name: 'صرافی آزمون شمال',
+        contact: 'حاجی نور',
+        phone: '0799000111',
+        address: 'سرای شهزاده، کابل',
+        identity_no: 'JZ-7712',
+        email: 'north@example.test',
+      });
+      assert.equal(profile.contact, 'حاجی نور');
+      assert.equal(profile.address, 'سرای شهزاده، کابل', 'the new profile columns really persist');
+      for (const term of ['0799000111', 'JZ-7712', 'شمال']) {
+        const hit = await list('sarafi', admin, null, '&q=' + encodeURIComponent(term));
+        assert.ok(
+          hit.rows.some((r: Row) => r.id === sarafi.id),
+          `a sarafi is found by «${term}»`,
+        );
+      }
+      const card = await json('GET', `/api/data/sarafi/${sarafi.id}`, 200, admin);
+      assert.equal(card.accounts.length, 1, 'one account, in the project the deal was made in');
+      assert.equal(card.accounts[0].id, sarafiPage.id);
+      assert.equal(card.accounts[0].project_label, 'کارگاه آزمایشی اول');
+      assert.equal(card.accounts[0].afn, '500000');
+      assert.equal(card.accounts[0].usd, '-7000');
 
       // Two currencies cannot be the same currency.
       await json('POST', `/api/data/exchange?project=${p1}`, 400, admin, {

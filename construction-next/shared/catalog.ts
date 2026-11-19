@@ -302,7 +302,7 @@ export const modules: Record<string, Module> = {
     fields: [
       entry,
       ref('sarafi_id', 'شرکت صرافی', 'sarafi', true),
-      ref('account_id', 'حساب کهاته (حسابی که پول از آن داده می‌شود)', 'kahta', true),
+      ref('account_id', 'حساب کهاته (منبع پول)', 'kahta', true),
       num('from_amount', 'مبلغ داده‌شده', 'money', true),
       pick('from_currency', 'واحد پولی داده‌شده', currencies, 'AFN'),
       num('to_amount', 'مبلغ گرفته‌شده', 'money', true),
@@ -629,9 +629,11 @@ export const modules: Record<string, Module> = {
     table: 'sarafi',
     title: 'شرکت‌های صرافی',
     singular: 'شرکت صرافی',
-    hint: 'هر صرافی یک حساب کهاته در هر پروژه دارد؛ بیلانس آن نشان می‌دهد چقدر پول نزد صرافی است.',
+    hint: 'نام، مشخصات و حساب کهاتهٔ هر صرافی یا فروشنده؛ بیلانس حساب نشان می‌دهد چقدر پول نزد او است.',
     scope: 'admin',
     counter: 'code',
+    // A sarafi is a party the office keeps money with, so the record carries everything the office
+    // needs to reach it and the account it posts to — nothing is hidden behind another screen.
     fields: [
       pick(
         'kind',
@@ -646,11 +648,14 @@ export const modules: Record<string, Module> = {
       text('name', 'نام صرافی / فروشنده', true),
       text('contact', 'شخص رابط'),
       text('phone', 'شماره تماس'),
+      text('address', 'آدرس'),
+      text('identity_no', 'نمبر تذکره / جواز'),
+      text('email', 'ایمیل'),
       enabled(),
       notes,
     ],
     columns: ['code', 'name', 'contact', 'phone', 'active'],
-    search: ['name', 'contact'],
+    search: ['name', 'contact', 'phone', 'identity_no', 'code'],
   },
   company: {
     table: 'company',

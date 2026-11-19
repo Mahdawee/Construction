@@ -4,6 +4,7 @@ import {
   Archive,
   Check,
   ClipboardCheck,
+  Copy,
   Download,
   Eye,
   FilePlus2,
@@ -30,6 +31,7 @@ import {
 import { formatFixed, parseFixed, roundDiv, today } from '../shared/values';
 import { api, message, query, useDebounce, useRemote, type PageRows, type Row, type Session } from './api';
 import {
+  Badge,
   Cell,
   Dialog,
   Empty,
@@ -127,7 +129,8 @@ function FieldInput({
         value={String(v || '')}
         onChange={(e) => change(e.target.value)}
       >
-        <option value="">{t('common.search')}</option>
+        {/* An empty option is a choice ("none"), not a search box — the field is a select. */}
+        <option value="">{f.required ? t('common.choose') : '—'}</option>
         {f.options?.map(([value, l]) => (
           <option key={value} value={value}>
             {l}
@@ -906,6 +909,140 @@ function AccountDialog({
   );
 }
 
+/**
+ * The card of one sarafi: who it is, how to reach it, and — the part the office actually needs —
+ * the account it holds in every project with its standing balance in both currencies. Editing is
+ * one button away and reuses the normal record form, so there is only one place a sarafi is typed.
+ */
+function SarafiDialog({
+  row,
+  project,
+  session,
+  onClose,
+  onEdit,
+}: {
+  row: Row;
+  project: number | null;
+  session: Session;
+  onClose: () => void;
+  onEdit: () => void;
+}) {
+  const { t, tt } = useI18n();
+  const i18n = useI18n();
+  const r = useRemote<Row>(`/api/data/sarafi/${row.id}`);
+  const [copied, setCopied] = useState('');
+  const accounts: Row[] = r.data?.accounts ?? [];
+  const details: [string, unknown][] = [
+    [tt('نوع'), row.kind === 'vendor' ? tt('فروشنده') : tt('صرافی')],
+    [tt('کد'), row.code],
+    [tt('شخص رابط'), row.contact],
+    [tt('شماره تماس'), row.phone],
+    [tt('آدرس'), row.address],
+    [tt('نمبر جواز / تذکره'), row.identity_no],
+    [tt('ایمیل'), row.email],
+    [tt('ملاحظات'), row.notes],
+  ];
+  return (
+    <Dialog title={row.name} hint={tt('شرکت صرافی')} onClose={onClose} wide>
+      <div className="dialog-body stack">
+        <dl className="fact-grid">
+          {details.map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd className={value ? '' : 'muted'}>{value ? String(value) : '—'}</dd>
+            </div>
+          ))}
+          <div>
+            <dt>{tt('فعال')}</dt>
+            <dd>
+              <Badge value={row.active ? 'ok' : 'off'} label={row.active ? tt('فعال') : tt('غیرفعال')} />
+            </dd>
+          </div>
+        </dl>
+        <h3 className="section-head">{t('records.sarafiAccounts')}</h3>
+        {r.loading ? (
+          <Loading />
+        ) : r.error ? (
+          <ErrorBox text={r.error} />
+        ) : accounts.length ? (
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>{tt('پروژه')}</th>
+                  <th>{tt('حساب کهاته')}</th>
+                  <th>{tt('بیلانس (AFN)')}</th>
+                  <th>{tt('بیلانس (USD)')}</th>
+                  <th>{tt('عملیات')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {accounts.map((a) => (
+                  <tr key={a.id}>
+                    <td>{a.project_label ?? '—'}</td>
+                    <td className="leading-cell">
+                      {a.code} · {row.name}
+                    </td>
+                    <td>
+                      <Money value={a.afn} currency="AFN" />
+                    </td>
+                    <td>
+                      <Money value={a.usd} currency="USD" />
+                    </td>
+                    <td>
+                      <div className="row-actions small-actions">
+                        <Link className="btn compact" to={`/m/kahta?account=${a.id}`} onClick={onClose}>
+                          {t('records.statement')}
+                        </Link>
+                        <Link className="btn compact" to={`/m/receipts?account=${a.id}`} onClick={onClose}>
+                          {t('nav.receipts')}
+                        </Link>
+                        <Link className="btn compact" to={`/m/exchange?sarafi=${row.id}`} onClick={onClose}>
+                          {t('nav.exchange')}
+                        </Link>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <Empty title={t('records.sarafiNoAccount')} description={t('records.sarafiNoAccountHint')} />
+        )}
+        <div className="dialog-foot">
+          {copied && <span className="good">{copied}</span>}
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              const text = [row.name, row.contact, row.phone].filter(Boolean).join(' · ');
+              void navigator.clipboard
+                ?.writeText(text)
+                .then(() => setCopied(t('records.copied')))
+                .catch(() => setCopied(''));
+            }}
+          >
+            <Copy size={16} /> {t('records.copyContact')}
+          </button>
+          {project ? null : <span className="muted">{i18n.n(accounts.length)}</span>}
+          <button
+            type="button"
+            className="btn primary"
+            onClick={onEdit}
+            disabled={!canWrite(session.user!.role)}
+          >
+            <Pencil size={16} /> {t('records.edit')}
+          </button>
+          <button type="button" className="btn" onClick={onClose}>
+            {t('common.close')}
+          </button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
 export function Records({
   kind,
   project,
@@ -1022,7 +1159,7 @@ export function Records({
   };
   const rowAction = async (action: string, row: Row) => {
     setError('');
-    if (['archive', 'review', 'account'].includes(action)) {
+    if (['archive', 'review', 'account', 'sarafi'].includes(action)) {
       setModal({ action, row });
       return;
     }
@@ -1303,7 +1440,14 @@ export function Records({
                             aria-label={t('records.view')}
                             title={m.print ? t('records.viewPrint') : t('records.view')}
                             disabled={busy}
-                            onClick={() => void rowAction(kind === 'kahta' ? 'account' : 'view', row)}
+                            onClick={() =>
+                              // A kahta and a sarafi both open their own card: the account and every
+                              // figure the office would otherwise have to look up in another screen.
+                              void rowAction(
+                                kind === 'kahta' ? 'account' : kind === 'sarafi' ? 'sarafi' : 'view',
+                                row,
+                              )
+                            }
                           >
                             {m.print ? <Printer size={16} /> : <Eye size={16} />}
                           </button>
@@ -1383,6 +1527,15 @@ export function Records({
       )}
       {modal?.action === 'account' && modal.row && (
         <AccountDialog project={project} row={modal.row} role={role} onClose={close} />
+      )}
+      {modal?.action === 'sarafi' && modal.row && (
+        <SarafiDialog
+          row={modal.row}
+          project={project}
+          session={session}
+          onClose={close}
+          onEdit={() => setModal({ action: 'edit', row: modal.row })}
+        />
       )}
     </main>
   );

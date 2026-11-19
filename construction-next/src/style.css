@@ -59,6 +59,86 @@
   --accent-soft: #f0ecfb;
   --accent-ink: #3d2b7d;
 }
+/* ── Daylight: the field theme ─────────────────────────────────────────────────────────────────
+   Built for a bright room and for standing on site with the sun on the screen. The canvas is pushed
+   almost to white and the ink almost to black so the contrast ratio is far above AA; secondary text
+   is a real dark grey rather than a light one; rules and borders are heavier, because a hairline
+   disappears in sunlight; and every accent is deepened so coloured numbers stay readable. Nothing
+   here is a tint of the light theme — it is a palette of its own, and it covers the same tokens. */
+:root[data-theme='daylight'] {
+  --ink: #08131d;
+  --muted: #2a3b4c;
+  --line: #93a9bd;
+  --surface: #ffffff;
+  --canvas: #e8eff6;
+  --nav: #0a2233;
+  --nav-dark: #061a28;
+  --nav-ink: #eef6fc;
+  --teal: #07564b;
+  --teal-dark: #043f37;
+  --teal-light: #d9efe9;
+  --shadow: 0 1px 2px #0b20314d, 0 8px 20px -12px #0b203166;
+  --shadow-pop: 0 16px 44px -18px #0b203180;
+  --gold: #8a5008;
+  --gold-soft: #fdeccd;
+  --danger: #8a1f2b;
+  --danger-soft: #ffe4e7;
+  --ok: #07564b;
+  --ok-soft: #d9efe9;
+  --warn: #7a4406;
+  --warn-soft: #fdedd2;
+  color-scheme: light;
+}
+:root[data-theme='daylight'][data-accent='emerald'] {
+  --accent: #07564b;
+  --accent-strong: #043f37;
+  --accent-soft: #d9efe9;
+  --accent-ink: #032e28;
+}
+:root[data-theme='daylight'][data-accent='azure'] {
+  --accent: #0a4a92;
+  --accent-strong: #06386f;
+  --accent-soft: #dcebfb;
+  --accent-ink: #04264c;
+}
+:root[data-theme='daylight'][data-accent='amber'] {
+  --accent: #8a4a04;
+  --accent-strong: #6b3902;
+  --accent-soft: #fdeacf;
+  --accent-ink: #4d2901;
+}
+:root[data-theme='daylight'][data-accent='violet'] {
+  --accent: #4c33a0;
+  --accent-strong: #3b2680;
+  --accent-soft: #e6e0fb;
+  --accent-ink: #291a5e;
+}
+/* Heavier furniture: borders and controls that are a hint in the office are a requirement in the sun. */
+:root[data-theme='daylight'] body {
+  font-weight: 550;
+}
+:root[data-theme='daylight'] .panel,
+:root[data-theme='daylight'] .card {
+  box-shadow: 0 1px 2px #0b20312e;
+}
+:root[data-theme='daylight'] thead th {
+  background: #dde7f0;
+}
+:root[data-theme='daylight'] tbody tr + tr td {
+  border-block-start-color: #c3d2df;
+}
+:root[data-theme='daylight'] input,
+:root[data-theme='daylight'] select,
+:root[data-theme='daylight'] textarea,
+:root[data-theme='daylight'] .btn {
+  border-width: 1.5px;
+}
+:root[data-theme='daylight'] th {
+  color: var(--ink);
+}
+:root[data-theme='daylight'] .badge {
+  font-weight: 800;
+}
 :root[data-theme='dark'] {
   /* A warm charcoal rather than pure black: easier on the eye in an evening office and still
      deep enough for white text to clear 12:1 contrast. */
@@ -468,15 +548,88 @@ input[type='search']::-webkit-search-cancel-button {
   scrollbar-color: #355267 transparent;
   padding: 0 12px 14px;
 }
+/* A group is a folder. Its caption is the handle: an icon, the area's name, how many pages it holds
+   and a caret that turns as it opens. The count is what makes the closed state trustworthy — a
+   folded area still says it is not empty. */
 .nav-group + .nav-group {
-  margin-top: 11px;
+  margin-top: 3px;
+  padding-top: 3px;
+  border-top: 1px solid #ffffff0d;
 }
 .nav-caption {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  inline-size: 100%;
   color: #a3b6c7;
   font-size: 10.5px;
-  font-weight: 650;
-  padding: 8px 10px 4px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  padding: 8px 10px;
+  margin: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: start;
   white-space: nowrap;
+  cursor: pointer;
+}
+.nav-caption:hover {
+  background: #ffffff09;
+  color: #d7e4ee;
+}
+.nav-caption > span {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nav-caption small {
+  flex: none;
+  min-inline-size: 19px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #ffffff12;
+  color: #b9cbd9;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 17px;
+  text-align: center;
+}
+.nav-caret {
+  flex: none;
+  transition: transform 0.16s ease;
+}
+.nav-group.folded .nav-caret {
+  transform: rotate(-90deg);
+}
+[dir='rtl'] .nav-group.folded .nav-caret {
+  transform: rotate(90deg);
+}
+.nav-items {
+  padding-inline-start: 3px;
+  padding-block: 1px 5px;
+}
+.nav-items[hidden] {
+  display: none;
+}
+.nav-link.sub {
+  min-height: 32px;
+  font-size: 11.5px;
+  padding-inline-start: 18px;
+  color: #b3c4d3;
+}
+.nav-link.sub::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 7px;
+  inline-size: 5px;
+  block-size: 5px;
+  border-radius: 50%;
+  background: #5a7488;
+}
+.nav-link.sub.selected::before {
+  background: #91d9c7;
 }
 .nav-link {
   position: relative;
@@ -706,9 +859,21 @@ input[type='search']::-webkit-search-cancel-button {
   }
   .min-nav .brand > div,
   .min-nav .workspace > div:last-child,
-  .min-nav .nav-caption,
+  .min-nav .nav-caption > span,
+  .min-nav .nav-caption small,
+  .min-nav .nav-caret,
   .min-nav .nav-link > span,
   .min-nav .sidebar-foot > div:last-child {
+    display: none;
+  }
+  /* Narrow rail: the group is just its icon, and its pages are always listed, so the icon is a
+     heading rather than a handle. */
+  .min-nav .nav-caption {
+    justify-content: center;
+    padding-inline: 0;
+    cursor: default;
+  }
+  .min-nav .nav-link.sub {
     display: none;
   }
   .min-nav .nav-link,
@@ -3627,4 +3792,425 @@ td .date-stack {
   margin-inline-end: auto;
   font-size: 10.5px;
   text-align: start;
+}
+
+/* ── One party's card (sarafi, and any other record opened as a card) ────────────────────────── */
+/* Facts read as a two-column list of labels and values, sized from the content so a long address
+   wraps under its own label instead of pushing the next one off the panel. */
+.fact-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 10px 16px;
+  margin: 0;
+  padding: 13px 15px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--canvas) 60%, var(--surface));
+}
+.fact-grid > div {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+.fact-grid dt {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.fact-grid dd {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.dialog-body .section-head {
+  margin: 6px 0 0;
+  font-size: 14px;
+}
+
+/* ── Settings: a rail, then sections ─────────────────────────────────────────────────────────────
+   Settings was one long scroll of equal cards, so finding a switch meant reading everything. It is
+   now two columns: a sticky rail that names each area and jumps to it, and the sections themselves,
+   each with a heading and one line saying what it holds. A wide screen gets the rail; a narrow one
+   simply stacks, because a rail that scrolls away is worse than none. */
+.settings-layout {
+  display: grid;
+  grid-template-columns: 210px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.settings-rail {
+  position: sticky;
+  inset-block-start: 78px;
+  display: grid;
+  gap: 3px;
+  padding: 9px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.settings-rail button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: none;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 650;
+  text-align: start;
+}
+.settings-rail button:hover {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border-color: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+.settings-rail svg {
+  flex: none;
+  color: var(--accent);
+}
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
+  gap: 15px;
+  align-items: start;
+}
+.settings-grid.inner {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
+}
+.settings-grid .settings-section {
+  grid-column: 1/-1;
+}
+.settings-card.wide,
+.settings-section.wide {
+  grid-column: 1/-1;
+}
+/* A section heading: the icon, the name, and a quiet line that says what the section decides. */
+.settings-card header {
+  align-items: flex-start;
+}
+.settings-card header > div {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+.settings-card header h2 {
+  font-size: 15.5px;
+  line-height: 1.3;
+}
+.settings-card header p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.settings-card header > svg {
+  margin-top: 2px;
+  flex: none;
+}
+.settings-band {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--accent);
+}
+.scroll-margin,
+.settings-card[id] {
+  scroll-margin-block-start: 76px;
+}
+/* Two small settings side by side, so a row of three-line controls does not become five screens. */
+.setting-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 12px;
+}
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.switch-row > span {
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+/* The theme cards: each one is a drawing of the app in that theme, so the choice is made by eye. */
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 158px), 1fr));
+  gap: 10px;
+}
+.theme-card {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  padding: 9px;
+  border: 1.5px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  text-align: start;
+}
+.theme-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+.theme-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.theme-preview {
+  position: relative;
+  display: block;
+  block-size: 62px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #f4f7f9;
+  border: 1px solid #dbe4ec;
+}
+.theme-preview i {
+  position: absolute;
+  display: block;
+  border-radius: 3px;
+}
+.theme-preview .tp-side {
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: 26%;
+  background: #14273a;
+}
+.theme-preview .tp-bar {
+  inset-block-start: 7px;
+  inset-inline-start: 32%;
+  inline-size: 44%;
+  block-size: 6px;
+  background: #152535;
+  opacity: 0.75;
+}
+.theme-preview .tp-line {
+  inset-block-start: 22px;
+  inset-inline-start: 32%;
+  inline-size: 60%;
+  block-size: 2px;
+  background: #5b6c7c;
+  opacity: 0.6;
+}
+.theme-preview .tp-line.short {
+  inset-block-start: 31px;
+  inline-size: 44%;
+}
+.theme-preview .tp-pill {
+  inset-block-start: 40px;
+  inset-inline-start: 32%;
+  inline-size: 26px;
+  block-size: 11px;
+  background: #0f6a5c;
+}
+.theme-preview.dark {
+  background: #0f141a;
+  border-color: #26333f;
+}
+.theme-preview.dark .tp-side {
+  background: #060b10;
+}
+.theme-preview.dark .tp-bar {
+  background: #dbe6ee;
+}
+.theme-preview.dark .tp-line {
+  background: #9fb0bf;
+}
+.theme-preview.dark .tp-pill {
+  background: #3fc4a8;
+}
+/* Daylight preview: near-white paper, black ink, a deep green button and a heavier rule, which is
+   exactly what the theme does to the real screens. */
+.theme-preview.daylight {
+  background: #ffffff;
+  border-color: #a9bccd;
+}
+.theme-preview.daylight .tp-side {
+  background: #071a27;
+}
+.theme-preview.daylight .tp-bar {
+  background: #000000;
+  opacity: 0.9;
+}
+.theme-preview.daylight .tp-line {
+  background: #1b2a38;
+  opacity: 0.9;
+}
+.theme-preview.daylight .tp-pill {
+  background: #043f37;
+}
+.theme-preview.system {
+  background: linear-gradient(90deg, #f4f7f9 0 52%, #0f141a 52% 100%);
+  border-color: #7c8ea0;
+}
+.theme-preview.system .tp-side {
+  background: linear-gradient(90deg, #152535 0 40%, #060b10 40% 100%);
+}
+.theme-preview.system .tp-bar {
+  background: #152535;
+  opacity: 0.8;
+}
+.theme-preview.system .tp-pill {
+  background: linear-gradient(90deg, #0f6a5c 0 50%, #3fc4a8 50% 100%);
+}
+.theme-meta {
+  display: grid;
+  gap: 1px;
+  min-inline-size: 0;
+}
+.theme-meta strong {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+}
+.theme-meta small {
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+.theme-check {
+  position: absolute;
+  inset-block-start: 12px;
+  inset-inline-end: 12px;
+  padding: 2px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  box-sizing: content-box;
+}
+@media (max-width: 1000px) {
+  .settings-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .settings-rail {
+    position: static;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .settings-rail button {
+    padding: 6px 10px;
+    font-size: 11.5px;
+  }
+}
+.settings-links.two-col {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+}
+.settings-band small {
+  margin-inline-start: 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+/* The five cards above the data band flow in two columns without stretching each other: a short
+   card stays short and the next one moves up into the gap, instead of a row waiting for its tallest
+   member. */
+@media (min-width: 1001px) {
+  .settings-flow {
+    grid-column: 1/-1;
+    column-count: 2;
+    column-gap: 15px;
+    display: block;
+  }
+  .settings-flow > .settings-card {
+    display: block;
+    break-inside: avoid;
+    margin-block-end: 15px;
+    grid-column: auto;
+    inline-size: 100%;
+  }
+}
+.settings-links {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+}
+/* The switch is 44×25: as a flex child in a container that says `display:grid` on `.setting`, it
+   was being stretched to half the height. It is a fixed-size control, so it says so. */
+.switch {
+  align-self: center;
+  block-size: 25px;
+  flex: 0 0 44px;
+  inline-size: 44px;
+  max-block-size: 25px;
+}
+.setting.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+/* The preview is a drawing of a small window, not text: it keeps one direction in both languages,
+   otherwise the rail jumps from side to side and the four cards stop being comparable. */
+.theme-preview {
+  direction: ltr;
+}
+/* Two switches in a row would touch and read as one control, so each row keeps its own line. */
+.settings-card .setting.switch-row {
+  padding-block: 9px;
+  border-block-end: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+.settings-card .setting.switch-row:last-of-type {
+  border-block-end: 0;
+  padding-block-end: 2px;
+}
+.settings-card > .setting,
+.settings-card > .setting-row,
+.settings-card > .theme-grid,
+.settings-card > .lang-grid,
+.settings-card > .settings-links,
+.settings-card > small.muted,
+.settings-card > .live-sample {
+  margin-block-start: 12px;
+}
+.settings-card .setting-row .setting {
+  margin-block-start: 0;
+}
+/* In the narrow rail a group icon and a page icon are the same size and the same shape, so a group
+   reads as just another page. The area heading is drawn smaller and quieter: it is a separator, not
+   a destination, and clicking it does nothing in this width. */
+.min-nav .nav-caption svg {
+  inline-size: 13px;
+  block-size: 13px;
+  opacity: 0.5;
+}
+.min-nav .nav-caption:hover {
+  background: none;
+}
+.min-nav .nav-group.folded .nav-items {
+  display: block;
+}
+/* Terse mode: the same areas, tighter. A bookkeeper who knows the rail by heart can drop the count
+   chips and the extra breathing room and fit more of it above the fold. */
+.side-nav.terse .nav-caption {
+  padding-block: 6px;
+  font-size: 10px;
+}
+.side-nav.terse .nav-link {
+  min-height: 32px;
+  font-size: 12px;
+}
+.side-nav.terse .nav-group + .nav-group {
+  margin-top: 1px;
+  padding-top: 1px;
+}
+/* The parent of the page in view: it says "you are inside me" with a mark, not with a filled row,
+   so exactly one row in the rail ever looks current. */
+.side-nav .nav-link.holds {
+  color: #ffffff;
+  font-weight: 700;
+}
+.side-nav .nav-link.holds::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: -4px;
+  inline-size: 3px;
+  block-size: 12px;
+  border-radius: 3px;
+  background: #4a6b7e;
 }

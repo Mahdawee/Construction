@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Link, Route, Routes, useParams } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, Route, Routes, useParams } from 'react-router-dom';
 import '@fontsource-variable/vazirmatn';
 import '@fontsource-variable/inter';
 import './style.css';
@@ -108,6 +108,10 @@ function App() {
       <Suspense fallback={fallback}>
         <Routes>
           <Route path="/" element={<Dashboard project={project} role={session.user.role} />} />
+          {/* A saved bookmark to the sign-in or setup page, opened by someone already signed in,
+              used to fall through to "page not found". It belongs on the workspace instead. */}
+          <Route path="/login" element={<Navigate to="/" replace />} />
+          <Route path="/setup" element={<Navigate to="/" replace />} />
           <Route
             path="/m/:kind"
             element={<RecordRoute project={project} session={session} reload={() => reload()} />}

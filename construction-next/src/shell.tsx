@@ -9,6 +9,7 @@ import {
   CalendarCheck,
   ChartNoAxesCombined,
   ChevronDown,
+  FolderKanban,
   CircleHelp,
   ClipboardCheck,
   ClipboardList,
@@ -16,8 +17,10 @@ import {
   Construction,
   FileSignature,
   FileText,
+  History,
   Gauge,
   HandCoins,
+  Landmark,
   LayoutGrid,
   LogOut,
   MapPin,
@@ -25,6 +28,7 @@ import {
   Receipt,
   Settings,
   ShieldCheck,
+  SlidersHorizontal,
   Truck,
   UserRound,
   Users,
@@ -42,18 +46,25 @@ import { usePrefs } from './prefs';
 import { LicenseBanner } from './license-banner';
 
 type NavItem = [string, string, Key, LucideIcon];
-// The sidebar carries the daily work only. Every administrative page now lives under one
-// "Settings" entry, which keeps the rail short and stops it from reading like a sitemap.
-const groups: { label: Key; entries: NavItem[] }[] = [
+/** A group of the rail. `hint` is what the section holds, shown when the group is collapsed. */
+type NavGroup = { id: string; label: Key; icon: LucideIcon; entries: NavItem[] };
+// The rail is read top-down as the office works: what happened, where the money is, what the site
+// does, who works, and — last — the housekeeping. Each area folds, and the choice is remembered, so
+// a bookkeeper who never touches payroll can keep that part closed for good.
+const groups: NavGroup[] = [
   {
-    label: 'nav.workspace',
+    id: 'work',
+    label: 'nav.group.work',
+    icon: LayoutGrid,
     entries: [
       ['/', 'nav.dashboard', 'nav.dashboard', LayoutGrid],
       ['/reports', 'nav.reports', 'nav.reports', ChartNoAxesCombined],
     ],
   },
   {
-    label: 'nav.ledger',
+    id: 'money',
+    label: 'nav.group.money',
+    icon: Wallet,
     entries: [
       ['/m/receipts', 'nav.receipts', 'nav.receipts', Wallet],
       ['/m/expenses', 'nav.expenses', 'nav.expenses', Receipt],
@@ -64,7 +75,9 @@ const groups: { label: Key; entries: NavItem[] }[] = [
     ],
   },
   {
-    label: 'nav.operations',
+    id: 'site',
+    label: 'nav.group.site',
+    icon: Truck,
     entries: [
       ['/m/customers', 'nav.customers', 'nav.customers', Users],
       ['/m/contracts', 'nav.contracts', 'nav.contracts', FileSignature],
@@ -74,7 +87,9 @@ const groups: { label: Key; entries: NavItem[] }[] = [
     ],
   },
   {
-    label: 'nav.hr',
+    id: 'people',
+    label: 'nav.group.people',
+    icon: Users,
     entries: [
       ['/m/employees', 'nav.employees', 'nav.employees', Users],
       ['/attendance', 'nav.attendance', 'nav.attendance', CalendarCheck],
@@ -83,12 +98,23 @@ const groups: { label: Key; entries: NavItem[] }[] = [
     ],
   },
   {
-    label: 'nav.settings',
+    id: 'admin',
+    label: 'nav.group.admin',
+    icon: Settings,
     entries: [
+      ['/m/sarafi', 'nav.sarafi', 'nav.sarafi', Landmark],
       ['/settings', 'nav.appSettings', 'nav.settings', Settings],
       ['/license', 'nav.license', 'nav.license', ShieldCheck],
     ],
   },
+];
+/** The housekeeping pages that live inside Settings; the rail shows them under its own heading. */
+const adminExtra: NavItem[] = [
+  ['/m/company', 'nav.company', 'nav.company', Building2],
+  ['/m/categories', 'nav.categories', 'nav.categories', SlidersHorizontal],
+  ['/m/projects', 'nav.projects', 'nav.projects', FolderKanban],
+  ['/users', 'nav.users', 'nav.users', UserRound],
+  ['/audit', 'nav.audit', 'nav.audit', History],
 ];
 /** Pages reachable from Settings; used for the breadcrumb and the active state. */
 const subPages: Record<string, Key> = {
@@ -100,6 +126,9 @@ const subPages: Record<string, Key> = {
   '/audit': 'nav.audit',
   '/profile': 'nav.profile',
 };
+/** Which rail group a sub-page belongs to, so the group opens on it. */
+const subPageGroup = (path: string) =>
+  ['/m/sarafi'].includes(path) ? 'admin' : Object.hasOwn(subPages, path) ? 'admin' : null;
 export function Shell({
   session,
   project,
@@ -117,6 +146,26 @@ export function Shell({
     [narrow, setNarrow] = useState(() => localStorage.getItem('bonyaad_nav') === 'small'),
     [menu, setMenu] = useState(''),
     [err, setErr] = useState('');
+  // A rail group is a folder: it remembers being closed, except that the group holding the page in
+  // front of the reader is always open, so collapsing never hides where they are.
+  const [folded, setFolded] = useState<Record<string, boolean>>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('bonyaad_nav_folded') ?? '{}');
+      return saved && typeof saved === 'object' ? saved : {};
+    } catch {
+      return {};
+    }
+  });
+  const toggleGroup = (id: string) =>
+    setFolded((old) => {
+      const next = { ...old, [id]: !old[id] };
+      try {
+        localStorage.setItem('bonyaad_nav_folded', JSON.stringify(next));
+      } catch {
+        /* A private window may refuse storage; folding still works for this visit. */
+      }
+      return next;
+    });
   const prefs = usePrefs().prefs;
   const { pathname, search } = useLocation(),
     nav = useNavigate(),
@@ -215,28 +264,70 @@ export function Shell({
             <small>{t('nav.workspace')}</small>
           </div>
         </div>
-        <nav className="side-nav" aria-label={t('nav.settings')}>
-          {groups.map((g) => (
-            <div className="nav-group" key={g.label}>
-              <div className="nav-caption">{t(g.label)}</div>
-              {g.entries.map(([url, , labelKey, Icon]) => (
-                <NavLink
-                  key={url}
-                  end={url === '/'}
-                  to={url}
-                  title={t(labelKey)}
-                  className={({ isActive }) =>
-                    isActive || (url === '/settings' && pathname in subPages)
-                      ? 'nav-link selected'
-                      : 'nav-link'
-                  }
+        <nav className={`side-nav ${prefs.navHints ? '' : 'terse'}`} aria-label={t('nav.workspace')}>
+          {groups.map((g) => {
+            // A sub-page of Settings is shown inside the Settings group, and keeps that group open.
+            const extra = g.id === 'admin' ? adminExtra : [];
+            // The group that contains the page in view is never folded away, whichever kind of
+            // entry it is: the page must keep a visible mark in the rail.
+            const holdsPage =
+              g.entries.some(([u]) => u === pathname) ||
+              subPageGroup(pathname) === g.id ||
+              extra.some(([u]) => u === pathname);
+            const isFolded = folded[g.id] === true && !holdsPage;
+            const GroupIcon = g.icon;
+            const count = g.entries.length + extra.filter(([u]) => u !== '/settings').length;
+            return (
+              <div className={`nav-group ${isFolded ? 'folded' : ''}`} key={g.id}>
+                <button
+                  type="button"
+                  className="nav-caption"
+                  aria-expanded={!isFolded}
+                  aria-controls={`nav-${g.id}`}
+                  title={t(g.label)}
+                  onClick={() => toggleGroup(g.id)}
                 >
-                  <Icon size={18} />
-                  <span>{t(labelKey)}</span>
-                </NavLink>
-              ))}
-            </div>
-          ))}
+                  <GroupIcon size={15} />
+                  <span>{t(g.label)}</span>
+                  {prefs.navHints && <small>{t('nav.count').replace('{n}', String(count))}</small>}
+                  <ChevronDown className="nav-caret" size={15} />
+                </button>
+                <div className="nav-items" id={`nav-${g.id}`} hidden={isFolded}>
+                  {g.entries.map(([url, , labelKey, Icon]) => (
+                    <NavLink
+                      key={url}
+                      end={url === '/'}
+                      to={url}
+                      title={t(labelKey)}
+                      className={({ isActive }) =>
+                        isActive
+                          ? 'nav-link selected'
+                          : url === '/settings' && Object.hasOwn(subPages, pathname)
+                            ? // The settings page is not open, one of its pages is: it reads as the
+                              // area you are inside rather than as a second current page.
+                              'nav-link holds'
+                            : 'nav-link'
+                      }
+                    >
+                      <Icon size={17} />
+                      <span>{t(labelKey)}</span>
+                    </NavLink>
+                  ))}
+                  {extra.map(([url, , labelKey, Icon]) => (
+                    <NavLink
+                      key={url}
+                      to={url}
+                      title={t(labelKey)}
+                      className={({ isActive }) => (isActive ? 'nav-link sub selected' : 'nav-link sub')}
+                    >
+                      <Icon size={16} />
+                      <span>{t(labelKey)}</span>
+                    </NavLink>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
         </nav>
         <div className="sidebar-foot">
           <div className="side-foot-icon">

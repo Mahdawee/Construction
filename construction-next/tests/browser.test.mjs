@@ -171,6 +171,43 @@ test('RTL browser flows, XLSX/print, and no cached accounting data', { timeout: 
     await machineOption.first().click();
     await page.getByRole('heading', { name: /CAT 320D/ }).waitFor();
 
+    // The rail is grouped and each group folds. The fold is remembered across a reload, and the
+    // group that holds the page in view is always open, so a page is never hidden by a stale fold.
+    const people = page.locator('.nav-caption', { hasText: 'منابع بشری' });
+    await people.click();
+    assert.equal(await people.getAttribute('aria-expanded'), 'false');
+    await page.reload();
+    await page.locator('.side-nav').waitFor();
+    assert.equal(
+      await page.locator('.nav-caption', { hasText: 'منابع بشری' }).getAttribute('aria-expanded'),
+      'false',
+      'the folded group stays folded after a reload',
+    );
+    await page.locator('.side-nav').getByRole('link', { name: 'حاضری روزانه', exact: true }).count();
+    await page.goto(origin + '/attendance');
+    await page.getByRole('heading', { name: 'حاضری کارمندان' }).waitFor();
+    assert.equal(
+      await page.locator('.nav-caption', { hasText: 'منابع بشری' }).getAttribute('aria-expanded'),
+      'true',
+      'a folded group opens itself when it holds the current page',
+    );
+
+    // The field theme is a palette of its own, not a tint: the attribute, the ink and the heavier
+    // rule all change together, and the choice survives a reload.
+    await page.goto(origin + '/settings');
+    await page.getByRole('button', { name: /آفتابی/ }).click();
+    const daylight = await page.evaluate(() => ({
+      theme: document.documentElement.dataset.theme,
+      ink: getComputedStyle(document.documentElement).getPropertyValue('--ink').trim(),
+      line: getComputedStyle(document.documentElement).getPropertyValue('--line').trim(),
+    }));
+    assert.equal(daylight.theme, 'daylight');
+    assert.equal(daylight.ink, '#08131d');
+    assert.notEqual(daylight.line, '#e3e9ef');
+    await page.reload();
+    await page.locator('.theme-card').first().waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), 'daylight');
+
     const mobile = await browser.newContext({
       viewport: { width: 390, height: 844 },
       isMobile: true,

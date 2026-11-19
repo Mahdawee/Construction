@@ -38,7 +38,9 @@ function apply(prefs: Preferences) {
   const dark =
     prefs.theme === 'dark' ||
     (prefs.theme === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
-  root.dataset.theme = dark ? 'dark' : 'light';
+  // `daylight` is a light theme of its own, not a tint of `light`: it sets its own tokens, so the
+  // attribute carries it through untouched.
+  root.dataset.theme = dark ? 'dark' : prefs.theme === 'daylight' ? 'daylight' : 'light';
   root.dataset.accent = prefs.accent;
   root.dataset.density = prefs.density;
   root.dataset.lang = prefs.lang;

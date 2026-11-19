@@ -1,6 +1,6 @@
 export type Lang = 'fa' | 'ps' | 'en';
 export type Dir = 'rtl' | 'ltr';
-export type Theme = 'light' | 'dark' | 'system';
+export type Theme = 'light' | 'dark' | 'system' | 'daylight';
 export type Digits = 'native' | 'latin';
 export type DateSystem = 'jalali' | 'gregorian';
 export type HourCycle = 24 | 12;
@@ -17,6 +17,8 @@ export interface Preferences {
   density: 'comfortable' | 'compact';
   startPage: 'remember' | 'dashboard';
   licenseBanner: boolean;
+  /** Whether the rail is drawn as a compact list of areas or with every page listed. */
+  navHints: boolean;
 }
 
 export const LANGS: { id: Lang; label: string; native: string; dir: Dir; bcp: string }[] = [
@@ -35,6 +37,28 @@ export const ACCENTS: { id: string; label: string }[] = [
   { id: 'violet', label: 'بنفش / Violet' },
 ];
 
+/**
+ * The themes, in the order the settings page shows them. `daylight` is built for the field: a
+ * near-white canvas under a bright sky, ink instead of grey, thicker rules and a darker accent, so a
+ * figure that reads at 9:00 indoors still reads at 14:00 in the sun.
+ */
+export const THEMES: {
+  id: Theme;
+  label: string;
+  hint: string;
+  icon: 'sun' | 'moon' | 'monitor' | 'sun-medium';
+}[] = [
+  { id: 'light', label: 'settings.theme.light', hint: 'settings.theme.lightHint', icon: 'sun' },
+  {
+    id: 'daylight',
+    label: 'settings.theme.daylight',
+    hint: 'settings.theme.daylightHint',
+    icon: 'sun-medium',
+  },
+  { id: 'dark', label: 'settings.theme.dark', hint: 'settings.theme.darkHint', icon: 'moon' },
+  { id: 'system', label: 'settings.theme.system', hint: 'settings.theme.systemHint', icon: 'monitor' },
+];
+
 export const DEFAULTS: Preferences = {
   lang: 'fa',
   theme: 'light',
@@ -47,6 +71,7 @@ export const DEFAULTS: Preferences = {
   density: 'comfortable',
   startPage: 'remember',
   licenseBanner: true,
+  navHints: true,
 };
 
 const STORAGE = 'bonyaad_prefs_v1';
