@@ -470,14 +470,16 @@ function Finance({ data }: { data: Overview }) {
             </tr>
           </thead>
           <tbody>
+            {/* The column heads name the currency, exactly as the two breakdown tables below do;
+                stamping the code on every figure made the printed sheet hard to read. */}
             {financeLines.map(([key, label]) => (
               <tr key={key} className={['balance', 'sarafi'].includes(key) ? 'total-row' : ''}>
                 <td>{tt(label)}</td>
                 <td>
-                  <Money currency="AFN" value={read(key, 'AFN')} />
+                  <Money value={read(key, 'AFN')} />
                 </td>
                 <td>
-                  <Money currency="USD" value={read(key, 'USD')} />
+                  <Money value={read(key, 'USD')} />
                 </td>
               </tr>
             ))}
@@ -577,10 +579,12 @@ function Ledger({ data }: { data: Row }) {
           <tbody>
             {data.totals.map((r: Row) => (
               <tr key={r.currency}>
+                {/* The row already names its currency, so the column of figures repeats the code
+                    only in the header line above — four «AFN» in one row is noise on paper. */}
                 <td>{r.currency}</td>
                 {['opening', 'work', 'payment', 'closing'].map((k) => (
                   <td key={k}>
-                    <Money value={r[k]} currency={r.currency} />
+                    <Money value={r[k]} />
                   </td>
                 ))}
               </tr>

@@ -193,6 +193,9 @@ export const fa = {
   'common.mb': 'مگابایت',
   'common.notice': 'توجه',
   'records.generatePayroll': 'تولید معاش ماه',
+  'records.payrollEmpty': 'برای این ماه معاشی ثبت نشده',
+  'records.payrollEmptyHint':
+    'با دکمهٔ بالا معاش همین ماه را تولید کنید؛ ماه را می‌توانید در همین صفحه عوض کنید.',
   'records.edit': 'ویرایش',
   'records.new': 'ثبت',
   'records.project': 'پروژه',
@@ -913,6 +916,9 @@ export const ps: Dict = {
   'common.mb': 'میګابایټ',
   'common.notice': 'پام',
   'records.generatePayroll': 'میاشتنی معاش جوړول',
+  'records.payrollEmpty': 'د دې میاشتې لپاره معاش نه دی ثبت شوی',
+  'records.payrollEmptyHint':
+    'د همدې مخ په سر کې د «میاشتنی معاش جوړول» تڼۍ سره دې میاشتې معاش جوړېږي؛ میاشت هم له همدې ځایه بدله کړئ.',
   'records.edit': 'سمون',
   'records.new': 'ثبت',
   'records.project': 'پروژه',
@@ -1607,6 +1613,9 @@ export const en: Dict = {
   'common.mb': 'MB',
   'common.notice': 'Notice',
   'records.generatePayroll': 'Generate monthly payroll',
+  'records.payrollEmpty': 'No payroll for this month yet',
+  'records.payrollEmptyHint':
+    'Use the button above to generate this month’s payroll; you can change the month on this page.',
   'records.edit': 'Edit',
   'records.new': 'New',
   'records.project': 'Project',

@@ -1419,8 +1419,13 @@ export function Records({
           <ErrorBox text={res.error} onRetry={() => setRev((n) => n + 1)} />
         ) : !res.data?.rows.length ? (
           <Empty
+            title={kind === 'payroll' ? t('records.payrollEmpty') : undefined}
+            description={kind === 'payroll' ? t('records.payrollEmptyHint') : undefined}
             action={
-              add ? (
+              // Payroll has no «new record» form: an empty month is filled by the generate button
+              // that is already at the top of this page, so the empty state points at it instead of
+              // offering a second copy of the same button.
+              kind === 'payroll' ? undefined : add ? (
                 <button className="btn primary" onClick={() => setModal({ action: 'edit', row: null })}>
                   <FilePlus2 size={17} /> {tt(m.singular)}
                 </button>
