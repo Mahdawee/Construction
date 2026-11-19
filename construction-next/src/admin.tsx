@@ -68,10 +68,15 @@ function UserForm({
             </label>
             <label>
               {t('admin.username')}
+              {/* The rule the server keeps, said while typing: three Latin letters, digits, dot,
+                  dash or underscore. Without it a name with a space was only refused after a save. */}
               <input
                 required
                 minLength={3}
+                maxLength={60}
                 dir="ltr"
+                pattern="[A-Za-z0-9_.\-]{3,60}"
+                title={t('admin.usernameRule')}
                 value={data.username ?? ''}
                 onChange={(e) => value('username', e.target.value)}
                 disabled={Boolean(self && session.demo)}
@@ -108,6 +113,7 @@ function UserForm({
                 autoComplete="new-password"
                 minLength={12}
                 required={!row}
+                title={t('admin.passwordRule')}
                 value={data.password ?? ''}
                 onChange={(e) => value('password', e.target.value)}
               />
