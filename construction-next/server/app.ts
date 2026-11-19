@@ -42,6 +42,7 @@ import type { LicenseStatus } from '../shared/licensing';
 import {
   AppError,
   admin,
+  cookieName,
   currentActor,
   fail,
   hashPassword,
@@ -433,7 +434,13 @@ export async function buildApp(db: Database, opts: AppOptions) {
   app.post(
     '/api/license/renew',
     { bodyLimit: 2048, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
-    async () => {
+    async (req) => {
+      // Renewal spends this installation's own enrolled credential, so the request itself carries no
+      // secret — and an anonymous caller could still make the office knock on the issuer's door as
+      // often as it liked, for nothing. A shared server therefore asks the caller to be signed in; a
+      // local installation keeps the one anonymous caller it needs, the activation screen, which
+      // comes before any session exists.
+      if (!local) await requireActor(db, req);
       await opts.license?.renew(true);
       return status();
     },
@@ -461,6 +468,11 @@ export async function buildApp(db: Database, opts: AppOptions) {
       '/api/license/import',
       { bodyLimit: 16 * 1024, config: { rateLimit: { max: 8, timeWindow: '1 minute' } } },
       async (req) => {
+        // The signed file is its own authorisation: it names this machine, and only the publisher can
+        // produce one. Installing it decides how long the office keeps working, so a signed-in reader
+        // must be an administrator to hand one over — while the activation screen, which has no
+        // session yet, is the one caller that may do it anonymously.
+        if (req.cookies[cookieName]) admin(await requireActor(db, req));
         await opts.license!.activate(obj(req.body).file);
         return status();
       },
@@ -486,7 +498,8 @@ export async function buildApp(db: Database, opts: AppOptions) {
     action: 'fill' | 'clear' | 'reset',
   ): Promise<{ backup: string | null; samples: boolean }> => {
     const u = await actor(req);
-    writer(u);
+    // Emptying or refilling an installation is the owner's decision, not every bookkeeper's.
+    admin(u);
     if (!labRoutes) fail(403, 'بخش داده‌های نمونه فقط در نصب محلی در دسترس است.');
     const body = obj(req.body);
     if (String(body.confirm ?? '') !== 'DATALAB') fail(400, 'تأیید عملیات ارسال نشد.');

@@ -108,6 +108,12 @@ const groups: NavGroup[] = [
     ],
   },
 ];
+// Pages whose data the server hands only to the administrator (`scope: 'admin'` in the catalog, or
+// an `admin()` route). Showing them to a bookkeeper meant a section that opened onto «دسترسی ندارید»
+// — a menu promising a door that is locked. The rail now lists what the reader can actually open; the
+// pages themselves still check, so a typed URL is refused the same way. The licence page is the one
+// exception: every role may read the installation's state, so it stays in the rail for everyone.
+const adminEntries = new Set(['/m/sarafi']);
 /** The housekeeping pages that live inside Settings; the rail shows them under its own heading. */
 const adminExtra: NavItem[] = [
   ['/m/company', 'nav.company', 'nav.company', Building2],
@@ -221,6 +227,9 @@ export function Shell({
   // on focus and on expiry). Asking the gate a second time from here was the same question twice.
   const { status: license } = useLicenseStatus();
   const user = session.user!,
+    // The housekeeping pages — company, sarafi, categories, projects, users, activity log — are the
+    // administrator's: they are the only role the server lets read them.
+    isAdmin = user.role === 'super_admin',
     current = session.projects.find((x) => x.id === project);
   const active = groups.flatMap((g) => g.entries).find((x) => x[0] === pathname);
   const page = active ? t(active[2]) : subPages[pathname] ? t(subPages[pathname]) : t('nav.workspace');
@@ -267,19 +276,20 @@ export function Shell({
         <nav className={`side-nav ${prefs.navHints ? '' : 'terse'}`} aria-label={t('nav.workspace')}>
           {groups.map((g) => {
             // A sub-page of Settings is shown inside the Settings group, and keeps that group open.
-            const extra = g.id === 'admin' ? adminExtra : [];
+            const entries = g.entries.filter(([u]) => isAdmin || !adminEntries.has(u));
+            const extra = g.id === 'admin' && isAdmin ? adminExtra : [];
             // The group that contains the page in view is never folded away, whichever kind of
             // entry it is: the page must keep a visible mark in the rail.
             // The group holding the page in view, kept as a mark so a folded group still says where
             // the reader is. It no longer pins the group open: folding used to be ignored for
             // exactly that group, so the one section you wanted out of the way could not be shut.
             const holdsPage =
-              g.entries.some(([u]) => u === pathname) ||
+              entries.some(([u]) => u === pathname) ||
               (g.id === 'admin' &&
                 (Object.hasOwn(subPages, pathname) || extra.some(([u]) => u === pathname)));
             const isFolded = folded[g.id] === true;
             const GroupIcon = g.icon;
-            const count = g.entries.length + extra.filter(([u]) => u !== '/settings').length;
+            const count = entries.length + extra.filter(([u]) => u !== '/settings').length;
             return (
               <div className={`nav-group ${isFolded ? 'folded' : ''}`} key={g.id}>
                 <button
@@ -296,7 +306,7 @@ export function Shell({
                   <ChevronDown className="nav-caret" size={15} />
                 </button>
                 <div className="nav-items" id={`nav-${g.id}`} hidden={isFolded}>
-                  {g.entries.map(([url, , labelKey, Icon]) => (
+                  {entries.map(([url, , labelKey, Icon]) => (
                     <NavLink
                       key={url}
                       end={url === '/'}

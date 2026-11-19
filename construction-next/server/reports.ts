@@ -5,6 +5,7 @@ import { audit, bind, type Database, type Row, type Sql } from './db';
 import {
   checkedDate,
   checkedMonth,
+  archiver,
   fail,
   id,
   obj,
@@ -520,7 +521,11 @@ export async function setupProgress(sql: Sql, user: Actor, q: Row = {}) {
  * how an old installation (or a failed import) repairs its balances without touching a document.
  */
 export async function accountLedger(sql: Sql, user: Actor, q: Row, rebuild: boolean): Promise<Row> {
-  writer(user);
+  // Reading an account's statement is a reading right: a viewer who may open the project is allowed
+  // to see one account's balance and movements. Only the repair rewrites the ledger, and the button
+  // that starts it is shown to the roles that may archive — so the server asks for the same right
+  // rather than the looser "any writer".
+  if (rebuild) archiver(user);
   const p = await projectAccess(sql, user, q.project);
   const account = id(q.account);
   const [detail] = await sql.query('SELECT * FROM kahta WHERE id=$1 AND project_id=$2', [account, p]);

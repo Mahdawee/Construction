@@ -16,7 +16,6 @@ import {
   Moon,
   Monitor,
   Landmark,
-  UserRound,
   Users,
   Building2,
   FolderKanban,
@@ -483,13 +482,21 @@ export function AppSettings({ session }: { session: Session }) {
   const sample = new Date();
   // The sections are listed once and used twice: as the rail on the side and as the cards below,
   // so a new section cannot end up in one place and be missing from the other.
+  const isAdmin = session.user?.role === 'super_admin';
   const sections: { id: string; label: string; icon: React.ReactNode }[] = [
     { id: 'look', label: t('settings.appearance'), icon: <Palette size={17} /> },
     { id: 'language', label: t('settings.language'), icon: <Languages size={17} /> },
     { id: 'time', label: t('settings.datetime'), icon: <CalendarClock size={17} /> },
     { id: 'behaviour', label: t('settings.logic'), icon: <SlidersHorizontal size={17} /> },
-    { id: 'pages', label: t('settings.pagesTitle'), icon: <LayoutGrid size={17} /> },
-    { id: 'data', label: t('settings.dataTitle'), icon: <Database size={17} /> },
+    // The page list, the backups and the sample-data screen are the administrator's. The rail only
+    // offers what this reader can open, so a bookkeeper is never sent to a section that would answer
+    // «دسترسی ندارید»; their own account is one click away in the header menu.
+    ...(isAdmin
+      ? [
+          { id: 'pages', label: t('settings.pagesTitle'), icon: <LayoutGrid size={17} /> },
+          { id: 'data', label: t('settings.dataTitle'), icon: <Database size={17} /> },
+        ]
+      : []),
   ];
   const jump = (id: string) => {
     const target = document.getElementById(`set-${id}`);
@@ -765,93 +772,86 @@ export function AppSettings({ session }: { session: Session }) {
               <small className="muted">{t('settings.navHintsHint')}</small>
             </SettingsSection>
 
-            <SettingsSection
-              id="pages"
-              icon={<LayoutGrid size={18} />}
-              title={t('settings.pagesTitle')}
-              hint={t('settings.pagesHint')}
-            >
-              <div className="settings-links">
-                {session.user?.role === 'super_admin' && (
-                  <>
-                    <Link to="/m/company">
-                      <Building2 size={18} />
-                      <span>
-                        <strong>{t('nav.company')}</strong>
-                        <small>{t('nav.companySettings')}</small>
-                      </span>
-                    </Link>
-                    <Link to="/m/sarafi">
-                      <Landmark size={18} />
-                      <span>
-                        <strong>{t('nav.sarafi')}</strong>
-                        <small>{t('settings.sarafiHint')}</small>
-                      </span>
-                    </Link>
-                    <Link to="/m/categories">
-                      <SlidersHorizontal size={18} />
-                      <span>
-                        <strong>{t('nav.categories')}</strong>
-                        <small>{t('nav.ledger')}</small>
-                      </span>
-                    </Link>
-                    <Link to="/m/projects">
-                      <FolderKanban size={18} />
-                      <span>
-                        <strong>{t('nav.projects')}</strong>
-                        <small>{t('nav.accessSettings')}</small>
-                      </span>
-                    </Link>
-                    <Link to="/users">
-                      <Users size={18} />
-                      <span>
-                        <strong>{t('nav.users')}</strong>
-                        <small>{t('nav.accessSettings')}</small>
-                      </span>
-                    </Link>
-                    <Link to="/audit">
-                      <History size={18} />
-                      <span>
-                        <strong>{t('nav.audit')}</strong>
-                        <small>{t('nav.activities')}</small>
-                      </span>
-                    </Link>
-                  </>
-                )}
-                <Link to="/profile">
-                  <UserRound size={18} />
-                  <span>
-                    <strong>{t('nav.profile')}</strong>
-                    <small>{t('settings.profileHint')}</small>
-                  </span>
-                </Link>
-                <Link to="/license">
-                  <ShieldCheck size={18} />
-                  <span>
-                    <strong>{t('nav.license')}</strong>
-                    <small>{t('license.title')}</small>
-                  </span>
-                </Link>
-                <a href="bonyaad://tools/data">
-                  <Wrench size={18} />
-                  <span>
-                    <strong>{t('settings.dataTool')}</strong>
-                    <small>{t('settings.docsHint')}</small>
-                  </span>
-                </a>
-              </div>
-            </SettingsSection>
+            {isAdmin && (
+              <SettingsSection
+                id="pages"
+                icon={<LayoutGrid size={18} />}
+                title={t('settings.pagesTitle')}
+                hint={t('settings.pagesHint')}
+              >
+                <div className="settings-links">
+                  <Link to="/m/company">
+                    <Building2 size={18} />
+                    <span>
+                      <strong>{t('nav.company')}</strong>
+                      <small>{t('nav.companySettings')}</small>
+                    </span>
+                  </Link>
+                  <Link to="/m/sarafi">
+                    <Landmark size={18} />
+                    <span>
+                      <strong>{t('nav.sarafi')}</strong>
+                      <small>{t('settings.sarafiHint')}</small>
+                    </span>
+                  </Link>
+                  <Link to="/m/categories">
+                    <SlidersHorizontal size={18} />
+                    <span>
+                      <strong>{t('nav.categories')}</strong>
+                      <small>{t('nav.ledger')}</small>
+                    </span>
+                  </Link>
+                  <Link to="/m/projects">
+                    <FolderKanban size={18} />
+                    <span>
+                      <strong>{t('nav.projects')}</strong>
+                      <small>{t('nav.accessSettings')}</small>
+                    </span>
+                  </Link>
+                  <Link to="/users">
+                    <Users size={18} />
+                    <span>
+                      <strong>{t('nav.users')}</strong>
+                      <small>{t('nav.accessSettings')}</small>
+                    </span>
+                  </Link>
+                  <Link to="/audit">
+                    <History size={18} />
+                    <span>
+                      <strong>{t('nav.audit')}</strong>
+                      <small>{t('nav.activities')}</small>
+                    </span>
+                  </Link>
+                  <Link to="/license">
+                    <ShieldCheck size={18} />
+                    <span>
+                      <strong>{t('nav.license')}</strong>
+                      <small>{t('license.title')}</small>
+                    </span>
+                  </Link>
+                  <a href="bonyaad://tools/data">
+                    <Wrench size={18} />
+                    <span>
+                      <strong>{t('settings.dataTool')}</strong>
+                      <small>{t('settings.docsHint')}</small>
+                    </span>
+                  </a>
+                </div>
+              </SettingsSection>
+            )}
           </div>
-          <section className="settings-section wide" id="set-data">
-            <h2 className="settings-band">
-              <Database size={17} /> {t('settings.dataTitle')}
-              <small>{t('settings.dataHint')}</small>
-            </h2>
-            <div className="settings-grid inner">
-              <Backups session={session} />
-              <DataLab session={session} />
-            </div>
-          </section>
+          {isAdmin && (
+            <section className="settings-section wide" id="set-data">
+              <h2 className="settings-band">
+                <Database size={17} /> {t('settings.dataTitle')}
+                <small>{t('settings.dataHint')}</small>
+              </h2>
+              <div className="settings-grid inner">
+                <Backups session={session} />
+                <DataLab session={session} />
+              </div>
+            </section>
+          )}
         </div>
       </div>
     </main>

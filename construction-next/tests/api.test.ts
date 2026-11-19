@@ -165,7 +165,29 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       await json('POST', `/api/data/receipts?project=${p1}`, 403, viewer, {
         data: { entry_date: date, amount: '10' },
       });
+      // Asking the issuer for a renewal spends the office's enrolled credential, so on a shared
+      // server the caller has to be one of the office's people: an anonymous visitor cannot make the
+      // installation call out. The status itself stays public — the sign-in page reads it.
+      assert.equal((await send('POST', '/api/license/renew')).statusCode, 401);
+      assert.equal((await send('POST', '/api/license/renew', viewer)).statusCode, 200);
+      assert.equal((await send('GET', '/api/license/status')).statusCode, 200);
       await json('GET', '/api/users', 403, manager);
+      // Reading an account's statement is a reading right; only the repair writes it. The card a
+      // viewer opens from the list must show the same statement the accountant sees.
+      const statement = await json(
+        'GET',
+        `/api/accounts/ledger?project=${p1}&account=${account.id}`,
+        200,
+        viewer,
+      );
+      assert.ok(Array.isArray(statement.rows));
+      await json('POST', `/api/accounts/rebuild?project=${p1}&account=${account.id}`, 403, viewer, {});
+      await json('POST', `/api/accounts/rebuild?project=${p1}&account=${account.id}`, 403, accountant, {});
+      // Settings that belong to the administrator are closed to every other role, not only the
+      // user list: projects, categories and the company record carry the office's own setup.
+      await json('GET', `/api/data/projects?project=${p1}`, 403, accountant);
+      await json('GET', `/api/data/categories?project=${p1}`, 403, accountant);
+      await json('GET', `/api/data/company?project=${p1}`, 403, manager);
       await json('POST', `/api/data/expenses?project=${p1}`, 400, accountant, {
         data: { entry_date: date, amount: '10', account_id: otherAccount.id },
       });
@@ -1000,7 +1022,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(after.balance, before.balance);
       assert.equal(after.debit, before.debit);
       await json('GET', `/api/accounts/ledger?project=${p1}&account=${account.id}`, 401);
-      await json('POST', `/api/accounts/rebuild?project=${p1}&account=${account.id}`, 403, viewer, {});
+
       // Archiving a receipt takes its row out of the account.
       await json('DELETE', `/api/data/receipts/${bigger.id}?project=${p1}`, 200, admin, {
         version: (await json('GET', `/api/data/receipts/${bigger.id}?project=${p1}`, 200, admin)).version,

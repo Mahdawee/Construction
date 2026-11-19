@@ -270,20 +270,26 @@ const hiddenGuide = () => {
  * new office always knows the next step and a returning one never sees busywork. The whole card
  * disappears when everything is done, and can be dismissed by hand at any time.
  */
-function SetupGuide({ progress }: { progress: SetupProgress | null | undefined }) {
+function SetupGuide({ progress, role }: { progress: SetupProgress | null | undefined; role: Role }) {
   const { t, n } = useI18n();
   const [hidden, setHidden] = useState(hiddenGuide);
   const [collapsed, setCollapsed] = useState(false);
   const data = progress;
   if (!data || hidden) return null;
+  // The company record is the administrator's page, so a bookkeeper's guide does not send them to a
+  // door that stays shut: the workspace they work in starts with accounts and projects.
   const steps: GuideStep[] = [
-    {
-      title: 'setup.step1.title',
-      body: 'setup.step1.body',
-      action: 'setup.step1.action',
-      to: '/m/company',
-      done: data.company,
-    },
+    ...(role === 'super_admin'
+      ? [
+          {
+            title: 'setup.step1.title',
+            body: 'setup.step1.body',
+            action: 'setup.step1.action',
+            to: '/m/company',
+            done: data.company,
+          } satisfies GuideStep,
+        ]
+      : []),
     {
       title: 'setup.step2.title',
       body: 'setup.step2.body',
@@ -509,7 +515,7 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
           )}
         </div>
       </section>
-      <SetupGuide progress={data?.setup} />
+      <SetupGuide progress={data?.setup} role={role} />
       <section aria-label={t('dashboard.overview')}>
         <div className="section-head">
           <div>
