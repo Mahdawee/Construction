@@ -473,8 +473,11 @@ export async function buildApp(db: Database, opts: AppOptions) {
       await check.close();
       await rm(join(directory, `.verify-${process.pid}`), { recursive: true, force: true });
     }
-    const samples = action !== 'clear';
-    await db.transaction((sql) => clearData(sql, { samples }));
+    // «نصب نمونه» empties first and then writes a fresh ledger; «حذف نمونه» empties the ledger and
+    // keeps the company card; «صفر کردن» empties everything and puts the company card back to blank,
+    // so the office starts on the first-run screen instead of on a filled sample ledger.
+    const samples = action === 'fill';
+    await db.transaction((sql) => clearData(sql, { samples, company: action === 'reset' }));
     await audit(db, u.id, 'data_reset', 'installation', null, null, null, { samples, action });
     return { backup: basename(file), samples };
   };

@@ -272,6 +272,7 @@ const SAMPLE_TABLES = [
   'machinery',
   'employees',
   'kahta',
+  'user_projects',
   'projects',
   'sarafi',
   'files',
@@ -285,7 +286,11 @@ const SAMPLE_TABLES = [
  */
 export async function clearData(
   sql: Sql,
-  { samples = false, categories = true }: { samples?: boolean; categories?: boolean } = {},
+  {
+    samples = false,
+    categories = true,
+    company = false,
+  }: { samples?: boolean; categories?: boolean; company?: boolean } = {},
 ) {
   // The company logo is one of the files, so it is detached before the file store is emptied.
   await sql.query('UPDATE company SET file_id=NULL');
@@ -302,7 +307,9 @@ export async function clearData(
       "SELECT setval(pg_get_serial_sequence('categories','id'), (SELECT max(id) FROM categories))",
     );
   }
-  await sql.query("UPDATE company SET name='شرکت ساختمانی',address=NULL,phone=NULL");
+  // Clearing the samples leaves the office's own card alone; zeroing the app is the one action that
+  // puts the company details back to a blank form.
+  if (company) await sql.query("UPDATE company SET name='شرکت ساختمانی',address=NULL,phone=NULL");
   if (samples)
     await fillSamples(
       sql,
