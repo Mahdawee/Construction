@@ -193,18 +193,23 @@ export async function recordList(
       FROM expenses WHERE project_id=t.project_id AND account_id=t.id AND archived_at IS NULL AND approval_status='approved') e
     ORDER BY ${order}`
       : page;
-  const pageRows = await sql.query(statement, p),
-    data = pageRows.slice(0, size),
+  const wants = withTotals && Object.hasOwn(totalled, m.table);
+  // The page and the totals describe the same filter but neither needs the other's result, so both
+  // statements are in flight together instead of one after the other.
+  const [pageRows, totals] = await Promise.all([
+    sql.query(statement, p),
+    wants ? recordTotals(sql, m, pid, q) : Promise.resolve(null),
+  ]);
+  const data = pageRows.slice(0, size),
     last = data.at(-1);
   const result = {
     rows: data,
     next:
       pageRows.length > size && last ? (m.date ? `${last[m.date] ?? 'none'}:${last.id}` : last.id) : null,
   };
-  if (!withTotals) return result;
   // The totals beside a listing ignore the page cursor on purpose (they describe the whole filter).
   // Sections without a totals definition simply do not get one.
-  const totals = Object.hasOwn(totalled, m.table) ? await recordTotals(sql, m, pid, q) : null;
+  if (!withTotals) return result;
   return { ...result, totals };
 }
 /** Sections whose listing can show a currency total beside it. */
@@ -326,30 +331,45 @@ async function saveMachines(sql: Sql, pid: number, cid: number, raw: unknown) {
   );
   const saved = new Map(before.map((x) => [x.machine_id, x]));
   const ids = new Set<number>();
-  for (const item of raw) {
+  const lines = (raw as unknown[]).map((item) => {
     const row = obj(item),
       mid = id(row.machine_id, 'ماشین');
     if (ids.has(mid)) fail(400, 'ماشین تکراری است.');
     ids.add(mid);
-    const old = saved.get(mid);
-    const [machine] = await sql.query(
-      'SELECT * FROM machinery WHERE id=$1 AND project_id=$2 AND archived_at IS NULL',
-      [mid, pid],
-    );
+    return { row, mid };
+  });
+  // One read for every machine on the contract instead of one read per line.
+  const machines = new Map(
+    (
+      await sql.query<Row>(
+        'SELECT * FROM machinery WHERE project_id=$1 AND archived_at IS NULL AND id=ANY($2::integer[])',
+        [pid, lines.map((l) => l.mid)],
+      )
+    ).map((m) => [m.id as number, m]),
+  );
+  const values: unknown[] = [];
+  const tuples = lines.map(({ row, mid }) => {
+    const old = saved.get(mid),
+      machine = machines.get(mid);
     if (!machine && !old) fail(400, 'ماشین به این پروژه تعلق ندارد.');
     const start = row.start_date ? checkedDate(row.start_date) : null,
       end = row.end_date ? checkedDate(row.end_date) : null;
-    const rental = old?.rental_type ?? machine.rental_type;
-    const rate = old ? old.rate : rental === 'monthly' ? machine.monthly_rate : machine.daily_rate;
+    const rental = old?.rental_type ?? machine!.rental_type;
+    const rate = old ? old.rate : rental === 'monthly' ? machine!.monthly_rate : machine!.daily_rate;
     const units =
       start && end ? (rental === 'monthly' ? Math.ceil(span(start, end) / 30) : span(start, end)) : null;
     const total = units !== null && rate != null ? maxAmount(BigInt(rate) * BigInt(units)) : null;
+    const base = values.length;
+    values.push(pid, cid, mid, start, end, units, rental, rate, total, old?.currency ?? machine!.currency);
+    return `(${Array.from({ length: 10 }, (_, i) => `$${base + i + 1}`).join(',')})`;
+  });
+  if (tuples.length)
     await sql.query(
-      `INSERT INTO contract_machines(project_id,contract_id,machine_id,start_date,end_date,units,rental_type,rate,total,currency) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+      `INSERT INTO contract_machines(project_id,contract_id,machine_id,start_date,end_date,units,rental_type,rate,total,currency)
+      VALUES ${tuples.join(',')}
       ON CONFLICT (contract_id,machine_id) DO UPDATE SET start_date=excluded.start_date,end_date=excluded.end_date,units=excluded.units,total=excluded.total`,
-      [pid, cid, mid, start, end, units, rental, rate, total, old?.currency ?? machine.currency],
+      values,
     );
-  }
   await sql.query(
     'DELETE FROM contract_machines WHERE contract_id=$1 AND NOT (machine_id=ANY($2::integer[]))',
     [cid, [...ids]],
