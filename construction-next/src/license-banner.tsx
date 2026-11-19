@@ -73,7 +73,9 @@ export function LicenseBanner({ status }: { status: LicenseStatus | null }) {
               : '—'
           } · ${status?.expiresAt ? dateTime(status.expiresAt) : ''}`;
   return (
-    <div className={`license-banner ${banner.tone}`} role="status" aria-live="polite">
+    // A licence reminder belongs to the screen, not to the report: a printed financial sheet that
+    // carries «trial over — buy» across its head is not a document the office can hand over.
+    <div className={`license-banner ${banner.tone} no-print`} role="status" aria-live="polite">
       <Icon size={17} />
       <p>{detail}</p>
       <Link className="banner-action" to="/license">

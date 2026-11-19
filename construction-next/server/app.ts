@@ -203,6 +203,8 @@ async function csvRows(
  * export writes) and every following row becomes one record, with its line number for the message
  * that comes back if the server refuses it.
  */
+/** Marks the example row in a downloaded template, so importing it untouched writes nothing. */
+const TEMPLATE_MARK = 'ردیف نمونه — پاک شود';
 function sheetRows(sheet: ExcelJS.Worksheet, m: Module): [number, Row][] {
   const labels = new Map<string, string>();
   for (const f of [...m.fields, ...m.columns.map((k) => fieldFor(m, k))])
@@ -213,6 +215,8 @@ function sheetRows(sheet: ExcelJS.Worksheet, m: Module): [number, Row][] {
   const lines: [number, Row][] = [];
   sheet.eachRow((row, index) => {
     if (index === 1 || lines.length >= 1000) return;
+    // A row the template marked is its own example or its note, never a record to import.
+    if ((row.values as unknown[]).some((v) => String(v ?? '').includes(TEMPLATE_MARK))) return;
     const data: Row = {};
     (row.values as unknown[]).slice(1).forEach((raw, i) => {
       const field = keys[i] ? fieldFor(m, keys[i]!) : null;
@@ -1117,7 +1121,16 @@ export async function buildApp(db: Database, opts: AppOptions) {
         if (f.type === 'ref') return 'نام کامل همان ردیف';
         return f.required ? 'الزامی' : '';
       });
-      sheet.addRow(example).commit();
+      // The example row is a shape, not a record: importing an untouched template used to create a
+      // customer called «الزامی». It now carries a marker in the column after the last one, which is
+      // outside the header and so belongs to no field; a reader who deletes the row — or writes over
+      // its cells — loses the marker with it, and their own rows are read normally.
+      const sample = sheet.addRow(example);
+      sample.getCell(columns.length + 2).value = TEMPLATE_MARK;
+      sample.commit();
+      sheet.addRow([]).commit();
+      sheet.addRow([`${TEMPLATE_MARK} — ردیف نمونه را پاک کنید و ردیف‌های خودتان را بنویسید.`]).commit();
+      sheet.commit();
       // The sheet is a template, not a document: it is not counted as a real import.
       const guide = book.addWorksheet('راهنما', { views: [{ rightToLeft: true }] });
       guide.addRow(['راهنمای ورود داده از اکسل']).commit();

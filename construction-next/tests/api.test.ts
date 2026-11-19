@@ -1073,6 +1073,19 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         'a rejected sheet writes nothing, not even its good rows',
       );
       await json('POST', '/api/import/company', 400, admin, { project: p1, file: 'AA==' });
+      // The template that ships with this section is a shape, not a record: importing it untouched
+      // must not invent the example row (it once created a customer called «الزامی»).
+      const template = await send('GET', '/api/import-template/customers', admin);
+      const untouched = await json('POST', '/api/import/customers', 400, admin, {
+        project: p1,
+        file: template.rawPayload.toString('base64'),
+      });
+      assert.match(untouched.error, /هیچ ردیف داده‌ای ندارد/);
+      assert.equal(
+        (await list('customers')).rows.some((r: Row) => r.name === 'الزامی'),
+        false,
+        'the template example is never imported',
+      );
       await json('GET', `/api/next/receipts?project=${p1}`, 401);
     });
   });
