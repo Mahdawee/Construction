@@ -47,6 +47,7 @@ npm run preview:demo
 - [فرمول‌ها و چک‌لیست تطبیق با PHP و اکسل](docs/accounting.md)
 - [ساخت نصب‌کنندهٔ ویندوز](docs/windows.md)
 - [توقف و اجرای دوبارهٔ دیتابیس](docs/database.md)
+- [پیشنهادها برای بهتر شدن برنامه](docs/improvements.md)
 
 ## آزمون و ساختار
 
