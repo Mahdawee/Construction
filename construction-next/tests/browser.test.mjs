@@ -171,8 +171,9 @@ test('RTL browser flows, XLSX/print, and no cached accounting data', { timeout: 
     await machineOption.first().click();
     await page.getByRole('heading', { name: /CAT 320D/ }).waitFor();
 
-    // The rail is grouped and each group folds. The fold is remembered across a reload, and the
-    // group that holds the page in view is always open, so a page is never hidden by a stale fold.
+    // The rail is grouped and each group folds — including the one that holds the page in view, which
+    // used to ignore its toggle. The fold is remembered across a reload, and a folded group still
+    // marks the page it holds, so collapsing never hides where the reader is.
     const people = page.locator('.nav-caption', { hasText: 'منابع بشری' });
     await people.click();
     assert.equal(await people.getAttribute('aria-expanded'), 'false');
@@ -183,13 +184,24 @@ test('RTL browser flows, XLSX/print, and no cached accounting data', { timeout: 
       'false',
       'the folded group stays folded after a reload',
     );
-    await page.locator('.side-nav').getByRole('link', { name: 'حاضری روزانه', exact: true }).count();
     await page.goto(origin + '/attendance');
     await page.getByRole('heading', { name: 'حاضری کارمندان' }).waitFor();
     assert.equal(
       await page.locator('.nav-caption', { hasText: 'منابع بشری' }).getAttribute('aria-expanded'),
+      'false',
+      'a folded group stays folded even when it holds the page in view',
+    );
+    assert.ok(
+      await page
+        .locator('.nav-caption', { hasText: 'منابع بشری' })
+        .evaluate((el) => el.classList.contains('holds-page')),
+      'the folded group still marks the page it holds',
+    );
+    // Folding works the other way too: the caption opens it again.
+    await page.locator('.nav-caption', { hasText: 'منابع بشری' }).click();
+    assert.equal(
+      await page.locator('.nav-caption', { hasText: 'منابع بشری' }).getAttribute('aria-expanded'),
       'true',
-      'a folded group opens itself when it holds the current page',
     );
 
     // The field theme is a palette of its own, not a tint: the attribute, the ink and the heavier

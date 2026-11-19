@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { BookOpenCheck, CalendarDays, Check, Download, FileText, Printer, Save, Truck } from 'lucide-react';
 import { accountKinds, canWrite, marks, modules } from '../shared/catalog';
@@ -13,6 +13,7 @@ import { fileSize, useDownload } from './download';
 import {
   Badge,
   Cell,
+  Dialog,
   Empty,
   ErrorBox,
   Loading,
@@ -66,11 +67,19 @@ export function Attendance({ project, session }: { project: number | null; sessi
     [error, setError] = useState(''),
     [flash, setFlash] = useState('');
   const editable = canWrite(session.user!.role);
-  useEffect(() => {
+  // Moving to another month, day or project starts a fresh grid, so any mark typed but not yet
+  // saved would vanish without a word. The grid is held until the reader says which they meant.
+  const [pending, setPending] = useState<null | (() => void)>(null);
+  const ask = (move: () => void) => {
+    if (Object.keys(edits).length) setPending(() => move);
+    else move();
+  };
+  const relayout = (next: () => void) => {
     setEdits({});
     setError('');
     setFlash('');
-  }, [mode, date, month, project]);
+    next();
+  };
   const r = useRemote<Grid>(
     project && (mode === 'day' ? date : month)
       ? '/api/attendance' + query({ project, date, mode, month })
@@ -166,25 +175,67 @@ export function Attendance({ project, session }: { project: number | null; sessi
               {flash}
             </div>
           )}
+          {pending && (
+            <Dialog
+              title={t('ops.unsavedTitle')}
+              hint={t('ops.unsavedHint').replace('{n}', i18n.n(Object.keys(edits).length))}
+              onClose={() => setPending(null)}
+            >
+              <div className="dialog-body stack">
+                <div className="row-actions">
+                  <button
+                    className="btn primary"
+                    onClick={() => {
+                      const move = pending;
+                      setPending(null);
+                      void save().then(() => move());
+                    }}
+                  >
+                    <Save size={17} /> {t('ops.saveThenMove')}
+                  </button>
+                  <button
+                    className="btn"
+                    onClick={() => {
+                      const move = pending;
+                      setPending(null);
+                      relayout(move);
+                    }}
+                  >
+                    {t('ops.discardAndMove')}
+                  </button>
+                </div>
+              </div>
+            </Dialog>
+          )}
           <section className="panel listing attendance-panel">
             <div className="tool-row">
               <div className="segments">
-                <button className={mode === 'day' ? 'on' : ''} onClick={() => setMode('day')}>
+                <button
+                  className={mode === 'day' ? 'on' : ''}
+                  onClick={() => ask(() => relayout(() => setMode('day')))}
+                >
                   {t('ops.daily')}
                 </button>
-                <button className={mode === 'month' ? 'on' : ''} onClick={() => setMode('month')}>
+                <button
+                  className={mode === 'month' ? 'on' : ''}
+                  onClick={() => ask(() => relayout(() => setMode('month')))}
+                >
                   {t('ops.monthly')}
                 </button>
               </div>
               <div className="row-actions">
                 {mode === 'day' ? (
-                  <DatePicker label={t('ops.attendanceDate')} value={date} onChange={setDate} />
+                  <DatePicker
+                    label={t('ops.attendanceDate')}
+                    value={date}
+                    onChange={(v) => ask(() => relayout(() => setDate(v)))}
+                  />
                 ) : (
                   <DatePicker
                     mode="month"
                     label={t('ops.attendanceMonth')}
                     value={month}
-                    onChange={setMonth}
+                    onChange={(v) => ask(() => relayout(() => setMonth(v)))}
                   />
                 )}
                 {editable && everyone.length > 0 && (
