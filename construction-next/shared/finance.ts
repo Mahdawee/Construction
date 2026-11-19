@@ -29,7 +29,9 @@ export function financeReader(rows: FlowTotal[]) {
   return (kind: string, currency: Currency, project?: number) => {
     const sum = (k: string) => values.get(`${project ?? 'all'}:${k}:${currency}`) ?? 0n;
     if (kind === 'balance') return sum('receipt') - sum('expense');
-    if (kind === 'sarafi') return sum('equivalent') - sum('revenue');
+    // Read from the sarafi's own account, never from two document totals: a currency deal moves money
+    // on both sides, and only the ledger knows the whole picture.
+    if (kind === 'sarafi') return sum('sarafi_balance');
     if (kind === 'advance') return sum('advance_site') + sum('advance_center') + sum('advance_internal');
     return sum(kind);
   };

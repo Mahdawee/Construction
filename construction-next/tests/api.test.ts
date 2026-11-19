@@ -251,7 +251,8 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(exp.approval_status, 'pending');
       let sums = await readFinance();
       assert.equal(sums('balance', 'AFN'), 1200000n);
-      assert.equal(sums('sarafi', 'USD'), 10500n);
+      // No document here names a sarafi, so that account has not moved yet.
+      assert.equal(sums('sarafi', 'USD'), 0n);
       await json('POST', `/api/expenses/${exp.id}/review?project=${p1}`, 403, accountant, {
         version: exp.version,
         status: 'approved',
@@ -365,7 +366,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       const reportRow = report.worksheets[0]
         .getRows(1, report.worksheets[0].rowCount)
         ?.find((r) => r.getCell(2).value === 'بیلانس صرافی');
-      assert.equal(reportRow?.getCell(4).value, 105);
+      assert.equal(reportRow?.getCell(4).value, 0);
       await json('DELETE', `/api/data/expenses/${approved.id}?project=${p1}`, 200, manager, {
         version: approved.version,
       });

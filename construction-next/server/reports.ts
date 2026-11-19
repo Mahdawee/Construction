@@ -35,7 +35,11 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
     UNION ALL SELECT project_id,'expense',currency,amount FROM expenses WHERE approval_status='approved' AND ${cond}
     UNION ALL SELECT project_id,'revenue',currency,amount FROM revenue WHERE ${cond}
     UNION ALL SELECT project_id,'advance_'||source,currency,amount FROM advances WHERE ${cond}
-    UNION ALL SELECT project_id,'equivalent',equivalent_currency,equivalent_amount FROM receipts WHERE equivalent_amount IS NOT NULL AND ${cond}`;
+    UNION ALL SELECT project_id,'equivalent',equivalent_currency,equivalent_amount FROM receipts WHERE equivalent_amount IS NOT NULL AND ${cond}
+    UNION ALL SELECT l.project_id,'sarafi_balance',l.currency,l.debit-l.credit
+      FROM ledger l JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id AND k.owner_type='sarafi'
+      WHERE l.project_id=ANY($1::integer[]) AND l.approval_status='approved'
+        ${from ? `AND l.entry_date >= ${bind(params, from)}` : ''}${to ? `AND l.entry_date <= ${bind(params, to)}` : ''}`;
   const currency = q.currency === 'USD' ? 'USD' : 'AFN';
   const chartParams = [...params];
   const curToken = bind(chartParams, currency);

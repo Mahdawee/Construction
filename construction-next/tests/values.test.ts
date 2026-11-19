@@ -41,8 +41,8 @@ test('financial equations keep equivalent currency, cash balance, and advances s
     { project_id: 1, kind: 'receipt', currency: 'AFN', total: '1200000' },
     { project_id: 1, kind: 'expense', currency: 'AFN', total: '30050' },
     { project_id: 1, kind: 'advance_site', currency: 'AFN', total: '100000' },
-    { project_id: 1, kind: 'equivalent', currency: 'USD', total: '12000' },
-    { project_id: 1, kind: 'revenue', currency: 'USD', total: '1500' },
+    // The sarafi line is read from the sarafi's own account in the ledger, not from two totals.
+    { project_id: 1, kind: 'sarafi_balance', currency: 'USD', total: '10500' },
     { project_id: 2, kind: 'receipt', currency: 'AFN', total: '1500' },
   ]);
   assert.equal(read('balance', 'AFN', 1), 1169950n);
