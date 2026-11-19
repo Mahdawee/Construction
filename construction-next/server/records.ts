@@ -168,7 +168,15 @@ function addCursor(m: Module, token: unknown, conditions: string[], p: unknown[]
     conditions.push(m.table === 'contracts' ? `(${pair} OR ${column} IS NULL)` : pair);
   }
 }
-export async function recordList(sql: Sql, m: Module, pid: number | null, q: Row, max = 100) {
+/** The one request a listing page makes: its page of rows and the currency totals beside it. */
+export async function recordList(
+  sql: Sql,
+  m: Module,
+  pid: number | null,
+  q: Row,
+  max = 100,
+  withTotals = false,
+) {
   const { conditions, p } = filter(m, pid, q);
   if (q.before) addCursor(m, q.before, conditions, p);
   const size = limit(q.limit, 25, max),
@@ -185,17 +193,30 @@ export async function recordList(sql: Sql, m: Module, pid: number | null, q: Row
       FROM expenses WHERE project_id=t.project_id AND account_id=t.id AND archived_at IS NULL AND approval_status='approved') e
     ORDER BY ${order}`
       : page;
-  const rows = await sql.query(statement, p),
-    data = rows.slice(0, size),
+  const pageRows = await sql.query(statement, p),
+    data = pageRows.slice(0, size),
     last = data.at(-1);
-  return {
+  const result = {
     rows: data,
-    next: rows.length > size && last ? (m.date ? `${last[m.date] ?? 'none'}:${last.id}` : last.id) : null,
+    next:
+      pageRows.length > size && last ? (m.date ? `${last[m.date] ?? 'none'}:${last.id}` : last.id) : null,
   };
+  if (!withTotals) return result;
+  // The totals beside a listing ignore the page cursor on purpose (they describe the whole filter).
+  // Sections without a totals definition simply do not get one.
+  const totals = Object.hasOwn(totalled, m.table) ? await recordTotals(sql, m, pid, q) : null;
+  return { ...result, totals };
 }
+/** Sections whose listing can show a currency total beside it. */
+const totalled: Record<string, true> = {
+  receipts: true,
+  expenses: true,
+  advances: true,
+  revenue: true,
+  payroll: true,
+};
 export async function recordTotals(sql: Sql, m: Module, pid: number | null, q: Row) {
-  if (!['receipts', 'expenses', 'advances', 'revenue', 'payroll'].includes(m.table))
-    fail(404, 'جمع برای این بخش تعریف نشده است.');
+  if (!Object.hasOwn(totalled, m.table)) fail(404, 'جمع برای این بخش تعریف نشده است.');
   const { conditions, p } = filter(m, pid, {
     ...q,
     status: m.table === 'expenses' ? 'approved' : q.status,
@@ -226,21 +247,26 @@ export async function lookup(sql: Sql, user: Actor, key: string, q: Row) {
         ? "concat(t.code, ' · ', t.name)"
         : 't.name';
   const term = searchTerm(q.q);
-  if (q.selected) where.push(`t.id=${bind(p, id(q.selected))}`);
-  else {
-    if (term) where.push(`${label} ILIKE ${bind(p, term)}`);
-    if (key === 'kahta' || key === 'customers') where.push('t.active');
-    if (key === 'employees') where.push("t.status='active'");
-    if (key === 'machinery') where.push("t.status<>'inactive'");
-    const filt = q.filter as keyof typeof lookupRules;
-    if (
-      ((filt === 'staff' || filt === 'vendor') && key === 'kahta') ||
-      (filt === 'contractor' && key === 'contracts')
-    )
-      where.push(lookupRules[filt]);
-  }
+  if (term) where.push(`${label} ILIKE ${bind(p, term)}`);
+  if (key === 'kahta' || key === 'customers') where.push('t.active');
+  if (key === 'employees') where.push("t.status='active'");
+  if (key === 'machinery') where.push("t.status<>'inactive'");
+  const filt = q.filter as keyof typeof lookupRules;
+  if (
+    ((filt === 'staff' || filt === 'vendor') && key === 'kahta') ||
+    (filt === 'contractor' && key === 'contracts')
+  )
+    where.push(lookupRules[filt]);
+  // The list and the currently chosen row travel in one round trip: a form that edits an archived
+  // or filtered-out record still shows its own label, without the client paying for a second call.
+  const chosen = q.selected ? String(q.selected) : '';
+  const list = `SELECT t.id, ${label} AS label FROM ${m.table} t WHERE ${where.join(' AND ')} ORDER BY label,t.id LIMIT 40`;
+  if (!chosen) return sql.query(list, p);
+  const chosenWhere = ['t.archived_at IS NULL'];
+  if (!m.scope) chosenWhere.push(`t.project_id=${bind(p, await projectAccess(sql, user, q.project))}`);
+  chosenWhere.push(`t.id=${bind(p, id(chosen))}`);
   return sql.query(
-    `SELECT t.id, ${label} AS label FROM ${m.table} t WHERE ${where.join(' AND ')} ORDER BY label,t.id LIMIT 40`,
+    `SELECT id,label FROM ((${list}) UNION ALL (SELECT t.id, ${label} AS label FROM ${m.table} t WHERE ${chosenWhere.join(' AND ')})) u GROUP BY id,label ORDER BY label,id`,
     p,
   );
 }

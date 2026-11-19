@@ -3,7 +3,19 @@ import { Archive, Check, Eye, LockKeyhole, Pencil, Plus, Save, UserRound } from 
 import { modules, roles } from '../shared/catalog';
 import { api, message, query, useDebounce, useRemote, type PageRows, type Row, type Session } from './api';
 import { Badge, Dialog, Empty, ErrorBox, Loading, PageTitle, Pager, SearchBox, dateNode } from './ui';
-import { useI18n } from './i18n';
+import { useI18n, type Key, type Lang, type Translate } from './i18n';
+import { auditActionLabel, auditEntityLabel, type AuditEntity } from '../shared/audit';
+
+// The activity log stores stable machine keys (`create`, `login_failed`, `auth`, …); the wording
+// comes from the shared table and the server's Dari label is only a fallback for a key this build
+// does not know yet.
+function auditEntity(t: Translate, tt: (dari: string) => string, lang: Lang, entity: unknown) {
+  const special = auditEntityLabel(entity, lang);
+  if (special) return t(`audit.entity.${entity as AuditEntity}` as Key);
+  const name = typeof entity === 'string' ? entity : '';
+  const title = Object.hasOwn(modules, name) ? modules[name].title : '';
+  return title ? tt(title) : name || '—';
+}
 
 function UserForm({
   session,
@@ -314,7 +326,8 @@ export function Users({ session, onReload }: { session: Session; onReload: () =>
   );
 }
 export function Audit({ session }: { session: Session }) {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t, tt, lang } = i18n;
   const [find, setFind] = useState(''),
     [cursor, setCursor] = useState<(number | string | null)[]>([null]),
     [modal, setModal] = useState<Row | null>(null);
@@ -359,20 +372,20 @@ export function Audit({ session }: { session: Session }) {
                   {r.data.rows.map((a) => (
                     <tr key={a.id}>
                       <td>
-                        {dateNode(a.created_at)}{' '}
-                        <bdi>
-                          {new Date(a.created_at).toLocaleTimeString('fa-AF', {
-                            timeZone: 'Asia/Kabul',
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </bdi>
+                        {dateNode(a.created_at)} <bdi>{i18n.time(a.created_at)}</bdi>
                       </td>
                       <td>{a.actor || '—'}</td>
                       <td>
-                        <Badge value="audit" label={a.action_label} />
+                        <Badge
+                          value="audit"
+                          label={
+                            auditActionLabel(a.action, lang)
+                              ? t(`audit.action.${a.action}` as Key)
+                              : a.action_label
+                          }
+                        />
                       </td>
-                      <td>{modules[a.entity]?.title ?? a.entity}</td>
+                      <td>{auditEntity(t, tt, lang, a.entity)}</td>
                       <td className="number">{a.record_id ?? '—'}</td>
                       <td>
                         <button

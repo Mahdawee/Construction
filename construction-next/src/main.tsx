@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Link, Route, Routes, useParams } from 'react-router-dom';
 import '@fontsource-variable/vazirmatn';
@@ -8,13 +8,21 @@ import { api, message, type Session } from './api';
 import { Brand, Empty, ErrorBox, Loading } from './ui';
 import { Shell, Login } from './shell';
 import { Dashboard } from './dashboard';
-import { Records } from './records';
-import { Attendance, Reports } from './operations';
-import { Audit, Profile, Users } from './admin';
 import { LicenseBoundary, FirstAdmin } from './activation';
 import { PreferencesProvider } from './prefs';
-import { AppSettings } from './settings';
 import { useI18n } from './i18n';
+
+// The dashboard is the first screen almost every visit needs, so it ships with the shell. The
+// record forms, the reports, the settings and the user manager are big and rarely opened together,
+// so each one arrives as its own chunk the first time a page asks for it: a cold start no longer
+// downloads code for screens the office is not looking at.
+const Records = lazy(() => import('./records').then((m) => ({ default: m.Records })));
+const Attendance = lazy(() => import('./operations').then((m) => ({ default: m.Attendance })));
+const Reports = lazy(() => import('./operations').then((m) => ({ default: m.Reports })));
+const Users = lazy(() => import('./admin').then((m) => ({ default: m.Users })));
+const Audit = lazy(() => import('./admin').then((m) => ({ default: m.Audit })));
+const Profile = lazy(() => import('./admin').then((m) => ({ default: m.Profile })));
+const AppSettings = lazy(() => import('./settings').then((m) => ({ default: m.AppSettings })));
 
 function RecordRoute({
   project,
@@ -38,6 +46,11 @@ function RecordRoute({
 }
 function App() {
   const { t } = useI18n();
+  const fallback = (
+    <main className="page">
+      <Loading label={t('common.loading')} />
+    </main>
+  );
   const [session, setSession] = useState<Session | null>(null),
     [error, setError] = useState(''),
     [project, setCurrent] = useState<number | null>(null);
@@ -92,35 +105,37 @@ function App() {
   if (!session.user) return <Login demo={session.demo} reload={() => reload()} />;
   return (
     <Shell session={session} project={project} setProject={setProject} reload={() => reload()}>
-      <Routes>
-        <Route path="/" element={<Dashboard project={project} role={session.user.role} />} />
-        <Route
-          path="/m/:kind"
-          element={<RecordRoute project={project} session={session} reload={() => reload()} />}
-        />
-        <Route path="/attendance" element={<Attendance project={project} session={session} />} />
-        <Route path="/reports" element={<Reports key={project} project={project} session={session} />} />
-        <Route path="/users" element={<Users session={session} onReload={() => reload()} />} />
-        <Route path="/audit" element={<Audit session={session} />} />
-        <Route path="/profile" element={<Profile session={session} onReload={() => reload()} />} />
-        <Route path="/settings" element={<AppSettings session={session} />} />
-        <Route
-          path="*"
-          element={
-            <main className="page">
-              <Empty
-                title={t('common.notFound')}
-                description={t('common.notFoundHint')}
-                action={
-                  <Link className="btn primary" to="/">
-                    {t('common.dashboard')}
-                  </Link>
-                }
-              />
-            </main>
-          }
-        />
-      </Routes>
+      <Suspense fallback={fallback}>
+        <Routes>
+          <Route path="/" element={<Dashboard project={project} role={session.user.role} />} />
+          <Route
+            path="/m/:kind"
+            element={<RecordRoute project={project} session={session} reload={() => reload()} />}
+          />
+          <Route path="/attendance" element={<Attendance project={project} session={session} />} />
+          <Route path="/reports" element={<Reports key={project} project={project} session={session} />} />
+          <Route path="/users" element={<Users session={session} onReload={() => reload()} />} />
+          <Route path="/audit" element={<Audit session={session} />} />
+          <Route path="/profile" element={<Profile session={session} onReload={() => reload()} />} />
+          <Route path="/settings" element={<AppSettings session={session} />} />
+          <Route
+            path="*"
+            element={
+              <main className="page">
+                <Empty
+                  title={t('common.notFound')}
+                  description={t('common.notFoundHint')}
+                  action={
+                    <Link className="btn primary" to="/">
+                      {t('common.dashboard')}
+                    </Link>
+                  }
+                />
+              </main>
+            }
+          />
+        </Routes>
+      </Suspense>
     </Shell>
   );
 }

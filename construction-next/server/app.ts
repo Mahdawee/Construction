@@ -10,6 +10,7 @@ import { PassThrough } from 'node:stream';
 import ExcelJS from 'exceljs';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { accountKinds, currencies, fieldFor, roles } from '../shared/catalog';
+import { AUDIT_ACTIONS, AUDIT_ENTITIES } from '../shared/audit';
 import { financeLines, financeReader } from '../shared/finance';
 import { formatFixed } from '../shared/values';
 import { audit, type Database } from './db';
@@ -67,17 +68,27 @@ const quoteName = (name: string) =>
   encodeURIComponent(name).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
 const UPLOAD_LIMIT = 12 * 1024 * 1024;
 const USER_FIELDS = 'id,username,name,email,phone,role,active,last_login,version';
-const actions: Record<string, string> = {
-  create: 'ایجاد',
-  update: 'ویرایش',
-  archive: 'بایگانی',
-  login: 'ورود',
-  logout: 'خروج',
-  login_failed: 'ورود ناموفق',
-  review: 'بررسی مصرف',
-  upsert: 'ثبت حاضری',
-  generate: 'تولید معاش',
+// The activity log's wording lives in `shared/audit.ts` so the interface and the server's search
+// agree on it; this alias keeps the Dari copy that the log has always returned.
+const actions: Record<string, string> = Object.fromEntries(
+  Object.entries(AUDIT_ACTIONS).map(([key, labels]) => [key, labels.fa]),
+);
+/** Keys whose wording in any language contains the search term, so search matches what is read. */
+const matchedKeys = (table: Record<string, Record<string, string>>, term: string | null) => {
+  // `searchTerm` wraps the term in `%` wildcards and escapes LIKE metacharacters; the wording is
+  // compared as plain text.
+  const plain = term
+    ?.slice(1, -1)
+    .replace(/\\([\\%_])/g, '$1')
+    .toLocaleLowerCase();
+  return plain
+    ? Object.keys(table).filter((key) =>
+        Object.values(table[key]).some((v) => v.toLocaleLowerCase().includes(plain)),
+      )
+    : null;
 };
+const matchedActions = (term: string | null) => matchedKeys(AUDIT_ACTIONS, term);
+const matchedEntities = (term: string | null) => matchedKeys(AUDIT_ENTITIES, term);
 const exportType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 function xlsx(
@@ -511,9 +522,12 @@ export async function buildApp(db: Database, opts: AppOptions) {
           : fail(400, 'نشانگر صفحه معتبر نیست.');
     const rows = await db.query(
       `SELECT a.*,u.name AS actor FROM activity a LEFT JOIN users u ON u.id=a.actor_id
-      WHERE ($1::bigint IS NULL OR a.id<$1) AND ($2::text IS NULL OR a.entity ILIKE $2 OR u.name ILIKE $2 OR a.action ILIKE $2) ORDER BY a.id DESC LIMIT $3`,
-      [cursor, term, n + 1],
+      WHERE ($1::bigint IS NULL OR a.id<$1) AND ($2::text IS NULL OR a.entity ILIKE $2 OR u.name ILIKE $2 OR a.action ILIKE $2
+        OR a.action = ANY($4::text[]) OR a.entity = ANY($5::text[])) ORDER BY a.id DESC LIMIT $3`,
+      [cursor, term, n + 1, matchedActions(term), matchedEntities(term)],
     );
+    // `action` stays the machine key the client translates; `action_label` is the Dari fallback
+    // for any key this build does not know yet. Searching accepts either spelling.
     return {
       rows: rows.slice(0, n).map((r) => ({ ...r, action_label: actions[r.action] ?? r.action })),
       next: rows.length > n ? rows[n - 1].id : null,
@@ -524,7 +538,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
     const u = await actor(req),
       m = spec(params(req).key),
       q = query(req);
-    return recordList(db, m, await scope(db, u, m, q.project), q);
+    return recordList(db, m, await scope(db, u, m, q.project), q, 100, q.totals === '1');
   });
   app.get('/api/totals/:key', async (req) => {
     const u = await actor(req),

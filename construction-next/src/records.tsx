@@ -890,10 +890,6 @@ export function Records({
     machine,
     category,
   };
-  const res = useRemote<PageRows>(
-    allowed ? `/api/data/${kind}` + query({ ...filters, before: cursor.at(-1) }) : null,
-    rev,
-  );
   const titles: Record<string, string> = {
     receipts: t('records.totalReceipts'),
     expenses: t('records.totalExpenses'),
@@ -901,10 +897,16 @@ export function Records({
     revenue: t('records.totalRevenue'),
     payroll: t('records.totalPayroll'),
   };
-  const stats = useRemote<Row[]>(
-    allowed && Object.hasOwn(titles, kind) ? `/api/totals/${kind}` + query(filters) : null,
+  const totalled = Object.hasOwn(titles, kind);
+  // The totals travel with the page, so a listing costs one request instead of two and both
+  // halves always describe the same filter and the same save.
+  const res = useRemote<PageRows & { totals?: Row[] | null }>(
+    allowed
+      ? `/api/data/${kind}` + query({ ...filters, before: cursor.at(-1), totals: totalled ? 1 : null })
+      : null,
     rev,
   );
+  const stats = { data: totalled ? (res.data?.totals ?? null) : null };
   if (!m)
     return (
       <main className="page">

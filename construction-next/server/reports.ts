@@ -36,51 +36,60 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
     UNION ALL SELECT project_id,'revenue',currency,amount FROM revenue WHERE ${cond}
     UNION ALL SELECT project_id,'advance_'||source,currency,amount FROM advances WHERE ${cond}
     UNION ALL SELECT project_id,'equivalent',equivalent_currency,equivalent_amount FROM receipts WHERE equivalent_amount IS NOT NULL AND ${cond}`;
-  const totals = await sql.query<FlowTotal>(
-    `SELECT project_id,kind,currency,SUM(amount) AS total FROM (${union}) flows GROUP BY project_id,kind,currency`,
-    params,
-  );
   const currency = q.currency === 'USD' ? 'USD' : 'AFN';
   const chartParams = [...params];
   const curToken = bind(chartParams, currency);
-  const chart = dashboard
-    ? await sql.query(
-        `WITH flows AS (
-      SELECT entry_date,'receipt' AS kind,amount FROM receipts WHERE ${cond} AND currency=${curToken}
-      UNION ALL SELECT entry_date,'expense',amount FROM expenses WHERE ${cond} AND currency=${curToken} AND approval_status='approved'
-    ) SELECT to_char(entry_date, '${daily ? 'YYYY-MM-DD' : 'YYYY-MM'}') AS bucket,
-    COALESCE(SUM(amount) FILTER (WHERE kind='receipt'),0) AS receipt,
-    COALESCE(SUM(amount) FILTER (WHERE kind='expense'),0) AS expense
-    FROM flows GROUP BY bucket ORDER BY bucket DESC LIMIT ${daily ? 62 : 12}`,
-        chartParams,
-      )
-    : [];
-  const categories = await sql.query(
-    `SELECT COALESCE(c.name,'بدون کتگوری') AS name,e.currency,SUM(e.amount) AS total
+  // One round trip per group of statements: PGlite runs a multi-statement query in a single
+  // message, so the dashboard no longer waits for four sequential trips (and still gets exactly
+  // the same rows in the same order).
+  const [totals, chart, categories, pending, byAccountType] = await Promise.all([
+    sql.query<FlowTotal>(
+      `SELECT project_id,kind,currency,SUM(amount) AS total FROM (${union}) flows GROUP BY project_id,kind,currency`,
+      params,
+    ),
+    dashboard
+      ? sql.query<Row>(
+          `SELECT to_char(entry_date, '${daily ? 'YYYY-MM-DD' : 'YYYY-MM'}') AS bucket,
+      COALESCE(SUM(amount) FILTER (WHERE kind='receipt'),0) AS receipt,
+      COALESCE(SUM(amount) FILTER (WHERE kind='expense'),0) AS expense
+      FROM (SELECT entry_date,'receipt' AS kind,amount FROM receipts WHERE ${cond} AND currency=${curToken}
+        UNION ALL SELECT entry_date,'expense',amount FROM expenses WHERE ${cond} AND currency=${curToken} AND approval_status='approved') flows
+      GROUP BY bucket ORDER BY bucket DESC LIMIT ${daily ? 62 : 12}`,
+          chartParams,
+        )
+      : Promise.resolve([]),
+    sql.query(
+      `SELECT COALESCE(c.name,'بدون کتگوری') AS name,e.currency,SUM(e.amount) AS total
     FROM (SELECT category_id,currency,amount FROM expenses WHERE ${cond} AND approval_status='approved'${dashboard ? ` AND currency=${curToken}` : ''}) e
     LEFT JOIN categories c ON c.id=e.category_id GROUP BY COALESCE(c.name,'بدون کتگوری'),e.currency ORDER BY SUM(e.amount) DESC,name,e.currency`,
-    dashboard ? chartParams : params,
-  );
-  const [pending] = dashboard
-    ? await sql.query(
-        `SELECT COUNT(*)::integer AS count FROM expenses WHERE ${cond} AND approval_status='pending'`,
-        params,
-      )
-    : [{ count: 0 }];
-  const byAccountType = dashboard
-    ? []
-    : await sql.query(
-        `SELECT k.kind,a.currency,SUM(a.amount) AS total FROM (SELECT project_id,account_id,amount,currency FROM advances WHERE ${cond}) a JOIN kahta k ON k.id=a.account_id AND k.project_id=a.project_id GROUP BY k.kind,a.currency`,
-        params,
-      );
+      dashboard ? chartParams : params,
+    ),
+    dashboard
+      ? sql.query<{ count: number }>(
+          `SELECT COUNT(*)::integer AS count FROM expenses WHERE ${cond} AND approval_status='pending'`,
+          params,
+        )
+      : Promise.resolve([{ count: 0 }]),
+    dashboard
+      ? Promise.resolve([])
+      : sql.query(
+          `SELECT k.kind,a.currency,SUM(a.amount) AS total FROM (SELECT project_id,account_id,amount,currency FROM advances WHERE ${cond}) a JOIN kahta k ON k.id=a.account_id AND k.project_id=a.project_id GROUP BY k.kind,a.currency`,
+          params,
+        ),
+  ]);
   const visible = new Set(pids);
+  // The dashboard's first-run guide normally costs its own request. Asking for it here keeps the
+  // guide and the figures on the same snapshot, which is both one round trip shorter and free of
+  // the flicker where the guide briefly showed a step as missing.
+  const setup = q.setup ? await setupProgress(sql, user, { project: q.setup }) : null;
   return {
+    setup,
     projects: projects.filter((p) => visible.has(p.id)),
     totals,
     chart: chart.reverse(),
     categories,
     currency,
-    pending: pending.count,
+    pending: pending[0]?.count ?? 0,
     byAccountType,
     from,
     to,
@@ -94,18 +103,22 @@ export async function accountSummary(sql: Sql, user: Actor, project: unknown, ac
     [a, p],
   );
   if (!detail) fail(404, 'کهاته یافت نشد.');
-  const sums = await sql.query(
-    `SELECT currency,'advance' AS kind,SUM(amount) AS total FROM advances WHERE project_id=$1 AND account_id=$2 AND archived_at IS NULL GROUP BY currency
+  // One statement for the balances and one for the history, together: the account dialog opens
+  // on a click, so a needless second round trip is visible.
+  const [sums, history] = await Promise.all([
+    sql.query(
+      `SELECT currency,'advance' AS kind,SUM(amount) AS total FROM advances WHERE project_id=$1 AND account_id=$2 AND archived_at IS NULL GROUP BY currency
     UNION ALL SELECT currency,'expense',SUM(amount) FROM expenses WHERE project_id=$1 AND account_id=$2 AND archived_at IS NULL AND approval_status='approved' GROUP BY currency`,
-    [p, a],
-  );
-  const history = await sql.query(
-    `SELECT * FROM (
+      [p, a],
+    ),
+    sql.query(
+      `SELECT * FROM (
       (SELECT id,entry_date,'advance' AS kind,amount,currency,notes AS description,'approved' AS status FROM advances WHERE project_id=$1 AND account_id=$2 AND archived_at IS NULL ORDER BY entry_date DESC,id DESC LIMIT 12)
       UNION ALL (SELECT id,entry_date,'expense',amount,currency,description,approval_status FROM expenses WHERE project_id=$1 AND account_id=$2 AND archived_at IS NULL ORDER BY entry_date DESC,id DESC LIMIT 12)
     ) movements ORDER BY entry_date DESC,id DESC,kind LIMIT 12`,
-    [p, a],
-  );
+      [p, a],
+    ),
+  ]);
   return { detail, sums, history };
 }
 
@@ -304,44 +317,30 @@ export async function setupProgress(sql: Sql, user: Actor, q: Row = {}) {
     q.project && q.project !== 'all'
       ? [await projectAccess(sql, user, q.project)]
       : projects.map((p) => p.id);
-  const count = async (statement: string, params: unknown[]) => {
-    const [row] = await sql.query<{ n: number }>(statement, params);
-    return Number(row?.n ?? 0);
-  };
-  const scoped = (table: string, extra = '') =>
-    count(
-      `SELECT COUNT(*)::integer AS n FROM ${table} WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL${extra}`,
-      [pids],
-    );
-  const [accounts, receipts, expenses, staff, contracts, machines] = pids.length
-    ? await Promise.all([
-        scoped('kahta'),
-        scoped('receipts'),
-        scoped('expenses'),
-        scoped('employees'),
-        scoped('contracts'),
-        scoped('machinery'),
-      ])
-    : [0, 0, 0, 0, 0, 0];
-  const [company] = await sql.query(
-    "SELECT btrim(COALESCE(name,'')) <> '' AND btrim(COALESCE(address,'')) <> '' AS ready FROM company WHERE id=1",
+  // Every step is a count over the same project list, so they belong in one statement: PGlite runs
+  // statements one after another anyway, and the dashboard paid eight round trips for six numbers.
+  const [steps] = await sql.query<Record<string, number | boolean>>(
+    `SELECT
+      (SELECT COUNT(*) FROM kahta WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL)::integer AS accounts,
+      (SELECT COUNT(*) FROM receipts WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL)::integer AS receipts,
+      (SELECT COUNT(*) FROM expenses WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL)::integer AS expenses,
+      (SELECT COUNT(*) FROM employees WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL)::integer AS staff,
+      (SELECT COUNT(*) FROM contracts WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL)::integer AS contracts,
+      (SELECT COUNT(*) FROM machinery WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL)::integer AS machines,
+      (SELECT COUNT(*) FROM (SELECT project_id,account_id FROM advances WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL
+        UNION SELECT project_id,account_id FROM expenses WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL) t)::integer AS opening,
+      (SELECT btrim(COALESCE(name,'')) <> '' AND btrim(COALESCE(address,'')) <> '' FROM company WHERE id=1) AS company`,
+    [pids],
   );
-  const [opening] = pids.length
-    ? await sql.query(
-        `SELECT COUNT(*)::integer AS n FROM (SELECT project_id,account_id FROM advances WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL
-          UNION SELECT project_id,account_id FROM expenses WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL) t`,
-        [pids],
-      )
-    : [{ n: 0 }];
   return {
     projects: projects.length,
-    company: Boolean(company?.ready),
-    accounts,
-    staff,
-    contracts,
-    machines,
-    opening: Number(opening?.n ?? 0),
-    receipts,
-    expenses,
+    company: Boolean(steps?.company),
+    accounts: Number(steps?.accounts ?? 0),
+    staff: Number(steps?.staff ?? 0),
+    contracts: Number(steps?.contracts ?? 0),
+    machines: Number(steps?.machines ?? 0),
+    opening: Number(steps?.opening ?? 0),
+    receipts: Number(steps?.receipts ?? 0),
+    expenses: Number(steps?.expenses ?? 0),
   };
 }

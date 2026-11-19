@@ -539,7 +539,7 @@ export function Reports({ project, session }: { project: number | null; session:
       ? t('ops.reportFinance')
       : tab === 'ledger'
         ? t('ops.reportLedger')
-        : t('ops.reportMachinery'); // د و تیل';
+        : t('ops.reportMachinery');
   return (
     <main className="page">
       <div className="no-print">

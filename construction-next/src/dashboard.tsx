@@ -16,7 +16,7 @@ import {
   Receipt,
   WalletCards,
 } from 'lucide-react';
-import { canWrite, type Role } from '../shared/catalog';
+import { canWrite, fieldFor, modules, type Role } from '../shared/catalog';
 import { dayOffset, today } from '../shared/values';
 import { financeReader, type FlowTotal } from '../shared/finance';
 import { query, useRemote, type Project, type Row } from './api';
@@ -35,6 +35,8 @@ export interface Overview {
   byAccountType: Row[];
   from: string | null;
   to: string | null;
+  /** The first-run guide's counters, only when the dashboard asked for them. */
+  setup: SetupProgress | null;
 }
 const palette = ['#167A71', '#2F5069', '#E5AA55', '#65AD9E', '#9EADC1', '#836CA3', '#B1784F', '#B3CBC8'];
 const shortNum = (n: number) =>
@@ -254,23 +256,24 @@ interface GuideStep {
   done: boolean;
 }
 const GUIDE_HIDDEN = 'bonyaad_guide_hidden';
+const hiddenGuide = () => {
+  try {
+    return localStorage.getItem(GUIDE_HIDDEN) === '1';
+  } catch {
+    return false;
+  }
+};
 
 /**
  * The first-run guide. Each step ticks off on its own once the matching records really exist, so a
  * new office always knows the next step and a returning one never sees busywork. The whole card
  * disappears when everything is done, and can be dismissed by hand at any time.
  */
-function SetupGuide({ project }: { project: number | null }) {
+function SetupGuide({ progress }: { progress: SetupProgress | null | undefined }) {
   const { t, n } = useI18n();
-  const [hidden, setHidden] = useState(() => {
-    try {
-      return localStorage.getItem(GUIDE_HIDDEN) === '1';
-    } catch {
-      return false;
-    }
-  });
+  const [hidden, setHidden] = useState(hiddenGuide);
   const [collapsed, setCollapsed] = useState(false);
-  const { data } = useRemote<SetupProgress>(project ? '/api/setup/progress' : null);
+  const data = progress;
   if (!data || hidden) return null;
   const steps: GuideStep[] = [
     {
@@ -419,6 +422,10 @@ function SetupGuide({ project }: { project: number | null }) {
   );
 }
 
+/** The catalogue's own wording for a project status, so the badge never invents a fourth value. */
+const projectStatusLabel = (status: unknown) =>
+  fieldFor(modules.projects, 'status').options?.find(([value]) => value === status)?.[1] ?? 'فعال';
+
 export function Dashboard({ project, role }: { project: number | null; role: Role }) {
   const i18n = useI18n();
   const { t, tt } = i18n;
@@ -431,8 +438,12 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
   const dates = period === 'custom' ? { from, to } : getRange(period);
   const filters = { project: selection === 'current' ? project : 'all', ...dates, currency: unit };
   const valid = !dates.from || !dates.to || dates.from <= dates.to;
+  // A workspace that has put the guide away should not keep paying for its counters.
+  const wantsGuide = !hiddenGuide();
   const { data, loading, error } = useRemote<Overview>(
-    valid ? '/api/overview' + query(filters) : null,
+    valid
+      ? '/api/overview' + query({ ...filters, setup: project && wantsGuide ? 'all' : undefined })
+      : null,
     refresh,
   );
   const read = useMemo(() => financeReader(data?.totals ?? []), [data]);
@@ -484,7 +495,7 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
           )}
         </div>
       </section>
-      <SetupGuide project={project} />
+      <SetupGuide progress={data?.setup} />
       <section aria-label={t('dashboard.overview')}>
         <div className="section-head">
           <div>
@@ -492,7 +503,7 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
             <p>{t('dashboard.overviewHint')}</p>
           </div>
           <div className="row-actions">
-            <div className="segments" aria-label="محدودهٔ پروژه">
+            <div className="segments" aria-label={t('dashboard.projectScope')}>
               <button
                 className={selection === 'all' ? 'on' : ''}
                 aria-pressed={selection === 'all'}
@@ -673,16 +684,7 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
                     </small>
                   </td>
                   <td>
-                    <Badge
-                      value={p.status}
-                      label={tt(
-                        p.status === 'active'
-                          ? 'فعال'
-                          : p.status === 'completed'
-                            ? 'تکمیل‌شده'
-                            : 'تعلیق‌شده',
-                      )}
-                    />
+                    <Badge value={p.status} label={tt(projectStatusLabel(p.status))} />
                   </td>
                   <td>
                     <Money value={read('receipt', 'AFN', p.id)} />

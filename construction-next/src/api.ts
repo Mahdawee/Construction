@@ -59,11 +59,14 @@ export async function api<T = Row>(
   body?: unknown,
   signal?: AbortSignal,
 ): Promise<T> {
+  // A request that never answers would leave the screen on its loading state forever; a request
+  // that fails fast can at least say so and offer a retry. Callers may still pass their own signal.
+  const deadline = AbortSignal.timeout(30_000);
   let r: Response;
   try {
     r = await fetch(url, {
       method,
-      signal,
+      signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
       credentials: 'same-origin',
       headers: {
         // The server answers in the language the workspace is set to, so a validation message
@@ -76,6 +79,7 @@ export async function api<T = Row>(
     });
   } catch (e) {
     if (signal?.aborted && signal.reason?.name !== 'TimeoutError') throw e;
+    if (deadline.aborted) throw new ApiError(0, 'timeout');
     throw new ApiError(0, 'network');
   }
   if (!r.ok) {
@@ -90,6 +94,7 @@ export async function api<T = Row>(
 }
 const FALLBACKS: Record<string, Key> = {
   network: 'api.network',
+  timeout: 'api.timeout',
   'fetch-failed': 'api.fetchFailed',
   failed: 'api.failed',
 };

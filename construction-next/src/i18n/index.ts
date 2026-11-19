@@ -16,6 +16,8 @@ export interface I18n {
   date: (value: unknown) => string;
   /** Date + time with the chosen clock, time zone and numerals. */
   dateTime: (value: unknown) => string;
+  /** Clock time only (`14:05` or `02:05 PM`), same clock, zone and numerals as `dateTime`. */
+  time: (value: unknown) => string;
   /** `2026-11-18` for storage; the calendar in use only affects display. */
   input: (value: unknown) => string;
   monthName: (month: number) => string;
@@ -115,13 +117,14 @@ export function createI18n(prefs: Preferences): I18n {
     const v = j(toJalali(new Date(p.z.year, p.z.month - 1, p.z.day)));
     return digits(`${v.year}/${String(v.month).padStart(2, '0')}/${String(v.day).padStart(2, '0')}`);
   };
-  const dateTime = (value: unknown) => {
+  const time = (value: unknown) => {
     const p = parts(value);
     if (!p) return '—';
     const hour = prefs.clock === 12 ? ((p.z.hour + 11) % 12) + 1 : p.z.hour;
     const suffix = prefs.clock === 12 ? (p.z.hour < 12 ? ' AM' : ' PM') : '';
-    return `${date(value)} · ${digits(`${String(hour).padStart(2, '0')}:${String(p.z.minute).padStart(2, '0')}`)}${suffix}`;
+    return `${digits(`${String(hour).padStart(2, '0')}:${String(p.z.minute).padStart(2, '0')}`)}${suffix}`;
   };
+  const dateTime = (value: unknown) => (parts(value) ? `${date(value)} · ${time(value)}` : '—');
   const monthName = (month: number) =>
     prefs.dates === 'gregorian' ? gregorian[month - 1] : monthNames[month - 1];
 
@@ -136,6 +139,7 @@ export function createI18n(prefs: Preferences): I18n {
     n,
     date,
     dateTime,
+    time,
     input: (value) => {
       const raw = value == null ? '' : String(value);
       if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);

@@ -170,7 +170,7 @@ export function AppSettings({ session }: { session: Session }) {
                 onClick={() => change({ lang: l.id as Lang })}
               >
                 <strong>{l.native}</strong>
-                <small>{l.dir === 'rtl' ? 'راست‌چین · RTL' : 'Left to right'}</small>
+                <small>{l.dir === 'rtl' ? t('settings.direction.rtl') : t('settings.direction.ltr')}</small>
                 {prefs.lang === l.id && <Check size={15} />}
               </button>
             ))}

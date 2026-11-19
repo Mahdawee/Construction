@@ -88,10 +88,14 @@ export function Money({ value, currency }: { value: unknown; currency?: string }
   );
 }
 export function DateNode({ date }: { date: unknown }) {
-  const { date: show } = useI18n();
+  const { date: show, input } = useI18n();
+  const label = show(date);
   return date ? (
-    <time title={String(date)} dateTime={String(date)}>
-      {show(date)}
+    // `dateTime` carries the machine-readable ISO value for assistive tools and exports; the
+    // tooltip repeats the calendar the office actually chose, so hovering never leaks a
+    // Gregorian date into a Jalali screen.
+    <time title={label} dateTime={input(date) || undefined}>
+      {label}
     </time>
   ) : (
     <>—</>
@@ -317,13 +321,10 @@ export function Lookup({
   const { t, tt } = useI18n();
   const [term, set] = useState(''),
     needle = useDebounce(term, 180);
+  // `selected` rides along with the search, so a form never needs a second request just to name
+  // the row it already holds.
   const res = useRemote<{ id: number; label: string }[]>(
-    `/api/lookup/${target}` + query({ project, filter, q: needle }),
-  );
-  const remote = useRemote<{ id: number; label: string }[]>(
-    value && !res.data?.some((x) => String(x.id) === value)
-      ? `/api/lookup/${target}` + query({ project, selected: value })
-      : null,
+    `/api/lookup/${target}` + query({ project, filter, q: needle, selected: value || undefined }),
   );
   const opts = res.data ?? [],
     missing = value && !opts.some((x) => String(x.id) === value);
@@ -343,7 +344,7 @@ export function Lookup({
         onChange={(e) => onChange(e.target.value)}
       >
         <option value="">{res.loading ? t('common.loading') : `${t('common.search')} ${tt(label)}`}</option>
-        {missing && <option value={value}>{remote.data?.[0]?.label || initial || `#${value}`}</option>}
+        {missing && <option value={value}>{initial || `#${value}`}</option>}
         {opts.map((o) => (
           <option key={o.id} value={o.id}>
             {o.label}

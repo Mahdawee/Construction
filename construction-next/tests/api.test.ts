@@ -548,6 +548,47 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         /password_hash|token_hash/,
       );
       await json('GET', '/api/audit', 403, viewer);
+      // Search accepts the word the reader sees, not only the stored key.
+      for (const term of ['Create', 'جوړول', 'ایجاد'])
+        assert.ok(
+          (await json('GET', '/api/audit?q=' + encodeURIComponent(term), 200, admin)).rows.length > 0,
+          `searching "${term}" finds the create rows`,
+        );
+    });
+
+    await t.test('a lookup names the chosen row in the same reply as the search', async () => {
+      const staff = await post('kahta', { name: 'کارمند جستجوی آزمایشی', kind: 'S' });
+      const term = encodeURIComponent('کارمند جستجوی آزمایشی');
+      const found = await json('GET', `/api/lookup/kahta?project=${p1}&q=${term}`, 200, viewer);
+      assert.deepEqual(
+        found.map((r: Row) => r.id),
+        [staff.id],
+      );
+      // A record that the search hides (inactive, or narrowed by a filter) still comes back as the
+      // selected row, so the edit form can show its label without a second request.
+      await patch('kahta', staff, { active: false });
+      assert.deepEqual(
+        (await json('GET', `/api/lookup/kahta?project=${p1}&q=${term}`, 200, viewer)).map((r: Row) => r.id),
+        [],
+      );
+      const chosen = await json(
+        'GET',
+        `/api/lookup/kahta?project=${p1}&q=${term}&selected=${staff.id}`,
+        200,
+        viewer,
+      );
+      assert.deepEqual(
+        chosen.map((r: Row) => r.id),
+        [staff.id],
+      );
+      // Selection never crosses the project boundary, even when the id is guessed.
+      const foreign = await json(
+        'GET',
+        `/api/lookup/kahta?project=${p1}&q=${term}&selected=${otherAccount.id}`,
+        200,
+        viewer,
+      );
+      assert.deepEqual(foreign, []);
     });
 
     await t.test('first-run guide reads real progress and never borrows another project', async () => {
@@ -573,6 +614,41 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       const scoped = await json('GET', '/api/setup/progress?project=' + p1, 200, viewer);
       assert.equal(scoped.projects, 1, 'the viewer only sees the project they were given');
       assert.deepEqual({ ...scoped, projects: 0 }, { ...busy, projects: 0 });
+    });
+
+    await t.test('a listing page brings its currency totals along', async () => {
+      const plain = await list('expenses');
+      assert.equal(plain.totals, undefined, 'the totals are opt-in, so exports stay lean');
+      const combined = await list('expenses', admin, p1, '&totals=1');
+      assert.deepEqual({ ...combined, totals: undefined }, { ...plain, totals: undefined });
+      assert.deepEqual(
+        combined.totals,
+        await json('GET', `/api/totals/expenses?project=${p1}`, 200, admin),
+        'the totals match the dedicated endpoint, approved-only expenses included',
+      );
+      // The totals follow the same filters as the page, not just the same project.
+      assert.deepEqual(
+        (await list('expenses', admin, p1, '&totals=1&status=pending')).totals,
+        await json('GET', `/api/totals/expenses?project=${p1}&status=pending`, 200, admin),
+      );
+      // A section with no totals definition simply reports none instead of failing the page.
+      const kahta = await list('kahta', admin, p1, '&totals=1');
+      assert.equal(kahta.totals, null);
+      assert.ok(kahta.rows.length > 0);
+      assert.equal(
+        (await json('GET', `/api/data/expenses?project=${p1}&totals=1`, 401)).error.length > 0,
+        true,
+      );
+    });
+
+    await t.test('the dashboard carries the first-run guide in its own reply', async () => {
+      const plain = await json('GET', `/api/overview?project=${p1}`, 200, admin);
+      assert.equal(plain.setup, null, 'the guide is opt-in, so exports stay lean');
+      const combined = await json('GET', `/api/overview?project=${p1}&setup=all`, 200, admin);
+      assert.deepEqual(combined.setup, await json('GET', '/api/setup/progress', 200, admin));
+      // Everything else on the dashboard is untouched by carrying the guide along.
+      assert.deepEqual({ ...combined, setup: null }, plain);
+      await json('GET', `/api/overview?project=${p1}&setup=all`, 401);
     });
 
     await t.test('project assignment revocation and logout take effect on existing sessions', async () => {

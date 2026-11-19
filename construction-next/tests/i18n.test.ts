@@ -102,3 +102,56 @@ test('each language declares its own direction and BCP-47 tag', () => {
   assert.equal(translate('en')('nav.dashboard'), 'Dashboard');
   assert.equal(translate('ps')('nav.dashboard').length > 0, true);
 });
+
+test('the clock follows the chosen time zone, clock and numerals', () => {
+  const utc = createI18n({
+    ...DEFAULTS,
+    lang: 'en',
+    dates: 'gregorian',
+    digits: 'latin',
+    clock: 24,
+    timezone: 'UTC',
+  });
+  assert.equal(utc.time('2026-11-18T09:05:00Z'), '09:05');
+  // Kabul is 4:30 ahead of UTC, so the same instant is 13:35 in the office.
+  const kabul = createI18n({
+    ...DEFAULTS,
+    lang: 'fa',
+    digits: 'native',
+    clock: 24,
+    timezone: 'Asia/Kabul',
+  });
+  assert.equal(kabul.time('2026-11-18T09:05:00Z'), '۱۳:۳۵');
+  // 09:05 UTC is the same instant on the same day in Kabul, but never the same clock reading.
+  assert.notEqual(kabul.time('2026-11-18T09:05:00Z'), utc.time('2026-11-18T09:05:00Z'));
+  const afternoon = createI18n({ ...DEFAULTS, lang: 'en', digits: 'latin', clock: 12, timezone: 'UTC' });
+  assert.equal(afternoon.time('2026-11-18T14:05:00Z'), '02:05 PM');
+  assert.equal(utc.dateTime('2026-11-18T09:05:00Z'), '2026/11/18 · 09:05');
+});
+
+// The audit trail stores machine keys; a missing key would silently fall back to the server's Dari
+// label and leak Dari into the English and Pashto screens.
+test('every audit action and entity has a label in all three languages', () => {
+  const actions = [
+    'create',
+    'update',
+    'archive',
+    'login',
+    'logout',
+    'login_failed',
+    'review',
+    'upsert',
+    'generate',
+  ];
+  for (const action of actions) {
+    const key = `audit.action.${action}` as keyof typeof fa;
+    assert.ok(fa[key]?.trim(), `fa is missing ${key}`);
+    assert.ok(ps[key]?.trim(), `ps is missing ${key}`);
+    assert.ok(en[key]?.trim(), `en is missing ${key}`);
+  }
+  for (const entity of ['auth', 'users']) {
+    const key = `audit.entity.${entity}` as keyof typeof fa;
+    assert.ok(fa[key]?.trim() && ps[key]?.trim() && en[key]?.trim(), `missing ${key}`);
+  }
+  assert.ok(en['audit.entity.auth'].length > 0 && !/[\u0600-\u06FF]/.test(en['audit.entity.auth']));
+});
