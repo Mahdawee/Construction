@@ -82,6 +82,18 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
   // guide and the figures on the same snapshot, which is both one round trip shorter and free of
   // the flicker where the guide briefly showed a step as missing.
   const setup = q.setup ? await setupProgress(sql, user, { project: q.setup }) : null;
+  // The paper report has one block the earlier figures could not fill: what each sarafi still owes or
+  // holds, per currency. It is a signed balance over the sarafi's accounts in these projects.
+  const sarafi = await sql.query(
+    `SELECT s.id,s.name,l.currency,SUM(l.debit-l.credit) AS balance
+     FROM ledger l
+     JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id AND k.owner_type='sarafi'
+     JOIN sarafi s ON s.id=k.owner_id
+     WHERE l.project_id=ANY($1::integer[]) AND l.approval_status='approved'
+       AND l.entry_date BETWEEN COALESCE($2::date,'1900-01-01') AND COALESCE($3::date,'2199-12-31')
+     GROUP BY s.id,s.name,l.currency ORDER BY s.name,l.currency`,
+    [pids, from, to],
+  );
   return {
     setup,
     projects: projects.filter((p) => visible.has(p.id)),
@@ -91,6 +103,7 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
     currency,
     pending: pending[0]?.count ?? 0,
     byAccountType,
+    sarafi,
     from,
     to,
   };
@@ -105,17 +118,20 @@ export async function accountSummary(sql: Sql, user: Actor, project: unknown, ac
   if (!detail) fail(404, 'کهاته یافت نشد.');
   // One statement for the balances and one for the history, together: the account dialog opens
   // on a click, so a needless second round trip is visible.
+  // The account's own statement: one row per movement, signed, in the currency it moved in.
   const [sums, history] = await Promise.all([
     sql.query(
-      `SELECT currency,'advance' AS kind,SUM(amount) AS total FROM advances WHERE project_id=$1 AND account_id=$2 AND archived_at IS NULL GROUP BY currency
-    UNION ALL SELECT currency,'expense',SUM(amount) FROM expenses WHERE project_id=$1 AND account_id=$2 AND archived_at IS NULL AND approval_status='approved' GROUP BY currency`,
+      `SELECT currency,'advance' AS kind,COALESCE(SUM(debit),0) AS total FROM ledger
+        WHERE project_id=$1 AND account_id=$2 AND approval_status='approved' GROUP BY currency
+      UNION ALL SELECT currency,'expense',COALESCE(SUM(credit),0) FROM ledger
+        WHERE project_id=$1 AND account_id=$2 AND approval_status='approved' GROUP BY currency`,
       [p, a],
     ),
     sql.query(
-      `SELECT * FROM (
-      (SELECT id,entry_date,'advance' AS kind,amount,currency,notes AS description,'approved' AS status FROM advances WHERE project_id=$1 AND account_id=$2 AND archived_at IS NULL ORDER BY entry_date DESC,id DESC LIMIT 12)
-      UNION ALL (SELECT id,entry_date,'expense',amount,currency,description,approval_status FROM expenses WHERE project_id=$1 AND account_id=$2 AND archived_at IS NULL ORDER BY entry_date DESC,id DESC LIMIT 12)
-    ) movements ORDER BY entry_date DESC,id DESC,kind LIMIT 12`,
+      `SELECT id,entry_date,source AS kind,debit,credit,currency,
+        COALESCE(description, doc_no) AS description,approval_status AS status
+      FROM ledger WHERE project_id=$1 AND account_id=$2
+      ORDER BY entry_date DESC,id DESC LIMIT 500`,
       [p, a],
     ),
   ]);
@@ -213,11 +229,18 @@ export async function generatePayroll(db: Database, user: Actor, q: Row, raw: un
     const [result] = await sql.query(
       `WITH marks AS (
         SELECT employee_id,COUNT(*)::integer AS present FROM attendance WHERE project_id=$1 AND entry_date BETWEEN $2 AND $3 AND status='present' GROUP BY employee_id
-      ), advances_in_month AS (
-        SELECT account_id,currency,SUM(amount)::bigint AS amount FROM advances WHERE project_id=$1 AND archived_at IS NULL AND entry_date BETWEEN $2 AND $3 GROUP BY account_id,currency
+      ), paid_in_month AS (
+        -- Money a worker has already received this month, read from the one ledger: an advance paid into
+        -- their account, or a wage posted straight to the person as an expense. Both are already in
+        -- hand, so both are deducted when the payslip is made.
+        SELECT l.account_id,l.currency,SUM(l.debit)::bigint AS amount FROM ledger l
+        WHERE l.project_id=$1 AND l.approval_status='approved' AND l.debit>0
+          AND l.entry_date BETWEEN $2 AND $3
+          AND EXISTS (SELECT 1 FROM employees e2 WHERE e2.account_id=l.account_id AND e2.project_id=l.project_id AND e2.archived_at IS NULL)
+        GROUP BY l.account_id,l.currency
       ), employees_in_month AS (
         SELECT e.id,e.salary,e.currency,coalesce(m.present,0) AS present,coalesce(a.amount,0) AS advance
-        FROM employees e LEFT JOIN marks m ON m.employee_id=e.id LEFT JOIN advances_in_month a ON a.account_id=e.account_id AND a.currency=e.currency
+        FROM employees e LEFT JOIN marks m ON m.employee_id=e.id LEFT JOIN paid_in_month a ON a.account_id=e.account_id AND a.currency=e.currency
         WHERE e.project_id=$1 AND e.status='active' AND e.archived_at IS NULL
       ), published AS (
         INSERT INTO payroll(project_id,employee_id,pay_month,present_days,paid_days,salary,gross,advance,net,currency,created_by)
@@ -343,4 +366,63 @@ export async function setupProgress(sql: Sql, user: Actor, q: Row = {}) {
     receipts: Number(steps?.receipts ?? 0),
     expenses: Number(steps?.expenses ?? 0),
   };
+}
+
+/**
+ * The account's own page: every movement of one account in date order with a running balance, the
+ * way the paper balance sheet reads, plus the two figures the office checks first — what came in and
+ * what went out, per currency. `rebuild` recomputes the ledger from the documents themselves, which is
+ * how an old installation (or a failed import) repairs its balances without touching a document.
+ */
+export async function accountLedger(sql: Sql, user: Actor, q: Row, rebuild: boolean): Promise<Row> {
+  writer(user);
+  const p = await projectAccess(sql, user, q.project);
+  const account = id(q.account);
+  const [detail] = await sql.query('SELECT * FROM kahta WHERE id=$1 AND project_id=$2', [account, p]);
+  if (!detail) fail(404, 'کهاته یافت نشد.');
+  if (rebuild) {
+    // Documents are the truth; the ledger is their shadow. Every row is rewritten from the documents
+    // in one transaction, so a half-written ledger can never survive a repair.
+    await sql.query(
+      `DELETE FROM ledger WHERE project_id=$1 AND account_id=$2
+         AND (source_id IS NULL OR source<>'exchange'
+           OR NOT EXISTS (SELECT 1 FROM exchange x WHERE x.id=ledger.source_id AND x.archived_at IS NULL))`,
+      [p, account],
+    );
+    await sql.query(
+      `INSERT INTO ledger(project_id,account_id,entry_date,source,source_id,doc_no,description,debit,credit,currency,approval_status,direction,created_by)
+       SELECT a.project_id,a.account_id,a.entry_date,'advance',a.id,NULL,a.notes,a.amount,0,a.currency,'approved','in',a.created_by
+       FROM advances a WHERE a.project_id=$1 AND a.account_id=$2 AND a.archived_at IS NULL
+       ON CONFLICT DO NOTHING`,
+      [p, account],
+    );
+    await sql.query(
+      `INSERT INTO ledger(project_id,account_id,entry_date,source,source_id,doc_no,description,debit,credit,currency,approval_status,direction,created_by)
+       SELECT e.project_id,e.account_id,e.entry_date,'expense',e.id,e.doc_no,e.description,0,e.amount,e.currency,e.approval_status,'out',e.created_by
+       FROM expenses e WHERE e.project_id=$1 AND e.account_id=$2 AND e.archived_at IS NULL
+       ON CONFLICT DO NOTHING`,
+      [p, account],
+    );
+    await sql.query(
+      `INSERT INTO ledger(project_id,account_id,entry_date,source,source_id,doc_no,description,debit,credit,currency,approval_status,direction,created_by)
+       SELECT r.project_id,r.account_id,r.entry_date,'receipt',r.id,r.doc_no,r.description,r.amount,0,r.currency,'approved','in',r.created_by
+       FROM receipts r WHERE r.project_id=$1 AND r.account_id=$2 AND r.archived_at IS NULL
+       ON CONFLICT DO NOTHING`,
+      [p, account],
+    );
+    await audit(sql, user.id, 'generate', 'kahta', account, p, null, { rebuild: true });
+  }
+  const rows = await sql.query(
+    `SELECT l.id,l.entry_date,l.source,l.source_id,l.doc_no,l.description,l.debit,l.credit,l.currency,l.approval_status,
+       SUM(l.debit-l.credit) OVER (PARTITION BY l.currency ORDER BY l.entry_date,l.id) AS running
+     FROM ledger l WHERE l.project_id=$1 AND l.account_id=$2 AND l.approval_status='approved'
+     ORDER BY l.entry_date DESC,l.id DESC LIMIT 500`,
+    [p, account],
+  );
+  const totals = await sql.query(
+    `SELECT currency,SUM(debit) AS debit,SUM(credit) AS credit,SUM(debit-credit) AS balance
+     FROM ledger WHERE project_id=$1 AND account_id=$2 AND approval_status='approved' GROUP BY currency ORDER BY currency`,
+    [p, account],
+  );
+  return { detail, rows, totals, rebuilt: rebuild };
 }

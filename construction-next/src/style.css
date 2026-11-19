@@ -182,6 +182,13 @@ b {
 small {
   font-size: 11.5px;
 }
+.muted {
+  color: var(--muted);
+}
+/* A balance that went below zero is the one number the office must not miss. */
+.negative {
+  color: var(--danger, #b42318);
+}
 .number {
   font-variant-numeric: tabular-nums;
   font-feature-settings: 'tnum';
@@ -209,6 +216,20 @@ textarea {
 input::placeholder,
 textarea::placeholder {
   color: #687989;
+  /* A placeholder is the first thing the office reads in a field: it belongs on the same side as the
+     label, not on the far edge the way a browser puts it under a Latin-only default. */
+  text-align: inherit;
+  direction: inherit;
+}
+/* A number keeps its digits left-to-right so `1,200,000` never reverses, but the field itself still
+   starts where the reader starts: on the right in a right-to-left office. */
+:root[dir='rtl'] input:not([type='checkbox']):not([type='radio']):not([type='file']),
+:root[dir='rtl'] textarea {
+  text-align: right;
+}
+:root[dir='rtl'] input[type='file']::file-selector-button {
+  margin-inline-start: 0;
+  margin-inline-end: 8px;
 }
 input:focus,
 select:focus,

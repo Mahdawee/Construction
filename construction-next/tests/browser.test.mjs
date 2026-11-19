@@ -49,9 +49,12 @@ test('RTL browser flows, XLSX/print, and no cached accounting data', { timeout: 
     await page.getByRole('link', { name: 'ثبت رسید جدید' }).click();
     const receipt = page.getByRole('dialog', { name: 'ثبت رسید پول' });
     await receipt.waitFor();
-    // A receipt now also names who received the money: the paper trail needs both sides.
-    await receipt.getByLabel('فرستنده', { exact: true }).fill('رسید آزمایش مرورگر');
+    // A receipt now also names who received the money and which account holds it: the paper trail
+    // needs both sides, and every amount belongs to a kahta.
+    await receipt.getByLabel('فرستنده (صرافی / منبع)', { exact: true }).fill('رسید آزمایش مرورگر');
     await receipt.getByLabel('گیرنده', { exact: true }).fill('دفتر مرکزی');
+    await receipt.getByLabel('حساب کهاته (محل ثبت پول)', { exact: true }).fill('دفتر');
+    await receipt.locator('.picker-list button').first().click();
     await receipt.getByLabel('مبلغ', { exact: true }).fill('۱۲٬۰۰۰');
     await receipt.getByLabel('نرخ تبدیل', { exact: true }).fill('۰٫۰۱');
     await receipt.getByLabel('واحد پولی معادل', { exact: true }).selectOption('USD');

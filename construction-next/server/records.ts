@@ -18,6 +18,16 @@ import {
   writer,
   type Actor,
 } from './guard';
+import {
+  ensureAccount,
+  houseAccount,
+  post,
+  repost,
+  sarafiAccount,
+  unpost,
+  type Movement,
+  type OwnerKind,
+} from './ledger';
 
 export function spec(key: string): Module {
   return Object.hasOwn(modules, key) ? modules[key] : fail(404, 'این بخش وجود ندارد.');
@@ -106,6 +116,11 @@ function aliases(m: Module) {
     );
   if (m.table === 'expenses')
     parts.push('(SELECT name FROM users u WHERE u.id=t.reviewed_by) AS reviewer_label');
+  // The account code a machine, a worker or a contract holds, so a list shows where its money lives.
+  if (['machinery', 'employees', 'contracts', 'customers'].includes(m.table))
+    parts.push(
+      '(SELECT r.code FROM kahta r WHERE r.project_id=t.project_id AND r.id=t.account_id AND r.archived_at IS NULL) AS account_code',
+    );
   if (m.attach) parts.push('(SELECT name FROM files f WHERE f.id=t.file_id) AS attachment_name');
   return ['t.*', ...parts].join(', ');
 }
@@ -183,14 +198,21 @@ export async function recordList(
     order = recordOrder(m);
   const page = `SELECT ${aliases(m)} FROM ${m.table} t WHERE ${conditions.join(' AND ')} ORDER BY ${order} LIMIT ${bind(p, size + 1)}`;
   // Aggregate only the accounts in the current page (or current export chunk).
+  // Every account's figures come from the one ledger: money in, money out and the signed balance,
+  // each currency on its own — exactly the columns the paper balance sheet has.
   const statement =
     m.table === 'kahta'
-      ? `SELECT t.*, a.afn AS adv_afn, a.usd AS adv_usd, e.afn AS exp_afn, e.usd AS exp_usd,
-      a.afn-e.afn AS balance_afn, a.usd-e.usd AS balance_usd FROM (${page}) t
-    CROSS JOIN LATERAL (SELECT COALESCE(SUM(amount) FILTER (WHERE currency='AFN'),0) AS afn, COALESCE(SUM(amount) FILTER (WHERE currency='USD'),0) AS usd
-      FROM advances WHERE project_id=t.project_id AND account_id=t.id AND archived_at IS NULL) a
-    CROSS JOIN LATERAL (SELECT COALESCE(SUM(amount) FILTER (WHERE currency='AFN'),0) AS afn, COALESCE(SUM(amount) FILTER (WHERE currency='USD'),0) AS usd
-      FROM expenses WHERE project_id=t.project_id AND account_id=t.id AND archived_at IS NULL AND approval_status='approved') e
+      ? `SELECT t.*, COALESCE(m.afn,0) AS adv_afn, COALESCE(m.usd,0) AS adv_usd,
+      COALESCE(m.out_afn,0) AS exp_afn, COALESCE(m.out_usd,0) AS exp_usd,
+      COALESCE(m.afn,0)-COALESCE(m.out_afn,0) AS balance_afn,
+      COALESCE(m.usd,0)-COALESCE(m.out_usd,0) AS balance_usd FROM (${page}) t
+    LEFT JOIN LATERAL (SELECT
+        SUM(debit)  FILTER (WHERE currency='AFN') AS afn,
+        SUM(debit)  FILTER (WHERE currency='USD') AS usd,
+        SUM(credit) FILTER (WHERE currency='AFN') AS out_afn,
+        SUM(credit) FILTER (WHERE currency='USD') AS out_usd
+      FROM ledger l WHERE l.project_id=t.project_id AND l.account_id=t.id
+        AND l.approval_status='approved') m ON true
     ORDER BY ${order}`
       : page;
   const wants = withTotals && Object.hasOwn(totalled, m.table);
@@ -423,6 +445,188 @@ export async function fullRecord(sql: Sql, m: Module, rid: number, pid: number |
     );
   return row;
 }
+
+/**
+ * Which piece of the app each section is the account of, and which series its account uses. A
+ * contract and a buyer already carry their own account; the rest are linked through AUTO_OWNER.
+ */
+const AUTO_OWNER: Record<string, { type: OwnerKind; field: string }> = {
+  machinery: { type: 'machine', field: 'account_id' },
+  employees: { type: 'employee', field: 'account_id' },
+  customers: { type: 'customer', field: 'account_id' },
+};
+
+/** The account a saved document moved money in, and the rows it posted to the ledger. */
+async function postMovements(sql: Sql, user: Actor, key: string, row: Row, pid: number | null) {
+  if (pid === null) return;
+  const { id: sourceId } = row;
+  if (key === 'receipts' && row.account_id) {
+    const rows: Movement[] = [
+      {
+        project: pid,
+        account: row.account_id,
+        date: row.entry_date,
+        source: 'receipt' as const,
+        sourceId,
+        docNo: row.doc_no,
+        description: row.description,
+        debit: row.amount,
+        currency: row.currency,
+        actor: user.id,
+      },
+    ];
+    // A second amount in another currency is the sarafi paying the money out in that currency: the
+    // same receipt is a credit of the other currency in the same account, so both balances move.
+    // The sarafi's own account answers the paper question «چه مقدار از صرافی حصول شد؟»: every receipt
+    // that came from a sarafi is money it paid out, so it is a credit in that account.
+    if (row.sarafi_id) {
+      const sarafi = await sarafiAccount(sql, user.id, pid, row.sarafi_id);
+      rows.push({
+        project: pid,
+        account: sarafi,
+        date: row.entry_date,
+        source: 'receipt',
+        sourceId,
+        docNo: row.doc_no,
+        description: `رسید پول از صرافی — ${row.description ?? ''}`.trim(),
+        credit: row.amount,
+        currency: row.currency,
+        actor: user.id,
+      });
+    }
+    if (row.equivalent_amount && row.equivalent_currency && row.equivalent_currency !== row.currency)
+      rows.push({
+        project: pid,
+        account: row.account_id,
+        date: row.entry_date,
+        source: 'receipt',
+        sourceId,
+        docNo: row.doc_no,
+        description: `معادل ارزی رسید (${row.equivalent_currency})`,
+        credit: row.equivalent_amount,
+        currency: row.equivalent_currency,
+        actor: user.id,
+      });
+    await repost(sql, pid, 'receipt', sourceId, rows);
+  }
+  if (key === 'expenses' && row.account_id)
+    await repost(sql, pid, 'expense', sourceId, [
+      {
+        project: pid,
+        account: row.account_id,
+        date: row.entry_date,
+        source: 'expense',
+        sourceId,
+        docNo: row.doc_no,
+        description: row.description,
+        debit: 0,
+        credit: row.amount,
+        currency: row.currency,
+        approval: row.approval_status,
+        actor: user.id,
+      },
+    ]);
+  if (key === 'advances')
+    await repost(sql, pid, 'advance', sourceId, [
+      {
+        project: pid,
+        account: row.account_id,
+        date: row.entry_date,
+        source: 'advance',
+        sourceId,
+        description: row.notes,
+        debit: row.amount,
+        currency: row.currency,
+        actor: user.id,
+      },
+    ]);
+  if (key === 'exchange') {
+    // The office gives one currency and receives the other: the given side is a credit in the account
+    // it was paid from, and the received side a debit of the sarafi's account in the other currency.
+    const sarafi = row.sarafi_id ? await sarafiAccount(sql, user.id, pid, row.sarafi_id) : null;
+    const rows: Movement[] = [
+      {
+        project: pid,
+        account: row.account_id,
+        date: row.entry_date,
+        source: 'exchange',
+        sourceId: row.id,
+        description: `پرداخت ارز داده‌شده (${row.from_currency})`,
+        credit: row.from_amount,
+        currency: row.from_currency,
+        actor: user.id,
+      },
+      {
+        project: pid,
+        account: row.account_id,
+        date: row.entry_date,
+        source: 'exchange',
+        sourceId: row.id,
+        description: `دریافت ارز گرفته‌شده (${row.to_currency})`,
+        debit: row.to_amount,
+        currency: row.to_currency,
+        actor: user.id,
+      },
+    ];
+    // In the sarafi's account the deal reads the other way round: it received what we gave
+    // (a debit — the sarafi now holds that money for us) and paid out what we took.
+    if (sarafi) {
+      rows.push({
+        project: pid,
+        source: 'exchange',
+        sourceId: row.id,
+        account: sarafi,
+        date: row.entry_date,
+        debit: row.from_amount,
+        currency: row.from_currency,
+        actor: user.id,
+        description: `دریافت از دفتر (${row.from_currency})`,
+      });
+      rows.push({
+        project: pid,
+        source: 'exchange',
+        sourceId: row.id,
+        account: sarafi,
+        date: row.entry_date,
+        credit: row.to_amount,
+        currency: row.to_currency,
+        actor: user.id,
+        description: `پرداخت به دفتر (${row.to_currency})`,
+      });
+    }
+    // The rows of one document can land in different accounts, so they are posted as they are (a
+    // `repost` would force every row into the one source and account of the document).
+    await unpost(sql, pid, 'exchange', sourceId);
+    for (const [i, movement] of rows.entries()) await post(sql, movement, i);
+  }
+  if (key === 'revenue') {
+    // Money handed to the sarafi leaves the office: it is a credit in the sarafi's account, and a
+    // later receipt from that sarafi clears it.
+    const account = row.sarafi_id
+      ? await sarafiAccount(sql, user.id, pid, row.sarafi_id)
+      : await houseAccount(sql, pid, 'center');
+    await repost(sql, pid, 'revenue', sourceId, [
+      {
+        project: pid,
+        account,
+        date: row.entry_date,
+        source: 'revenue',
+        sourceId,
+        docNo: row.doc_no,
+        description: row.description,
+        ...(row.sarafi_id
+          ? // Handed to the sarafi: it is now money the sarafi is holding for the office.
+            { debit: row.amount }
+          : { credit: row.amount }),
+        currency: row.currency,
+        actor: user.id,
+      },
+    ]);
+  }
+}
+/** The sections whose rows post to the ledger. */
+const POSTS = new Set(['receipts', 'expenses', 'advances', 'revenue', 'exchange']);
+
 export async function recordSave(
   db: Database,
   user: Actor,
@@ -514,7 +718,10 @@ export async function recordSave(
     if (key === 'kahta' && (!before || data.code !== before.code || data.kind !== before.kind))
       data.code = await allocate(sql, pid!, `kahta:${data.kind}`, data.code, data.kind);
     if (key === 'receipts') {
+      // Money always lands in an account. When the office picked one the receipt keeps it; otherwise
+      // it lands in the centre's own account, so a receipt is never an orphan amount.
       positive(data.amount, 'مبلغ رسید');
+      data.account_id = data.account_id ?? (await houseAccount(sql, pid!, 'center'));
       if (data.exchange_rate != null) {
         positive(data.exchange_rate, 'نرخ تبدیل');
         if (!data.equivalent_currency) fail(400, 'واحد پولی معادل را انتخاب کنید.');
@@ -526,14 +733,27 @@ export async function recordSave(
       if (data.equivalent_amount != null && !data.equivalent_currency)
         fail(400, 'واحد پولی معادل را انتخاب کنید.');
     }
+    if (key === 'exchange') {
+      positive(data.from_amount, 'مبلغ داده‌شده');
+      positive(data.to_amount, 'مبلغ گرفته‌شده');
+      if (data.from_currency === data.to_currency) fail(400, 'دو واحد پولی معامله باید متفاوت باشند.');
+    }
     if (['expenses', 'revenue', 'advances'].includes(key)) positive(data.amount, 'مبلغ');
-    if (key === 'expenses')
+    if (key === 'expenses') {
       Object.assign(data, {
         approval_status: 'pending',
         reviewed_by: null,
         reviewed_at: null,
         approval_note: null,
       });
+      // The paper form asks «پرداخت از»: the side that paid is an account of its own, and a bill with
+      // no named receiver is charged to that side.
+      const side = (data.pay_side ?? 'site') as 'center' | 'site' | 'internal';
+      data.account_id = data.account_id ?? (await houseAccount(sql, pid!, side));
+    }
+    // A machine, a worker and a buyer each own exactly one account; the first save makes it. A new
+    // record has no id yet, so its insert runs first and the account is linked right after it.
+    const owner = AUTO_OWNER[key];
     if (key === 'customers' || key === 'employees') {
       const kind = key === 'customers' ? 'U' : 'S';
       const oldId = before?.account_id;
@@ -613,6 +833,33 @@ export async function recordSave(
         params,
       );
     }
+    // The record now has an id, so its account can be linked (and named after it) in the same
+    // transaction. Renaming a machine renames its account; the balance stays where it is.
+    if (owner && pid !== null) {
+      // The form may already name the account (a worker paid from their own «همکار» account), so the
+      // saved row decides, not only the row that existed before.
+      const beforeAccount = (current[owner.field] ?? before?.[owner.field] ?? null) as number | null;
+      const account = await ensureAccount(
+        sql,
+        user.id,
+        pid,
+        { type: owner.type, id: current.id },
+        String(current.name),
+        beforeAccount,
+      );
+      if (account !== beforeAccount)
+        [current] = await sql.query(`UPDATE ${m.table} SET ${owner.field}=$1 WHERE id=$2 RETURNING *`, [
+          account,
+          current.id,
+        ]);
+      else if (before && current.name !== before.name)
+        await sql.query(
+          'UPDATE kahta SET name=$1,version=version+1,updated_at=now() WHERE project_id=$2 AND id=$3 AND owner_id=$4 AND owner_type=$5',
+          [current.name, pid, account, current.id, owner.type],
+        );
+    }
+    // The movement this document makes in the account it belongs to.
+    if (POSTS.has(key)) await postMovements(sql, user, key, current, pid);
     const assignments =
       key === 'contracts' && (envelope.machines != null || !before)
         ? await saveMachines(sql, pid!, current.id, envelope.machines ?? [])
@@ -658,6 +905,11 @@ export async function recordArchive(
       `UPDATE ${m.table} SET archived_at=now(),version=version+1,updated_at=now() WHERE id=$1`,
       [rid],
     );
+    // An archived document is not part of the office's money any more.
+    const source = (
+      { receipts: 'receipt', expenses: 'expense', advances: 'advance', revenue: 'revenue' } as const
+    )[key];
+    if (source) await unpost(sql, (await scope(sql, user, m, project)) as number, source, rid);
     await audit(sql, user.id, 'archive', key, rid, pid, before);
     return { ok: true };
   });
@@ -682,6 +934,8 @@ export async function reviewExpense(
       'UPDATE expenses SET approval_status=$1,approval_note=$2,reviewed_by=$3,reviewed_at=now(),version=version+1,updated_at=now() WHERE id=$4 RETURNING *',
       [status, note, user.id, rid],
     );
+    // The balance of an account follows the review: a rejected bill leaves the account alone.
+    await postMovements(sql, user, 'expenses', row, pid);
     await audit(sql, user.id, 'review', 'expenses', rid, pid, before, row);
     return row;
   });

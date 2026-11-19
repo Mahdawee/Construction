@@ -111,6 +111,18 @@ export async function fillSamples(sql: Sql, actor: number) {
     [sarafi.id, offset(-250), offset(-180), offset(-330)],
   );
   const pid = projects[0].id;
+  // The project's own house accounts (مرکز، ساحه، اداری) exist from the start, exactly as the paper
+  // ledger opens with them; money that belongs to nobody in particular lands here.
+  for (const project of projects)
+    for (const part of [
+      ['P1', 'دفتر مرکزی'],
+      ['P2', 'دفتر ساحه'],
+      ['P3', 'مصارف اداری'],
+    ])
+      await sql.query(
+        'INSERT INTO kahta(project_id,kind,code,name) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',
+        [project.id, 'P', part[0], part[1]],
+      );
   const [staff, k1, k2] = await sql.query(
     `INSERT INTO kahta(project_id,kind,code,name,phone) VALUES
       ($1,'S','S1','فرید احمدی','0700 000 001'),($1,'C','C1','گروه عمرانی سپهر',NULL),($1,'V','V1','شرکت مصالح کوهستان',NULL) RETURNING id`,
@@ -121,10 +133,14 @@ export async function fillSamples(sql: Sql, actor: number) {
       INSERT INTO customers(project_id,kind,name,contact,account_id,created_by) SELECT $1,'company','شرکت توسعهٔ آفتاب','دفتر پروژه',id,$2 FROM a RETURNING id`,
     [pid, user.id],
   );
+  // A machine is an account like every other party: `M1` holds its rent and its fuel.
   const [mach] = await sql.query(
-    `INSERT INTO machinery(project_id,name,machine_type,serial_no,ownership,owner,rental_type,daily_rate,status,created_by) VALUES($1,'بیل مکانیکی CAT 320D','بیل مکانیکی','KBL-2048','rented','گروه سپهر','daily',1650000,'active',$2) RETURNING id`,
+    `WITH a AS (INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'M','M1','بیل مکانیکی CAT 320D') RETURNING id)
+      INSERT INTO machinery(project_id,name,machine_type,serial_no,ownership,owner,rental_type,daily_rate,status,account_id,created_by)
+      SELECT $1,'بیل مکانیکی CAT 320D','بیل مکانیکی','KBL-2048','rented','گروه سپهر','daily',1650000,'active',id,$2 FROM a RETURNING id`,
     [pid, user.id],
   );
+  const [machAcc] = await sql.query('SELECT account_id AS id FROM machinery WHERE id=$1', [mach.id]);
   const [contract] = await sql.query(
     `INSERT INTO contracts(project_id,title,doc_no,party_type,account_id,entry_date,amount,status,created_by) VALUES($1,'خاک‌برداری و تسطیح ساحه','CT-001','kahta',$2,$3,68000000,'active',$4) RETURNING id`,
     [pid, k1.id, offset(-92), user.id],
@@ -151,8 +167,9 @@ export async function fillSamples(sql: Sql, actor: number) {
       const amounts = [73500000, 48750000, 92500000, 61250000, 82800000, 55000000];
       const value = String(Math.round(amounts[j] * (i === 0 ? 1 : i === 1 ? 0.71 : 0.29)));
       await sql.query(
-        `INSERT INTO receipts(project_id,doc_no,entry_date,sender,receiver,description,amount,currency,transfer_no,created_by)
-          VALUES($1,$2,$3,'صرافی اعتبار','دفتر مالی پروژه',$4,$5,'AFN',$6,$7)`,
+        `INSERT INTO receipts(project_id,doc_no,entry_date,sender,receiver,description,amount,currency,transfer_no,created_by,sarafi_id,account_id)
+          VALUES($1,$2,$3,'صرافی اعتبار','دفتر مالی پروژه',$4,$5,'AFN',$6,$7,(SELECT id FROM sarafi WHERE name='صرافی اعتبار' LIMIT 1),
+            (SELECT id FROM kahta WHERE project_id=$1 AND kind='P' AND code='P1' LIMIT 1))`,
         [
           project.id,
           String(106 - j),
@@ -165,8 +182,8 @@ export async function fillSamples(sql: Sql, actor: number) {
       );
       const expense = String(Math.round(Number(value) * [0.64, 0.51, 0.72, 0.65, 0.58, 0.59][j]));
       await sql.query(
-        `INSERT INTO expenses(project_id,doc_no,entry_date,payer,description,account_id,category_id,amount,currency,approval_status,reviewed_by,reviewed_at,created_by)
-          VALUES($1,$2,$3,'دفتر ساحه',$4,$5,$6,$7,'AFN','approved',$8,now(),$8)`,
+        `INSERT INTO expenses(project_id,doc_no,entry_date,payer,description,account_id,category_id,amount,currency,approval_status,reviewed_by,reviewed_at,created_by,pay_side)
+          VALUES($1,$2,$3,'دفتر ساحه',$4,$5,$6,$7,'AFN','approved',$8,now(),$8,'site')`,
         [
           project.id,
           String(220 - j),
@@ -210,13 +227,36 @@ export async function fillSamples(sql: Sql, actor: number) {
     [pid, staff.id, offset(-2), user.id, k2.id],
   );
   await sql.query(
-    `INSERT INTO revenue(project_id,doc_no,entry_date,amount,currency,submitter,receiver,description,created_by) VALUES($1,'1',$2,7100000,'AFN','دفتر ساحه','صرافی اعتبار','تسلیمی عواید پروژه',$3)`,
+    `INSERT INTO revenue(project_id,doc_no,entry_date,amount,currency,submitter,receiver,description,created_by,sarafi_id)
+      VALUES($1,'1',$2,7100000,'AFN','دفتر ساحه','صرافی اعتبار','تسلیمی عواید پروژه',$3,
+        (SELECT id FROM sarafi WHERE name='صرافی اعتبار' LIMIT 1))`,
+    [pid, offset(-3), user.id],
+  );
+  // A sarafi is a party with a balance: the money handed over is a credit in its account, so the
+  // sample office also shows what the sarafi still holds.
+  await sql.query(
+    `WITH acc AS (
+       INSERT INTO kahta(project_id,kind,code,name,owner_type,owner_id)
+       SELECT $1,'X','X1',s.name,'sarafi',s.id FROM sarafi s WHERE s.name='صرافی اعتبار'
+       ON CONFLICT DO NOTHING RETURNING id
+     ), found AS (SELECT id FROM acc UNION ALL
+       SELECT k.id FROM kahta k JOIN sarafi s ON s.id=k.owner_id
+       WHERE k.project_id=$1 AND k.owner_type='sarafi' AND s.name='صرافی اعتبار' LIMIT 1)
+     INSERT INTO ledger(project_id,account_id,entry_date,source,source_id,doc_no,description,debit,credit,currency,approval_status,direction,created_by)
+     SELECT $1,found.id,$2,'revenue',(SELECT id FROM revenue WHERE project_id=$1 AND doc_no='1'),'1','تسلیمی عواید پروژه',0,7100000,'AFN','approved','out',$3 FROM found`,
     [pid, offset(-3), user.id],
   );
   await sql.query(
     `INSERT INTO settlements(project_id,contract_id,entry_date,kind,description,quantity,unit,unit_price,amount,currency,created_by) VALUES
       ($1,$2,$3,'work','خاک‌برداری مرحلهٔ اول',25000,'متر مکعب',96000,24000000,'AFN',$5),($1,$2,$4,'payment','تادیهٔ قسط اول',NULL,NULL,NULL,13500000,'AFN',$5)`,
     [pid, contract.id, offset(-9), offset(-4), user.id],
+  );
+  // The machine's own account is paid for its work: six rented days of the contract above, so the
+  // machine account shows what it earned instead of standing empty.
+  await sql.query(
+    `INSERT INTO expenses(project_id,doc_no,entry_date,payer,description,account_id,category_id,amount,currency,approval_status,reviewed_by,reviewed_at,created_by,pay_side)
+      VALUES($1,'223',$2,'دفتر ساحه','کرایهٔ بیل مکانیکی — ۶ روز',$3,3,9900000,'AFN','approved',$4,now(),$4,'site')`,
+    [pid, offset(-1), machAcc.id, user.id],
   );
   await sql.query(
     `INSERT INTO machine_logs(project_id,machine_id,entry_date,driver,destination,time_out,time_in,km_out,km_in,hours,fuel_added,fuel_used,created_by) VALUES
@@ -231,14 +271,57 @@ export async function fillSamples(sql: Sql, actor: number) {
     "INSERT INTO leaves(project_id,employee_id,start_date,end_date,days,kind,status,reason,created_by) VALUES($1,$2,$3,$3,1,'annual','pending','مرخصی شخصی',$4)",
     [pid, emp.id, offset(4), user.id],
   );
+  // Every account made above is tied to its record, so a later save of that machine, worker, buyer
+  // or contractor reuses the same account instead of opening a second one.
+  for (const [table, type, code] of [
+    ['machinery', 'machine', 'M1'],
+    ['employees', 'employee', 'S1'],
+    ['customers', 'customer', 'U1'],
+    ['contracts', 'contract', 'C1'],
+  ] as const)
+    await sql.query(
+      `UPDATE kahta k SET owner_type=$1, owner_id=r.id
+         FROM ${table} r JOIN kahta a ON a.id=r.account_id
+        WHERE k.project_id=$2 AND k.code=$3 AND k.owner_type IS NULL
+          AND r.project_id=$2`,
+      [type, pid, code],
+    );
+  // The sample ledger reads exactly like a real one: every document above is also one dated row in
+  // its account, so the balances of the sample office are the balances of its documents.
+  await sql.query(
+    `INSERT INTO ledger(project_id,account_id,entry_date,source,source_id,doc_no,description,debit,credit,currency,approval_status,direction,created_by)
+     SELECT r.project_id,r.account_id,r.entry_date,'receipt',r.id,r.doc_no,r.description,r.amount,0,r.currency,'approved','in',r.created_by
+     FROM receipts r WHERE r.project_id=ANY($1::integer[]) AND r.account_id IS NOT NULL ON CONFLICT DO NOTHING`,
+    [projects.map((p: any) => p.id)],
+  );
+  await sql.query(
+    `INSERT INTO ledger(project_id,account_id,entry_date,source,source_id,doc_no,description,debit,credit,currency,approval_status,direction,created_by)
+     SELECT e.project_id,e.account_id,e.entry_date,'expense',e.id,e.doc_no,e.description,0,e.amount,e.currency,e.approval_status,'out',e.created_by
+     FROM expenses e WHERE e.project_id=ANY($1::integer[]) AND e.account_id IS NOT NULL ON CONFLICT DO NOTHING`,
+    [projects.map((p: any) => p.id)],
+  );
+  await sql.query(
+    `INSERT INTO ledger(project_id,account_id,entry_date,source,source_id,description,debit,credit,currency,approval_status,direction,created_by)
+     SELECT a.project_id,a.account_id,a.entry_date,'advance',a.id,a.notes,a.amount,0,a.currency,'approved','in',a.created_by
+     FROM advances a WHERE a.project_id=ANY($1::integer[]) ON CONFLICT DO NOTHING`,
+    [projects.map((p: any) => p.id)],
+  );
   for (const [i, p] of projects.entries())
     for (const [key, value] of [
       ['receipts', i ? 106 : 107],
-      ['expenses', 222],
+      ['expenses', i ? 222 : 223],
       ['kahta:S', 1],
       ['kahta:C', 1],
       ['kahta:V', 1],
       ['kahta:U', 1],
+      // Only project one has a machine and a sarafi account; keeping the counter at 0 there would
+      // break the `value > 0` check, so the pair is skipped instead.
+      ...(i
+        ? []
+        : ([
+            ['kahta:M', 1],
+            ['kahta:X', 1],
+          ] as [string, number][])),
       ['revenue', 1],
     ])
       await sql.query('INSERT INTO counters(project_id,namespace,value) VALUES($1,$2,$3)', [
@@ -255,6 +338,9 @@ export async function fillSamples(sql: Sql, actor: number) {
  */
 const SAMPLE_TABLES = [
   'activity',
+  // The ledger points at the accounts, so it is emptied before them.
+  'exchange',
+  'ledger',
   'counters',
   'create_requests',
   'attendance',

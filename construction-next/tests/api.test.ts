@@ -727,6 +727,164 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(accountantUser.role, 'accountant');
     });
 
+    // The office keeps one account per party and one ledger behind it. These cases pin the rules
+    // the paper book has: a machine and a worker own an account, every document posts exactly one row,
+    // the balance is the signed sum, a sarafi is a party, and a repair can rebuild the whole thing.
+    await t.test('every record owns an account and every document posts one ledger row', async () => {
+      const ledgerFor = async (account: number) =>
+        (await json('GET', `/api/accounts/ledger?project=${p1}&account=${account}`, 200, admin)) as Row;
+      // A machine gets `M…` the first time it is saved, and a second save reuses that same account.
+      const machine = await post('machinery', {
+        name: 'لودر کوماتسو',
+        machine_type: 'لودر',
+        serial_no: 'KBL-9001',
+        ownership: 'owned',
+        rental_type: 'daily',
+        status: 'active',
+      });
+      assert.ok(machine.account_id, 'the machine owns an account');
+      const first = (await list('kahta')).rows.find((r: Row) => r.id === machine.account_id);
+      assert.equal(first.kind, 'M');
+      // The account answers with its own page and no movements yet.
+      const empty = await ledgerFor(machine.account_id);
+      assert.equal(empty.rows.length, 0);
+      assert.equal(empty.detail.code, first.code);
+      const renamed = await patch('machinery', machine, { name: 'لودر کوماتسو ۲' });
+      assert.equal(renamed.account_id, machine.account_id, 'editing never makes a second account');
+      const accountAfter = (await list('kahta')).rows.find((r: Row) => r.id === machine.account_id);
+      assert.equal(accountAfter.name, 'لودر کوماتسو ۲', 'the account follows the name');
+
+      // A worker's account is `S…`, even when the form names a different account on purpose.
+      const worker = await post('employees', {
+        name: 'نجیب‌الله کاظمی',
+        position: 'کارگر',
+        identity_no: 'QA-EMP-9',
+        salary: '1000',
+        hire_date: date,
+      });
+      const workerAccount = (await list('kahta')).rows.find((r: Row) => r.id === worker.account_id);
+      assert.equal(workerAccount.kind, 'S');
+
+      // A receipt lands in the account that was chosen; posting it twice is one row, not two.
+      const receipt = await post('receipts', {
+        entry_date: date,
+        amount: '5000',
+        currency: 'AFN',
+        sender: 'صرافی اعتبار',
+        receiver: 'دفتر مرکزی',
+        account_id: account.id,
+      });
+      let page = await ledgerFor(account.id);
+      const posted = page.rows.filter((r: Row) => r.source === 'receipt' && r.source_id === receipt.id);
+      assert.equal(posted.length, 1);
+      assert.equal(posted[0].debit, '500000');
+      // Editing the amount rewrites that one row: the balance never counts a document twice.
+      const bigger = await patch('receipts', receipt, { amount: '7000' });
+      page = await ledgerFor(account.id);
+      const again = page.rows.filter((r: Row) => r.source === 'receipt' && r.source_id === bigger.id);
+      assert.equal(again.length, 1);
+      assert.equal(again[0].debit, '700000');
+      // An advance is money in, an approved expense is money out, and the pocket of the account is
+      // the difference — in the currency each row was written in.
+      const advance = await post('advances', {
+        entry_date: date,
+        account_id: account.id,
+        source: 'center',
+        amount: '3000',
+      });
+      const bill = await post('expenses', {
+        entry_date: date,
+        payer: 'دفتر ساحه',
+        account_id: account.id,
+        category_id: 1,
+        amount: '1000',
+        description: 'خرید سمنت',
+      });
+      // A bill is money out only once it is approved: until then it is a document, not a movement.
+      const pending = (await ledgerFor(account.id)).totals.find((t: Row) => t.currency === 'AFN');
+      assert.equal(pending.credit, '0');
+      await json('POST', `/api/expenses/${bill.id}/review?project=${p1}`, 200, admin, {
+        version: bill.version,
+        status: 'approved',
+      });
+      const totals = (await ledgerFor(account.id)).totals.find((t: Row) => t.currency === 'AFN');
+      // The account already held money from the earlier cases, so the figures grow from there.
+      assert.equal(totals.credit, '100000');
+      assert.equal(BigInt(totals.balance), BigInt(totals.debit) - 100000n);
+      // A rejected bill leaves the account alone: the money did not leave.
+      const approved = await json('GET', `/api/data/expenses/${bill.id}?project=${p1}`, 200, admin);
+      await json('POST', `/api/expenses/${bill.id}/review?project=${p1}`, 200, admin, {
+        version: approved.version,
+        status: 'rejected',
+      });
+      const afterReview = (await ledgerFor(account.id)).totals.find((t: Row) => t.currency === 'AFN');
+      assert.equal(BigInt(afterReview.balance), BigInt(afterReview.debit));
+      // The account's figures in the list and in its own page are the same number.
+      const listed = (await list('kahta')).rows.find((r: Row) => r.id === account.id);
+      assert.equal(listed.balance_afn, afterReview.balance);
+
+      // A currency deal with a sarafi moves both sides: paid out of the account, received from the sarafi.
+      const sarafi = await json('POST', '/api/data/sarafi', 201, admin, {
+        data: { name: 'صرافی آزمون', kind: 'sarafi' },
+      });
+      const deal = await post('exchange', {
+        entry_date: date,
+        sarafi_id: sarafi.id,
+        account_id: account.id,
+        from_amount: '5000',
+        from_currency: 'AFN',
+        to_amount: '70',
+        to_currency: 'USD',
+        rate: '71428',
+      });
+      const dealRows = (await ledgerFor(account.id)).rows.filter((r: Row) => r.source === 'exchange');
+      assert.equal(dealRows.length, 2, 'one row out in afghanis, one row in in dollars');
+      assert.equal(dealRows.find((r: Row) => r.currency === 'AFN').credit, '500000');
+      assert.equal(dealRows.find((r: Row) => r.currency === 'USD').debit, '7000');
+      assert.ok(deal.id);
+      const sarafiPage = (await list('kahta')).rows.find(
+        (r: Row) => r.owner_type === 'sarafi' && r.owner_id === sarafi.id,
+      );
+
+      assert.equal(sarafiPage.balance_afn, '500000', 'the sarafi holds the afghanis we handed over');
+      assert.equal(sarafiPage.balance_usd, '-7000', 'and has paid out the dollars it sold us');
+
+      // Two currencies cannot be the same currency.
+      await json('POST', `/api/data/exchange?project=${p1}`, 400, admin, {
+        data: {
+          entry_date: date,
+          sarafi_id: sarafi.id,
+          account_id: account.id,
+          from_amount: '1',
+          from_currency: 'AFN',
+          to_amount: '1',
+          to_currency: 'AFN',
+        },
+      });
+      // A repair rebuilds the ledger from the documents and lands on the same balance.
+      await patch('receipts', bigger, { amount: '9000' });
+      const before = (await ledgerFor(account.id)).totals.find((t: Row) => t.currency === 'AFN');
+      const repaired = await json(
+        'POST',
+        `/api/accounts/rebuild?project=${p1}&account=${account.id}`,
+        200,
+        admin,
+        {},
+      );
+      const after = repaired.totals.find((t: Row) => t.currency === 'AFN');
+      assert.equal(after.balance, before.balance);
+      assert.equal(after.debit, before.debit);
+      await json('GET', `/api/accounts/ledger?project=${p1}&account=${account.id}`, 401);
+      await json('POST', `/api/accounts/rebuild?project=${p1}&account=${account.id}`, 403, viewer, {});
+      // Archiving a receipt takes its row out of the account.
+      await json('DELETE', `/api/data/receipts/${bigger.id}?project=${p1}`, 200, admin, {
+        version: (await json('GET', `/api/data/receipts/${bigger.id}?project=${p1}`, 200, admin)).version,
+      });
+      const withoutReceipt = (await ledgerFor(account.id)).totals.find((t: Row) => t.currency === 'AFN');
+      assert.equal(BigInt(withoutReceipt.debit), BigInt(after.debit) - 900000n);
+      assert.ok(advance.id);
+    });
+
     await t.test('the next number is previewed and CSV/XLSX round-trip', async () => {
       const peek = (key: string, more = '') =>
         json('GET', `/api/next/${key}?project=${p1}${more}`, 200, admin);

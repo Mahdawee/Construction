@@ -66,6 +66,7 @@ import {
   spec,
 } from './records';
 import {
+  accountLedger,
   accountSummary,
   attendanceList,
   contractLedger,
@@ -817,6 +818,16 @@ export async function buildApp(db: Database, opts: AppOptions) {
   app.get('/api/setup/progress', async (req) => {
     const u = await actor(req);
     return setupProgress(db, u, query(req));
+  });
+  // The account page: every movement of one which account, and a repair that recomputes its balance
+  // from the documents.
+  app.get('/api/accounts/ledger', async (req) => {
+    const u = await actor(req);
+    return inSnapshot((sql) => accountLedger(sql, u, query(req), false));
+  });
+  app.post('/api/accounts/rebuild', async (req) => {
+    const u = await actor(req);
+    return inSnapshot((sql) => accountLedger(sql, u, query(req), true));
   });
   app.get('/api/kahta/:id/summary', async (req) => {
     const u = await actor(req);

@@ -402,7 +402,6 @@ export function Lookup({
       <div className={'picker' + (open ? ' open' : '') + (required && !value ? ' needed' : '')}>
         <input
           type="text"
-          dir="auto"
           role="combobox"
           aria-expanded={open}
           aria-controls={`${target}-${label}-list`}

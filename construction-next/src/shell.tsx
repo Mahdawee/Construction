@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
+  Repeat,
   ArrowLeft,
   Bell,
   BookOpen,
@@ -59,6 +60,7 @@ const groups: { label: Key; entries: NavItem[] }[] = [
       ['/m/kahta', 'nav.kahta', 'nav.kahta', BookOpen],
       ['/m/advances', 'nav.advances', 'nav.advances', HandCoins],
       ['/m/revenue', 'nav.revenue', 'nav.revenue', Coins],
+      ['/m/exchange', 'nav.exchange', 'nav.exchange', Repeat],
     ],
   },
   {

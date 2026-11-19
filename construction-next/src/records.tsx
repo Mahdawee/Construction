@@ -3,7 +3,6 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import {
   Archive,
   Check,
-  ChevronLeft,
   ClipboardCheck,
   Download,
   Eye,
@@ -766,9 +765,30 @@ function AccountDialog({
   onClose: () => void;
 }) {
   const { t, tt } = useI18n();
-  const r = useRemote<Row>(`/api/kahta/${row.id}/summary` + query({ project }));
-  const get = (c: string, k: string) =>
-    BigInt(r.data?.sums.find((x: Row) => x.currency === c && x.kind === k)?.total ?? 0);
+  const [rev, setRev] = useState(0);
+  const r = useRemote<Row>(`/api/accounts/ledger` + query({ project, account: row.id }), rev);
+  const [rebuilding, setRebuilding] = useState(false),
+    [note, setNote] = useState('');
+  // A repair recomputes the balance from the documents; it never edits a document.
+  async function rebuild() {
+    setRebuilding(true);
+    try {
+      await api('/api/accounts/rebuild' + query({ project, account: row.id }), 'POST', {});
+      setNote(t('records.rebuilt'));
+      setRev((v) => v + 1);
+    } catch (e) {
+      setNote(message(e));
+    } finally {
+      setRebuilding(false);
+    }
+  }
+  const sourceLabel: Record<string, string> = {
+    receipt: tt('رسید پول'),
+    expense: tt('مصرف'),
+    advance: tt('پیش‌پرداخت'),
+    revenue: tt('عاید تسلیم‌شده'),
+    exchange: tt('تبدیل ارز در صرافی'),
+  };
   return (
     <Dialog title={`${row.code} · ${row.name}`} hint={t('records.kahtaHint')} onClose={onClose} wide>
       <div className="dialog-body stack">
@@ -778,33 +798,41 @@ function AccountDialog({
           <ErrorBox text={r.error} />
         ) : (
           <>
+            {/* The three figures the paper balance sheet starts with, one row per currency. */}
             <div className="table-scroll">
               <table>
                 <thead>
                   <tr>
                     <th>{tt('واحد پولی')}</th>
-                    <th>{tt('دریافتی')}</th>
-                    <th>{tt('مصرف تأییدشده')}</th>
-                    <th>{tt('ماندهٔ کهاته')}</th>
+                    <th>{tt('آمد (بدهکار)')}</th>
+                    <th>{tt('رفت (بستانکار)')}</th>
+                    <th>{tt('بیلانس')}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {['AFN', 'USD'].map((c) => (
-                    <tr key={c}>
-                      <td>{c}</td>
+                  {(r.data?.totals ?? []).map((x: Row) => (
+                    <tr key={x.currency}>
+                      <td>{x.currency}</td>
                       <td>
-                        <Money value={get(c, 'advance')} />
+                        <Money value={x.debit} currency={x.currency} />
                       </td>
                       <td>
-                        <Money value={get(c, 'expense')} />
+                        <Money value={x.credit} currency={x.currency} />
                       </td>
                       <td>
-                        <strong>
-                          <Money value={get(c, 'advance') - get(c, 'expense')} />
+                        <strong className={BigInt(x.balance) < 0n ? 'negative' : ''}>
+                          <Money value={x.balance} currency={x.currency} />
                         </strong>
                       </td>
                     </tr>
                   ))}
+                  {!r.data?.totals.length && (
+                    <tr>
+                      <td colSpan={4}>
+                        <span className="muted">{t('records.noMovement')}</span>
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -814,45 +842,54 @@ function AccountDialog({
                   <tr>
                     <th>{tt('تاریخ')}</th>
                     <th>{tt('گردش')}</th>
+                    <th>{tt('سند')}</th>
                     <th>{tt('تفصیل')}</th>
-                    <th>{tt('مبلغ')}</th>
-                    <th>{tt('وضعیت')}</th>
+                    <th>{tt('آمد')}</th>
+                    <th>{tt('رفت')}</th>
+                    <th>{tt('بیلانس تا این تاریخ')}</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {r.data?.history.map((m: Row) => (
-                    <tr key={m.kind + ':' + m.id}>
+                  {(r.data?.rows ?? []).map((m: Row) => (
+                    <tr key={m.id}>
                       <td>
                         <DateNode date={m.entry_date} />
                       </td>
-                      <td>{m.kind === 'advance' ? tt('پیش‌پرداخت') : tt('مصرف')}</td>
+                      <td>{sourceLabel[m.source] ?? m.source}</td>
+                      <td dir="ltr">{m.doc_no ?? '—'}</td>
                       <td>{m.description ?? '—'}</td>
+                      <td>{BigInt(m.debit) > 0n && <Money value={m.debit} currency={m.currency} />}</td>
+                      <td>{BigInt(m.credit) > 0n && <Money value={m.credit} currency={m.currency} />}</td>
                       <td>
-                        <Money value={m.amount} currency={m.currency} />
-                      </td>
-                      <td>
-                        <Cell
-                          module={modules.expenses}
-                          name="approval_status"
-                          row={{ approval_status: m.status }}
-                        />
+                        <strong className={BigInt(m.running) < 0n ? 'negative' : ''}>
+                          <Money value={m.running} currency={m.currency} />
+                        </strong>
                       </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
-            {!r.data?.history.length && <Empty description={t('records.noMovement')} />}
+            {!r.data?.rows.length && <Empty description={t('records.noMovement')} />}
+            {note && <p className="muted">{note}</p>}
           </>
         )}
       </div>
       <div className="dialog-foot">
-        <Link className="btn" to={`/m/advances?account=${row.id}`} onClick={onClose}>
-          {tt('پیش‌پرداخت‌ها')} <ChevronLeft size={15} />
-        </Link>
         <Link className="btn" to={`/m/expenses?account=${row.id}`} onClick={onClose}>
           {tt('مصارف')}
         </Link>
+        <Link className="btn" to={`/m/advances?account=${row.id}`} onClick={onClose}>
+          {tt('پیش‌پرداخت‌ها')}
+        </Link>
+        <Link className="btn" to={`/m/receipts?account=${row.id}`} onClick={onClose}>
+          {tt('رسیدات پول')}
+        </Link>
+        {canArchive(role) && (
+          <button className="btn" disabled={rebuilding} onClick={() => void rebuild()}>
+            <RefreshCw size={16} /> {t('records.rebuild')}
+          </button>
+        )}
         {canWrite(role) && (
           <>
             <Link className="btn" to={`/m/expenses?account=${row.id}&new=1`} onClick={onClose}>
