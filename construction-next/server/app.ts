@@ -327,10 +327,12 @@ export async function buildApp(db: Database, opts: AppOptions) {
         company: null,
         setupRequired: local && !(await db.query('SELECT 1 FROM users LIMIT 1')).length,
       };
-    const [company] = await db.query(
-      'SELECT name,address,phone,version,file_id IS NOT NULL AS logo FROM company WHERE id=1',
-    );
-    return { user, demo: Boolean(opts.demo), projects: await visibleProjects(db, user), company };
+    // The shell needs both the company header and the project list; neither depends on the other.
+    const [[company], projects] = await Promise.all([
+      db.query('SELECT name,address,phone,version,file_id IS NOT NULL AS logo FROM company WHERE id=1'),
+      visibleProjects(db, user),
+    ]);
+    return { user, demo: Boolean(opts.demo), projects, company };
   });
   app.post(
     '/api/login',

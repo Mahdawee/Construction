@@ -302,16 +302,21 @@ async function autoAccount(
   return a.id as number;
 }
 async function checkReferences(sql: Sql, m: Module, data: Row, previous: Row | null, pid: number | null) {
-  for (const f of m.fields.filter((f) => f.type === 'ref')) {
-    const val = data[f.key];
-    if (!val || val === previous?.[f.key]) continue;
-    const target = spec(f.ref!);
-    const valid = await sql.query(
-      `SELECT id FROM ${target.table} WHERE id=$1 AND archived_at IS NULL${target.scope ? '' : ' AND project_id=$2'}${f.refFilter ? ' AND ' + lookupRules[f.refFilter].replaceAll('t.', '') : ''}`,
-      target.scope ? [val] : [val, pid],
-    );
-    if (!valid.length) fail(400, `${f.label} در این پروژه معتبر نیست.`);
-  }
+  // Each reference is an independent lookup, so a form with four pickers checks them side by side
+  // instead of waiting for four round trips before it can save.
+  const checks = m.fields
+    .filter((f) => f.type === 'ref')
+    .map((f) => ({ f, val: data[f.key] }))
+    .filter(({ f, val }) => val && val !== previous?.[f.key])
+    .map(async ({ f, val }) => {
+      const target = spec(f.ref!);
+      const valid = await sql.query(
+        `SELECT id FROM ${target.table} WHERE id=$1 AND archived_at IS NULL${target.scope ? '' : ' AND project_id=$2'}${f.refFilter ? ' AND ' + lookupRules[f.refFilter].replaceAll('t.', '') : ''}`,
+        target.scope ? [val] : [val, pid],
+      );
+      if (!valid.length) fail(400, `${f.label} در این پروژه معتبر نیست.`);
+    });
+  await Promise.all(checks);
 }
 async function saveMachines(sql: Sql, pid: number, cid: number, raw: unknown) {
   if (!Array.isArray(raw) || raw.length > 100) return fail(400, 'فهرست ماشین‌ها معتبر نیست.');
