@@ -53,6 +53,28 @@ test('RTL browser flows, XLSX/print, and no cached accounting data', { timeout: 
     await receipt.getByLabel('مبلغ', { exact: true }).fill('۱۲٬۰۰۰');
     await receipt.getByLabel('نرخ تبدیل', { exact: true }).fill('۰٫۰۱');
     await receipt.getByLabel('واحد پولی معادل', { exact: true }).selectOption('USD');
+    // Two readings of every date, and each caption exactly once: the picker used to render its own
+    // caption inside the form's label, so the date fields said their name twice.
+    const field = receipt.locator('.date-field-wrap').first();
+    assert.equal(await field.locator('.date-caption').count(), 1);
+    assert.equal(await field.locator('.date-alt').count(), 1);
+    const shown = (await field.locator('input').inputValue()).trim();
+    const other = (await field.locator('.date-alt').innerText()).trim();
+    assert.match(shown, /^[۰-۹]{4}\/[۰-۹]{2}\/[۰-۹]{2}$/);
+    assert.match(other, /^[۰-۹]{4}\/[۰-۹]{2}\/[۰-۹]{2}$/);
+    assert.notEqual(shown, other, 'the note must be the other calendar, not a copy');
+    const caption = (await field.locator('.date-caption').innerText()).replace(/\s+/g, ' ');
+    assert.equal(caption, 'تاریخ حصول *', 'the caption appears once, with its required mark');
+    const allCaptions = await receipt
+      .locator('.date-caption')
+      .evaluateAll((nodes) => nodes.map((n) => n.innerText.replace(/\s+/g, ' ').trim()));
+    assert.equal(
+      allCaptions.some((c) => c.includes('تاریخ گزارش واتساپ تاریخ گزارش واتساپ')),
+      false,
+    );
+    // The manual Jalali date is gone: every date already carries its other-calendar reading.
+    assert.equal(await receipt.getByText('تاریخ شمسی دستی (اختیاری)').count(), 0);
+
     const r = await expectMutation(
       page,
       'POST',

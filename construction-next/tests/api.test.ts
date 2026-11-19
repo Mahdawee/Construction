@@ -114,6 +114,33 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
     const account = await post('kahta', { name: 'همکار نمونه', kind: 'S' });
     const otherAccount = await post('kahta', { name: 'پروژهٔ دیگر', kind: 'S' }, admin, p2);
 
+    // The office's interface settings used to live only in the window's localStorage, which is keyed
+    // by the window's origin: a launch on a different port looked like a new machine and every
+    // setting fell back to its default. They are stored with the office now, so the test covers the
+    // round trip, the per-person scope and the refusal of anything that is not a known setting.
+    await t.test('interface settings are stored per person and survive a new window', async () => {
+      await json('GET', '/api/prefs', 401);
+      assert.deepEqual((await json('GET', '/api/prefs', 200, admin)).prefs, null);
+      const saved = { lang: 'ps', theme: 'dark', dates: 'gregorian', fontSize: 16, nested: { a: 1 } };
+      assert.deepEqual((await json('PUT', '/api/prefs', 200, admin, { prefs: saved })).ok, true);
+      const read = (await json('GET', '/api/prefs', 200, admin)).prefs;
+      assert.equal(read.lang, 'ps');
+      assert.equal(read.theme, 'dark');
+      assert.equal(read.dates, 'gregorian');
+      assert.equal(read.fontSize, 16);
+      // Unknown keys, deep objects and oversized text are not a place to park data.
+      assert.equal(read.nested, undefined);
+      await json('PUT', '/api/prefs', 400, admin, { prefs: { unknown: 'x' } });
+      await json('PUT', '/api/prefs', 400, admin, { prefs: [] });
+      await json('PUT', '/api/prefs', 400, admin, { prefs: null });
+      await json('PUT', '/api/prefs', 400, admin, { prefs: { lang: 'x'.repeat(41) } });
+      // Everyone keeps their own choice, and a second sign-in reads it straight back.
+      assert.deepEqual((await json('GET', '/api/prefs', 200, viewer)).prefs, null);
+      await json('PUT', '/api/prefs', 200, viewer, { prefs: { lang: 'en' } });
+      assert.equal((await json('GET', '/api/prefs', 200, viewer)).prefs.lang, 'en');
+      assert.equal((await json('GET', '/api/prefs', 200, admin)).prefs.lang, 'ps');
+      assert.equal((await json('GET', '/api/prefs', 200, await login('qa-admin'))).prefs.lang, 'ps');
+    });
     await t.test('authentication, write/review roles, and cross-project references', async () => {
       assert.equal(
         (await send('POST', '/api/login', '', { username: 'qa-admin', password }, false)).statusCode,

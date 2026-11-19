@@ -16,6 +16,13 @@ export interface I18n {
   date: (value: unknown) => string;
   /** Date + time with the chosen clock, time zone and numerals. */
   dateTime: (value: unknown) => string;
+  /**
+   * The same day in the other calendar (`۱۴۰۵/۰۸/۲۸` in a Gregorian office, `2026/11/19` in a
+   * Jalali one), for the quiet second line under a date. Empty when the value is not a date.
+   */
+  otherDate: (value: unknown) => string;
+  /** Compact form of `otherDate` (no year when the office's own date already shows it). */
+  altDate: (value: unknown) => string;
   /** Clock time only (`14:05` or `02:05 PM`), same clock, zone and numerals as `dateTime`. */
   time: (value: unknown) => string;
   /** `2026-11-18` for storage; the calendar in use only affects display. */
@@ -107,6 +114,12 @@ export function createI18n(prefs: Preferences): I18n {
     day: p.day,
   });
 
+  // Both calendars are produced from the same zoned parts, so the alternate date can never be a
+  // day off from the one beside it.
+  const jalaliOf = (p: ReturnType<typeof parts>) => {
+    if (!p) return null;
+    return j(toJalali(new Date(p.z.year, p.z.month - 1, p.z.day)));
+  };
   const date = (value: unknown) => {
     const p = parts(value);
     if (!p) return '—';
@@ -114,8 +127,26 @@ export function createI18n(prefs: Preferences): I18n {
       return digits(
         `${p.z.year}/${String(p.z.month).padStart(2, '0')}/${String(p.z.day).padStart(2, '0')}`,
       );
-    const v = j(toJalali(new Date(p.z.year, p.z.month - 1, p.z.day)));
+    const v = jalaliOf(p)!;
     return digits(`${v.year}/${String(v.month).padStart(2, '0')}/${String(v.day).padStart(2, '0')}`);
+  };
+  const otherDate = (value: unknown) => {
+    const p = parts(value);
+    if (!p) return '';
+    if (prefs.dates === 'gregorian') {
+      const v = jalaliOf(p)!;
+      return digits(`${v.year}/${String(v.month).padStart(2, '0')}/${String(v.day).padStart(2, '0')}`);
+    }
+    return digits(`${p.z.year}/${String(p.z.month).padStart(2, '0')}/${String(p.z.day).padStart(2, '0')}`);
+  };
+  // A list repeats the same year on every row; the alternate date drops it to stay quiet, and keeps
+  // it only when the two calendars disagree about the year (January in a Jalali office).
+  // In a list the same year repeats on every row, so the year is kept only when it is not the year
+  // of the moment; a row from five years ago still says which five years ago.
+  const altDate = (value: unknown) => {
+    if (!parts(value)) return '';
+    const [year, month, day] = otherDate(value).split('/');
+    return year === otherDate(new Date()).split('/')[0] ? `${month}/${day}` : `${year}/${month}/${day}`;
   };
   const time = (value: unknown) => {
     const p = parts(value);
@@ -140,6 +171,8 @@ export function createI18n(prefs: Preferences): I18n {
     date,
     dateTime,
     time,
+    otherDate,
+    altDate,
     input: (value) => {
       const raw = value == null ? '' : String(value);
       if (/^\d{4}-\d{2}-\d{2}/.test(raw)) return raw.slice(0, 10);

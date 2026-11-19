@@ -1,4 +1,22 @@
 export type Currency = 'AFN' | 'USD';
+/**
+ * The interface settings a person may store. They are kept in the database as well as the window,
+ * so a new browser profile or a recycled port never throws the office's language and calendar away.
+ */
+export const PREF_KEYS = [
+  'lang',
+  'theme',
+  'accent',
+  'clock',
+  'timezone',
+  'dates',
+  'digits',
+  'fontSize',
+  'density',
+  'startPage',
+  'licenseBanner',
+] as const;
+
 export type Role = 'super_admin' | 'project_manager' | 'accountant' | 'viewer';
 export const roles: [Role, string][] = [
   ['super_admin', 'سوپر ادمین'],
@@ -140,7 +158,6 @@ export const modules: Record<string, Module> = {
       doc,
       date('entry_date', 'تاریخ حصول', true),
       date('reported_on', 'تاریخ گزارش واتساپ'),
-      text('legacy_shamsi', 'تاریخ شمسی دستی (اختیاری)'),
       text('sender', 'فرستنده'),
       text('receiver', 'گیرنده'),
       text('transfer_no', 'نمبر حواله'),
@@ -169,8 +186,6 @@ export const modules: Record<string, Module> = {
     fields: [
       doc,
       entry,
-      text('legacy_shamsi', 'تاریخ شمسی دستی'),
-      text('legacy_month', 'ماه شمسی دستی'),
       text('payer', 'مصرف‌کننده / پرداخت‌کننده'),
       kahta,
       ref('category_id', 'کتگوری مصرف', 'categories'),

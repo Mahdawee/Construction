@@ -155,3 +155,37 @@ test('every audit action and entity has a label in all three languages', () => {
   }
   assert.ok(en['audit.entity.auth'].length > 0 && !/[\u0600-\u06FF]/.test(en['audit.entity.auth']));
 });
+
+// Every date in the interface can be read in both calendars: the office's own reading, plus the
+// other one as a quiet note. A mistake here would put the wrong day under a real date, so the two
+// readings are checked against each other across a year, both directions and both digit styles.
+test('the equivalent date is the same day in the other calendar', () => {
+  const jalali = createI18n({ ...DEFAULTS, dates: 'jalali', digits: 'latin' });
+  const gregorian = createI18n({ ...DEFAULTS, dates: 'gregorian', digits: 'latin' });
+  const days: string[] = [];
+  for (let d = Date.UTC(2026, 0, 1); d <= Date.UTC(2026, 11, 31); d += 86400000)
+    days.push(new Date(d).toISOString().slice(0, 10));
+  for (const iso of days) {
+    const primary = jalali.date(iso);
+    const other = jalali.otherDate(iso);
+    // Feeding the Jalali reading back through the Gregorian office must land on the same day.
+    assert.equal(gregorian.otherDate(iso), primary);
+    assert.equal(jalali.date(iso), gregorian.otherDate(iso));
+    assert.equal(other, gregorian.date(iso));
+    assert.match(primary, /^\d{4}\/\d{2}\/\d{2}$/);
+    assert.match(other, /^\d{4}\/\d{2}\/\d{2}$/);
+  }
+  // Local midnight must not shift the day; a timestamp and its date render identically.
+  const stamp = new Date(2026, 10, 19, 0, 15).getTime() / 1000;
+  assert.equal(jalali.otherDate(String(stamp)), jalali.otherDate('2026-11-19'));
+  // A native-digit office writes the note in the same numerals as the rest of the screen.
+  const native = createI18n({ ...DEFAULTS, dates: 'jalali', digits: 'native' });
+  assert.match(native.otherDate('2026-11-19'), /^[۰-۹/]+$/);
+  // Empty or broken values never produce a fake date.
+  assert.equal(jalali.otherDate(''), '');
+  assert.equal(jalali.otherDate(null), '');
+  // The quiet list form drops the year for the current one and keeps it for older rows.
+  const thisYear = jalali.otherDate(new Date()).split('/')[0];
+  assert.equal(jalali.altDate('2026-11-19').split('/').length, thisYear === '2026' ? 2 : 3);
+  assert.equal(jalali.altDate('2001-02-03'), gregorian.date('2001-02-03'));
+});

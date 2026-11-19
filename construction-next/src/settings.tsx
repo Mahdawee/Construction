@@ -57,7 +57,7 @@ function Segmented<T extends string | number>({
 
 export function AppSettings({ session }: { session: Session }) {
   const { prefs, update, reset, i18n } = usePrefs();
-  const { t, n, date, dateTime, monthName } = i18n;
+  const { t, n, date, dateTime, otherDate, monthName } = i18n;
   const [saved, setSaved] = useState(false);
   const change = (patch: Partial<Preferences>) => {
     update(patch);
@@ -241,7 +241,9 @@ export function AppSettings({ session }: { session: Session }) {
           </div>
           <div className="live-sample">
             <small>{t('settings.previewHint')}</small>
-            <strong>{date(sample)}</strong>
+            <strong>
+              {date(sample)} <small className="date-alt">{otherDate(sample)}</small>
+            </strong>
             <span>{dateTime(sample)}</span>
             <span>
               {monthName(i18n.prefs.dates === 'jalali' ? 8 : 11)} ·{' '}

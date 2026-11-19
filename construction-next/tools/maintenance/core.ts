@@ -46,6 +46,7 @@ const tables = [
   'sarafi',
   'sessions',
   'settlements',
+  'ui_prefs',
   'user_projects',
   'users',
 ];

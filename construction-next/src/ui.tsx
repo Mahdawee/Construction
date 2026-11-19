@@ -87,18 +87,41 @@ export function Money({ value, currency }: { value: unknown; currency?: string }
     </span>
   );
 }
-export function DateNode({ date }: { date: unknown }) {
-  const { date: show, input } = useI18n();
+/** A month value (`2026-11` or `1405-08`) with the other calendar's month beside it. */
+export function MonthNode({ month }: { month: unknown }) {
+  const { date, otherDate } = useI18n();
+  const raw = String(month ?? '');
+  if (!/^\d{4}-\d{2}$/.test(raw)) return <>{raw || '—'}</>;
+  const first = `${raw}-01`;
+  return (
+    <span className="date-stack">
+      <time title={date(first)}>{date(first).slice(0, 7)}</time>
+      <small className="date-alt">{otherDate(first).slice(0, 7)}</small>
+    </span>
+  );
+}
+export const monthNode = (month: unknown) => <MonthNode month={month} />;
+
+/**
+ * A date anywhere the app uses a calendar. The office's own calendar is the reading line; the other
+ * one sits under it in a muted, smaller weight so a document can always be cross-checked against a
+ * Gregorian bill or a Jalali register. `compact` is for dense tables, where the alternate date drops
+ * the year to keep the column narrow.
+ */
+export function DateNode({ date, alt = true }: { date: unknown; alt?: boolean }) {
+  const { date: show, input, altDate } = useI18n();
+  if (!date) return <>—</>;
   const label = show(date);
-  return date ? (
-    // `dateTime` carries the machine-readable ISO value for assistive tools and exports; the
-    // tooltip repeats the calendar the office actually chose, so hovering never leaks a
-    // Gregorian date into a Jalali screen.
-    <time title={label} dateTime={input(date) || undefined}>
-      {label}
-    </time>
-  ) : (
-    <>—</>
+  const other = altDate(date);
+  // `dateTime` carries the machine-readable ISO value for assistive tools and exports; the tooltip
+  // repeats both readings, so hovering never leaks a calendar the office did not choose.
+  return (
+    <span className="date-stack">
+      <time title={other ? `${label} · ${other}` : label} dateTime={input(date) || undefined}>
+        {label}
+      </time>
+      {alt && other && <small className="date-alt">{other}</small>}
+    </span>
   );
 }
 export const dateNode = (date: unknown) => <DateNode date={date} />;
@@ -156,7 +179,7 @@ export function Cell({ module: m, name, row }: { module: Module; name: string; r
         {formatFixed(v, f.type === 'rate' ? 4 : 2, true)}
       </span>
     );
-  if (f.type === 'date') return <>{dateNode(v)}</>;
+  if (f.type === 'date') return <DateNode date={v} />;
   if (f.type === 'bool') return <Badge value={v} label={v ? t('common.active') : t('common.inactive')} />;
   if (f.type === 'month' || f.type === 'int' || name === 'doc_no' || name === 'code')
     return <bdi className="number">{String(v)}</bdi>;

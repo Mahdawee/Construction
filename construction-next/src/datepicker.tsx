@@ -133,14 +133,27 @@ export function DatePicker({
     }
     return i18n.date(value);
   };
+  // The same day in the other calendar, written inside the field: the reading line keeps the
+  // office's calendar and the note beside it lets the reader check the other one at a glance.
+  // A month field shows a whole month, so its equivalent is the other calendar's month too.
+  const equivalent = !value
+    ? ''
+    : mode === 'month'
+      ? i18n.otherDate(`${value.slice(0, 7)}-01`).slice(0, 7)
+      : i18n.otherDate(value);
 
   const bounds = { min: min ? fromIso(min) : null, max: max ? fromIso(max) : null };
   const allowed = (d: Date) =>
     (!bounds.min || iso(d) >= iso(bounds.min)) && (!bounds.max || iso(d) <= iso(bounds.max));
 
   return (
-    <div className="field" ref={wrap}>
-      <label htmlFor={fieldId}>{label}</label>
+    // The caption is a real <label for> and the field is its own card, so the form grid can place
+    // them as two rows without nesting one label inside another.
+    <div className="date-field-wrap" ref={wrap}>
+      <label className="date-caption" htmlFor={fieldId}>
+        {label}
+        {required && <b className="required"> *</b>}
+      </label>
       <div className={'date-field' + (open ? ' open' : '')}>
         <input
           id={fieldId}
@@ -149,6 +162,7 @@ export function DatePicker({
           required={required}
           disabled={disabled}
           value={display()}
+          aria-describedby={equivalent ? `${fieldId}-alt` : undefined}
           placeholder={mode === 'month' ? t('picker.pickMonth') : t('picker.pickDate')}
           aria-haspopup="dialog"
           aria-expanded={open}
@@ -160,6 +174,11 @@ export function DatePicker({
             }
           }}
         />
+        {equivalent && (
+          <span className="date-alt" id={`${fieldId}-alt`} title={display()}>
+            {equivalent}
+          </span>
+        )}
         <button
           type="button"
           className="date-icon"

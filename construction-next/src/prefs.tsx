@@ -50,10 +50,47 @@ function apply(prefs: Preferences) {
 
 export function PreferencesProvider({ children }: { children: ReactNode }) {
   const [prefs, setPrefs] = useState<Preferences>(readPreferences);
+  const [restored, setRestored] = useState(false);
+  // The window's storage is keyed by origin and a new profile starts empty, so the copy kept with
+  // the office is the authority: it is read once before the first paint and wins over the local one.
+  // A failed read (signed out, offline) simply leaves the local settings in place.
+  useEffect(() => {
+    let live = true;
+    const read = (): Promise<{ prefs: unknown } | null> =>
+      fetch('/api/prefs', { headers: { 'x-bonyaad-request': '1' } }).then((r) => {
+        // 401/503 just means nobody is signed in yet (or the licence is not active): wait for the
+        // screen that follows the sign-in instead of letting the local defaults overwrite the store.
+        if (r.status === 401 || r.status === 503) return new Promise(() => {});
+        return r.ok ? r.json() : null;
+      });
+    read()
+      .then((body) => {
+        const saved = body?.prefs;
+        if (live && saved && typeof saved === 'object') {
+          const merged = { ...DEFAULTS, ...saved } as Preferences;
+          apply(merged);
+          writePreferences(merged);
+          setPrefs(merged);
+        }
+      })
+      .catch(() => {})
+      .finally(() => live && setRestored(true));
+    return () => {
+      live = false;
+    };
+  }, []);
   useEffect(() => {
     apply(prefs);
     writePreferences(prefs);
-  }, [prefs]);
+    // Before the restore finishes the local copy is all there is; posting it would overwrite the
+    // office's stored settings with a fresh profile's defaults.
+    if (restored)
+      fetch('/api/prefs', {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json', 'x-bonyaad-request': '1' },
+        body: JSON.stringify({ prefs }),
+      }).catch(() => {});
+  }, [prefs, restored]);
   useEffect(() => {
     if (prefs.theme !== 'system' || !window.matchMedia) return;
     const media = window.matchMedia('(prefers-color-scheme: dark)');

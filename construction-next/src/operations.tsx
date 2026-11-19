@@ -21,6 +21,7 @@ import {
   PageTitle,
   Pager,
   dateNode,
+  monthNode,
 } from './ui';
 
 export function Attendance({ project, session }: { project: number | null; session: Session }) {
@@ -631,7 +632,7 @@ export function Reports({ project, session }: { project: number | null; session:
                   <p className="help">
                     <CalendarDays size={15} /> {t('ops.range')}{' '}
                     {tab !== 'finance' && month ? (
-                      <bdi>{month}</bdi>
+                      monthNode(month)
                     ) : (
                       <>
                         {dateNode(from)} — {dateNode(to)}

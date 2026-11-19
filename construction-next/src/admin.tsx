@@ -372,7 +372,7 @@ export function Audit({ session }: { session: Session }) {
                   {r.data.rows.map((a) => (
                     <tr key={a.id}>
                       <td>
-                        {dateNode(a.created_at)} <bdi>{i18n.time(a.created_at)}</bdi>
+                        {dateNode(a.created_at)} <bdi className="date-time">{i18n.time(a.created_at)}</bdi>
                       </td>
                       <td>{a.actor || '—'}</td>
                       <td>

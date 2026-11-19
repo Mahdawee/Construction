@@ -1448,6 +1448,8 @@ body:has(.dialog[open]) {
   grid-column: 1/-1;
 }
 .form-grid label,
+.form-grid .field-caption,
+.form-grid .field-wrap,
 .stack > label,
 .machine-line > label,
 .login-form label {
@@ -1457,6 +1459,13 @@ body:has(.dialog[open]) {
   font-size: 12px;
   font-weight: 700;
   min-width: 0;
+}
+/* A caption above a field, in and out of the form grid, whether or not the field is one of the
+   grid's own children (a date picker brings its caption with it). */
+.field-caption,
+.form-grid > .field-caption,
+.form-grid .field-wrap > .field-caption {
+  margin-bottom: -1px;
 }
 .required,
 .field-error {
@@ -2528,11 +2537,51 @@ pre {
   font-size: 11px;
 }
 
+/* A date and its equivalent in the other calendar. Both lines are tabular so a column of dates
+   stays a column, and the second line is quiet enough to read as a note rather than a second value. */
+.date-stack {
+  display: inline-grid;
+  justify-items: start;
+  gap: 1px;
+  line-height: 1.25;
+  min-width: 0;
+}
+th .date-stack,
+td .date-stack {
+  vertical-align: middle;
+}
+.date-alt {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
+  letter-spacing: 0.01em;
+  unicode-bidi: isolate;
+  opacity: 0.85;
+}
+.date-time {
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+[data-density='compact'] .date-alt {
+  font-size: 9.5px;
+}
+
 /* ── Date picker ─────────────────────────────────────────────────────────── */
-.field {
+.field,
+.date-field-wrap {
   display: grid;
   gap: 5px;
   min-width: 0;
+}
+/* Inside a form grid the caption is one row and the field the next; the grid gap already handles
+   the spacing, so the picker does not add its own. */
+.form-grid > .field-wrap > .date-field-wrap,
+.stack > .date-field-wrap,
+.machine-line > .date-field-wrap {
+  gap: 4px;
 }
 .date-field {
   position: relative;
@@ -2544,6 +2593,20 @@ pre {
   padding-inline-end: 70px;
   cursor: pointer;
   background: var(--surface);
+}
+/* The equivalent date is drawn over the field's tail, before the buttons: it never changes the
+   field's height or width, so a form stays exactly as tight as it was. */
+.date-field .date-alt {
+  position: absolute;
+  inset-inline-end: 40px;
+  max-inline-size: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.date-field:has(.date-clear) .date-alt {
+  inset-inline-end: 69px;
 }
 .date-field input:read-only {
   color: var(--ink);

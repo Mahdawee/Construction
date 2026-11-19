@@ -260,36 +260,44 @@ function RecordEditor({
           <div className="form-grid">
             {m.fields
               .filter((f) => show(f.key))
-              .map((f) => (
-                <label className={f.wide ? 'span2' : ''} key={f.key}>
-                  <span>
-                    {tt(f.label)}
-                    {f.required && <b className="required"> *</b>}
-                  </span>
-                  <FieldInput
-                    f={f}
-                    v={data[f.key]}
-                    row={row}
-                    project={project}
-                    change={(v) => valueChange(f.key, v)}
-                    auto={m.counter === f.key && !row}
-                  />
-                  {suggested &&
-                    ((kind === 'receipts' && f.key === 'equivalent_amount') ||
-                      (kind === 'settlements' && f.key === 'amount')) && (
-                      <small className="help">
-                        {t('records.suggestion')} <bdi>{suggested}</bdi> · {t('records.suggestionHint')}{' '}
-                        <button
-                          type="button"
-                          className="text-btn"
-                          onClick={() => valueChange(f.key, suggested)}
-                        >
-                          {t('records.useAmount')}
-                        </button>
-                      </small>
+              .map((f) => {
+                // A date picker is a labelled field of its own, so a wrapping <label> would nest two
+                // labels and the caption would be read (and drawn) twice. Everything else keeps the
+                // one caption above its control.
+                const own = f.type === 'date' || f.type === 'month';
+                return (
+                  <div className={f.wide ? 'span2 field-wrap' : 'field-wrap'} key={f.key}>
+                    {!own && (
+                      <span className="field-caption">
+                        {tt(f.label)}
+                        {f.required && <b className="required"> *</b>}
+                      </span>
                     )}
-                </label>
-              ))}
+                    <FieldInput
+                      f={f}
+                      v={data[f.key]}
+                      row={row}
+                      project={project}
+                      change={(v) => valueChange(f.key, v)}
+                      auto={m.counter === f.key && !row}
+                    />
+                    {suggested &&
+                      ((kind === 'receipts' && f.key === 'equivalent_amount') ||
+                        (kind === 'settlements' && f.key === 'amount')) && (
+                        <small className="help">
+                          {t('records.suggestion')} <bdi>{suggested}</bdi> · {t('records.suggestionHint')}{' '}
+                          <button
+                            type="button"
+                            className="text-btn"
+                            onClick={() => valueChange(f.key, suggested)}
+                          >
+                            {t('records.useAmount')}
+                          </button>
+                        </small>
+                      )}
+                  </div>
+                );
+              })}
             {kind === 'contracts' && data.party_type === 'kahta' && !data.account_id && (
               <label className="span2">
                 {t('records.orNewParty')}

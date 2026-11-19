@@ -19,6 +19,8 @@ process.env.SECURE_COOKIES = '0';
 delete process.env.DEBUG_SQL;
 await mkdir(home, { recursive: true, mode: 0o700 });
 const token = randomBytes(32).toString('base64url');
+/** Stable loopback port: the window's origin keys the stored preferences. */
+const PREFERRED_PORT = 41917;
 const gate = await openInstallationLicense({
   publicKeyFile: resolve('publisher.pem'),
   state: join(home, 'license'),
@@ -52,7 +54,19 @@ try {
   process.stdin.once('end', close);
   process.stdin.once('error', close);
   process.stdin.resume();
-  const address = await app.listen({ host: '127.0.0.1', port: 0 });
+  // The window's origin has to stay the same on every launch: the interface stores the office's
+  // language, calendar, theme and density in the browser's localStorage, which is scoped to an
+  // origin (scheme + host + port). With a random port every start looked like a brand-new machine
+  // and the settings silently fell back to their defaults, so the app tries one fixed loopback port
+  // first and only falls back to a free one when that port is taken by something else.
+  const preferred = Number(process.env.PORT ?? PREFERRED_PORT);
+  let address: string;
+  try {
+    address = await app.listen({ host: '127.0.0.1', port: preferred });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw e;
+    address = await app.listen({ host: '127.0.0.1', port: 0 });
+  }
   process.stdout.write(`BONYAAD_READY ${address} ${token}\n`);
 } catch (e) {
   try {

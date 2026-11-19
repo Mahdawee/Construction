@@ -340,7 +340,9 @@ export function Shell({
                 <Link to="/m/expenses?status=pending">
                   <Bell size={16} /> {t('top.pendingReviews')} <ArrowLeft size={15} />
                 </Link>
-                <span className="pop-note">{todayLabel}</span>
+                <span className="pop-note">
+                  {todayLabel} <small className="date-alt">{i18n.otherDate(new Date())}</small>
+                </span>
               </div>
             )}
           </div>

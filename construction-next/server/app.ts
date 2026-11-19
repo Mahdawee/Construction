@@ -9,7 +9,7 @@ import { relative, resolve, sep } from 'node:path';
 import { PassThrough } from 'node:stream';
 import ExcelJS from 'exceljs';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { accountKinds, currencies, fieldFor, roles } from '../shared/catalog';
+import { PREF_KEYS, accountKinds, currencies, fieldFor, roles } from '../shared/catalog';
 import { AUDIT_ACTIONS, AUDIT_ENTITIES } from '../shared/audit';
 import { financeLines, financeReader } from '../shared/finance';
 import { formatFixed } from '../shared/values';
@@ -307,6 +307,40 @@ export async function buildApp(db: Database, opts: AppOptions) {
       },
     );
   }
+  // The office's own interface settings. The window keeps a copy in localStorage and posts it here
+  // after each change; on start the interface asks for this copy first, so the language, calendar and
+  // theme survive a new browser profile, a reinstalled window or a recycled loopback port.
+  app.get('/api/prefs', async (req) => {
+    const user = await actor(req);
+    const [row] = await db.query('SELECT prefs FROM ui_prefs WHERE "user"=$1', [user.id]);
+    return { prefs: row?.prefs ?? null };
+  });
+  app.put(
+    '/api/prefs',
+    { bodyLimit: 4096, config: { rateLimit: { max: 60, timeWindow: '1 minute' } } },
+    async (req) => {
+      const user = await actor(req);
+      const input = obj(req.body).prefs;
+      if (!input || typeof input !== 'object' || Array.isArray(input)) fail(400, 'تنظیمات معتبر نیست.');
+      // Only the known settings are stored, and only as short scalars: this endpoint must never
+      // become a place to park arbitrary data.
+      const clean: Record<string, string | number | boolean> = {};
+      for (const key of PREF_KEYS) {
+        const value = (input as Record<string, unknown>)[key];
+        if (value === undefined) continue;
+        if (typeof value === 'number' && Number.isFinite(value)) clean[key] = value;
+        else if (typeof value === 'boolean') clean[key] = value;
+        else if (typeof value === 'string' && value.length <= 40) clean[key] = value;
+      }
+      if (!Object.keys(clean).length) fail(400, 'تنظیمات معتبر نیست.');
+      await db.query(
+        `INSERT INTO ui_prefs("user",prefs) VALUES($1,$2)
+         ON CONFLICT ("user") DO UPDATE SET prefs=$2, updated_at=now()`,
+        [user.id, JSON.stringify(clean)],
+      );
+      return { ok: true };
+    },
+  );
   app.get('/api/session', async (req) => {
     const user = await currentActor(db, req);
     // Public so the UI can ask whether a first admin exists; it never carries data while locked.
