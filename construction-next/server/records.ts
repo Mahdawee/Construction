@@ -158,7 +158,12 @@ export function filter(m: Module, pid: number | null | 'all', q: Row, allowed: n
   else if (pid !== null) conditions.push(`t.project_id=${bind(p, pid)}`);
   const term = searchTerm(q.q);
   if (term && m.search.length) {
-    const document = m.search.map((c) => `coalesce(t.${c},'')`).join(' || chr(31) || ');
+    // A search column is normally a column of the section itself; an entry in parentheses is an
+    // expression over `t` instead, which is how a payslip is found by the person's name — the name is
+    // what the list shows, so it has to be what the search reads.
+    const document = m.search
+      .map((c) => `coalesce(${c.startsWith('(') ? c : `t.${c}`},'')`)
+      .join(' || chr(31) || ');
     conditions.push(`(${document}) ILIKE ${bind(p, term)}`);
   }
   if (q.status && m.status) {

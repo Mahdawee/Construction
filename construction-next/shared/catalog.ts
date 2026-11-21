@@ -565,7 +565,11 @@ export const modules: Record<string, Module> = {
       notes,
     ],
     columns: ['employee_id', 'kind', 'start_date', 'end_date', 'days', 'status'],
-    search: ['reason', 'notes'],
+    search: [
+      'reason',
+      'notes',
+      '(SELECT name FROM employees e WHERE e.id=t.employee_id AND e.project_id=t.project_id)',
+    ],
   },
   payroll: {
     table: 'payroll',
@@ -584,7 +588,10 @@ export const modules: Record<string, Module> = {
       notes,
     ],
     columns: ['employee_id', 'pay_month', 'present_days', 'paid_days', 'gross', 'advance', 'net'],
-    search: ['notes'],
+    search: [
+      'notes',
+      '(SELECT name FROM employees e WHERE e.id=t.employee_id AND e.project_id=t.project_id)',
+    ],
   },
   projects: {
     table: 'projects',

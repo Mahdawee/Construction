@@ -3,7 +3,7 @@ import test from 'node:test';
 import { type Row, migrate, openDb } from '../server/db';
 import { accountLedger, contractLedger, overview } from '../server/reports';
 import { clearData, initialize } from '../server/seed';
-import { peekCounter, recordSave } from '../server/records';
+import { peekCounter, recordList, recordSave } from '../server/records';
 import { modules } from '../shared/catalog';
 import { fillSmokeOffice } from '../server/smoke';
 import type { Actor } from '../server/guard';
@@ -168,4 +168,21 @@ test('a year of an office ties out and the ledger repair is a no-op', { timeout:
     [receipt[0].account_id],
   );
   assert.deepEqual(accountAfter, accountBefore, 'a refused receipt moved the balance');
+
+  // ── The payslip list is searched by the name it shows. ──────────────────────────────────────
+  const [person] = await db.query<Row>(
+    'SELECT id,name FROM employees WHERE project_id=4 ORDER BY id LIMIT 1',
+  );
+  const payslips = await db.transaction((sql) =>
+    recordList(sql, modules.payroll, 4, { q: person.name, limit: '50' }),
+  );
+  assert.ok(payslips.rows.length > 0, `searching payroll for «${person.name}» found nothing`);
+  assert.ok(
+    payslips.rows.every((row) => row.employee_id === person.id),
+    'the payroll search returned somebody else',
+  );
+  const leaves = await db.transaction((sql) =>
+    recordList(sql, modules.leaves, 4, { q: person.name, limit: '50' }),
+  );
+  assert.ok(Array.isArray(leaves.rows));
 });
