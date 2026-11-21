@@ -13,7 +13,17 @@ import {
   type Row,
   type Session,
 } from './api';
-import { Badge, Dialog, Empty, ErrorBox, Loading, PageTitle, Pager, PasswordField, SearchBox } from './ui';
+import {
+  Badge,
+  Dialog,
+  Empty,
+  ErrorBox,
+  PageTitle,
+  Pager,
+  PasswordField,
+  SearchBox,
+  TableSkeleton,
+} from './ui';
 import { useI18n, type Key, type Lang, type Translate } from './i18n';
 import { auditActionLabel, auditEntityLabel, type AuditEntity } from '../shared/audit';
 
@@ -225,8 +235,23 @@ export function Users({ session, onReload }: { session: Session; onReload: () =>
         <div className="tool-row">
           <SearchBox value={find} onChange={setFind} />
         </div>
-        {r.loading ? (
-          <Loading />
+        {r.loading && !r.data ? (
+          <TableSkeleton
+            rows={5}
+            cells={6}
+            head={
+              <thead>
+                <tr>
+                  <th>{t('admin.name')}</th>
+                  <th>{t('admin.username')}</th>
+                  <th>{t('admin.role')}</th>
+                  <th>{t('admin.projectsCount')}</th>
+                  <th>{t('admin.status')}</th>
+                  <th>{t('admin.actions')}</th>
+                </tr>
+              </thead>
+            }
+          />
         ) : r.error ? (
           <ErrorBox text={r.error} />
         ) : r.data?.rows.length ? (
@@ -521,8 +546,27 @@ export function Audit({ session }: { session: Session }) {
           </div>
         )}
         {error && <ErrorBox text={error} onRetry={() => setError('')} />}
-        {loading ? (
-          <Loading />
+        {/* Same rule as the record lists: the seven column headers are known before the first page
+            of the log is, so they are drawn at once and only the body waits. */}
+        {loading && !rows.length ? (
+          <TableSkeleton
+            rows={7}
+            cells={7}
+            className="audit-table"
+            head={
+              <thead>
+                <tr>
+                  <th>{t('admin.time')}</th>
+                  <th>{t('admin.user')}</th>
+                  <th>{t('admin.actions')}</th>
+                  <th>{t('admin.section')}</th>
+                  <th>{t('audit.record')}</th>
+                  <th>{t('audit.summary')}</th>
+                  <th>{only === 'undo' ? t('audit.undo') : t('admin.details')}</th>
+                </tr>
+              </thead>
+            }
+          />
         ) : failure ? (
           <ErrorBox text={failure} />
         ) : rows.length ? (

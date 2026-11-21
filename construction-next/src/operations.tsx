@@ -32,6 +32,7 @@ import {
   Money,
   NoProject,
   PageTitle,
+  TableSkeleton,
   dateNode,
   monthNode,
 } from './ui';
@@ -369,7 +370,27 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
                   .replace('{c}', i18n.n(clearedEdits))}
               </p>
             )}
-            {r.loading ? (
+            {/* The attendance grid has five known columns and one unknown body, so the head is
+                drawn at once and only the rows wait: a spinner here used to push the whole grid
+                down when it arrived, on the screen the office opens every morning. The month mode
+                has no table at all, so it keeps the spinner. */}
+            {r.loading && mode === 'day' ? (
+              <TableSkeleton
+                rows={7}
+                cells={merged ? 5 : 4}
+                head={
+                  <thead>
+                    <tr>
+                      {merged && <th>{t('records.project')}</th>}
+                      <th>{t('ops.attendanceRow')}</th>
+                      <th>{t('ops.position')}</th>
+                      <th>{t('ops.status')}</th>
+                      <th>{t('ops.note')}</th>
+                    </tr>
+                  </thead>
+                }
+              />
+            ) : r.loading ? (
               <Loading />
             ) : r.error ? (
               <ErrorBox text={r.error} />

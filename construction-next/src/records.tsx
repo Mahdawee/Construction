@@ -57,6 +57,7 @@ import {
   PageTitle,
   Pager,
   SearchBox,
+  TableSkeleton,
   DateNode,
 } from './ui';
 import { Dates } from './dashboard';
@@ -1633,8 +1634,26 @@ export function Records({
             ))}
           </div>
         )}
-        {res.loading ? (
-          <Loading />
+        {/* The head is drawn even before the first page arrives, and the body under it is filled
+            with rows of the right height. The page used to swap a spinner for the whole table, so
+            opening a list on a slow line moved everything below it twice: once when the table
+            appeared, once when the rows did. */}
+        {res.loading && !res.data ? (
+          <TableSkeleton
+            rows={6}
+            cells={m.columns.length + (everyone ? 2 : 1)}
+            head={
+              <thead>
+                <tr>
+                  {everyone && <th>{t('records.project')}</th>}
+                  {m.columns.map((k) => (
+                    <th key={k}>{tt(fieldFor(m, k).label)}</th>
+                  ))}
+                  <th>{tt('عملیات')}</th>
+                </tr>
+              </thead>
+            }
+          />
         ) : res.error ? (
           <ErrorBox text={res.error} onRetry={() => setRev((n) => n + 1)} />
         ) : !res.data?.rows.length ? (

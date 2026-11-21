@@ -34,6 +34,82 @@ export function Brand({ tiny = false }: { tiny?: boolean }) {
     </div>
   );
 }
+/** A single grey placeholder bar. Its width and height come from the caller so the block sits
+ * where the real text will sit. */
+export function Skeleton({ width, height = 12 }: { width?: string | number; height?: number }) {
+  return (
+    <span
+      className="skeleton"
+      aria-hidden="true"
+      style={{ inlineSize: width ?? '100%', blockSize: height }}
+    />
+  );
+}
+
+/**
+ * A placeholder row: a few bars of different lengths, the way a table row reads — a short code, a
+ * name, a figure. `cells` matches the real table so the columns line up before the data arrives.
+ */
+export function SkeletonText({ lines = 1, widths }: { lines?: number; widths?: (string | number)[] }) {
+  return (
+    <span className="skeleton-text">
+      {Array.from({ length: lines }, (_, i) => (
+        <Skeleton key={i} width={widths?.[i] ?? (i === lines - 1 ? '60%' : '100%')} />
+      ))}
+    </span>
+  );
+}
+
+/**
+ * A table whose first page has not arrived: the caller's own `<thead>` (it is the only part that is
+ * already known) over a body of placeholder rows of the same height.
+ *
+ * The announcement is deliberately outside the table. The earlier version put it in a
+ * visually-hidden row *inside* an `aria-hidden` body, so the one sentence that told a screen reader
+ * why the page was empty was itself hidden — the loading state was silent. It is now a status line
+ * beside the table, and only the decorative rows are hidden from assistive technology.
+ */
+export function TableSkeleton({
+  head,
+  rows = 6,
+  cells,
+  className,
+}: {
+  head: ReactNode;
+  rows?: number;
+  cells: number;
+  className?: string;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="table-scroll">
+      <span className="visually-hidden" role="status">
+        {t('common.loading')}
+      </span>
+      <table className={className} aria-busy="true">
+        {head}
+        <tbody aria-hidden="true" className="skeleton-rows">
+          {Array.from({ length: rows }, (_, r) => (
+            <tr key={r}>
+              {Array.from({ length: cells }, (_, c) => (
+                <td key={c}>
+                  {/* The first column reads as a code (short), the middle ones as text of varying
+                      length, and the last as the action buttons the row will hold. The row's height
+                      follows the tallest cell, which on a real row is the 32px button. */}
+                  <Skeleton
+                    width={c === 0 ? 46 : c === cells - 1 ? 54 : c % 2 ? '72%' : '88%'}
+                    height={c === cells - 1 ? 32 : 11}
+                  />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function Loading({ label }: { label?: string }) {
   const { t } = useI18n();
   label ??= t('common.loading');

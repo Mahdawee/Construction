@@ -1918,6 +1918,86 @@ td .money small {
     transform: rotate(1turn);
   }
 }
+/* Waiting, drawn as the shape of the thing being waited for. A spinner in the middle of an empty
+   page tells the reader «something is happening»; it does not say what, and when it is replaced by
+   a table the whole page jumps. These bars sit exactly where the rows will sit, so the layout is
+   settled before the data arrives and nothing moves when it does.
+
+   The tint is the theme's own line colour, never a fixed grey: on the daylight theme a light grey
+   bar vanishes into white paper, and on the dark theme it glows. */
+.skeleton {
+  display: block;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--muted) 16%, var(--surface));
+}
+.skeleton-text {
+  display: grid;
+  gap: 7px;
+}
+/* No height is forced on the row. Every list that uses this has an actions column, and a real row
+   is as tall as its tallest cell: a 32px button plus the 10px padding above and below plus the
+   hairline, so 53px. The placeholder puts a 32px block in that same column and leaves the text
+   cells to their own bars, so the row arrives at the same height the real row will. If the button
+   size changes, the placeholder follows it instead of drifting out of step. */
+.skeleton-rows td {
+  vertical-align: middle;
+}
+.skeleton-rows td:last-child .skeleton {
+  block-size: 32px;
+  border-radius: 8px;
+}
+/* The placeholders take the real charts' own geometry, read from their own rules: the trend is a
+   612×202 viewBox at full width, the donut is a clamp-sized circle inside a 196px row. Anything
+   else and the panel would settle to a different height when the data lands. */
+.trend-wait {
+  aspect-ratio: 612 / 202;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding-top: 3px;
+}
+.trend-wait .skeleton {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  align-self: stretch;
+  block-size: auto;
+}
+.donut-wait {
+  min-block-size: 196px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 14px 0 4px;
+}
+.skeleton-donut {
+  inline-size: clamp(104px, 10.5vw, 146px);
+  block-size: auto;
+  aspect-ratio: 1;
+  border-radius: 50%;
+}
+/* A slow sheen, so the page reads as working rather than frozen. It is a background-image, not an
+   animation of the bar's own colour: nothing re-lays-out. */
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton {
+    background-image: linear-gradient(
+      90deg,
+      transparent 0%,
+      color-mix(in srgb, var(--surface) 85%, transparent) 50%,
+      transparent 100%
+    );
+    background-size: 220% 100%;
+    background-repeat: no-repeat;
+    animation: skeleton-sheen 1.35s ease-in-out infinite;
+  }
+  @keyframes skeleton-sheen {
+    from {
+      background-position: 140% 0;
+    }
+    to {
+      background-position: -60% 0;
+    }
+  }
+}
 .empty {
   display: flex;
   flex-direction: column;

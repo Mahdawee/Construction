@@ -22,7 +22,7 @@ import { financeReader, type FlowTotal } from '../shared/finance';
 import { message, query, scopeValue, useRemote, type Project, type Row, type Scope } from './api';
 import { fileSize, useDownload } from './download';
 import { toJalali } from './i18n/jalali';
-import { Badge, Empty, ErrorBox, Loading, Money, dateNode } from './ui';
+import { Badge, Empty, ErrorBox, Money, Skeleton, dateNode } from './ui';
 import { DatePicker } from './datepicker';
 import { useI18n, type Key } from './i18n';
 
@@ -608,9 +608,18 @@ export function Dashboard({
                 </Link>
               </div>
               <div className="metric-label">{label}</div>
-              <div className="metric-amount">{data ? <Money value={amount} currency="AFN" /> : '—'}</div>
+              {/* While the figures are in flight the tile keeps its own shape: a bar where the
+                  amount will be, a smaller one where the dollar figure will be. It used to print
+                  «—» and then replace it with a number, so four tiles changed width at once. */}
+              {loading ? (
+                <div className="metric-amount metric-wait" aria-hidden="true">
+                  <Skeleton width="72%" height={22} />
+                </div>
+              ) : (
+                <div className="metric-amount">{data ? <Money value={amount} currency="AFN" /> : '—'}</div>
+              )}
               <div className="metric-extra">
-                {data ? <Money value={secondary} currency="USD" /> : '—'}
+                {loading ? <Skeleton width={88} height={11} /> : <Money value={secondary} currency="USD" />}
                 <span>{t('dashboard.toUsd')}</span>
               </div>
             </article>
@@ -670,7 +679,17 @@ export function Dashboard({
               <i /> {t('dashboard.expenses')}
             </span>
           </div>
-          {loading ? <Loading /> : <Trend items={data?.chart ?? []} currency={unit} />}
+          {/* The chart area holds its height while it fills: a spinner here let the two panels
+              below it slide up and then back down. The bars are the shape of the answer. */}
+          {loading ? (
+            <div className="chart-wait trend-wait" aria-hidden="true">
+              {[54, 78, 40, 92, 66, 84, 48].map((h, i) => (
+                <Skeleton key={i} width="100%" height={h} />
+              ))}
+            </div>
+          ) : (
+            <Trend items={data?.chart ?? []} currency={unit} />
+          )}
           <p className="chart-note">
             {dates.from && dates.to && data?.chart.some((r) => r.bucket.length === 10)
               ? t('dashboard.dailyView')
@@ -690,7 +709,13 @@ export function Dashboard({
             </div>
             <span className="unit-chip">{unit}</span>
           </div>
-          {loading ? <Loading /> : <Donut items={data?.categories ?? []} currency={unit} />}
+          {loading ? (
+            <div className="chart-wait donut-wait" aria-hidden="true">
+              <span className="skeleton skeleton-donut" />
+            </div>
+          ) : (
+            <Donut items={data?.categories ?? []} currency={unit} />
+          )}
         </article>
       </section>
       {savedFile && (
