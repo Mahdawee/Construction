@@ -10,7 +10,7 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { formatFixed } from '../shared/values';
+import { formatFixed, pageSizes } from '../shared/values';
 import { useI18n } from './i18n';
 import { fieldFor, type Module } from '../shared/catalog';
 import { query, useDebounce, useRemote, type Row } from './api';
@@ -239,36 +239,96 @@ export function SearchBox({
     </label>
   );
 }
+/**
+ * The foot of a paged list.
+ *
+ * A cursor list cannot count its pages ahead of time without walking them (and a count that is one
+ * query away is a count that goes stale between two saves), so the pager is honest about what it
+ * knows: how many rows are on this page, which page this is, the size the reader chose, and whether
+ * there is more. Three things it used to get wrong:
+ *
+ *  - `count` was the number of rows *on this page*, so the line read «۲۵ رکورد در این صفحه» on
+ *    every page and never said where the reader was in the list;
+ *  - a size could not be chosen at all: one number was baked into each list;
+ *  - stepping back was a stack of cursors held in the page's own state, so a list that reset the
+ *    stack on any filter change also forgot `hasMore` — while the page number kept counting up.
+ *
+ * Now the size is the reader's, it is reported back to the caller so the next request asks for the
+ * same number, and «صفحهٔ ۳» is the page the screen is actually showing.
+ */
 export function Pager({
   page,
   hasMore,
   previous,
   next,
   count,
+  size,
+  onSize,
+  onFirst,
+  busy,
 }: {
   page: number;
   hasMore: boolean;
   previous: () => void;
   next: () => void;
   count?: number;
+  /** The rows per page; when `onSize` is given the pager offers the shared sizes. */
+  size?: number;
+  onSize?: (size: number) => void;
+  onFirst?: () => void;
+  busy?: boolean;
 }) {
   const i18n = useI18n();
-  const { t } = i18n;
+  const { t, n } = i18n;
   return (
-    <div className="pagination">
+    <div className={'pagination' + (busy ? ' busy' : '')}>
       <span>
         {count !== undefined && (
           <>
-            {i18n.n(count)} {t('common.records')} ·{' '}
+            {n(count)} {count === 1 ? t('common.recordOne') : t('common.records')} ·{' '}
           </>
         )}
-        {t('common.page')} {i18n.n(page + 1)}
+        {t('common.page')} {n(page + 1)}
+        {count !== undefined && count > 0 && (
+          <>
+            {' '}
+            <small className="page-range">
+              {n(page * (size ?? pageSizes[0]) + 1)}–{n(page * (size ?? pageSizes[0]) + count)}
+            </small>
+          </>
+        )}
       </span>
       <div className="row-actions">
-        <button className="btn compact" disabled={!page} onClick={previous}>
+        {onFirst && (
+          <button
+            className="btn compact"
+            disabled={!page || busy}
+            onClick={onFirst}
+            aria-label={t('common.first')}
+          >
+            {t('common.first')}
+          </button>
+        )}
+        <button className="btn compact" disabled={!page || busy} onClick={previous}>
           <DirChevron back /> {t('common.previous')}
         </button>
-        <button className="btn compact" disabled={!hasMore} onClick={next}>
+        {onSize && (
+          <label className="page-size">
+            <span>{t('common.perPage')}</span>
+            <select
+              value={size}
+              aria-label={t('common.perPage')}
+              onChange={(e) => onSize(Number(e.target.value))}
+            >
+              {pageSizes.map((s) => (
+                <option key={s} value={s}>
+                  {n(s)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <button className="btn compact" disabled={!hasMore || busy} onClick={next}>
           {t('common.next')} <DirChevron back={false} />
         </button>
       </div>

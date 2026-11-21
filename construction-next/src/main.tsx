@@ -53,6 +53,33 @@ function RecordRoute({
     />
   );
 }
+/**
+ * The page a visit closed in, for «صفحهٔ شروع = آخرین صفحه».
+ *
+ * It used to write nothing at all: the setting was stored, translated and read — and both of its
+ * answers opened wherever the browser happened to be. Only a page of the workspace is remembered
+ * (never the licence screen, the sign-in or a setup form), so restoring the last page cannot drop a
+ * reader into a screen that no longer applies to them.
+ */
+const LAST_PAGE = 'bonyaad_last_page';
+const SKIP_PAGES = ['/license', '/login', '/setup'];
+function rememberPage(path: string) {
+  if (!path || path === '/' || SKIP_PAGES.some((p) => path.startsWith(p))) return;
+  try {
+    sessionStorage.setItem(LAST_PAGE, path);
+  } catch {
+    /* A private window may refuse storage; the dashboard is still one click away. */
+  }
+}
+function readLastPage(): string {
+  try {
+    const saved = sessionStorage.getItem(LAST_PAGE) ?? '';
+    return saved.startsWith('/') && !SKIP_PAGES.some((p) => saved.startsWith(p)) ? saved : '';
+  } catch {
+    return '';
+  }
+}
+
 function App() {
   const { t } = useI18n();
   const { prefs, restored } = usePrefs();
@@ -67,11 +94,23 @@ function App() {
     // The header's one project control: a project, every project the reader can see, or nothing yet.
     // It is remembered between visits, so the office opens on the site it was working in yesterday.
     [project, setCurrent] = useState<Scope>(null);
-  const setProject = (p: Scope) => {
+  const setProject = useCallback((p: Scope) => {
     setCurrent(p);
     if (p === null) localStorage.removeItem('bonyaad_project');
     else localStorage.setItem('bonyaad_project', String(p));
-  };
+  }, []);
+  // A link can name the scope it wants — the bell's «نیازمند بازبینی» opens the pending bills of the
+  // project the header is showing. Without reading it, opening that link in a fresh tab landed on
+  // whichever project the store remembered, a list that was not the set the tile had counted. It is
+  // read on the first render only: after that the header's picker is the one place that decides, and
+  // the address keeps carrying the scope the reader arrived with.
+  const firstSearch = useRef(useLocation().search);
+  useEffect(() => {
+    const asked = new URLSearchParams(firstSearch.current).get('project');
+    if (asked == null || asked === '') return;
+    if (asked === 'all') setProject('all');
+    else if (/^\d+$/.test(asked)) setProject(Number(asked));
+  }, [setProject]);
   const reload = useCallback(async (auto = false) => {
     let data = await api<Session>('/api/session');
     if (auto && data.demo && !data.user && !sessionStorage.getItem('bonyaad_demo_exit')) {
@@ -85,12 +124,21 @@ function App() {
     setSession(data);
     setError('');
     setCurrent((old) => {
-      const stored = localStorage.getItem('bonyaad_project');
-      // A remembered choice survives a reload, including the deliberate "every project" one. A
-      // remembered project the reader can no longer open (archived, or taken off their list) falls
-      // back to the stand-in project the demo runs on, then to any active one.
-      const preference = old ?? (stored === 'all' ? 'all' : stored ? Number(stored) : null);
-      if (preference === 'all') return data.projects.length ? 'all' : null;
+      // The reader's choice is the latest thing they said, so it is read from the current state
+      // first and from the store only when there is none. Reading the store first meant a reload
+      // always jumped back to yesterday's project while the header showed the one in memory, and
+      // every request carried the project the reader had not chosen.
+      let preference: Scope = old;
+      if (preference === null) {
+        const stored = localStorage.getItem('bonyaad_project');
+        preference = stored === 'all' ? 'all' : stored ? Number(stored) : null;
+      }
+      // «همهٔ پروژه‌ها» is only an answer when there is more than one project to merge; with a single
+      // project the merged view and that project are the same figures, and a write would ask for a
+      // project it cannot name. A remembered project the reader can no longer open (archived, or
+      // taken off their list) falls back to the stand-in project the demo runs on, then to any
+      // active one.
+      if (preference === 'all') return data.projects.length > 1 ? 'all' : (data.projects[0]?.id ?? null);
       const active =
         (data.demo ? data.projects.find((p) => p.code === 'PR-104') : null) ??
         data.projects.find((p) => p.status === 'active');
@@ -101,19 +149,24 @@ function App() {
     return;
   }, []);
   // «صفحهٔ شروع» is a setting of the workspace, not a decoration: it was stored in the office's
-  // preferences, translated in three languages, saved to the database — and never read, so both of its
-  // answers opened wherever the browser happened to be. It is read once, after the prefs have been
-  // restored, and only when the visit opened the site itself (no page of it): «همیشه داشبورد» sends
-  // that visit to the dashboard, and «آخرین صفحه» leaves the address alone. A link to a page is a
-  // request for that page, so it is never redirected.
+  // preferences, translated in three languages, saved to the database — and never read. Both of its
+  // answers opened wherever the browser happened to be, and «آخرین صفحه» did not even remember a
+  // page. It is read once, after the prefs have been restored, and only for a visit that opened the
+  // site itself: a link to a page is a request for that page, so it is never moved.
   const landed = useRef(false);
   const go = useNavigate();
+  // The page in the address is remembered on every move, so «آخرین صفحه» is the page the reader had
+  // in front of them when they left.
+  useEffect(() => {
+    if (restored) rememberPage(pathname);
+  }, [pathname, restored]);
   useEffect(() => {
     if (landed.current || !restored) return;
     landed.current = true;
-    if (prefs.startPage === 'dashboard' && (pathname === '/' || pathname === ''))
-      go('/', { replace: true });
-  }, [prefs.startPage, restored, go, pathname]);
+    if (pathname !== '/' && pathname !== '') return;
+    const last = prefs.startPage === 'remember' ? readLastPage() : '';
+    if (last && last !== '/') go(last, { replace: true });
+  }, [prefs.startPage, restored, pathname, go]);
   useEffect(() => {
     void reload(true).catch((e) => setError(message(e)));
     const expired = () => {

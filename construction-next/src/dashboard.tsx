@@ -511,11 +511,20 @@ export function Dashboard({
             <CalendarDays size={15} />
             {dateNode(today())}
           </span>
-          {canWrite(role) && project && (
-            <Link to="/m/receipts?new=1" className="btn gold">
-              <Plus size={18} /> {t('dashboard.newReceipt')}
-            </Link>
-          )}
+          {/* A receipt belongs to one project. `project` is truthy for «همهٔ پروژه‌ها» too, so the
+              button used to appear in the merged view and open a form that could not be filed: the
+              records page refuses a document with no project. It is shown only when one project is
+              chosen, and says where to choose one otherwise. */}
+          {canWrite(role) &&
+            (typeof project === 'number' ? (
+              <Link to="/m/receipts?new=1" className="btn gold">
+                <Plus size={18} /> {t('dashboard.newReceipt')}
+              </Link>
+            ) : (
+              <span className="hero-note" title={t('common.needsProjectHint')}>
+                {t('common.needsProject')}
+              </span>
+            ))}
         </div>
       </section>
       <SetupGuide progress={data?.setup} role={role} />
@@ -725,8 +734,11 @@ export function Dashboard({
               <tr>
                 <th>{t('dashboard.colProject')}</th>
                 <th>{t('dashboard.colStatus')}</th>
-                <th>{t('dashboard.colReceipts')}</th>
-                <th>{t('dashboard.colExpenses')}</th>
+                {/* Every money column names its currency. The two left unnamed were AFN, so the
+                    only columns that said which money they held were the two balances — a reader
+                    could not tell whether «رسیدات» was afghanis or a mix. */}
+                <th>{t('dashboard.colReceipts')} (AFN)</th>
+                <th>{t('dashboard.colExpenses')} (AFN)</th>
                 <th>{t('dashboard.colBalance')} (AFN)</th>
                 <th>{t('dashboard.colBalance')} (USD)</th>
               </tr>

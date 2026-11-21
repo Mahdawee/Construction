@@ -27,6 +27,15 @@ export interface I18n {
   time: (value: unknown) => string;
   /** `2026-11-18` for storage; the calendar in use only affects display. */
   input: (value: unknown) => string;
+  /**
+   * Today in the office's own zone, as `2026-11-18`.
+   *
+   * The date picker used to ask the *browser* for today: `iso(new Date())` reads the machine's own
+   * clock and zone, so a visit from Dubai or London after 20:30 Kabul time opened its calendar on
+   * yesterday, marked yesterday as «امروز», and typed yesterday's date into every form that starts on
+   * today. The office's zone is the one that decides which day it is.
+   */
+  today: () => string;
   monthName: (month: number) => string;
   dayNames: string[];
   monthNames: string[];
@@ -179,6 +188,10 @@ export function createI18n(prefs: Preferences): I18n {
       const p = parts(value);
       if (!p) return '';
       return iso(new Date(p.z.year, p.z.month - 1, p.z.day));
+    },
+    today: () => {
+      const z = zoned(new Date(), prefs);
+      return iso(new Date(z.year, z.month - 1, z.day));
     },
     monthName,
     dayNames,

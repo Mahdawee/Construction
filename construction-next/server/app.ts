@@ -45,6 +45,7 @@ import {
   admin,
   cookieName,
   currentActor,
+  cursorToken,
   fail,
   hashPassword,
   id,
@@ -186,14 +187,19 @@ async function csvRows(
     ),
   ];
   let before: null | string | number = null,
-    truncated = false;
+    truncated = false,
+    // `out` already holds the header row, so counting `out.length` against the document cap cut the
+    // file one row short and reported it as complete: a sheet of exactly 50,000 documents came out as
+    // 49,999 with no note, and 50,001 was cut at 50,000 without one. The documents are counted on
+    // their own.
+    exported = 0;
   do {
     const page = await recordList(sql, m, pid, { ...q, before, limit: 1000 }, 1000, false, allowed);
     for (const row of page.rows) {
       // A CSV handed to a bookkeeper is read in a spreadsheet, so the money column holds the same
       // figure the Excel export shows — ۱۶۰٬۰۰۰ افغانی, not 16000000. The two files used to disagree
       // by a factor of a hundred, and the CSV was the one that looked wrong on the page.
-      if (out.length > 50000) {
+      if (exported === 50000) {
         truncated = true;
         break;
       }
@@ -211,8 +217,10 @@ async function csvRows(
           return String(v);
         }),
       );
+      exported++;
     }
     before = page.next;
+    if (exported === 50000 && before) truncated = true;
   } while (before !== null && !truncated);
   // A cut-off file is stated in the file itself, exactly as the Excel sheet states it: a file that
   // stops at a round number without a word about it looks complete, and the total read from it is
@@ -260,6 +268,15 @@ function sheetRows(sheet: ExcelJS.Worksheet, m: Module): { lines: [number, Row][
     if (!labels.has(f.label)) labels.set(f.label, f.key);
   const header = (sheet.getRow(1).values as unknown[]).slice(1).map((v) => String(v ?? '').trim());
   const keys = header.map((h) => labels.get(h) ?? null);
+  // A merged export carries a «پروژه» column that is not a field of the section. Its rows used to be
+  // imported silently into whichever project the page had picked, with the column dropped — the same
+  // sheet, filed in the wrong books, and nothing said. The rows of a merged file name their project,
+  // and only that project may receive them, so the reader is told to use a single project's file.
+  if (header.includes('پروژه'))
+    fail(
+      400,
+      'این برگه خروجی «همهٔ پروژه‌ها» است و ستون پروژه دارد؛ برای وارد کردن، خروجی یک پروژه را بگیرید یا ستون «پروژه» را بردارید.',
+    );
   if (!keys.some(Boolean)) fail(400, 'عنوان ستون‌ها با قالب این بخش نمی‌خواند؛ نخست خروجی اکسل بگیرید.');
   // A required column absent from the sheet can never be filled: every row would be refused one by
   // one with «enter …», which reads like a mistake in the rows rather than in the headers. The sheet
@@ -692,14 +709,18 @@ export async function buildApp(db: Database, opts: AppOptions) {
       if (!input || typeof input !== 'object' || Array.isArray(input)) fail(400, 'تنظیمات معتبر نیست.');
       // Only the known settings are stored, and only as short scalars: this endpoint must never
       // become a place to park arbitrary data.
+      const raw = input as Record<string, unknown>;
       const clean: Record<string, string | number | boolean> = {};
       for (const key of PREF_KEYS) {
-        const value = (input as Record<string, unknown>)[key];
+        const value = raw[key];
         if (value === undefined) continue;
         if (typeof value === 'number' && Number.isFinite(value)) clean[key] = value;
         else if (typeof value === 'boolean') clean[key] = value;
         else if (typeof value === 'string' && value.length <= 40) clean[key] = value;
       }
+      // A save that changes nothing still sends valid values, so `clean` is filled by it; an empty
+      // `clean` means every value was unknown or out of range, and that is refused rather than
+      // quietly accepted as «nothing to do».
       if (!Object.keys(clean).length) fail(400, 'تنظیمات معتبر نیست.');
       await db.query(
         `INSERT INTO ui_prefs("user",prefs) VALUES($1,$2)
@@ -805,16 +826,19 @@ export async function buildApp(db: Database, opts: AppOptions) {
     admin(u);
     const q = query(req),
       size = limit(q.limit),
-      term = searchTerm(q.q);
+      term = searchTerm(q.q),
+      // One paging rule for every list: the same `before` token, the same sentence when it is not a
+      // row identifier, and the same cap. A page size is the reader's choice, not each route's.
+      cursor = cursorToken(q.before);
     const rows = await db.query(
       `SELECT ${USER_FIELDS.split(',')
         .map((f) => 'u.' + f)
         .join(',')},ARRAY(SELECT up.project_id FROM user_projects up JOIN projects p ON p.id=up.project_id
         WHERE up.user_id=u.id AND p.archived_at IS NULL ORDER BY up.project_id) AS projects
       FROM users u WHERE u.archived_at IS NULL AND ($1::int IS NULL OR u.id<$1) AND ($2::text IS NULL OR u.name ILIKE $2 OR u.username ILIKE $2) ORDER BY u.id DESC LIMIT $3`,
-      [q.before ? id(q.before) : null, term, size + 1],
+      [cursor ? Number(cursor) : null, term, size + 1],
     );
-    return { rows: rows.slice(0, size), next: rows.length > size ? rows[size - 1].id : null };
+    return { rows: rows.slice(0, size), next: rows.length > size ? rows[size - 1].id : null, size };
   });
   async function lockAdministrator(sql: import('./db').Sql, u: Actor) {
     if (db.engine === 'postgres') await sql.query('SELECT pg_advisory_xact_lock(728431905)');
@@ -923,13 +947,8 @@ export async function buildApp(db: Database, opts: AppOptions) {
     admin(u);
     const q = query(req),
       n = limit(q.limit),
-      term = searchTerm(q.q);
-    const cursor =
-      q.before == null
-        ? null
-        : typeof q.before === 'string' && /^\d{1,19}$/.test(q.before)
-          ? q.before
-          : fail(400, 'نشانگر صفحه معتبر نیست.');
+      term = searchTerm(q.q),
+      cursor = cursorToken(q.before);
     const rows = await db.query(
       `SELECT a.*,u.name AS actor FROM activity a LEFT JOIN users u ON u.id=a.actor_id
       WHERE ($1::bigint IS NULL OR a.id<$1) AND ($2::text IS NULL OR a.entity ILIKE $2 OR u.name ILIKE $2 OR a.action ILIKE $2
@@ -941,6 +960,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
     return {
       rows: rows.slice(0, n).map((r) => ({ ...r, action_label: actions[r.action] ?? r.action })),
       next: rows.length > n ? rows[n - 1].id : null,
+      size: n,
     };
   });
   // ── Undo ─────────────────────────────────────────────────────────────────────────────────────

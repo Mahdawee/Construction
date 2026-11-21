@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Role } from '../shared/catalog';
+import { defaultPageSize, pageSizeOf } from '../shared/values';
 import { translate, type Key, type Lang } from './i18n';
 
 export type Row = Record<string, any>;
@@ -43,6 +44,24 @@ export interface Session {
 export interface PageRows {
   rows: Row[];
   next: number | string | null;
+  /** The size the server actually used, when it says so. */
+  size?: number;
+}
+/** The rows-per-page the reader last chose. One key for every list, so the choice carries over. */
+const PAGE_KEY = 'bonyaad_page_size';
+export function readPageSize(): number {
+  try {
+    return pageSizeOf(localStorage.getItem(PAGE_KEY));
+  } catch {
+    return defaultPageSize;
+  }
+}
+export function writePageSize(size: number): void {
+  try {
+    localStorage.setItem(PAGE_KEY, String(pageSizeOf(size)));
+  } catch {
+    /* A private window may refuse storage; the choice still holds for this visit. */
+  }
 }
 export const query = (v: Record<string, unknown>) => {
   const p = new URLSearchParams();

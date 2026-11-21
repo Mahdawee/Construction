@@ -1068,6 +1068,18 @@ input[type='search']::-webkit-search-cancel-button {
 .hero-date {
   background: #13263ac9;
 }
+/* The line that takes the place of «رسید پول جدید» while the whole company is in view: it is an
+   instruction, not a button, so it is drawn as a quiet chip rather than something to click. */
+.hero-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px dashed rgba(255, 255, 255, 0.35);
+  border-radius: 999px;
+  color: rgba(255, 255, 255, 0.86);
+  font-size: 12px;
+}
 .section-head {
   display: flex;
   flex-wrap: wrap;
@@ -1493,6 +1505,28 @@ td .money small {
   border-top: 1px solid var(--line);
   font-size: 11px;
   color: var(--muted);
+}
+/* While a page is being read the pager's buttons are disabled, but its line stays put: a footer that
+   disappears and reappears under the pointer is worse than one that waits. */
+.pagination.busy {
+  opacity: 0.72;
+}
+/* «۱–۲۵» beside the page number: quiet, tabular, and never mistaken for a record count. */
+.pagination .page-range {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+.page-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.page-size select {
+  padding: 3px 6px;
+  font-size: 11px;
+  border-radius: 7px;
 }
 .searchbox {
   display: flex !important;

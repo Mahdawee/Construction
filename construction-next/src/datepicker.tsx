@@ -2,7 +2,6 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 're
 import { CalendarDays, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { useI18n } from './i18n';
 import {
-  addDays,
   fromIso,
   fromJalali,
   iso,
@@ -61,7 +60,9 @@ export function DatePicker({
   const fieldId = id ?? `date-${generated}`;
   const jalali = prefs.dates === 'jalali';
   const selected = value ? (mode === 'month' ? `${value}-01` : value.slice(0, 10)) : '';
-  const todayIso = iso(new Date());
+  // The office's own day, not the machine's: a visit from another zone used to open the calendar
+  // on yesterday and mark it as today (see `i18n.today`).
+  const todayIso = i18n.today();
   const anchor = useMemo(() => {
     const base = selected || todayIso;
     return fromIso(base.length === 10 ? base : `${base.slice(0, 7)}-01`);
@@ -231,6 +232,7 @@ export function DatePicker({
                 setCursor={setCursor}
                 selected={selected}
                 jalali={jalali}
+                todayIso={todayIso}
                 allowed={allowed}
                 onPick={pick}
                 onToday={() => pick(fromIso(todayIso))}
@@ -269,6 +271,7 @@ function CalendarGrid({
   setCursor,
   selected,
   jalali,
+  todayIso,
   allowed,
   onPick,
   onToday,
@@ -277,6 +280,8 @@ function CalendarGrid({
   setCursor: (p: DateParts) => void;
   selected: string;
   jalali: boolean;
+  /** The office's own day, so «امروز» is marked on the day the office is having. */
+  todayIso: string;
   allowed: (d: Date) => boolean;
   onPick: (d: Date) => void;
   onToday: () => void;
@@ -353,7 +358,7 @@ function CalendarGrid({
             ? fromJalali({ year: cursor.year, month: cursor.month, day })
             : new Date(cursor.year, cursor.month - 1, day);
           const value = iso(date);
-          const isToday = value === iso(new Date());
+          const isToday = value === todayIso;
           const isSelected = jalali
             ? Boolean(
                 selectedParts &&
@@ -456,6 +461,7 @@ function MonthGrid({
   );
 }
 
-/** Convenience helpers used by search bars that filter a range. */
-export const yesterday = () => iso(addDays(new Date(), -1));
-export const firstOfMonth = () => `${iso(new Date()).slice(0, 7)}-01`;
+// The two date helpers that lived here (`yesterday`, `firstOfMonth`) read the browser's clock, were
+// used nowhere, and would have brought the same zone bug back to the first caller that found them.
+// A range that means «this month» comes from `periodRange` in `shared/values.ts`, which reads the
+// office's own calendar.

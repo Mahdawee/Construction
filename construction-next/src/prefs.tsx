@@ -25,6 +25,8 @@ interface PrefsApi {
   i18n: I18n;
   update: (patch: Partial<Preferences>) => void;
   reset: () => void;
+  /** The last failed write of the settings, as a sentence key; empty when the last write landed. */
+  saveError: string;
 }
 
 const PrefsContext = createContext<PrefsApi>({
@@ -33,6 +35,7 @@ const PrefsContext = createContext<PrefsApi>({
   i18n: createI18n(DEFAULTS),
   update: () => {},
   reset: () => {},
+  saveError: '',
 });
 export const usePrefs = () => useContext(PrefsContext);
 
@@ -60,6 +63,10 @@ const same = (a: Preferences, b: Preferences) =>
 export function PreferencesProvider({ children }: { children: ReactNode }) {
   const [prefs, setPrefs] = useState<Preferences>(readPreferences);
   const [restored, setRestored] = useState(false);
+  // The settings screen says «ذخیره شد» on its own; the provider's writes are the quiet ones. A
+  // failed write was silent, so a setting the office kept failing to save looked saved until the
+  // next window. The last failure is kept here and shown once, at the top of the settings page.
+  const [saveError, setSaveError] = useState('');
   // What the office store last held. Saving only when the value really differs keeps a plain page
   // load from writing the settings back to the database on every refresh.
   const stored = useRef<Preferences | null>(null);
@@ -104,7 +111,10 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       method: 'PUT',
       headers: { 'content-type': 'application/json', 'x-bonyaad-request': '1' },
       body: JSON.stringify({ prefs }),
-    }).catch(() => {});
+    })
+      .then((r) => (r.ok ? '' : 'save-failed'))
+      .catch(() => 'save-failed')
+      .then((failed) => setSaveError(failed));
   }, [prefs, restored]);
   useEffect(() => {
     if (prefs.theme !== 'system' || !window.matchMedia) return;
@@ -123,7 +133,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   }, []);
   const i18n = useMemo(() => createI18n(prefs), [prefs]);
   return (
-    <PrefsContext.Provider value={{ prefs, restored, i18n, update, reset }}>
+    <PrefsContext.Provider value={{ prefs, restored, i18n, update, reset, saveError }}>
       <I18nContext.Provider value={i18n}>{children}</I18nContext.Provider>
     </PrefsContext.Provider>
   );

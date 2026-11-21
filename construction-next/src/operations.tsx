@@ -12,7 +12,7 @@ import {
   Save,
   Truck,
 } from 'lucide-react';
-import { accountKinds, canWrite, marks, modules } from '../shared/catalog';
+import { accountKinds, canWrite, fieldFor, marks, modules } from '../shared/catalog';
 import { formatFixed, today } from '../shared/values';
 import { api, message, query, scopeValue, useRemote, type Row, type Scope, type Session } from './api';
 import { Dates, type Overview } from './dashboard';
@@ -121,6 +121,8 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
     rev,
   );
   const dirty = Object.keys(edits).length > 0;
+  // A cell can be a mark or a clear; saying «۵ تغییر» for five cleared days read as five new marks.
+  const clearedEdits = Object.values(edits).filter((c) => c.status === null).length;
   // A row's own record decides a cell; an edit in this session wins over it.
   //
   // A month asks for the whole grid at once, so its rows carry a map of day → mark (`marks`) and
@@ -128,34 +130,59 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
   // `version`). Reading only the map made the day screen forget every mark that was already saved —
   // each person showed as «ثبت نشده» over a saved mark — and sent no version with the change, so the
   // first correction of a day was always refused with «حاضری تغییر کرده است». Both shapes are read.
+  /** What the server recorded for a cell, before anything typed in this session. */
+  const recorded = (row: Row, day: string) =>
+    (row.marks?.[day] ?? (mode === 'day' ? (row.status ?? null) : null)) as string | null;
   const markOf = (row: Row, day: string) =>
-    edits[`${row.kind}:${row.id}:${day}`]?.status ??
-    row.marks?.[day] ??
-    (mode === 'day' ? (row.status ?? null) : null);
+    edits[`${row.kind}:${row.id}:${day}`]?.status ?? recorded(row, day);
   const versionOf = (row: Row, day: string) =>
     edits[`${row.kind}:${row.id}:${day}`]?.version ??
     row.versions?.[day] ??
     (mode === 'day' ? (row.version ?? null) : null);
-  const setMark = (row: Row, day: string, status: string | null) =>
-    setEdits((old) => ({
-      ...old,
-      [`${row.kind}:${row.id}:${day}`]: { status, version: versionOf(row, day) },
-    }));
+  const setMark = (row: Row, day: string, status: string | null) => setCell(row, day, status);
   const cycle = (row: Row, day: string) => setMark(row, day, nextMark(markOf(row, day)));
   const backwards = (row: Row, day: string) => {
     const order = ['present', 'absent', 'leave', 'holiday'];
     const i = order.indexOf(markOf(row, day) ?? '');
     setMark(row, day, i <= 0 ? null : order[i - 1]);
   };
+  /**
+   * Record a mark for one cell, unless it is already what the cell says.
+   *
+   * Returning a cell to the mark it already had is not an edit: it used to stay in the map, so the
+   * save button stayed lit, «۳ تغییر» counted cells nobody had changed, and the save wrote them all
+   * again. An empty cell set to empty is the same story, and the server refuses a clear of a day
+   * that was never recorded (it asks for the row to be active and present, and a fresh cell carries
+   * no version), so sending those at all was one refused save for a grid with nothing to change.
+   */
+  const write = (next: Record<string, Cell>, row: Row, day: string, status: string | null) => {
+    const key = `${row.kind}:${row.id}:${day}`;
+    // A cell put back to what the server already holds is no longer an edit — and an empty cell set
+    // to empty is not one either, whatever the screen says.
+    if (status === recorded(row, day)) delete next[key];
+    else next[key] = { status, version: versionOf(row, day) };
+  };
+  const setCell = (row: Row, day: string, status: string | null) =>
+    setEdits((old) => {
+      const next = { ...old };
+      write(next, row, day, status);
+      return next;
+    });
   /** Fill a whole row, a whole day, or the whole month with one mark. */
   const fill = (rows: Row[], days: string[], status: string | null) =>
     setEdits((old) => {
       const next = { ...old };
-      for (const row of rows)
-        for (const day of days)
-          next[`${row.kind}:${row.id}:${day}`] = { status, version: versionOf(row, day) };
+      for (const row of rows) for (const day of days) write(next, row, day, status);
       return next;
     });
+  /**
+   * Saves the marks on screen and says whether it worked.
+   *
+   * «ذخیره و رفتن» used to move to the next month whatever the save answered: a refused save (a
+   * stale version, a closed month) cleared the edits and left the reader on the new grid, and the
+   * marks they had just typed were gone with a red line they had already scrolled past. The caller
+   * only moves when this returns true.
+   */
   const save = async () => {
     setBusy(true);
     setError('');
@@ -177,8 +204,10 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
           .replace('{n}', i18n.n(data.saved))
           .replace('{c}', i18n.n(data.cleared ?? 0)),
       );
+      return true;
     } catch (e) {
       setError(message(e));
+      return false;
     } finally {
       setBusy(false);
     }
@@ -247,7 +276,9 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
                     onClick={() => {
                       const move = pending;
                       setPending(null);
-                      void save().then(() => move());
+                      void save().then((ok) => {
+                        if (ok) move();
+                      });
                     }}
                   >
                     <Save size={17} /> {t('ops.saveThenMove')}
@@ -333,7 +364,9 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
             )}
             {dirty && (
               <p className="muted att-note">
-                {t('ops.unsavedEdits').replace('{n}', i18n.n(Object.keys(edits).length))}
+                {t('ops.unsavedEdits')
+                  .replace('{n}', i18n.n(Object.keys(edits).length))
+                  .replace('{c}', i18n.n(clearedEdits))}
               </p>
             )}
             {r.loading ? (
@@ -369,6 +402,9 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
                         <td>
                           <b>{p.name}</b>
                         </td>
+                        {/* A day row is a person *or* a machine, and the two do not have a «سمت»:
+                            the machine's own type is what the reader needs, and the heading above
+                            the column is «سمت» for the staff. */}
                         <td>{p.position || p.machine_type || '—'}</td>
                         <td>
                           {editable ? (
@@ -847,7 +883,7 @@ function Ledger({ data }: { data: Row }) {
   );
 }
 function Fuel({ data }: { data: Row }) {
-  const { t } = useI18n();
+  const { t, tt } = useI18n();
   const row = data.totals;
   return (
     <div className="report-tables">
@@ -873,21 +909,15 @@ function Fuel({ data }: { data: Row }) {
         <table>
           <thead>
             <tr>
+              {/* The headings are read from each column's own field, not from a hand-kept list beside
+                  it: the list had six entries for five columns (the machine column is dropped, and
+                  `driver` is not in the record's columns at all), so «ساعت کار» sat over the driver's
+                  names and the last heading was missing — every column after the first was labelled
+                  with its neighbour's title. */}
               {modules.logbook.columns
                 .filter((k) => k !== 'machine_id')
-                .map((k, i) => (
-                  <th key={k}>
-                    {
-                      [
-                        t('ops.date'),
-                        t('ops.driver'),
-                        t('ops.destination'),
-                        t('ops.workHours'),
-                        t('ops.fuelAdded'),
-                        t('ops.fuelUsed'),
-                      ][i]
-                    }
-                  </th>
+                .map((k) => (
+                  <th key={k}>{tt(fieldFor(modules.logbook, k).label)}</th>
                 ))}
             </tr>
           </thead>
@@ -922,6 +952,12 @@ export function Reports({ project, session }: { project: Scope; session: Session
     [month, setMonth] = useState(''),
     [from, setFrom] = useState(''),
     [to, setTo] = useState('');
+  // Switching from a contract statement to a machine's logbook (or back) used to keep the other tab's
+  // choice in state: the sheet then asked the server for a machine in a contract's slot, and the
+  // report that appeared was the previous subject's until the reader picked again. A contract and a
+  // machine also belong to one project, so changing the header's picker has to drop them.
+  useEffect(() => setContract(''), [tab, project]);
+  useEffect(() => setMachine(''), [tab, project]);
   // The report follows the header's picker. With one project it is that project's sheet; with
   // «همهٔ پروژه‌ها» it is the whole company — every figure summed and the paper naming the scope
   // instead of one site — so the report a reader opens is never a single project's numbers under a

@@ -407,7 +407,14 @@ export function Shell({
               </select>
               <ChevronDown size={14} />
               <small className="scope-hint">
-                {merged || !session.projects.length ? t('top.mergedHint') : t('top.oneHint')}
+                {/* With a single project «همهٔ پروژه‌ها» and that project are the same figures; the
+                    hint must say "this project" rather than "every project", or the reader looks
+                    for the missing option and doubts the numbers. */}
+                {!session.projects.length
+                  ? t('top.mergedHint')
+                  : merged && session.projects.length > 1
+                    ? t('top.mergedHint')
+                    : t('top.oneHint')}
               </small>
             </label>
             <button
@@ -457,10 +464,13 @@ export function Shell({
             {menu === 'bell' && (
               <div className="top-pop notify">
                 <div className="pop-note">{t('top.followUp')}</div>
-                {/* The bell follows the header's scope: one project counts that project's waiting
-                    bills, the merged view counts all of them, and the list it opens shows exactly
-                    the set that was counted. */}
-                <Link to="/m/expenses?status=pending">
+                {/* The bell follows the header's scope. The link carries that scope with it: the
+                    records page reads its project from the header, and a reader who opens this
+                    link in a tab of its own used to land on whichever project the store remembered
+                    — a list that is not the set the tile counted. */}
+                <Link
+                  to={`/m/expenses?status=pending&project=${project === 'all' ? 'all' : (project ?? '')}`}
+                >
                   <Bell size={16} /> {t('top.pendingReviews')} <ArrowLeft size={15} />
                 </Link>
                 <span className="pop-note">

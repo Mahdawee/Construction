@@ -1,12 +1,15 @@
 import { marks } from '../shared/catalog';
 import { type FlowTotal } from '../shared/finance';
+import { maxPageSize } from '../shared/values';
 import { today, inclusiveDays } from '../shared/values';
 import { audit, bind, type Database, type Row, type Sql } from './db';
 import {
   checkedDate,
   checkedMonth,
+  cursorToken,
   archiver,
   fail,
+  limit,
   id,
   obj,
   projectAccess,
@@ -306,24 +309,47 @@ export async function saveAttendance(db: Database, user: Actor, q: Row, raw: unk
         version: v.version == null ? null : id(v.version, 'نسخهٔ حاضری'),
       };
     });
-    // Every named row must belong to this project and still be active.
+    // Every named row must belong to this project. A mark is only *written* for a row that is still
+    // active — that is the point of the check — but a *clear* is a deletion of what is already there:
+    // a worker who left, or a machine sold, can still have a day that was marked in error, and the
+    // office has to be able to take it back. Requiring an active row for a clear refused the whole
+    // batch («همهٔ کارمندان باید فعال…») whenever the grid held one inactive row, so nothing on the
+    // screen could be corrected until that row was removed from the grid.
     const staffIds = [...new Set(parsed.filter((c) => c.kind === 'employee').map((c) => c.record))];
     const machineIds = [...new Set(parsed.filter((c) => c.kind === 'machine').map((c) => c.record))];
+    const written = <T extends { kind: string | null; status: string | null }>(rows: T[], kind: string) =>
+      rows.filter((c) => c.kind === kind && c.status !== null);
+    const writeStaff = [...new Set(written(parsed, 'employee').map((c) => c.record))];
+    const writeMachines = [...new Set(written(parsed, 'machine').map((c) => c.record))];
     if (staffIds.length) {
       const found = await sql.query(
-        "SELECT id FROM employees WHERE project_id=$1 AND id=ANY($2::int[]) AND archived_at IS NULL AND status='active'",
+        'SELECT id FROM employees WHERE project_id=$1 AND id=ANY($2::int[]) AND archived_at IS NULL',
         [p, staffIds],
       );
-      if (found.length !== staffIds.length)
-        fail(400, 'همهٔ کارمندان باید فعال و متعلق به همین پروژه باشند.');
+      if (found.length !== staffIds.length) fail(400, 'همهٔ کارمندان باید متعلق به همین پروژه باشند.');
     }
     if (machineIds.length) {
       const found = await sql.query(
-        "SELECT id FROM machinery WHERE project_id=$1 AND id=ANY($2::int[]) AND archived_at IS NULL AND status='active'",
+        'SELECT id FROM machinery WHERE project_id=$1 AND id=ANY($2::int[]) AND archived_at IS NULL',
         [p, machineIds],
       );
-      if (found.length !== machineIds.length)
-        fail(400, 'همهٔ ماشین‌ها باید فعال و متعلق به همین پروژه باشند.');
+      if (found.length !== machineIds.length) fail(400, 'همهٔ ماشین‌ها باید متعلق به همین پروژه باشند.');
+    }
+    if (writeStaff.length) {
+      const active = await sql.query(
+        "SELECT id FROM employees WHERE project_id=$1 AND id=ANY($2::int[]) AND status='active'",
+        [p, writeStaff],
+      );
+      if (active.length !== writeStaff.length)
+        fail(400, 'برای کارمند غیرفعال نمی‌توان حاضری نوشت؛ فقط پاک‌کردن روزها ممکن است.');
+    }
+    if (writeMachines.length) {
+      const active = await sql.query(
+        "SELECT id FROM machinery WHERE project_id=$1 AND id=ANY($2::int[]) AND status<>'inactive'",
+        [p, writeMachines],
+      );
+      if (active.length !== writeMachines.length)
+        fail(400, 'برای ماشین غیرفعال نمی‌توان حاضری نوشت؛ فقط پاک‌کردن روزها ممکن است.');
     }
     const conflict = () => fail(409, 'حاضری تغییر کرده است. صفحه را تازه کنید و دوباره ثبت کنید.');
     const saveOne = async (table: string, column: string, owner: number[]) => {
@@ -627,17 +653,45 @@ export async function accountLedger(sql: Sql, user: Actor, q: Row, rebuild: bool
       for (const row of await sql.query<Row>(statement, [p])) await postMovements(sql, user, key, row, p);
     await audit(sql, user.id, 'generate', 'kahta', account, p, null, { rebuild: true });
   }
+  // The statement walks back from the newest movement, a page at a time, exactly as the listings do:
+  // the totals above it are the whole account, so a list that quietly stopped at its 500th movement
+  // left the oldest rows — and the running balance carried on the top row — disagreeing with the
+  // balance sheet beside it, with nothing on the card to say the list had been cut.
+  const size = limit(q.limit, 50, maxPageSize);
+  const where = ['l.project_id=$1', 'l.account_id=$2', "l.approval_status='approved'"];
+  const args: unknown[] = [p, account];
+  if (q.before) {
+    const token = cursorToken(q.before);
+    const [date, rawId] = String(token).includes(':') ? String(token).split(':') : [null, String(token)];
+    if (date) {
+      const pair = `(l.entry_date,l.id)<(${bind(args, checkedDate(date))}::date,${bind(args, Number(rawId))}::bigint)`;
+      where.push(pair);
+    } else where.push(`l.id<${bind(args, Number(rawId))}`);
+  }
   const rows = await sql.query(
     `SELECT l.id,l.entry_date,l.source,l.source_id,l.doc_no,l.description,l.debit,l.credit,l.currency,l.approval_status,
        SUM(l.debit-l.credit) OVER (PARTITION BY l.currency ORDER BY l.entry_date,l.id) AS running
-     FROM ledger l WHERE l.project_id=$1 AND l.account_id=$2 AND l.approval_status='approved'
-     ORDER BY l.entry_date DESC,l.id DESC LIMIT 500`,
-    [p, account],
+     FROM ledger l WHERE ${where.join(' AND ')}
+     ORDER BY l.entry_date DESC,l.id DESC LIMIT ${bind(args, size + 1)}`,
+    args,
   );
-  const totals = await sql.query(
-    `SELECT currency,SUM(debit) AS debit,SUM(credit) AS credit,SUM(debit-credit) AS balance
+  const [totals] = await Promise.all([
+    sql.query(
+      `SELECT currency,SUM(debit) AS debit,SUM(credit) AS credit,SUM(debit-credit) AS balance
      FROM ledger WHERE project_id=$1 AND account_id=$2 AND approval_status='approved' GROUP BY currency ORDER BY currency`,
-    [p, account],
-  );
-  return { detail, rows, totals, rebuilt: rebuild };
+      [p, account],
+    ),
+  ]);
+  const page = rows.slice(0, size),
+    last = page.at(-1);
+  return {
+    detail,
+    rows: page,
+    totals,
+    rebuilt: rebuild,
+    size,
+    // The cursor is the row's date and id: two movements on one day are common, so the id keeps the
+    // walk from skipping or repeating a row at a page boundary.
+    next: rows.length > size && last ? `${last.entry_date}:${last.id}` : null,
+  };
 }

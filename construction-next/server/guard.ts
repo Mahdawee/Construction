@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import type { FastifyRequest, FastifyReply } from 'fastify';
 import type { Role } from '../shared/catalog';
 import { canArchive, canWrite } from '../shared/catalog';
-import { digits, isDate, normalizeText, monthRange } from '../shared/values';
+import { digits, isDate, maxPageSize, normalizeText, monthRange } from '../shared/values';
 import { audit, type Sql } from './db';
 
 export class AppError extends Error {
@@ -48,12 +48,29 @@ export function checkedMonth(v: unknown) {
     return fail(400, 'ماه معتبر انتخاب کنید.');
   }
 }
-export function limit(v: unknown, fallback = 25, max = 100) {
+export function limit(v: unknown, fallback = 25, max = maxPageSize) {
   const n = v == null || v === '' ? fallback : id(v, 'تعداد');
   // A page size above the cap is a typo or a probe, not a request for a million rows: ask for it to
   // be corrected instead of quietly returning the cap and leaving the caller to guess.
   if (n > max) return fail(400, `تعداد ردیف نباید بیشتر از ${max} باشد.`);
   return n;
+}
+/**
+ * A page cursor, as a listing's `?before=` value: the row that closed the page just read.
+ *
+ * Every paged list walks the same way — newest first, `before=<id>` or `before=<date>:<id>` — so the
+ * token is checked in one place. A token that is well-shaped but cannot be a row identifier used to
+ * reach the query and come back as a 500 from the database; it is refused here as a sentence the
+ * screen can show, which is also what the activity log and the undo list now use.
+ */
+export function cursorToken(v: unknown): string | null {
+  if (v == null || v === '') return null;
+  if (typeof v !== 'string' && typeof v !== 'number') return fail(400, 'نشانگر صفحه معتبر نیست.');
+  const token = String(v);
+  if (/^\d{1,19}$/.test(token)) return token;
+  const pair = /^(\d{4}-\d{2}-\d{2}|none):(\d{1,19})$/.exec(token);
+  if (pair && (pair[1] === 'none' || isDate(pair[1]))) return token;
+  return fail(400, 'نشانگر صفحه معتبر نیست.');
 }
 export function searchTerm(v: unknown) {
   const s = text(v, 100, 'جست‌وجو');

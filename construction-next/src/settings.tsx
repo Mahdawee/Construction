@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   CalendarClock,
+  AlertCircle,
   Check,
   Clock3,
   Globe2,
@@ -28,6 +29,7 @@ import {
   Download,
 } from 'lucide-react';
 import { usePrefs } from './prefs';
+import { toJalali } from './i18n/jalali';
 import { useI18n, type Key } from './i18n';
 import { ACCENTS, LANGS, THEMES, TIMEZONES, type Lang, type Preferences } from './i18n/preferences';
 import { Dialog, Empty, ErrorBox, Loading, PageTitle } from './ui';
@@ -463,6 +465,9 @@ function SettingsSection({
   );
 }
 
+/** The Jalali year of a moment, as the office's calendar counts it. */
+const jalaliYear = (d: Date) => toJalali(d).year;
+
 const THEME_ICONS = {
   sun: Sun,
   moon: Moon,
@@ -471,7 +476,7 @@ const THEME_ICONS = {
 } as const;
 
 export function AppSettings({ session }: { session: Session }) {
-  const { prefs, update, reset, i18n } = usePrefs();
+  const { prefs, update, reset, i18n, saveError } = usePrefs();
   const { t, n, date, dateTime, otherDate, monthName } = i18n;
   const [saved, setSaved] = useState(false);
   const change = (patch: Partial<Preferences>) => {
@@ -525,6 +530,14 @@ export function AppSettings({ session }: { session: Session }) {
           </>
         }
       />
+      {/* The settings are written to the office as they change; a write that failed used to say
+          nothing, so the screen and the next window could disagree with no word between them. */}
+      {saveError && (
+        <div className="feedback warn" role="alert">
+          <AlertCircle size={18} />
+          {t('settings.saveFailed')}
+        </div>
+      )}
 
       <div className="settings-layout">
         <nav className="settings-rail" aria-label={t('settings.title')}>
@@ -717,9 +730,12 @@ export function AppSettings({ session }: { session: Session }) {
                   {date(sample)} <small className="date-alt">{otherDate(sample)}</small>
                 </strong>
                 <span>{dateTime(sample)}</span>
+                {/* The year in the sample is the office's own year, read from the same clock as the
+                    date above it. It was written as a literal ۱۴۰۴, so a Jalali office in ۱۴۰۵ read a
+                    year that was not the one its documents carried. */}
                 <span>
                   {monthName(i18n.prefs.dates === 'jalali' ? 8 : 11)} ·{' '}
-                  {i18n.prefs.dates === 'jalali' ? `${n(1404)} · ` : ''}
+                  {i18n.prefs.dates === 'jalali' ? `${n(jalaliYear(sample))} · ` : ''}
                   {n(1250000)}
                 </span>
               </div>

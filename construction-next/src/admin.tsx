@@ -1,7 +1,18 @@
 import { useEffect, useState } from 'react';
 import { Archive, Check, Eye, LockKeyhole, Pencil, Plus, RotateCcw, Save, UserRound } from 'lucide-react';
 import { modules, roles } from '../shared/catalog';
-import { api, message, query, useDebounce, useRemote, type PageRows, type Row, type Session } from './api';
+import {
+  api,
+  message,
+  query,
+  readPageSize,
+  useDebounce,
+  useRemote,
+  writePageSize,
+  type PageRows,
+  type Row,
+  type Session,
+} from './api';
 import { Badge, Dialog, Empty, ErrorBox, Loading, PageTitle, Pager, SearchBox } from './ui';
 import { useI18n, type Key, type Lang, type Translate } from './i18n';
 import { auditActionLabel, auditEntityLabel, type AuditEntity } from '../shared/audit';
@@ -179,13 +190,20 @@ export function Users({ session, onReload }: { session: Session; onReload: () =>
     [archive, setArchive] = useState<Row | null>(null),
     [error, setError] = useState(''),
     [busy, setBusy] = useState(false);
+  const [size, setSize] = useState<number>(readPageSize);
   const needle = useDebounce(find),
     admin = session.user?.role === 'super_admin';
-  useEffect(() => setCursor([null]), [needle]);
+  // A new search or a new page size starts from the first page: a cursor taken under the old
+  // request points into a list that no longer exists.
+  useEffect(() => setCursor([null]), [needle, size]);
   const r = useRemote<PageRows>(
-    admin ? '/api/users' + query({ q: needle, before: cursor.at(-1) }) : null,
+    admin ? '/api/users' + query({ q: needle, before: cursor.at(-1), limit: size }) : null,
     rev,
   );
+  const changeSize = (next: number) => {
+    setSize(next);
+    writePageSize(next);
+  };
   if (!admin)
     return (
       <main className="page">
@@ -276,6 +294,10 @@ export function Users({ session, onReload }: { session: Session; onReload: () =>
               page={cursor.length - 1}
               hasMore={!!r.data.next}
               count={r.data.rows.length}
+              size={size}
+              onSize={changeSize}
+              busy={r.loading}
+              onFirst={() => setCursor([null])}
               previous={() => setCursor((a) => a.slice(0, -1))}
               next={() => setCursor((a) => [...a, r.data!.next])}
             />
@@ -419,15 +441,25 @@ export function Audit({ session }: { session: Session }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [flash, setFlash] = useState('');
+  // The activity log, its reversible view and the user list all page the same way: one size the
+  // reader chose, one cursor stack, and a «قبلی/بعدی» that can always step back.
+  const [size, setSize] = useState<number>(readPageSize);
   const needle = useDebounce(find),
     allowed = session.user?.role === 'super_admin';
-  useEffect(() => setCursor([null]), [needle, only]);
+  useEffect(() => setCursor([null]), [needle, only, size]);
+  const changeSize = (next: number) => {
+    setSize(next);
+    writePageSize(next);
+  };
   const r = useRemote<PageRows>(
-    allowed ? '/api/audit' + query({ q: needle, before: cursor.at(-1) }) : null,
+    allowed ? '/api/audit' + query({ q: needle, before: cursor.at(-1), limit: size }) : null,
     rev,
   );
+  // The reversible view used to be a fixed list of sixty entries with no pager at all: once a line
+  // was older than the last sixty changes it could not be reached from this screen. It walks the
+  // same cursor as the log now.
   const undoable = useRemote<{ rows: Row[]; next: unknown }>(
-    allowed && only === 'undo' ? '/api/undo' + query({ limit: 60 }) : null,
+    allowed && only === 'undo' ? '/api/undo' + query({ limit: size, before: cursor.at(-1) }) : null,
     rev,
   );
   const apply = async (entry: Row) => {
@@ -579,15 +611,20 @@ export function Audit({ session }: { session: Session }) {
                 </tbody>
               </table>
             </div>
-            {only === '' && (
-              <Pager
-                page={cursor.length - 1}
-                count={rows.length}
-                hasMore={!!r.data?.next}
-                previous={() => setCursor((a) => a.slice(0, -1))}
-                next={() => setCursor((a) => [...a, r.data!.next])}
-              />
-            )}
+            <Pager
+              page={cursor.length - 1}
+              count={rows.length}
+              size={size}
+              onSize={changeSize}
+              busy={loading}
+              onFirst={() => setCursor([null])}
+              hasMore={!!(only === 'undo' ? undoable.data?.next : r.data?.next)}
+              previous={() => setCursor((a) => a.slice(0, -1))}
+              next={() => {
+                const token = only === 'undo' ? undoable.data?.next : r.data?.next;
+                setCursor((a) => [...a, (token ?? null) as number | string | null]);
+              }}
+            />
           </>
         ) : (
           <Empty title={t('audit.empty')} description={t('audit.emptyHint')} />

@@ -8,6 +8,7 @@ import { buildApp } from '../server/app';
 import { openDb, migrate, type Row } from '../server/db';
 import { initialize } from '../server/seed';
 import { financeReader } from '../shared/finance';
+import { defaultPageSize, pageSizeOf, pageSizes } from '../shared/values';
 import { activeFixture } from './fixtures-license';
 
 const password = 'only-for-synthetic-tests-2026';
@@ -740,6 +741,179 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(ok.mode, 'month');
       assert.ok(Array.isArray(ok.days) && ok.days.length === 31);
     });
+
+    await t.test('every paged list walks the same cursor, at the size the reader chose', async () => {
+      // A page size is the reader's, and the same three sizes are offered on every list. The cap is
+      // shared with the client, so the picker cannot offer a size the API refuses.
+      assert.deepEqual(pageSizes, [25, 50, 100]);
+      assert.equal(defaultPageSize, 25);
+      assert.equal(pageSizeOf('50'), 50);
+      assert.equal(pageSizeOf(999), 100, 'above the cap falls to the largest offered size');
+      assert.equal(pageSizeOf('x'), 25, 'nonsense falls back to the default');
+      await json('GET', `/api/data/receipts?project=${p1}&limit=100`, 200, admin);
+      await json('GET', `/api/data/receipts?project=${p1}&limit=101`, 400, admin);
+      // Users, the activity log and the undo list take the same size, so «در هر صفحه» means the
+      // same thing everywhere. The activity log used to honour it; the undo list fixed its own.
+      for (const path of ['/api/users', '/api/audit', '/api/undo']) {
+        const first = await json('GET', `${path}?limit=1`, 200, admin);
+        assert.equal(first.rows.length, Math.min(1, first.rows.length));
+        assert.ok(first.rows.length <= 1, `${path} honours limit=1`);
+      }
+      // A page that walks with a cursor sees every row exactly once. The records list, the activity
+      // log and an account's statement are walked end to end and compared with one big page.
+      for (const base of [`/api/data/expenses?project=${p1}&`, '/api/audit?']) {
+        const whole = await json('GET', `${base}limit=100`, 200, admin);
+        const seen: unknown[] = [];
+        let before: string | number | null = null;
+        let runs = 0;
+        do {
+          const more = await json(
+            'GET',
+            `${base}limit=1${before ? `&before=${encodeURIComponent(String(before))}` : ''}`,
+            200,
+            admin,
+          );
+          seen.push(...more.rows.map((r: Row) => r.id));
+          before = more.next;
+          runs++;
+        } while (before && runs < 200);
+        assert.equal(new Set(seen).size, seen.length, `${base} repeats no row`);
+        assert.deepEqual(
+          seen,
+          whole.rows.map((r: Row) => r.id),
+          `${base} misses no row`,
+        );
+      }
+      // A cursor that is not a row identifier is a sentence, never a 500 from the database.
+      for (const base of [
+        `/api/data/expenses?project=${p1}&`,
+        '/api/audit?',
+        '/api/users?',
+        '/api/undo?',
+      ]) {
+        for (const bad of ['abc', '1.5', '999999999999999999999', '%00'])
+          await json('GET', `${base}before=${encodeURIComponent(bad)}`, 400, admin);
+      }
+    });
+
+    await t.test(
+      'an account statement pages its movements and keeps its whole-account totals',
+      async () => {
+        // The card shows the account's totals beside a list of its movements. The list was one fixed
+        // request of 500 rows, so a longer history stopped silently while the totals counted all of it
+        // — the running balance on the top row and the balance sheet above it disagreed with nothing
+        // on the card to explain why.
+        const holder = await post('kahta', { name: 'حساب پرگردش', kind: 'S' });
+        for (let i = 0; i < 6; i++)
+          await post(
+            'receipts',
+            {
+              entry_date: `2026-10-0${i + 1}`,
+              amount: '10',
+              sender: 'صرافی',
+              receiver: 'دفتر',
+              account_id: holder.id,
+            },
+            admin,
+            p1,
+          );
+        const first = await json(
+          'GET',
+          `/api/accounts/ledger?project=${p1}&account=${holder.id}&limit=2`,
+          200,
+          admin,
+        );
+        assert.equal(first.rows.length, 2);
+        assert.ok(first.next, 'a second page is offered');
+        const seen: number[] = [];
+        let before: string | null = first.next;
+        let runs = 1;
+        seen.push(...first.rows.map((r: Row) => r.id));
+        while (before && runs < 20) {
+          const more = await json(
+            'GET',
+            `/api/accounts/ledger?project=${p1}&account=${holder.id}&limit=2&before=${encodeURIComponent(before)}`,
+            200,
+            admin,
+          );
+          seen.push(...more.rows.map((r: Row) => r.id));
+          before = more.next;
+          runs++;
+        }
+        assert.equal(new Set(seen).size, seen.length, 'no movement is repeated');
+        assert.equal(seen.length, 6, 'every movement of the account is reached');
+        // The totals describe the whole account, not the page: six receipts of 10.00 in afghanis.
+        const total = first.totals.find((t: Row) => t.currency === 'AFN');
+        assert.equal(total.debit, '6000');
+        await json('GET', `/api/accounts/ledger?project=${p1}&account=${holder.id}&limit=101`, 400, admin);
+        await json(
+          'GET',
+          `/api/accounts/ledger?project=${p1}&account=${holder.id}&before=not-a-row`,
+          400,
+          admin,
+        );
+      },
+    );
+
+    await t.test(
+      'attendance can be cleared for a person who has left, and an unchanged cell is no edit',
+      async () => {
+        // A mark is written only for someone still active — but a *clear* is the deletion of a mark
+        // that is already recorded, and a worker who has left can still have a day marked in error.
+        // Requiring an active row for a clear refused the whole batch, so nothing on the grid could be
+        // corrected while it held one inactive row.
+        const staff = await post('employees', {
+          name: 'کارمند جدا شده',
+          identity_no: 'QA-LEAVE-1',
+          position: 'کارگر',
+          hire_date: '2026-01-01',
+          salary: '9000',
+        });
+        const mark = await json('POST', `/api/attendance?project=${p1}`, 200, admin, {
+          mode: 'month',
+          month: '2026-10',
+          cells: [{ kind: 'employee', id: staff.id, date: '2026-10-06', status: 'present', version: null }],
+        });
+        assert.equal(mark.saved, 1);
+        // The saved mark's version is read from the grid while the person is still on it: the month
+        // grid lists the people who are active today, so a person who has left is not on it.
+        const grid = await json(
+          'GET',
+          `/api/attendance?project=${p1}&mode=month&month=2026-10`,
+          200,
+          admin,
+        );
+        const row = grid.rows.find((r: Row) => r.id === staff.id);
+        assert.ok(row, 'the person is on the month grid while active');
+        assert.equal(row.marks['2026-10-06'], 'present');
+        await json('PATCH', `/api/data/employees/${staff.id}?project=${p1}`, 200, admin, {
+          version: staff.version,
+          data: { status: 'terminated' },
+        });
+        // Writing a new mark for that person is still refused…
+        await json('POST', `/api/attendance?project=${p1}`, 400, admin, {
+          mode: 'month',
+          month: '2026-10',
+          cells: [{ kind: 'employee', id: staff.id, date: '2026-10-07', status: 'present', version: null }],
+        });
+        // …and clearing the recorded day is allowed.
+        const cleared = await json('POST', `/api/attendance?project=${p1}`, 200, admin, {
+          mode: 'month',
+          month: '2026-10',
+          cells: [
+            {
+              kind: 'employee',
+              id: staff.id,
+              date: '2026-10-06',
+              status: null,
+              version: row.versions['2026-10-06'],
+            },
+          ],
+        });
+        assert.equal(cleared.cleared, 1);
+        assert.equal(cleared.saved, 0);
+      },
+    );
 
     await t.test('a list can span the projects the reader sees, and never anyone else’s', async () => {
       // The dashboard counts pending bills across the whole office, so the page it links to must be

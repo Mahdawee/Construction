@@ -34,7 +34,9 @@ import {
   api,
   message,
   query,
+  readPageSize,
   scopeValue,
+  writePageSize,
   useDebounce,
   useRemote,
   type PageRows,
@@ -799,7 +801,16 @@ function AccountDialog({
 }) {
   const { t, tt } = useI18n();
   const [rev, setRev] = useState(0);
-  const r = useRemote<Row>(`/api/accounts/ledger` + query({ project, account: row.id }), rev);
+  // The movement list is paged like every other list. It used to be one fixed request of 500 rows,
+  // so an account with a longer history showed its newest 500 and simply stopped — while the balance
+  // figures above it counted the whole account, and nothing said the list was cut.
+  const [cursor, setCursor] = useState<(string | number | null)[]>([null]),
+    [size, setSize] = useState<number>(readPageSize);
+  useEffect(() => setCursor([null]), [size, row.id]);
+  const r = useRemote<Row & { next?: string | null }>(
+    `/api/accounts/ledger` + query({ project, account: row.id, before: cursor.at(-1), limit: size }),
+    rev,
+  );
   const [rebuilding, setRebuilding] = useState(false),
     [note, setNote] = useState('');
   // A repair recomputes the balance from the documents; it never edits a document.
@@ -904,6 +915,22 @@ function AccountDialog({
               </table>
             </div>
             {!r.data?.rows.length && <Empty description={t('records.noMovement')} />}
+            {!!r.data?.rows.length && (
+              <Pager
+                page={cursor.length - 1}
+                count={r.data.rows.length}
+                size={size}
+                onSize={(next) => {
+                  setSize(next);
+                  writePageSize(next);
+                }}
+                busy={r.loading}
+                onFirst={() => setCursor([null])}
+                hasMore={!!r.data.next}
+                previous={() => setCursor((a) => a.slice(0, -1))}
+                next={() => setCursor((a) => [...a, r.data!.next ?? null])}
+              />
+            )}
             {note && <p className="muted">{note}</p>}
           </>
         )}
@@ -1095,7 +1122,10 @@ export function Records({
     [dateFilter, setDateFilter] = useState(false),
     [month, setMonth] = useState(kind === 'payroll' ? today().slice(0, 7) : ''),
     [category, setCategory] = useState(''),
-    [cursor, setCursor] = useState<(string | number | null)[]>([null]);
+    [cursor, setCursor] = useState<(string | number | null)[]>([null]),
+    // The rows per page is the reader's choice and is remembered across lists, so a bookkeeper who
+    // likes a hundred rows on screen does not have to set it again on every section.
+    [size, setSize] = useState<number>(readPageSize);
   const [rev, setRev] = useState(0),
     [flash, setFlash] = useState(''),
     [error, setError] = useState(''),
@@ -1132,12 +1162,43 @@ export function Records({
       : picked !== null
         ? (session.projects.find((p) => p.id === picked)?.name ?? '')
         : t('records.allProjects');
+  // Navigating between two sections (a kahta card links to its expenses, then to its advances)
+  // changes the route but keeps the component mounted for a moment: the status filter, the search
+  // and the dates of the section that was left must not be carried into the next one, or a reader
+  // clicks «مصارف» and lands on the previous page's filtered list of a different section.
+  useEffect(() => {
+    setFilter(params.get('status') ?? '');
+    setFind('');
+    setDates({ from: '', to: '' });
+    setDateFilter(false);
+    setCategory('');
+    setMonth(kind === 'payroll' ? today().slice(0, 7) : '');
+  }, [kind]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     setFilter(params.get('status') ?? '');
   }, [url.search]);
   useEffect(() => {
     setCursor([null]);
-  }, [q, filter, dates.from, dates.to, month, project, everyone, account, contract, machine, category]);
+  }, [
+    q,
+    filter,
+    dates.from,
+    dates.to,
+    month,
+    project,
+    everyone,
+    account,
+    contract,
+    machine,
+    category,
+    size,
+  ]);
+  // A new page size re-reads the list from its first page: keeping the old cursor would show the
+  // rows that happen to follow a boundary the reader never sees.
+  const changeSize = (next: number) => {
+    setSize(next);
+    writePageSize(next);
+  };
   useEffect(() => {
     if (
       params.get('new') === '1' &&
@@ -1178,10 +1239,19 @@ export function Records({
   // halves always describe the same filter and the same save.
   const res = useRemote<PageRows & { totals?: Row[] | null }>(
     allowed
-      ? `/api/data/${kind}` + query({ ...filters, before: cursor.at(-1), totals: totalled ? 1 : null })
+      ? `/api/data/${kind}` +
+          query({ ...filters, before: cursor.at(-1), limit: size, totals: totalled ? 1 : null })
       : null,
     rev,
   );
+  // The page just read can lose its last row to an archive, a review or a delete. The listing then
+  // reloads an empty page whose cursor points at a row that no longer exists, and «قبلی» is the only
+  // way out — which looks like the list itself lost its rows. When a page comes back empty and it is
+  // not the first page, the list steps back one page.
+  useEffect(() => {
+    if (!res.data || res.loading || res.data.rows.length || cursor.length <= 1) return;
+    setCursor((a) => (a.length > 1 ? a.slice(0, -1) : a));
+  }, [res.data, res.loading, cursor.length]);
   const stats = { data: totalled ? (res.data?.totals ?? null) : null };
   if (!m)
     return (
@@ -1210,6 +1280,7 @@ export function Records({
     setFlash(t('common.saved'));
     if (['company', 'projects'].includes(kind)) void onReload().catch((e) => setError(message(e)));
   };
+
   // Which project a dialog is about. A row read from the merged list belongs to its own project, so
   // every action on it — review, archive, the account card — asks the server about that project and
   // not about whichever one the header happens to show. Acting in the wrong project used to answer
@@ -1590,6 +1661,10 @@ export function Records({
               page={cursor.length - 1}
               hasMore={!!res.data.next}
               count={res.data.rows.length}
+              size={size}
+              onSize={changeSize}
+              busy={res.loading}
+              onFirst={() => setCursor([null])}
               previous={() => setCursor((a) => a.slice(0, -1))}
               next={() => setCursor((a) => [...a, res.data!.next])}
             />

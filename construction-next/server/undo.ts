@@ -1,5 +1,5 @@
 import { audit, type Sql, type Row } from './db';
-import { fail } from './guard';
+import { cursorToken, fail, limit } from './guard';
 import { spec } from './records';
 import type { Actor } from './guard';
 
@@ -80,9 +80,11 @@ const redact = (row: Row) =>
  * been put back, and a line that was itself undone, drop out so the list only offers real work.
  */
 export async function undoList(sql: Sql, q: Row) {
-  const n = Math.min(Number(q.limit) || 60, 200);
-  const before = q.before != null && /^\d{1,19}$/.test(String(q.before)) ? String(q.before) : null;
-  if (q.before != null && !before) fail(400, 'نشانگر صفحه معتبر نیست.');
+  // One paging rule for the whole app: the same size picker, the same cap, the same refusal of a
+  // token that is not a row id. The list used to fix its own size at sixty and its own cap at two
+  // hundred, so «در هر صفحه» could not be honoured here while it was honoured everywhere else.
+  const n = limit(q.limit, 25);
+  const before = cursorToken(q.before);
   // The log is filtered by project in the query text, so a value that is not a project id has to be
   // turned away before it is spliced in: `?project=all` used to reach the database as `NaN` and come
   // back as a 500, and anything more wordy would have been the caller's SQL.

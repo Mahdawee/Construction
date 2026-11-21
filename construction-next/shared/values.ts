@@ -39,6 +39,29 @@ export function roundDiv(n: bigint, d: bigint): bigint {
   if (d <= 0n) throw new Error('مقسوم‌علیه نامعتبر');
   return n < 0n ? -roundDiv(-n, d) : (n + d / 2n) / d;
 }
+/**
+ * The page sizes a listing offers, smallest first, and the cap the server accepts.
+ *
+ * One number served every list: the records pages, the user list and the activity log each asked
+ * for their own size and none of them could be changed, so a bookkeeper who wanted to check fifty
+ * receipts against a bundle had to walk four pages of twenty-five. The sizes are shared with the
+ * server so the picker can never offer a size the API would refuse (the API caps a page at 100 and
+ * says so), and the same list is used everywhere so «۵۰» means fifty rows on every screen.
+ */
+export const pageSizes = [25, 50, 100] as const;
+export type PageSize = (typeof pageSizes)[number];
+export const defaultPageSize: PageSize = 25;
+export const maxPageSize = 100;
+/** A requested size that is not one of the offered ones falls back to the nearest offered size. */
+export function pageSizeOf(value: unknown): PageSize {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return defaultPageSize;
+  return (pageSizes.find((s) => s === n) ??
+    pageSizes.reduce(
+      (best, s) => (Math.abs(s - n) < Math.abs(best - n) ? s : best),
+      defaultPageSize,
+    )) as PageSize;
+}
 export function isDate(s: unknown): s is string {
   if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s) || s < '1900-01-01' || s > '2199-12-31')
     return false;
