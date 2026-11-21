@@ -208,7 +208,14 @@ export async function fillSmokeOffice(
     const office = await houseAccount(sql, pid, 'internal');
 
     // ── People ────────────────────────────────────────────────────────────────────────────────
-    const staff: { id: number; account: number; salary: number; active: boolean }[] = [];
+    const staff: {
+      id: number;
+      account: number;
+      salary: number;
+      active: boolean;
+      hire: string;
+      leftAt?: string;
+    }[] = [];
     const count = Math.max(2, Math.round(staffPerProject * (pi < 4 ? 1 : 0.6)));
     let staffCode = 0;
     for (let i = 0; i < count; i++) {
@@ -222,9 +229,16 @@ export async function fillSmokeOffice(
       const terminated = pi === projects - 1 && i % 7 === 0;
       // A person who has left was hired before they left: the hire date is drawn from the term of
       // service, not from the project's start, or the row would read as "left before being hired".
+      // Hired on or after the project began, and (for someone who has left) early enough that their
+      // leaving date still falls after their hire. Both bounds are dates, not statuses.
+      // Hired on or after the project began, and (for someone who has left) early enough that their
+      // leaving date still falls after their hire. Both bounds are dates, not statuses.
+      const served = Math.round(
+        (Date.parse(todayIso + 'T00:00:00Z') - Date.parse(startDate + 'T00:00:00Z')) / 86_400_000,
+      );
       const hire = terminated
-        ? dayOffset(todayIso, -rnd.int(120, 400))
-        : dayOffset(startDate, rnd.int(0, 120));
+        ? dayOffset(todayIso, -Math.min(rnd.int(120, 400), Math.max(30, served - 30)))
+        : dayOffset(startDate, rnd.int(0, Math.min(120, Math.max(0, served))));
       const [emp] = await sql.query<{ id: number }>(
         `INSERT INTO employees(project_id,name,father_name,position,department,employment_type,hire_date,termination_date,salary,currency,status,account_id,created_by,phone)
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'AFN',$10,$11,$12,$13) RETURNING id`,
@@ -249,7 +263,14 @@ export async function fillSmokeOffice(
         emp.id,
         acc.id,
       ]);
-      staff.push({ id: emp.id, account: acc.id, salary, active: !terminated });
+      staff.push({
+        id: emp.id,
+        account: acc.id,
+        salary,
+        active: !terminated,
+        hire,
+        leftAt: terminated ? dayOffset(todayIso, -20) : undefined,
+      });
       people += 1;
     }
 
@@ -286,7 +307,12 @@ export async function fillSmokeOffice(
     for (let back = months - 1; back >= 0; back--) {
       const month = monthBack(back);
       const length = daysInMonth(month);
-      const dayIn = (n: number) => `${month}-${String(Math.min(length, Math.max(1, n))).padStart(2, '0')}`;
+      // A document cannot be written before its project existed: the first month of a project starts on
+      // the day the project does, so the scenario never dates a receipt into a project's past.
+      const dayIn = (n: number) => {
+        const day = `${month}-${String(Math.min(length, Math.max(1, n))).padStart(2, '0')}`;
+        return day < startDate ? startDate : day;
+      };
       if (month > monthOf(todayIso)) continue;
 
       // Money in, in two or three instalments a month.
@@ -398,12 +424,19 @@ export async function fillSmokeOffice(
       }
 
       // Attendance: every active worker, every day so far, Fridays a holiday.
-      const active = staff.filter((person) => person.active);
+      // Everyone on the books is marked for the days they were there: a worker who has left was still
+      // working until their last day, and their final payslip is built from those marks.
+      const active = staff.filter(
+        (person) => person.active || (person.leftAt && person.leftAt >= `${month}-01`),
+      );
       const marks: unknown[][] = [];
       for (const person of active)
         for (let d = 1; d <= length; d++) {
           const date = `${month}-${String(d).padStart(2, '0')}`;
           if (date > todayIso) break;
+          // Nobody is marked before they were hired or after the day they left: the app refuses a mark
+          // there, and a scenario that writes one fills the office with days it cannot explain.
+          if (date < person.hire || date < startDate || (person.leftAt && date > person.leftAt)) continue;
           const weekday = new Date(date + 'T00:00:00Z').getUTCDay();
           const roll = rnd.next();
           marks.push([
@@ -449,6 +482,8 @@ export async function fillSmokeOffice(
         const person = rnd.pick(active);
         const from = dayIn(rnd.int(1, 20));
         const days = rnd.int(1, 3);
+        // Leave is taken while employed: skip the person if the span would run outside their service.
+        if (from < person.hire || (person.leftAt && dayOffset(from, days - 1) > person.leftAt)) continue;
         await sql.query(
           `INSERT INTO leaves(project_id,employee_id,start_date,end_date,days,kind,status,reason,created_by)
            VALUES($1,$2,$3,$4,$5,$6,$7,'مرخصی شخصی',$8)`,
@@ -569,7 +604,10 @@ export async function fillSmokeOffice(
                 round(e.salary::numeric*COALESCE(m.present,0)/$5::integer)::bigint,0,
                 round(e.salary::numeric*COALESCE(m.present,0)/$5::integer)::bigint,e.currency,$6
          FROM employees e LEFT JOIN marks m ON m.employee_id=e.id
-         WHERE e.project_id=$1 AND e.status='active' AND e.archived_at IS NULL
+         -- Who was employed in this month, by date: someone hired afterwards is not on it, and someone
+         -- who left during it still is, with the marks they actually worked.
+         WHERE e.project_id=$1 AND e.archived_at IS NULL
+           AND e.hire_date <= $3::date AND (e.termination_date IS NULL OR e.termination_date >= $2::date)
          ON CONFLICT(project_id,employee_id,pay_month) DO NOTHING`,
         [pid, `${month}-01`, `${month}-${length}`, month, length, actor],
       );

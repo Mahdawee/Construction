@@ -504,7 +504,9 @@ export const modules: Record<string, Module> = {
       text('department', 'بخش'),
       text('phone', 'شماره تماس'),
       text('address', 'آدرس'),
-      date('hire_date', 'تاریخ استخدام'),
+      // A hire date is required: the payslip of a month is decided by dates (who was hired, who has
+      // left), so a staff row without one cannot be paid correctly and would silently drop out.
+      date('hire_date', 'تاریخ استخدام', true),
       date('termination_date', 'تاریخ ختم کار'),
       pick(
         'employment_type',

@@ -177,12 +177,20 @@ async function csvRows(
   q: Row,
   columns: string[],
   allowed: number[] = [],
-): Promise<string[][]> {
+): Promise<{ rows: string[][]; truncated: boolean }> {
   const out: string[][] = [columns.map((k) => (k === 'currency' ? 'واحد پولی' : fieldFor(m, k).label))];
-  let before: null | string | number = null;
+  let before: null | string | number = null,
+    truncated = false;
   do {
     const page = await recordList(sql, m, pid, { ...q, before, limit: 1000 }, 1000, false, allowed);
     for (const row of page.rows) {
+      // A CSV handed to a bookkeeper is read in a spreadsheet, so the money column holds the same
+      // figure the Excel export shows — ۱۶۰٬۰۰۰ افغانی, not 16000000. The two files used to disagree
+      // by a factor of a hundred, and the CSV was the one that looked wrong on the page.
+      if (out.length > 50000) {
+        truncated = true;
+        break;
+      }
       out.push(
         columns.map((k) => {
           const f = fieldFor(m, k),
@@ -191,14 +199,19 @@ async function csvRows(
           if (f.type === 'ref') return String(row[k + '_label'] ?? v);
           if (f.type === 'option') return f.options?.find(([val]) => val === v)?.[1] ?? String(v);
           if (f.type === 'bool') return v ? 'بلی' : 'نخیر';
+          if (f.type === 'money' || f.type === 'decimal' || f.type === 'rate')
+            return String(asNumber(String(v), f.type === 'rate' ? 4 : 2));
           return String(v);
         }),
       );
-      if (out.length > 50000) return out;
     }
     before = page.next;
-  } while (before !== null);
-  return out;
+  } while (before !== null && !truncated);
+  // A cut-off file is stated in the file itself, exactly as the Excel sheet states it: a file that
+  // stops at a round number without a word about it looks complete, and the total read from it is
+  // silently wrong.
+  if (truncated) out.push(['حداکثر ۵۰٬۰۰۰ سند؛ برای ادامه، فیلتر دقیق‌تر انتخاب کنید.']);
+  return { rows: out, truncated };
 }
 /**
  * An uploaded sheet as the records it describes: the header row names the fields (by the labels the
@@ -262,12 +275,39 @@ function sheetRows(sheet: ExcelJS.Worksheet, m: Module): { lines: [number, Row][
 /** A named reference inside the same project (or a shared list such as the exchange offices). */
 async function referenceByName(sql: Sql, user: Actor, f: Field, name: string, project: unknown) {
   const target = spec(f.ref!);
-  const where = target.scope ? 'name=$1' : 'name=$1 AND project_id=$2';
+  // A reference can be named two ways, and both are written by this app: the plain name, which the
+  // import guide asks for, and the label an export shows — «U6 · مؤسسهٔ حیدری ساخت» or
+  // «۱۲۳ · قرارداد …». Matching only the name meant an office that exported its sheet, edited it and
+  // handed it back was told its own accounts do not exist, so both spellings are accepted here and
+  // the exact name still wins.
+  const label =
+    f.ref === 'kahta'
+      ? "concat(r.code, ' · ', r.name)"
+      : f.ref === 'contracts'
+        ? "concat(r.doc_no, ' · ', r.title)"
+        : null;
+  const scope = target.scope ? 'TRUE' : 'project_id=$2';
   const [found] = await sql.query(
-    `SELECT id FROM ${target.table} WHERE ${where} AND archived_at IS NULL ORDER BY id LIMIT 1`,
+    `SELECT r.id FROM ${target.table} r
+      WHERE ${scope} AND r.archived_at IS NULL AND (r.name=$1${label ? ` OR ${label}=$1` : ''})
+      ORDER BY (r.name=$1) DESC, r.id LIMIT 1`,
     target.scope ? [name] : [name, await projectAccess(sql, user, project)],
   );
   return found ? (found.id as number) : null;
+}
+/**
+ * What a database error means to the person who caused it. A form and an import row fail for the same
+ * reasons — a duplicated code, a broken reference, a value too large — so both read the same sentence
+ * instead of one of them showing the database's own English text.
+ */
+function databaseMessage(code: string | undefined): { status: number; message: string } | null {
+  if (code === '23505') return { status: 409, message: 'این کد، نمبر یا نام قبلاً ثبت شده است.' };
+  if (['23503', '23502', '23514', '22003', '22008', '22P02'].includes(code ?? ''))
+    return {
+      status: 400,
+      message: 'اطلاعات با قواعد این رکورد سازگار نیست. مقادیر و ارتباط‌ها را بررسی کنید.',
+    };
+  return null;
 }
 function error_log(e: Error, req: FastifyRequest) {
   console.error(JSON.stringify({ url: req.url, code: (e as { code?: string }).code, message: e.message }));
@@ -396,10 +436,10 @@ export async function buildApp(db: Database, opts: AppOptions) {
       return send(409, 'عملیات همزمان انجام شد. تازه کنید و دوباره تلاش کنید.');
     if (e.code === '57014')
       return send(503, 'راپور طول کشید. بازهٔ کوتاه‌تر یا فیلتر دقیق‌تر انتخاب کنید.');
-    if (e.code === '23505') return send(409, 'این کد، نمبر یا نام قبلاً ثبت شده است.');
-    if (['23503', '23502', '23514', '22003', '22008', '22P02'].includes(e.code ?? '')) {
-      if (process.env.DEBUG_SQL || local) error_log(e, resReq);
-      return send(400, 'اطلاعات با قواعد این رکورد سازگار نیست. مقادیر و ارتباط‌ها را بررسی کنید.');
+    const known = databaseMessage(e.code);
+    if (known) {
+      if (known.status >= 500 || process.env.DEBUG_SQL || local) error_log(e, resReq);
+      return send(known.status, known.message);
     }
     if (e.statusCode && e.statusCode < 500)
       return send(
@@ -1120,7 +1160,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
       allowed = p === 'all' ? await readable(u) : [];
     filter(m, p, q, allowed);
     const columns = fieldsForExport(key, m);
-    const rows = await inSnapshot((sql) => csvRows(sql, m, p, q, columns, allowed));
+    const { rows } = await inSnapshot((sql) => csvRows(sql, m, p, q, columns, allowed));
     const csv = rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
     // The BOM makes Excel open a UTF-8 CSV with Persian text instead of mojibake.
     return res
@@ -1188,6 +1228,21 @@ export async function buildApp(db: Database, opts: AppOptions) {
               .join('، '),
         ])
         .commit();
+      guide
+        .addRow([
+          '۵. مبلغ‌ها را مانند همین برگه به واحد پول بنویسید (۱۶۰۰۰۰ یعنی ۱۶۰٬۰۰۰ افغانی)؛ اعشار تا دو رقم پذیرفته می‌شود.',
+        ])
+        .commit();
+      guide
+        .addRow([
+          '۶. ستون‌های مرجع (کهاته، قرارداد) را با همان نامی بنویسید که در فهرست می‌بینید؛ نام یا «کد · نام» هر دو خوانده می‌شود.',
+        ])
+        .commit();
+      guide
+        .addRow([
+          '۷. ستون نمبر سند را خالی بگذارید تا برنامه خودش بشمارد؛ شمار تکراری کل فایل را رد می‌کند.',
+        ])
+        .commit();
       guide.commit();
       sheet.commit();
       void u;
@@ -1249,7 +1304,14 @@ export async function buildApp(db: Database, opts: AppOptions) {
             );
             if (row?.id) ids.push(row.id as number);
           } catch (error) {
-            throw new AppError(400, `ردیف ${line}: ${(error as Error).message}`);
+            // A rejected row says why in the same words a typed record would, with its line number.
+            const known = databaseMessage((error as { code?: string }).code);
+            if (known?.status === 409)
+              throw new AppError(
+                409,
+                `ردیف ${line}: ${known.message} نمبر سند را خالی بگذارید تا خودکار شمرده شود.`,
+              );
+            throw new AppError(400, `ردیف ${line}: ${known?.message ?? (error as Error).message}`);
           }
         }
         return ids.length;

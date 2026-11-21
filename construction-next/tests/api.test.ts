@@ -538,6 +538,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           name: 'کارمند آزمایشی',
           position: 'کارگر',
           identity_no: 'QA-1400-1',
+          hire_date: '2026-01-10',
           salary: '30000',
           account_id: account.id,
         },
@@ -547,7 +548,13 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       );
       const ext = await post(
         'employees',
-        { name: 'کارمند پروژه دوم', position: 'کارگر', identity_no: 'QA-1400-2', salary: '25000' },
+        {
+          name: 'کارمند پروژه دوم',
+          position: 'کارگر',
+          identity_no: 'QA-1400-2',
+          hire_date: '2026-01-10',
+          salary: '25000',
+        },
         admin,
         p2,
       );
@@ -886,6 +893,45 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       const workerAccount = (await list('kahta')).rows.find((r: Row) => r.id === worker.account_id);
       assert.equal(workerAccount.kind, 'S');
 
+      // ── A payslip is decided by dates, not by today's status. Someone hired after the month has no
+      //    slip for it; someone who left during the month keeps the slip for their last days. ──
+      const later = await post('employees', {
+        name: 'کارمند استخدام آینده',
+        position: 'کارگر',
+        identity_no: 'QA-EMP-LATER',
+        hire_date: '2027-03-01',
+        salary: '2000',
+      });
+      const leaver = await post('employees', {
+        name: 'کارمند ختم کار',
+        position: 'کارگر',
+        identity_no: 'QA-EMP-LEFT',
+        hire_date: '2026-02-01',
+        termination_date: date,
+        salary: '310000',
+      });
+      await json('POST', `/api/attendance?project=${p1}`, 200, admin, {
+        mode: 'day',
+        date: '2026-11-05',
+        cells: [
+          { kind: 'employee', id: worker.id, status: 'present', date: '2026-11-05' },
+          { kind: 'employee', id: leaver.id, status: 'present', date: '2026-11-05' },
+        ],
+      });
+      const slips = (await json('POST', `/api/payroll/generate?project=${p1}`, 200, admin, {
+        month: '2026-11',
+      })) as Row;
+      const payroll = (await list('payroll', admin, p1, '&month=2026-11')).rows;
+      assert.equal(
+        payroll.some((r: Row) => r.employee_id === later.id),
+        false,
+        'nobody is paid for a month before they were hired',
+      );
+      const finalSlip = payroll.find((r: Row) => r.employee_id === leaver.id);
+      assert.ok(finalSlip, 'the month someone left in is still paid for the days they worked');
+      assert.equal(finalSlip.present_days, 1);
+      assert.ok(slips.saved >= 3);
+
       // A receipt lands in the account that was chosen; posting it twice is one row, not two.
       const receipt = await post('receipts', {
         entry_date: date,
@@ -1109,6 +1155,81 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         (await list('customers')).rows.some((r: Row) => r.name === 'الزامی'),
         false,
         'the template example is never imported',
+      );
+      // ── The Excel export and the CSV export hold the same figures, and either can be handed back.
+      //    A money cell in a spreadsheet is the amount the office reads on the page (۱۶۰٬۰۰۰ افغانی),
+      //    not the stored hundredths; the CSV used to be written in hundredths while the sheet was
+      //    not, so the same receipt totalled differently in the two files. ──
+      const split = (text: string, separator: RegExp) => text.trim().split(separator);
+      const exported = await post('receipts', {
+        entry_date: date,
+        amount: '12345.67',
+        sender: 'صرافی واحد',
+        receiver: 'دفتر مرکزی',
+      });
+      assert.equal(exported.amount, '1234567');
+      const csvRows = split(
+        (await send('GET', `/api/export-csv/receipts?project=${p1}`, admin)).rawPayload
+          .toString('utf8')
+          .replace('\uFEFF', ''),
+        /\r\n/,
+      );
+      const csvHeader = split(csvRows[0], /,/);
+      const csvRow = split(csvRows.find((r) => r.startsWith(`${exported.doc_no},`))!, /,/);
+      assert.equal(csvRow[csvHeader.indexOf('مبلغ')], '12345.67');
+      const sheetOf = async (response: { rawPayload: Buffer }) => {
+        const workbook = new ExcelJS.Workbook();
+        await workbook.xlsx.load(response.rawPayload as unknown as ExcelJS.Buffer);
+        return workbook.worksheets[0];
+      };
+      const exportSheet = await sheetOf(await send('GET', `/api/export/receipts?project=${p1}`, admin));
+      const exportHeader = (exportSheet.getRow(1).values as unknown[]).slice(1).map(String);
+      let sheetAmount: unknown;
+      exportSheet.eachRow((row, index) => {
+        if (index > 1 && String(row.getCell(1).value) === String(exported.doc_no))
+          sheetAmount = row.getCell(exportHeader.indexOf('مبلغ') + 1).value;
+      });
+      assert.equal(sheetAmount, 12345.67, 'the sheet and the CSV show the same amount');
+      // The sheet the office downloads is the sheet it hands back: the exported row, with its own
+      // number cleared, imports again with the same amount and the reference still resolved.
+      const roundTrip = new ExcelJS.Workbook(),
+        roundSheet = roundTrip.addWorksheet('داده‌ها');
+      roundSheet.addRow(exportHeader).commit();
+      exportSheet.eachRow((row, index) => {
+        if (index !== 2) return;
+        const cells = exportHeader.map((_, column) => row.getCell(column + 1).value);
+        cells[exportHeader.indexOf('نمبر سند')] = null;
+        roundSheet.addRow(cells).commit();
+      });
+      const roundTripCount = (await list('receipts')).rows.length;
+      assert.deepEqual(
+        await json('POST', '/api/import/receipts', 200, admin, {
+          project: p1,
+          file: Buffer.from(await roundTrip.xlsx.writeBuffer()).toString('base64'),
+        }),
+        { imported: 1 },
+      );
+      assert.equal((await list('receipts')).rows.length, roundTripCount + 1);
+      assert.ok(
+        (await list('receipts')).rows.some((r: Row) => r.amount === '1234567' && r.id !== exported.id),
+        'the amount survives the round trip unchanged',
+      );
+      // A number that is already used is refused in Persian, with the line, not with the database's
+      // own English text — and the sheet writes nothing.
+      const duplicate = new ExcelJS.Workbook(),
+        duplicateSheet = duplicate.addWorksheet('داده‌ها');
+      duplicateSheet.addRow(exportHeader).commit();
+      const sameRow = exportHeader.map((_, column) => exportSheet.getRow(2).getCell(column + 1).value);
+      duplicateSheet.addRow(sameRow).commit();
+      const refused = await json('POST', '/api/import/receipts', 409, admin, {
+        project: p1,
+        file: Buffer.from(await duplicate.xlsx.writeBuffer()).toString('base64'),
+      });
+      assert.match(refused.error, /ردیف 2: .*قبلاً ثبت شده است/);
+      assert.equal(
+        (await list('receipts')).rows.length,
+        roundTripCount + 1,
+        'a refused sheet writes nothing',
       );
       await json('GET', `/api/next/receipts?project=${p1}`, 401);
     });

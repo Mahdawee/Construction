@@ -391,12 +391,25 @@ export async function generatePayroll(db: Database, user: Actor, q: Row, raw: un
           AND EXISTS (SELECT 1 FROM employees e2 WHERE e2.account_id=l.account_id AND e2.project_id=l.project_id AND e2.archived_at IS NULL)
         GROUP BY l.account_id,l.currency
       ), employees_in_month AS (
-        SELECT e.id,e.salary,e.currency,coalesce(m.present,0) AS present,coalesce(a.amount,0) AS advance
+        -- Who was on the payroll that month is a question of dates, not of the status column today:
+        -- a person hired in March has no payslip in January, and a person who left on the 9th is paid
+        -- for the days they worked, with their last month cut at their leaving date. Reading only
+        -- 'active' gave a December slip to everybody hired the following spring, and dropped the
+        -- final month of everyone who had left — the one payslip an office is sure to look for.
+        SELECT e.id,e.salary,e.currency,coalesce(m.present,0) AS present,coalesce(a.amount,0) AS advance,
+          GREATEST($2::date,COALESCE(e.hire_date,$2::date)) AS first_day,
+          LEAST($3::date,COALESCE(e.termination_date,$3::date)) AS last_day
         FROM employees e LEFT JOIN marks m ON m.employee_id=e.id LEFT JOIN paid_in_month a ON a.account_id=e.account_id AND a.currency=e.currency
-        WHERE e.project_id=$1 AND e.status='active' AND e.archived_at IS NULL
+        WHERE e.project_id=$1 AND e.archived_at IS NULL
+          -- A staff row saved before the hire date was required has no date to compare: it is paid
+          -- as it always was, rather than silently dropped from every month.
+          AND (e.hire_date IS NULL OR e.hire_date <= $3::date)
+          AND (e.termination_date IS NULL OR e.termination_date >= $2::date)
       ), published AS (
         INSERT INTO payroll(project_id,employee_id,pay_month,present_days,paid_days,salary,gross,advance,net,currency,created_by)
-        SELECT $1,id,$4,present,present,salary,round(salary::numeric*present/$5::integer)::bigint,advance,round(salary::numeric*present/$5::integer)::bigint-advance,currency,$6 FROM employees_in_month
+        SELECT $1,id,$4,LEAST(present,last_day-first_day+1),LEAST(present,last_day-first_day+1),salary,
+          round(salary::numeric*LEAST(present,last_day-first_day+1)/$5::integer)::bigint,advance,
+          round(salary::numeric*LEAST(present,last_day-first_day+1)/$5::integer)::bigint-advance,currency,$6 FROM employees_in_month
         ON CONFLICT(project_id,employee_id,pay_month) DO UPDATE SET
           present_days=excluded.present_days,
           salary=excluded.salary,
@@ -417,8 +430,23 @@ export async function generatePayroll(db: Database, user: Actor, q: Row, raw: un
     );
     if (result.saved !== result.eligible)
       fail(409, 'واحد پولی معاش تغییر کرده است. پیش از تولید مجدد، فیش موجود را بررسی و بایگانی کنید.');
-    await audit(sql, user.id, 'generate', 'payroll', null, p, null, { month, saved: result.saved });
-    return { saved: result.saved as number };
+    // A slip made by an earlier run belongs to whoever was eligible then. Once the dates say a person
+    // was never on the payroll in this month (hired later, or had already left), that slip is not a
+    // record of anything — leaving it behind kept a wrong number in the payroll total for ever.
+    const stale = await sql.query(
+      `DELETE FROM payroll y USING employees e
+        WHERE y.project_id=$1 AND y.pay_month=$2 AND y.employee_id=e.id AND y.archived_at IS NULL
+          AND e.project_id=y.project_id
+          AND ((e.hire_date IS NOT NULL AND e.hire_date > $3::date) OR (e.termination_date IS NOT NULL AND e.termination_date < $4::date))
+        RETURNING y.id`,
+      [p, month, end, start],
+    );
+    await audit(sql, user.id, 'generate', 'payroll', null, p, null, {
+      month,
+      saved: result.saved,
+      removed: stale.length,
+    });
+    return { saved: result.saved as number, removed: stale.length };
   });
 }
 function reportRange(q: Row) {
