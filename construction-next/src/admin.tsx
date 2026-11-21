@@ -485,6 +485,21 @@ export function Audit({ session }: { session: Session }) {
     );
   const rows = only === 'undo' ? (undoable.data?.rows ?? []) : (r.data?.rows ?? []);
   const loading = only === 'undo' ? undoable.loading : r.loading;
+  // A jump forward needs one page read per arrival — the token for the next page is not known until
+  // the current one has answered — so the target page is kept and the effect below walks to it.
+  const [targetPage, setTargetPage] = useState<number | null>(null);
+  const token = only === 'undo' ? undoable.data?.next : r.data?.next;
+  useEffect(() => {
+    if (targetPage === null) return;
+    const at = cursor.length - 1;
+    if (at >= targetPage) {
+      if (at > targetPage) setCursor((a) => a.slice(0, targetPage + 1));
+      return setTargetPage(null);
+    }
+    if (loading) return;
+    if (!token) return setTargetPage(null);
+    setCursor((a) => [...a, token as number | string]);
+  }, [targetPage, cursor.length, token, loading]);
   const failure = only === 'undo' ? undoable.error : r.error;
   return (
     <main className="page audit-page">
@@ -625,6 +640,13 @@ export function Audit({ session }: { session: Session }) {
               next={() => {
                 const token = only === 'undo' ? undoable.data?.next : r.data?.next;
                 setCursor((a) => [...a, (token ?? null) as number | string | null]);
+              }}
+              // The log walks the same cursor as every other list, so a jump backwards is a slice of
+              // the cursors already used; going forward reads one page per arrival, because the token
+              // for the page after this one is not known until this page has answered.
+              onGoTo={(target, direction) => {
+                if (direction === 'back') return setCursor((a) => a.slice(0, target + 1));
+                setTargetPage(target);
               }}
             />
           </>

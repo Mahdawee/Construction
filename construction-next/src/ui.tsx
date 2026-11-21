@@ -313,13 +313,19 @@ export function Pager({
   // page after this one is not known until this page has been read, so calling `next` three times in
   // a row would append the same cursor three times and land on the same page. The parent owns the
   // fetching, so it receives the target page instead.
+  // The box is drawn only when the list can honour a jump. Without `onGoTo` the only way forward is
+  // one `next` at a time, so a box that accepted «۷» would sit there and do nothing — and looping
+  // `previous()` here is no better: those calls all see the same cursor, so five typed pages walked
+  // back one.
   const [jump, setJump] = useState('');
+  const canJump = Boolean(onGoTo) && pages !== null && pages > 1;
   const goTo = () => {
     const wanted = Number(jump);
-    if (!pages || !Number.isInteger(wanted) || wanted < 1 || wanted > pages) return setJump('');
-    if (wanted - 1 < page && onGoTo) onGoTo(wanted - 1, 'back');
-    else if (onGoTo) onGoTo(wanted - 1, 'forward');
-    else if (wanted - 1 < page) for (let i = page; i > wanted - 1; i--) previous();
+    if (!canJump || !pages || !Number.isInteger(wanted) || wanted < 1 || wanted > pages) {
+      setJump('');
+      return;
+    }
+    onGoTo!(wanted - 1, wanted - 1 < page ? 'back' : 'forward');
     setJump('');
   };
   return (
@@ -391,7 +397,7 @@ export function Pager({
             </select>
           </label>
         )}
-        {pages !== null && (
+        {canJump && (
           <label className="page-jump">
             <span>{t('common.goToPage')}</span>
             <input
@@ -418,7 +424,10 @@ export function Pager({
         <button className="btn compact" disabled={!hasMore || busy} onClick={next}>
           {t('common.next')} <DirChevron back={false} />
         </button>
-        {(onLast || onGoTo) && pages !== null && pages > 1 && (
+        {/* «آخر» can only be offered when the list can be walked there in one instruction: a cursor
+            list cannot jump, and pressing `next` in a loop from here would read a cursor that has not
+            arrived yet. */}
+        {(onGoTo || onLast) && pages !== null && pages > 1 && (
           <button
             className="btn compact"
             disabled={busy || page + 1 >= pages}
