@@ -1108,9 +1108,8 @@ export function Records({
     account = params.get('account'),
     contract = params.get('contract'),
     machine = params.get('machine'),
-    // The list reads exactly what the header's picker says. `?scope=all` still works, and now means
-    // the same thing as picking «همهٔ پروژه‌ها» above: it is the merged scope, kept for links that ask
-    // for it explicitly (the dashboard's figures, a saved bookmark).
+    // The list reads exactly what the header's picker says — one project, or every project the
+    // reader may open. There is no second scope switch on the page that could disagree with it.
     everyone = !m?.scope && project === 'all',
     allowed = m && (m.scope ? role === 'super_admin' : project !== null),
     // A document belongs to one project. Every form here — a new record, a review, an archive, an

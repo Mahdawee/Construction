@@ -902,6 +902,17 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       await json('GET', `/api/data/expenses/${row.id}?project=${row.project_id}`, 200, admin);
     });
 
+    await t.test('the undo log turns away a project it cannot filter by', async () => {
+      // The log filters by project in the query text, so anything that is not a project id has to be
+      // refused before it is spliced in: `all` used to reach the database as NaN and answer 500,
+      // and a wordier value would have been the caller's SQL.
+      for (const bad of ['all', 'abc', '1;drop table users'])
+        await json('GET', `/api/undo?project=${encodeURIComponent(bad)}`, 400, admin);
+      const rows = await json('GET', `/api/undo?project=${p1}`, 200, admin);
+      assert.ok(rows.rows.every((r: Row) => r.project_id === null || r.project_id === p1));
+      await json('GET', '/api/undo?before=x', 400, admin);
+    });
+
     await t.test('the dashboard carries the first-run guide in its own reply', async () => {
       const plain = await json('GET', `/api/overview?project=${p1}`, 200, admin);
       assert.equal(plain.setup, null, 'the guide is opt-in, so exports stay lean');

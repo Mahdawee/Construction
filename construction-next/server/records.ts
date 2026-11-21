@@ -277,6 +277,10 @@ export async function recordTotals(
   allowed: number[] = [],
 ) {
   if (!Object.hasOwn(totalled, m.table)) fail(404, 'جمع برای این بخش تعریف نشده است.');
+  // The total beside a listing is the accounting figure, not a sum of whatever rows are on screen:
+  // an expense total counts the approved money even while the reader is looking at the bills still
+  // waiting for review, and the heading above it says so («جمع مصارف تأییدشده»). A status filter
+  // therefore never narrows this figure — it narrows the rows.
   const { conditions, p } = filter(
     m,
     pid,

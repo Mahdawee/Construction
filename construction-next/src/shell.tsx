@@ -460,7 +460,7 @@ export function Shell({
                 {/* The bell follows the header's scope: one project counts that project's waiting
                     bills, the merged view counts all of them, and the list it opens shows exactly
                     the set that was counted. */}
-                <Link to={'/m/expenses?status=pending' + (merged ? '&scope=all' : '')}>
+                <Link to="/m/expenses?status=pending">
                   <Bell size={16} /> {t('top.pendingReviews')} <ArrowLeft size={15} />
                 </Link>
                 <span className="pop-note">

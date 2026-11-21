@@ -83,6 +83,15 @@ export async function undoList(sql: Sql, q: Row) {
   const n = Math.min(Number(q.limit) || 60, 200);
   const before = q.before != null && /^\d{1,19}$/.test(String(q.before)) ? String(q.before) : null;
   if (q.before != null && !before) fail(400, 'نشانگر صفحه معتبر نیست.');
+  // The log is filtered by project in the query text, so a value that is not a project id has to be
+  // turned away before it is spliced in: `?project=all` used to reach the database as `NaN` and come
+  // back as a 500, and anything more wordy would have been the caller's SQL.
+  const project =
+    q.project == null || q.project === ''
+      ? null
+      : /^\d{1,10}$/.test(String(q.project))
+        ? Number(q.project)
+        : fail(400, 'پروژه معتبر نیست.');
   const rows = await sql.query<Row>(
     `SELECT a.id, a.action, a.entity, a.record_id, a.project_id, a.created_at, a.undone_at,
             u.name AS actor, d.id AS deleted_id, d.restored_at
@@ -91,7 +100,7 @@ export async function undoList(sql: Sql, q: Row) {
        LEFT JOIN deleted_records d ON d.activity_id = a.id
       WHERE a.reversible AND a.record_id IS NOT NULL
         AND ($1::bigint IS NULL OR a.id < $1)
-        ${q.project ? ' AND a.project_id = ' + Number(q.project) : ''}
+        ${project ? ' AND a.project_id = ' + project : ''}
         AND (d.id IS NULL OR d.restored_at IS NULL)
         AND NOT EXISTS (SELECT 1 FROM activity x WHERE x.undo_of = a.id)
       ORDER BY a.id DESC LIMIT $2`,

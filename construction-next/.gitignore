@@ -26,3 +26,6 @@ registry.json
 # Scratch scripts used while auditing the app with a browser.
 pw*.tmp.mjs
 perf*.tmp.mjs
+
+# Throwaway probe scripts run against a live server while hunting a bug.
+zz-*.ts

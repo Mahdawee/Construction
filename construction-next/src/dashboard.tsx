@@ -459,11 +459,10 @@ export function Dashboard({
   const merged = project === 'all' || project === null;
   const filters = { project: scopeValue(project), ...dates, currency: unit };
   const valid = !dates.from || !dates.to || dates.from <= dates.to;
-  // The list a figure opens must be the same set the figure counted: a tile that adds up every
-  // project but opens a single project's list shows a smaller number the moment it is clicked.
-  /** `?scope=all` (or `&scope=all`) for a link into a list that must keep the merged scope. */
-  const listScope = (link: string) =>
-    merged ? link + (link.includes('?') ? '&' : '?') + 'scope=all' : link;
+  // The list a figure opens must be the same set the figure counted. It is, without the link
+  // carrying anything: the header's picker is the one place that says which projects a page covers,
+  // and every list the tiles open reads that same answer. A link with a scope of its own is how a
+  // tile could promise a company-wide total and open one site's rows.
   // A workspace that has put the guide away should not keep paying for its counters.
   const wantsGuide = !hiddenGuide();
   const { data, loading, error } = useRemote<Overview>(
@@ -493,7 +492,7 @@ export function Dashboard({
       tone: 'blue',
       amount: read('receipt', 'AFN'),
       secondary: read('receipt', 'USD'),
-      link: listScope('/m/receipts'),
+      link: '/m/receipts',
     },
     {
       label: t('dashboard.expenses'),
@@ -501,7 +500,7 @@ export function Dashboard({
       tone: 'teal',
       amount: read('expense', 'AFN'),
       secondary: read('expense', 'USD'),
-      link: listScope('/m/expenses?status=approved'),
+      link: '/m/expenses?status=approved',
     },
     {
       label: t('dashboard.balance'),
@@ -511,7 +510,7 @@ export function Dashboard({
       secondary: read('balance', 'USD'),
       // The balance is the same subtraction on the same scope, so the finance sheet is the page
       // that can explain it — it now follows the header too.
-      link: listScope('/reports'),
+      link: '/reports',
     },
   ];
   return (
@@ -631,7 +630,7 @@ export function Dashboard({
               </span>
               {/* The count is the whole office; the list it opens must be the same set. */}
               <Link
-                to={listScope('/m/expenses?status=pending')}
+                to="/m/expenses?status=pending"
                 aria-label={t('dashboard.pendingAria')}
                 className="metric-go"
               >
