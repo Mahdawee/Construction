@@ -9,8 +9,10 @@ import {
   monthRange,
   parseFixed,
   roundDiv,
+  periodRange,
   today,
 } from '../shared/values';
+import { jalaliMonthOf, storedMonthOf } from '../src/i18n/jalali';
 
 test('fixed-point amounts, Persian/Arabic digits, and symmetric rounding', () => {
   assert.equal(parseFixed('۱۲٬۳۴۵٫۶۷'), 1234567n);
@@ -50,4 +52,40 @@ test('financial equations keep equivalent currency, cash balance, and advances s
   assert.equal(read('balance', 'USD'), 0n);
   assert.equal(read('advance', 'AFN', 1), 100000n);
   assert.equal(read('sarafi', 'USD', 1), 10500n);
+});
+
+test('a period means the office’s own month and year, not the Gregorian ones', () => {
+  // In a Jalali office the month that contains 18 Nov 2026 began on 23 Oct 2026 and the year on
+  // 21 Mar 2026. Slicing the stored ISO date gave «1–18 Nov», a calendar month the office had never
+  // heard of, and left a third of the month's bills outside the figure on the tiles.
+  const day = '2026-11-18';
+  const month = periodRange('month', 'jalali', day);
+  const year = periodRange('year', 'jalali', day);
+  assert.equal(month.from, '2026-10-23');
+  assert.equal(month.to, day);
+  assert.equal(year.from, '2026-03-21');
+  // A Gregorian office keeps the plain boundaries it always had.
+  assert.deepEqual(periodRange('month', 'gregorian', day), { from: '2026-11-01', to: day });
+  assert.deepEqual(periodRange('year', 'gregorian', day), { from: '2026-01-01', to: day });
+  // The short periods are day arithmetic and do not depend on the calendar.
+  assert.deepEqual(periodRange('today', 'jalali', day), { from: day, to: day });
+  assert.deepEqual(periodRange('yesterday', 'jalali', day), { from: '2026-11-17', to: '2026-11-17' });
+  assert.deepEqual(periodRange('week', 'jalali', day), { from: '2026-11-12', to: day });
+  assert.deepEqual(periodRange('all', 'jalali', day), { from: '', to: '' });
+});
+
+test('a Jalali month survives the trip through the Gregorian month it is stored as', () => {
+  // The month picker stores the Gregorian month that holds the Jalali 1st, and reads it back through
+  // the same pair. Before this the day-1 rule was used in one direction only, so picking «میزان»
+  // stored September and every field then named «شهریور»: a payroll run for one month was saved
+  // under another, with that month's wrong days in it.
+  for (const year of [1403, 1404, 1405, 1406])
+    for (let month = 1; month <= 12; month++) {
+      const stored = storedMonthOf(year, month);
+      const back = jalaliMonthOf(stored);
+      assert.equal(back.year, year, `${year}/${month} → ${stored}`);
+      assert.equal(back.month, month, `${year}/${month} → ${stored}`);
+    }
+  // The two months of one Gregorian March are still distinct, which is what makes the round trip work.
+  assert.notEqual(storedMonthOf(1405, 12), storedMonthOf(1406, 1));
 });

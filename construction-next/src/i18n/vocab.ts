@@ -268,6 +268,12 @@ export const PS_VOCAB: Record<string, string> = {
   'مبالغ معادل ثبت‌شده در رسید': 'په رسیدونو کې ثبت شوي معادل مبالغ',
   'پول تسلیم‌شده به صرافی': 'صرافي ته سپارل شوې پیسې',
   'بیلانس صرافی': 'د صرافي بیلانس',
+
+  سند: 'سند',
+  'نمبر جواز / تذکره': 'د جواز / تذکرې نمبر',
+  'بیلانس (AFN)': 'بیانس (AFN)',
+  'بیلانس (USD)': 'بیانس (USD)',
+  'بدون کتگوری': 'بې کټګورۍ',
 };
 
 export const EN_VOCAB: Record<string, string> = {
@@ -545,4 +551,9 @@ export const EN_VOCAB: Record<string, string> = {
   'مبالغ معادل ثبت‌شده در رسید': 'Equivalent amounts recorded in receipts',
   'پول تسلیم‌شده به صرافی': 'Money handed to the exchange',
   'بیلانس صرافی': 'Exchange balance',
+  سند: 'Document',
+  'نمبر جواز / تذکره': 'Licence / ID number',
+  'بیلانس (AFN)': 'Balance (AFN)',
+  'بیلانس (USD)': 'Balance (USD)',
+  'بدون کتگوری': 'No category',
 };

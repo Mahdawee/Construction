@@ -358,6 +358,8 @@ export const fa = {
   'ops.weekday.6': 'شنبه',
   'ops.attendanceMerged':
     'این جدول حاضری همهٔ پروژه‌ها را یک‌جا نشان می‌دهد و برای دیدن است. برای ثبت یا اصلاح حاضری، از انتخاب‌گر بالای صفحه یک پروژه را برگزینید.',
+  'ops.scopeChanged':
+    'پروژهٔ انتخاب‌شده عوض شد و {n} تغییر حاضری که ذخیره نشده بود از جدول پیشین برداشته شد. برای ثبت آن، نخست پروژه را برگردانید و حاضری را ذخیره کنید.',
   'ops.gridHint': 'روی هر روز کلیک کنید تا حالت عوض شود؛ کلیک راست یک حالت عقب می‌رود.',
   'ops.daily': 'ثبت روزانه',
   'ops.monthly': 'راپور ماهانه',
@@ -1109,6 +1111,8 @@ export const ps: Dict = {
   'ops.weekday.6': 'شنبه',
   'ops.attendanceMerged':
     'دا جدول د ټولو پروژو حاضرۍ یوځای ښیي او د کتلو لپاره دی. د حاضرۍ ثبت یا سمون لپاره د پاڼې له پورتني ټاکونکي یوه پروژه وټاکئ.',
+  'ops.scopeChanged':
+    'ټاکل شوې پروژه بدله شوه او {n} ناسمات شوي حاضرۍ بدلونونه له پخواني جدول لرې شول. د هغوی ثبت لپاره لومړی پروژه بېرته وټاکئ او حاضرۍ وساتئ.',
   'ops.gridHint': 'پر هرې ورځې کلیک وکړئ چې حالت بدل شي؛ ښي کلیک یو حالت شاته بېرته ځي.',
   'ops.daily': 'ورځنی ثبت',
   'ops.monthly': 'میاشتنی راپور',
@@ -1835,6 +1839,8 @@ export const en: Dict = {
   'ops.weekday.6': 'Sat',
   'ops.attendanceMerged':
     'This grid shows attendance for every project together, for reading. To record or correct a mark, choose a single project in the selector above.',
+  'ops.scopeChanged':
+    'The project was changed, so {n} unsaved attendance change(s) were dropped from the previous grid. To record them, switch back to that project first and save.',
   'ops.gridHint': 'Click a day to move it to the next mark; right-click goes back one.',
   'ops.daily': 'Daily entry',
   'ops.monthly': 'Monthly report',

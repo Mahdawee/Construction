@@ -8,6 +8,7 @@ import {
   iso,
   jalaliMonthLength,
   toJalali,
+  jalaliMonthOf,
   type DateParts,
 } from './i18n/jalali';
 
@@ -116,6 +117,12 @@ export function DatePicker({
     };
   }, [open, cursor.year, cursor.month]);
 
+  // A month is stored as the Gregorian month its first day falls in. In a Jalali office that is not
+  // the month the reader picked: «میزان» begins on 23 September, so storing the Gregorian month of
+  // the 1st stored September and every month field then named the month before — a payroll run for
+  // «میزان» was saved as «شهریور» and held a month of the wrong days. The pair below is matched
+  // (pick: the month the 1st falls in; display: the month whose 1st falls in this stored month, or
+  // the next one when that 1st is still inside it), and every Jalali month of a year round-trips.
   const pick = (date: Date) => {
     onChange(mode === 'month' ? iso(date).slice(0, 7) : iso(date));
     setOpen(false);
@@ -124,7 +131,7 @@ export function DatePicker({
     if (!value) return '';
     if (mode === 'month') {
       if (jalali) {
-        const p = toJalali(fromIso(`${value.slice(0, 7)}-01`));
+        const p = jalaliMonthOf(value.slice(0, 7));
         return `${i18n.monthName(p.month)} ${i18n.n(p.year, { grouping: false })}`;
       }
       return `${i18n.monthName(Number(value.slice(5, 7)))} ${i18n.n(Number(value.slice(0, 4)), {
@@ -139,7 +146,14 @@ export function DatePicker({
   const equivalent = !value
     ? ''
     : mode === 'month'
-      ? i18n.otherDate(`${value.slice(0, 7)}-01`).slice(0, 7)
+      ? // The month the field names, written in the other calendar: the day its own month starts.
+        i18n
+          .otherDate(
+            jalali
+              ? iso(fromJalali({ ...jalaliMonthOf(value.slice(0, 7)), day: 1 }))
+              : `${value.slice(0, 7)}-01`,
+          )
+          .slice(0, 7)
       : i18n.otherDate(value);
 
   const bounds = { min: min ? fromIso(min) : null, max: max ? fromIso(max) : null };

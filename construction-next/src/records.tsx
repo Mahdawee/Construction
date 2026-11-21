@@ -143,9 +143,12 @@ function FieldInput({
       >
         {/* An empty option is a choice ("none"), not a search box — the field is a select. */}
         <option value="">{f.required ? t('common.choose') : '—'}</option>
+        {/* The catalogue is authored in Dari, so an option's label is translated like every other
+            label. The list's own status filter already did this; the form did not, so an English or
+            Pashto reader chose from a dropdown that was still in Dari («حقیقی»، «حقوقی»، «افغانی»). */}
         {f.options?.map(([value, l]) => (
           <option key={value} value={value}>
-            {l}
+            {tt(l)}
           </option>
         ))}
       </select>
@@ -1405,7 +1408,7 @@ export function Records({
                 <option value="">{t('records.allStatuses')}</option>
                 {statuses.map(([s, label]) => (
                   <option key={s} value={s}>
-                    {label}
+                    {tt(label)}
                   </option>
                 ))}
               </select>

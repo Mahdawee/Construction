@@ -1,6 +1,15 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { BrowserRouter, Link, Navigate, Route, Routes, useParams } from 'react-router-dom';
+import {
+  BrowserRouter,
+  Link,
+  Navigate,
+  Route,
+  Routes,
+  useLocation,
+  useNavigate,
+  useParams,
+} from 'react-router-dom';
 import '@fontsource-variable/vazirmatn';
 import '@fontsource-variable/inter';
 import './style.css';
@@ -9,7 +18,7 @@ import { Brand, Empty, ErrorBox, Loading } from './ui';
 import { Shell, Login } from './shell';
 import { Dashboard } from './dashboard';
 import { LicenseBoundary, FirstAdmin } from './activation';
-import { PreferencesProvider } from './prefs';
+import { PreferencesProvider, usePrefs } from './prefs';
 import { useI18n } from './i18n';
 
 // The dashboard is the first screen almost every visit needs, so it ships with the shell. The
@@ -46,6 +55,8 @@ function RecordRoute({
 }
 function App() {
   const { t } = useI18n();
+  const { prefs, restored } = usePrefs();
+  const { pathname } = useLocation();
   const fallback = (
     <main className="page">
       <Loading label={t('common.loading')} />
@@ -89,6 +100,20 @@ function App() {
     });
     return;
   }, []);
+  // «صفحهٔ شروع» is a setting of the workspace, not a decoration: it was stored in the office's
+  // preferences, translated in three languages, saved to the database — and never read, so both of its
+  // answers opened wherever the browser happened to be. It is read once, after the prefs have been
+  // restored, and only when the visit opened the site itself (no page of it): «همیشه داشبورد» sends
+  // that visit to the dashboard, and «آخرین صفحه» leaves the address alone. A link to a page is a
+  // request for that page, so it is never redirected.
+  const landed = useRef(false);
+  const go = useNavigate();
+  useEffect(() => {
+    if (landed.current || !restored) return;
+    landed.current = true;
+    if (prefs.startPage === 'dashboard' && (pathname === '/' || pathname === ''))
+      go('/', { replace: true });
+  }, [prefs.startPage, restored, go, pathname]);
   useEffect(() => {
     void reload(true).catch((e) => setError(message(e)));
     const expired = () => {

@@ -365,7 +365,7 @@ const fieldLabel = (tt: (dari: string) => string, entity: string, key: string) =
  * would be readable only to a programmer.
  */
 const fieldValue = (
-  i18n: { date: (v: string) => string; t: (k: Key) => string },
+  i18n: { date: (v: string) => string; t: (k: Key) => string; tt: (dari: string) => string },
   entity: string,
   key: string,
   v: unknown,
@@ -374,7 +374,9 @@ const fieldValue = (
   const field = fieldOf(entity, key);
   if (field?.options) {
     const option = field.options.find(([code]) => code === String(v));
-    if (option) return option[1];
+    // The label comes from the Dari catalogue, so it is translated like every other one: a Pashto
+    // reader's change list used to read «حقیقی ← حقوقی» inside an otherwise Pashto page.
+    if (option) return i18n.tt(option[1]);
   }
   if (field?.type === 'date' || field?.type === 'month') return i18n.date(String(v));
   if (typeof v === 'boolean') return v ? i18n.t('common.yes') : i18n.t('common.no');

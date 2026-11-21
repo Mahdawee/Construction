@@ -17,7 +17,7 @@ import {
   WalletCards,
 } from 'lucide-react';
 import { canWrite, fieldFor, modules, type Role } from '../shared/catalog';
-import { dayOffset, today } from '../shared/values';
+import { periodRange, today } from '../shared/values';
 import { financeReader, type FlowTotal } from '../shared/finance';
 import { message, query, scopeValue, useRemote, type Project, type Row, type Scope } from './api';
 import { fileSize, useDownload } from './download';
@@ -54,23 +54,6 @@ const periodNames: Record<string, Key> = {
   month: 'dashboard.periodMonth',
   year: 'dashboard.periodYear',
   custom: 'dashboard.periodCustom',
-};
-const getRange = (period: string) => {
-  const d = today();
-  switch (period) {
-    case 'today':
-      return { from: d, to: d };
-    case 'yesterday':
-      return { from: dayOffset(d, -1), to: dayOffset(d, -1) };
-    case 'week':
-      return { from: dayOffset(d, -6), to: d };
-    case 'month':
-      return { from: d.slice(0, 7) + '-01', to: d };
-    case 'year':
-      return { from: d.slice(0, 4) + '-01-01', to: d };
-    default:
-      return { from: '', to: '' };
-  }
 };
 export function Dates({
   from,
@@ -452,7 +435,7 @@ export function Dashboard({
     [to, setTo] = useState(''),
     [unit, setUnit] = useState('AFN'),
     [refresh, setRefresh] = useState(0);
-  const dates = period === 'custom' ? { from, to } : getRange(period);
+  const dates = period === 'custom' ? { from, to } : periodRange(period, i18n.prefs.dates);
   // The dashboard reads the header's scope — never a scope of its own. A page that answered a
   // different question from the one the top bar asks is how a figure ends up saying "this project"
   // while the report behind it said "the whole company".

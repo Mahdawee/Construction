@@ -1,3 +1,5 @@
+import { fromIso, fromJalali, iso, toJalali } from '../src/i18n/jalali';
+
 export function digits(s: string) {
   return s.replace(/[۰-۹٠-٩]/g, (c) => String(c.charCodeAt(0) - (c.charCodeAt(0) >= 1776 ? 1776 : 1632)));
 }
@@ -66,6 +68,36 @@ export function dateLabel(s: unknown) {
   if (!s) return '—';
   const d = new Date(String(s).length === 10 ? `${s}T00:00:00Z` : String(s));
   return Number.isNaN(d.valueOf()) ? String(s) : persian.format(d);
+}
+/**
+ * The dates a period on the dashboard means. «این ماه» and «امسال» are the office's own month and
+ * year, not the Gregorian ones the database stores: in a Jalali office on 18 Nov 2026 the month began
+ * on 23 Oct, so slicing the stored ISO date gave «۱ تا ۱۸ نوامبر» — a calendar month the office had
+ * never heard of, with a third of its bills missing from the figure on the tiles.
+ */
+export function periodRange(
+  period: string,
+  dates: 'jalali' | 'gregorian',
+  day = today(),
+): { from: string; to: string } {
+  switch (period) {
+    case 'today':
+      return { from: day, to: day };
+    case 'yesterday':
+      return { from: dayOffset(day, -1), to: dayOffset(day, -1) };
+    case 'week':
+      return { from: dayOffset(day, -6), to: day };
+    case 'month':
+      return dates === 'jalali'
+        ? { from: iso(fromJalali({ ...toJalali(fromIso(day)), day: 1 })), to: day }
+        : { from: day.slice(0, 7) + '-01', to: day };
+    case 'year':
+      return dates === 'jalali'
+        ? { from: iso(fromJalali({ ...toJalali(fromIso(day)), month: 1, day: 1 })), to: day }
+        : { from: day.slice(0, 4) + '-01-01', to: day };
+    default:
+      return { from: '', to: '' };
+  }
 }
 export function monthRange(month: unknown) {
   if (typeof month !== 'string' || !isDate(`${month}-01`)) throw new Error('ماه معتبر انتخاب کنید.');

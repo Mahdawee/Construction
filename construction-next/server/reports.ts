@@ -76,8 +76,12 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
     ),
     dashboard
       ? sql.query<{ count: number }>(
-          `SELECT COUNT(*)::integer AS count FROM expenses WHERE ${cond} AND approval_status='pending'`,
-          params,
+          // The tile is a work queue, not a figure of the chosen period: a bill waiting for review
+          // still waits next month, and the list the tile opens is every pending bill of the scope.
+          // Counted inside the date range it said «۲» while that list showed five, and it went to
+          // zero the moment the reader looked at an old month — the very bills nobody had reviewed.
+          `SELECT COUNT(*)::integer AS count FROM expenses WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL AND approval_status='pending'`,
+          [pids],
         )
       : Promise.resolve([{ count: 0 }]),
     dashboard
@@ -334,11 +338,15 @@ export async function saveAttendance(db: Database, user: Actor, q: Row, raw: unk
         column === 'employee_id' ? c.kind === 'employee' : c.kind === 'machine',
       );
       for (const c of mine) if ((versions.get(`${c.record}:${c.date}`) ?? null) !== c.version) conflict();
+      // Two lists of values do not describe two cells: `=ANY(people) AND =ANY(days)` is the whole
+      // grid of that rectangle, so clearing two diagonal cells wiped four — the two the office meant
+      // and the two it had marked the day before. Each cell is named as the pair it is.
       const clear = mine.filter((c) => c.status === null);
       if (clear.length)
         await sql.query(
-          `DELETE FROM ${table} WHERE project_id=$1 AND ${column}=ANY($2::int[]) AND entry_date=ANY($3::date[])`,
-          [p, clear.map((c) => c.record), clear.map((c) => c.date)],
+          `DELETE FROM ${table} t USING jsonb_to_recordset($2::jsonb) AS c(owner int,entry_date date)
+            WHERE t.project_id=$1 AND t.${column}=c.owner AND t.entry_date=c.entry_date`,
+          [p, JSON.stringify(clear.map((c) => ({ owner: c.record, entry_date: c.date })))],
         );
       const write = mine.filter((c) => c.status !== null);
       if (!write.length) return 0;

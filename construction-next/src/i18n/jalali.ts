@@ -111,3 +111,28 @@ export const addDays = (d: Date, days: number) => {
   c.setDate(c.getDate() + days);
   return c;
 };
+
+/**
+ * The Jalali month a stored month names.
+ *
+ * A month is stored as the Gregorian month its first day falls in, and in a Jalali office that is not
+ * the month the reader picked: «میزان» begins on 23 September, so the Gregorian month of its 1st is
+ * September and a field that read the stored month as its own month named «شهریور» instead — every
+ * month picker was a month behind. The rule is matched with `jalaliFirstDay` below and every Jalali
+ * month of a year round-trips through the pair.
+ */
+export function jalaliMonthOf(month: string): DateParts {
+  const first = toJalali(fromIso(`${month}-01`));
+  if (first.day === 1) return first;
+  // The 1st of the next Jalali month can still fall inside this Gregorian month (a 31-day month
+  // holding two first-days); then the reader is looking at that next month.
+  // Esfand's next month is Farvardin of the *next* year, so the year rolls with it.
+  const next =
+    first.month === 12 ? { year: first.year + 1, month: 1 } : { year: first.year, month: first.month + 1 };
+  const start = fromJalali({ ...next, day: 1 });
+  return iso(start).slice(0, 7) === month ? { ...first, ...next } : first;
+}
+
+/** The `YYYY-MM` a Jalali month is stored as: the Gregorian month its first day falls in. */
+export const storedMonthOf = (year: number, month: number) =>
+  iso(fromJalali({ year, month, day: 1 })).slice(0, 7);

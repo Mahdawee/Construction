@@ -1604,6 +1604,13 @@ td .money small {
   border-color: #f3d5da;
   color: #8b293a;
 }
+/* A line that says something was dropped or is out of the ordinary: not a failure, so not red, and
+   not a confirmation, so not green either. */
+.feedback.warn {
+  background: var(--amber-soft, #fdf3e0);
+  border-color: #ecd6ab;
+  color: #7a5313;
+}
 .feedback.success,
 .good {
   color: #16644f;
@@ -1756,6 +1763,24 @@ body:has(.dialog[open]) {
 .form-grid > .field-caption,
 .form-grid .field-wrap > .field-caption {
   margin-bottom: -1px;
+}
+/* The date picker's own caption. Inside a form grid the rules above already style it, but a picker
+   also sits outside one — above a report, beside a search box, in the attendance toolbar — and there
+   the caption was a bare inline `<label>`: same size and weight as the field's own text, glued to
+   the top of the box. It now reads as a caption wherever it is. */
+.date-caption {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+  margin-bottom: 3px;
+}
+.form-grid .date-caption,
+.stack .date-caption,
+.machine-line .date-caption {
+  font-size: 12px;
+  color: var(--ink);
+  margin-bottom: 0;
 }
 .required,
 .field-error {

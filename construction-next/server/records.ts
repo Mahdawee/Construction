@@ -988,10 +988,22 @@ export async function recordArchive(
       [line.id, pid, key, rid, JSON.stringify(before), user.id],
     );
     // An archived document is not part of the office's money any more.
+    // Every document that posted to the ledger takes its rows back out when it is archived. An
+    // exchange was missing from this map, so archiving one left both of its sides — the currency
+    // given and the currency received — standing in the two accounts for ever, while the document
+    // itself had gone: a balance the office could not explain from any paper.
     const source = (
-      { receipts: 'receipt', expenses: 'expense', advances: 'advance', revenue: 'revenue' } as const
+      {
+        receipts: 'receipt',
+        expenses: 'expense',
+        advances: 'advance',
+        revenue: 'revenue',
+        exchange: 'exchange',
+      } as const
     )[key];
-    if (source) await unpost(sql, (await scope(sql, user, m, project)) as number, source, rid);
+    // The project already known above, not the scope read a second time — that second read could
+    // answer `all` and leave the ledger rows behind while the document was gone.
+    if (source && pid !== null) await unpost(sql, pid, source, rid);
     return { ok: true };
   });
 }

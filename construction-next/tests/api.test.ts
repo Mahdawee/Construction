@@ -951,6 +951,203 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(saved.saved, 1);
     });
 
+    await t.test(
+      'an exchange can be corrected and archived, and leaves the ledger when it goes',
+      async () => {
+        // The exchange table had no `version` and no `updated_at`, so every PATCH and every DELETE read
+        // back `undefined` for the version, the check could never match, and the answer was always
+        // «نسخهٔ رکورد معتبر نیست». A wrong deal with the sarafi could only be lived with. Archiving
+        // had a second fault of its own: an exchange was missing from the unpost map, so its two sides
+        // stayed in the two accounts for ever while the document itself had gone.
+        const accounts = await json('GET', `/api/data/kahta?project=${p1}&limit=5`, 200, admin);
+        // The office's exchange offices are its own list, not part of the sample data.
+        const sarafi = await json('POST', '/api/data/sarafi', 201, admin, {
+          requestId: randomUUID(),
+          data: { name: 'صرافی آزمون', active: true },
+        });
+        const made = await json('POST', `/api/data/exchange?project=${p1}`, 201, admin, {
+          requestId: randomUUID(),
+          data: {
+            entry_date: '2026-05-10',
+            account_id: accounts.rows[0].id,
+            sarafi_id: sarafi.id,
+            from_currency: 'AFN',
+            from_amount: '1000.00',
+            to_currency: 'USD',
+            to_amount: '14.00',
+          },
+        });
+        const ledgerRows = async () =>
+          Number(
+            (
+              await db.query<{ n: number }>(
+                "SELECT COUNT(*)::integer AS n FROM ledger WHERE project_id=$1 AND source='exchange' AND source_id=$2",
+                [p1, made.id],
+              )
+            )[0].n,
+          );
+        assert.equal(await ledgerRows(), 4, 'both sides of the deal, in both accounts');
+        const edited = await json('PATCH', `/api/data/exchange/${made.id}?project=${p1}`, 200, admin, {
+          version: made.version,
+          data: { from_amount: '2000.00' },
+        });
+        assert.equal(edited.from_amount, '200000', 'a wrong amount can be corrected');
+        assert.equal(edited.version, made.version + 1);
+        assert.equal(await ledgerRows(), 4, 'a correction moves the money, it does not multiply it');
+        const archived = await json('DELETE', `/api/data/exchange/${made.id}?project=${p1}`, 200, admin, {
+          version: edited.version,
+        });
+        assert.equal(archived.ok, true);
+        assert.equal(await ledgerRows(), 0, 'an archived deal is not part of the balance any more');
+        // Undoing the archive puts the deal back — and its money with it, through the same posting
+        // code the original save used, so the balance can always be explained by the documents.
+        const log = await json('GET', `/api/undo?project=${p1}`, 200, admin);
+        const line = log.rows.find((r: Row) => r.entity === 'exchange' && r.record_id === made.id);
+        assert.ok(line, 'the archive is offered for undo');
+        await json('POST', `/api/undo/${line.activity_id}`, 200, admin);
+        assert.equal(await ledgerRows(), 4, 'a restored deal is money again');
+      },
+    );
+
+    await t.test('the waiting bill count is the list it opens, not the chosen period', async () => {
+      // A bill waiting for review waits next month too, and the tile opens every pending bill of the
+      // scope. Counting inside the date range made the tile say «۱» beside a list of three, and zero
+      // for an old month — the very bills nobody had looked at yet.
+      const all = await json('GET', `/api/overview?project=${p1}&currency=AFN`, 200, admin);
+      const window = await json(
+        'GET',
+        `/api/overview?project=${p1}&currency=AFN&from=1999-01-01&to=1999-01-31`,
+        200,
+        admin,
+      );
+      const pending = await json(
+        'GET',
+        `/api/data/expenses?project=${p1}&status=pending&limit=100`,
+        200,
+        admin,
+      );
+      assert.equal(all.pending, pending.rows.length);
+      assert.equal(window.pending, pending.rows.length, 'the queue does not depend on the period');
+    });
+
+    await t.test('a day of attendance reads back its saved mark and its version', async () => {
+      // The day grid answers one flat `status`/`version` per row, while the month grid answers maps of
+      // day → mark. The screen read only the maps, so a saved mark showed as «ثبت نشده» and the
+      // correction carried no version — the first change to a day was always refused as stale.
+      const staff = await json('POST', `/api/data/employees?project=${p1}`, 201, admin, {
+        data: {
+          name: 'کارمند روزانه',
+          identity_no: 'QA-day',
+          position: 'کارگر',
+          hire_date: '2026-01-01',
+          salary: '10000',
+          status: 'active',
+        },
+      });
+      const date = '2026-04-07';
+      const cell = (status: string, version: number | null) => ({
+        kind: 'employee',
+        id: staff.id,
+        status,
+        version,
+        date,
+      });
+      await json('POST', `/api/attendance?project=${p1}`, 200, admin, {
+        mode: 'day',
+        date,
+        cells: [cell('present', null)],
+      });
+      const day = await json('GET', `/api/attendance?project=${p1}&mode=day&date=${date}`, 200, admin);
+      const row = day.rows.find((r: Row) => r.id === staff.id);
+      assert.equal(row.status, 'present', 'the saved mark comes back');
+      assert.equal(typeof row.version, 'number', 'with the version the screen needs to correct it');
+      const fixed = await json('POST', `/api/attendance?project=${p1}`, 200, admin, {
+        mode: 'day',
+        date,
+        cells: [cell('absent', row.version)],
+      });
+      assert.equal(fixed.saved, 1, 'the correction is accepted with the version the grid returned');
+    });
+
+    await t.test('clearing two attendance cells clears those two cells, not the rectangle', async () => {
+      // The delete named the people and the days as two separate lists, so
+      // `employee_id=ANY(people) AND entry_date=ANY(days)` removed the whole grid those lists span:
+      // clearing two diagonal cells wiped four, including two marks nobody had touched. A payroll
+      // built on that month then paid for days that were never cleared.
+      const staff = async (name: string) =>
+        json('POST', `/api/data/employees?project=${p1}`, 201, admin, {
+          data: {
+            name,
+            identity_no: `QA-${name}`,
+            position: 'کارگر',
+            hire_date: '2026-01-01',
+            salary: '10000',
+            status: 'active',
+          },
+        });
+      const a = await staff('پاک‌یک'),
+        b = await staff('پاک‌دو');
+      const month = '2026-03';
+      const cell = (id: number, date: string, status: string | null, version: number | null) => ({
+        kind: 'employee',
+        id,
+        date,
+        status,
+        version,
+      });
+      await json('POST', `/api/attendance?project=${p1}`, 200, admin, {
+        mode: 'month',
+        month,
+        cells: [
+          cell(a.id, '2026-03-02', 'present', null),
+          cell(a.id, '2026-03-03', 'present', null),
+          cell(b.id, '2026-03-02', 'present', null),
+          cell(b.id, '2026-03-03', 'present', null),
+        ],
+      });
+      const grid = await json('GET', `/api/attendance?project=${p1}&mode=month&month=${month}`, 200, admin);
+      const version = (id: number, date: string) => grid.rows.find((r: Row) => r.id === id).versions[date];
+      await json('POST', `/api/attendance?project=${p1}`, 200, admin, {
+        mode: 'month',
+        month,
+        cells: [
+          cell(a.id, '2026-03-02', null, version(a.id, '2026-03-02')),
+          cell(b.id, '2026-03-03', null, version(b.id, '2026-03-03')),
+        ],
+      });
+      const after = await json(
+        'GET',
+        `/api/attendance?project=${p1}&mode=month&month=${month}`,
+        200,
+        admin,
+      );
+      const marks = (id: number) => after.rows.find((r: Row) => r.id === id).marks;
+      assert.deepEqual(marks(a.id), { '2026-03-03': 'present' }, 'the other day of A is untouched');
+      assert.deepEqual(marks(b.id), { '2026-03-02': 'present' }, 'the other day of B is untouched');
+    });
+
+    await t.test('a merged export says which project each row belongs to', async () => {
+      // The merged list on screen has a project column; the file it handed out had none, so a
+      // bookkeeper comparing two sites' bills could not tell which site a line came from.
+      const { default: ExcelJS } = await import('exceljs');
+      const reply = await send('GET', `/api/export/receipts?project=all`, admin);
+      assert.equal(reply.statusCode, 200);
+      const book = new ExcelJS.Workbook();
+      await book.xlsx.load(reply.rawPayload as never);
+      const sheet = book.worksheets[0];
+      const header = (sheet.getRow(1).values as unknown[]).slice(1).map(String);
+      assert.equal(header[0], 'پروژه', 'the merged sheet names the project first');
+      // A single project keeps the shape the import template expects.
+      const one = await send('GET', `/api/export/receipts?project=${p1}`, admin);
+      const single = new ExcelJS.Workbook();
+      await single.xlsx.load(one.rawPayload as never);
+      assert.notEqual((single.worksheets[0].getRow(1).values as unknown[])[1], 'پروژه');
+      // The CSV of the same scope carries the same first column.
+      const csv = await send('GET', '/api/export-csv/receipts?project=all', admin);
+      assert.equal(csv.statusCode, 200);
+      assert.ok(csv.body.replace(/^\uFEFF/, '').startsWith('پروژه,'), csv.body.slice(0, 60));
+    });
+
     await t.test('the undo log turns away a project it cannot filter by', async () => {
       // The log filters by project in the query text, so anything that is not a project id has to be
       // refused before it is spliced in: `all` used to reach the database as NaN and answer 500,

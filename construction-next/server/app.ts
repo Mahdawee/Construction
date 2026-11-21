@@ -177,8 +177,14 @@ async function csvRows(
   q: Row,
   columns: string[],
   allowed: number[] = [],
+  /** Named projects, for a merged file (which must say which project each row belongs to). */
+  projectNames?: Map<number, string>,
 ): Promise<{ rows: string[][]; truncated: boolean }> {
-  const out: string[][] = [columns.map((k) => (k === 'currency' ? 'واحد پولی' : fieldFor(m, k).label))];
+  const out: string[][] = [
+    (projectNames ? ['پروژه', ...columns] : columns).map((k) =>
+      k === 'currency' ? 'واحد پولی' : k === 'پروژه' ? k : fieldFor(m, k).label,
+    ),
+  ];
   let before: null | string | number = null,
     truncated = false;
   do {
@@ -192,7 +198,8 @@ async function csvRows(
         break;
       }
       out.push(
-        columns.map((k) => {
+        (projectNames ? ['پروژه', ...columns] : columns).map((k) => {
+          if (k === 'پروژه') return projectNames?.get(Number(row.project_id)) ?? '';
           const f = fieldFor(m, k),
             v = row[k];
           if (v == null) return '';
@@ -1170,6 +1177,10 @@ export async function buildApp(db: Database, opts: AppOptions) {
       m = spec(key),
       p = await scope(db, u, m, q.project),
       allowed = p === 'all' ? await readable(u) : [];
+    // The names of those projects, read once, so a merged row can say which one it belongs to.
+    const projectNames = new Map(
+      p === 'all' ? (await visibleProjects(db, u)).map((x: Row) => [Number(x.id), String(x.name)]) : [],
+    );
     const columns = [
       ...new Set([
         ...m.columns,
@@ -1178,13 +1189,21 @@ export async function buildApp(db: Database, opts: AppOptions) {
       ]),
     ];
     filter(m, p, q, allowed); // Validate filters before sending download headers.
+    // A sheet that spans the office must say which project each row belongs to. The merged list on
+    // screen has a project column for exactly that reason, and the file it hands out had none: a
+    // bookkeeper comparing two sites' bills could not tell which site a line came from, and the total
+    // of the file could not be split back. The column is added only to a merged export, so a single
+    // project's sheet keeps the shape the import expects.
+    const columnsWithProject = p === 'all' ? ['project_name', ...columns] : columns;
     return xlsx(res, key, (book, closed) =>
       inSnapshot(async (sql) => {
         await scope(sql, u, m, q.project);
         const sheet = workbookSheet(
           book,
           'داده‌ها',
-          columns.map((k) => (k === 'currency' ? 'واحد پولی' : fieldFor(m, k).label)),
+          columnsWithProject.map((k) =>
+            k === 'project_name' ? 'پروژه' : k === 'currency' ? 'واحد پولی' : fieldFor(m, k).label,
+          ),
         );
         let before: null | string | number = null,
           exported = 0,
@@ -1198,7 +1217,8 @@ export async function buildApp(db: Database, opts: AppOptions) {
             }
             sheet
               .addRow(
-                columns.map((key) => {
+                columnsWithProject.map((key) => {
+                  if (key === 'project_name') return projectNames.get(Number(row.project_id)) ?? null;
                   const f = fieldFor(m, key),
                     v = row[key];
                   if (v == null) return null;
@@ -1233,7 +1253,12 @@ export async function buildApp(db: Database, opts: AppOptions) {
       allowed = p === 'all' ? await readable(u) : [];
     filter(m, p, q, allowed);
     const columns = fieldsForExport(key, m);
-    const { rows } = await inSnapshot((sql) => csvRows(sql, m, p, q, columns, allowed));
+    // The CSV of a merged scope names the project of each row, exactly as the Excel sheet does.
+    const projectNames =
+      p === 'all'
+        ? new Map((await visibleProjects(db, u)).map((x: Row) => [Number(x.id), String(x.name)]))
+        : undefined;
+    const { rows } = await inSnapshot((sql) => csvRows(sql, m, p, q, columns, allowed, projectNames));
     const csv = rows.map((r) => r.map(csvCell).join(',')).join('\r\n');
     // The BOM makes Excel open a UTF-8 CSV with Persian text instead of mojibake.
     return res

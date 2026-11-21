@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
+  AlertCircle,
   BookOpenCheck,
   CalendarDays,
   Check,
@@ -96,6 +97,23 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
     setFlash('');
     next();
   };
+  // The header's picker is a change of grid like the month and the day are, and it used to be the one
+  // move that threw unsaved marks away without a word — with the next save then aimed at the wrong
+  // project and refused. It cannot offer «ذخیره و رفتن» the way a month change does: the marks were
+  // made in the project that was on screen, and the picker has already left it, so they are dropped
+  // and the reader is told how many belonged to the old project.
+  const [lost, setLost] = useState(0);
+  const seenProject = useRef(project);
+  useEffect(() => {
+    if (seenProject.current === project) return;
+    seenProject.current = project;
+    // A guard dialog about a month or a day belongs to the grid that was replaced here.
+    setPending(null);
+    const count = Object.keys(edits).length;
+    if (!count) return;
+    setEdits({});
+    setLost(count);
+  }, [project, edits]);
   const r = useRemote<Grid>(
     project !== null && (mode === 'day' ? date : month)
       ? '/api/attendance' + query({ project, date, mode, month })
@@ -104,10 +122,20 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
   );
   const dirty = Object.keys(edits).length > 0;
   // A row's own record decides a cell; an edit in this session wins over it.
+  //
+  // A month asks for the whole grid at once, so its rows carry a map of day → mark (`marks`) and
+  // day → version. A single day has one mark per row and the server answers it flat (`status`,
+  // `version`). Reading only the map made the day screen forget every mark that was already saved —
+  // each person showed as «ثبت نشده» over a saved mark — and sent no version with the change, so the
+  // first correction of a day was always refused with «حاضری تغییر کرده است». Both shapes are read.
   const markOf = (row: Row, day: string) =>
-    edits[`${row.kind}:${row.id}:${day}`]?.status ?? row.marks?.[day] ?? null;
+    edits[`${row.kind}:${row.id}:${day}`]?.status ??
+    row.marks?.[day] ??
+    (mode === 'day' ? (row.status ?? null) : null);
   const versionOf = (row: Row, day: string) =>
-    edits[`${row.kind}:${row.id}:${day}`]?.version ?? row.versions?.[day] ?? null;
+    edits[`${row.kind}:${row.id}:${day}`]?.version ??
+    row.versions?.[day] ??
+    (mode === 'day' ? (row.version ?? null) : null);
   const setMark = (row: Row, day: string, status: string | null) =>
     setEdits((old) => ({
       ...old,
@@ -195,6 +223,15 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
             <div role="status" className="feedback success">
               <Check size={18} />
               {flash}
+            </div>
+          )}
+          {lost > 0 && (
+            <div role="status" className="feedback warn">
+              <AlertCircle size={18} />
+              <span>{t('ops.scopeChanged').replace('{n}', i18n.n(lost))}</span>
+              <button type="button" className="btn compact" onClick={() => setLost(0)}>
+                {t('common.hide')}
+              </button>
             </div>
           )}
           {pending && (
@@ -663,7 +700,10 @@ function Finance({ data }: { data: Overview }) {
               <tbody>
                 {[...byCategory].map(([name, values]) => (
                   <tr key={name}>
-                    <td>{name}</td>
+                    {/* The category name is the office's own word and stays as it is written; the one
+                        name the server invents — a bill saved without a category — is a label, and it
+                        is translated like the rest of the sheet. */}
+                    <td>{tt(name)}</td>
                     <td>
                       <Money value={values.get('AFN') ?? 0} />
                     </td>

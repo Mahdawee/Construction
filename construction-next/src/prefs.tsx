@@ -20,6 +20,8 @@ import {
 
 interface PrefsApi {
   prefs: Preferences;
+  /** True once the office's stored copy has been read (or found to be unavailable). */
+  restored: boolean;
   i18n: I18n;
   update: (patch: Partial<Preferences>) => void;
   reset: () => void;
@@ -27,6 +29,7 @@ interface PrefsApi {
 
 const PrefsContext = createContext<PrefsApi>({
   prefs: DEFAULTS,
+  restored: false,
   i18n: createI18n(DEFAULTS),
   update: () => {},
   reset: () => {},
@@ -120,7 +123,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   }, []);
   const i18n = useMemo(() => createI18n(prefs), [prefs]);
   return (
-    <PrefsContext.Provider value={{ prefs, i18n, update, reset }}>
+    <PrefsContext.Provider value={{ prefs, restored, i18n, update, reset }}>
       <I18nContext.Provider value={i18n}>{children}</I18nContext.Provider>
     </PrefsContext.Provider>
   );

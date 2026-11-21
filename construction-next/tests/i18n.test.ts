@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
 import { accountKinds, marks, modules, roles, fieldFor } from '../shared/catalog';
 import { financeLines } from '../shared/finance';
@@ -33,6 +35,25 @@ test('every catalogue label has a Pashto and an English translation', () => {
   const missingEn = labels.filter((label) => !(label in EN_VOCAB));
   assert.deepEqual(missingPs, [], 'Pashto vocabulary is missing these labels');
   assert.deepEqual(missingEn, [], 'English vocabulary is missing these labels');
+});
+
+// Some labels are written where they are used — a column head inside a print sheet, the word on a
+// badge — and translated through the same vocabulary with `tt('…')`. They were the ones the catalogue
+// test could not see, so four of them (and every label of one new screen) stayed Dari on the English
+// and Pashto interface. Reading the screens makes the same contract cover them.
+test('every label written inside a screen is translated too', () => {
+  const dir = join(import.meta.dirname, '..', 'src');
+  const screens = readdirSync(dir).filter((f) => f.endsWith('.tsx'));
+  const labels = new Set<string>();
+  for (const file of screens) {
+    const text = readFileSync(join(dir, file), 'utf8');
+    for (const m of text.matchAll(/\btt\(\s*'([^']+)'/g)) labels.add(m[1]);
+  }
+  assert.ok(labels.size > 20, 'the screens still hold their own labels');
+  const missingPs = [...labels].filter((label) => !(label in PS_VOCAB));
+  const missingEn = [...labels].filter((label) => !(label in EN_VOCAB));
+  assert.deepEqual(missingPs, [], 'Pashto vocabulary is missing labels the screens write themselves');
+  assert.deepEqual(missingEn, [], 'English vocabulary is missing labels the screens write themselves');
 });
 
 test('a translated label is never left in Dari by accident', () => {
