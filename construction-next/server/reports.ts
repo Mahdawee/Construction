@@ -155,8 +155,18 @@ export async function accountSummary(sql: Sql, user: Actor, project: unknown, ac
  * row carries the mark of each day of the month. A day with no record is `null`, not a made-up status,
  * so the office can see what has not been marked yet and the payroll only counts what was saved.
  */
+/** Every project the reader may open, in the order the header lists them. */
+async function readableProjects(sql: Sql, user: Actor) {
+  return (await visibleProjects(sql, user)).map((p: Row) => Number(p.id));
+}
 export async function attendanceList(sql: Sql, user: Actor, q: Row) {
-  const p = await projectAccess(sql, user, q.project);
+  // `all` is the merged reading view: the same grid over every project the reader can open, with
+  // each person's project beside their name. Marks are per project (a person belongs to one project),
+  // so the merged grid is a report — the screen does not let it be edited, and a save always names
+  // the one project it belongs to.
+  const merged = q.project === 'all';
+  const p = merged ? 0 : await projectAccess(sql, user, q.project);
+  const scope = merged ? await readableProjects(sql, user) : [p];
   if (q.mode != null && q.mode !== 'month' && q.mode !== 'day') fail(400, 'نوع نمایش حاضری معتبر نیست.');
   // A month view that asked for a month must get that month or an error: silently answering with
   // today's single day would show an empty grid and look like a month with no attendance.
@@ -165,18 +175,25 @@ export async function attendanceList(sql: Sql, user: Actor, q: Row) {
   const { start, end, days } = monthly ? checkedMonth(q.month) : { ...dayRange(q), days: 1 };
   if (!monthly) {
     const rows = await sql.query(
-      `SELECT e.id,e.name,e.position,a.status,a.notes,a.version FROM employees e LEFT JOIN attendance a ON a.project_id=e.project_id AND a.employee_id=e.id AND a.entry_date=$2 WHERE e.project_id=$1 AND e.archived_at IS NULL AND e.status='active' ORDER BY e.id`,
-      [p, start],
+      `SELECT e.id,e.name,e.position,e.project_id,pr.name AS project_name,a.status,a.notes,a.version
+         FROM employees e JOIN projects pr ON pr.id=e.project_id
+         LEFT JOIN attendance a ON a.project_id=e.project_id AND a.employee_id=e.id AND a.entry_date=$2
+        WHERE e.project_id=ANY($1::integer[]) AND e.archived_at IS NULL AND e.status='active'
+        ORDER BY pr.name, e.id`,
+      [scope, start],
     );
     const machines = await sql.query(
-      `SELECT m.id,m.name,m.machine_type,m.status AS machine_status,ma.status,ma.notes,ma.version
-         FROM machinery m LEFT JOIN machine_attendance ma
+      `SELECT m.id,m.name,m.machine_type,m.project_id,pr.name AS project_name,m.status AS machine_status,ma.status,ma.notes,ma.version
+         FROM machinery m JOIN projects pr ON pr.id=m.project_id
+         LEFT JOIN machine_attendance ma
            ON ma.project_id=m.project_id AND ma.machine_id=m.id AND ma.entry_date=$2
-        WHERE m.project_id=$1 AND m.archived_at IS NULL AND m.status='active' ORDER BY m.id`,
-      [p, start],
+        WHERE m.project_id=ANY($1::integer[]) AND m.archived_at IS NULL AND m.status='active'
+        ORDER BY pr.name, m.id`,
+      [scope, start],
     );
     return {
       mode: 'day',
+      merged,
       date: start,
       rows: rows.map((r) => ({ ...r, kind: 'employee' })),
       machines: machines.map((r) => ({ ...r, kind: 'machine' })),
@@ -185,36 +202,37 @@ export async function attendanceList(sql: Sql, user: Actor, q: Row) {
   // The whole month in one round trip: workers with a map of day → mark, then machines the same way.
   const staff = await sql.query<Row>(
     `WITH base AS (
-       SELECT e.id,e.name,e.position,e.status AS employee_status,
+       SELECT e.id,e.name,e.position,e.project_id,pr.name AS project_name,e.status AS employee_status,
               COALESCE(jsonb_object_agg(to_char(a.entry_date,'YYYY-MM-DD'), a.status)
                 FILTER (WHERE a.entry_date IS NOT NULL), '{}'::jsonb) AS marks,
               COALESCE(jsonb_object_agg(to_char(a.entry_date,'YYYY-MM-DD'), a.version)
                 FILTER (WHERE a.entry_date IS NOT NULL), '{}'::jsonb) AS versions
-         FROM employees e
+         FROM employees e JOIN projects pr ON pr.id=e.project_id
          LEFT JOIN attendance a ON a.project_id=e.project_id AND a.employee_id=e.id AND a.entry_date BETWEEN $2 AND $3
-        WHERE e.project_id=$1 AND e.archived_at IS NULL AND e.status='active'
-        GROUP BY e.id
+        WHERE e.project_id=ANY($1::integer[]) AND e.archived_at IS NULL AND e.status='active'
+        GROUP BY e.id, pr.name
      )
-     SELECT * FROM base ORDER BY id`,
-    [p, start, end],
+     SELECT * FROM base ORDER BY project_name, id`,
+    [scope, start, end],
   );
   const machines = await sql.query<Row>(
     `WITH base AS (
-       SELECT m.id,m.name,m.machine_type,m.status AS machine_status,
+       SELECT m.id,m.name,m.machine_type,m.project_id,pr.name AS project_name,m.status AS machine_status,
               COALESCE(jsonb_object_agg(to_char(ma.entry_date,'YYYY-MM-DD'), ma.status)
                 FILTER (WHERE ma.entry_date IS NOT NULL), '{}'::jsonb) AS marks,
               COALESCE(jsonb_object_agg(to_char(ma.entry_date,'YYYY-MM-DD'), ma.version)
                 FILTER (WHERE ma.entry_date IS NOT NULL), '{}'::jsonb) AS versions
-         FROM machinery m
+         FROM machinery m JOIN projects pr ON pr.id=m.project_id
          LEFT JOIN machine_attendance ma ON ma.project_id=m.project_id AND ma.machine_id=m.id AND ma.entry_date BETWEEN $2 AND $3
-        WHERE m.project_id=$1 AND m.archived_at IS NULL AND m.status='active'
-        GROUP BY m.id
+        WHERE m.project_id=ANY($1::integer[]) AND m.archived_at IS NULL AND m.status='active'
+        GROUP BY m.id, pr.name
      )
-     SELECT * FROM base ORDER BY id`,
-    [p, start, end],
+     SELECT * FROM base ORDER BY project_name, id`,
+    [scope, start, end],
   );
   return {
     mode: 'month',
+    merged,
     month: String(q.month),
     days: dayList(start, days),
     rows: staff.map((r) => ({ ...r, kind: 'employee' })),
@@ -252,6 +270,9 @@ export async function saveAttendance(db: Database, user: Actor, q: Row, raw: unk
   const cells = b.cells;
   if (!Array.isArray(cells) || cells.length < 1 || cells.length > 6000)
     fail(400, 'تعداد خانه‌های حاضری باید بین ۱ و ۶۰۰۰ باشد.');
+  // A mark belongs to one person in one project. The merged grid is a report, so a save that names
+  // no single project is refused here with a sentence instead of failing on a missing id later.
+  if (q.project === 'all') fail(400, 'برای ثبت حاضری، یک پروژه را انتخاب کنید.');
   return db.transaction(async (sql) => {
     const p = await projectAccess(sql, user, q.project);
     const month = monthly ? checkedMonth(b.month) : null;

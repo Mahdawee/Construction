@@ -134,12 +134,7 @@ function App() {
             path="/m/:kind"
             element={<RecordRoute project={project} session={session} reload={() => reload()} />}
           />
-          <Route
-            path="/attendance"
-            element={
-              <Attendance project={typeof project === 'number' ? project : null} session={session} />
-            }
-          />
+          <Route path="/attendance" element={<Attendance project={project} session={session} />} />
           <Route
             path="/reports"
             element={<Reports key={String(project)} project={project} session={session} />}

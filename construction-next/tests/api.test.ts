@@ -902,6 +902,55 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       await json('GET', `/api/data/expenses/${row.id}?project=${row.project_id}`, 200, admin);
     });
 
+    // Attendance is the one grid that reads across projects: a person belongs to the project that
+    // employs them, so the merged grid is a report over every project the reader may open, and a
+    // mark is still written in exactly one project.
+    await t.test('attendance reads across projects but is recorded in one', async () => {
+      const staff = (project: number, name: string) =>
+        json('POST', `/api/data/employees?project=${project}`, 201, admin, {
+          data: {
+            name,
+            identity_no: `QA-${name}`,
+            position: 'کارگر',
+            hire_date: '2026-01-01',
+            salary: '10000',
+            status: 'active',
+          },
+        });
+      const a = await staff(p1, 'کارمند یکم');
+      const b = await staff(p2, 'کارمند دوم');
+      const month = '2026-05';
+      const merged = await json('GET', `/api/attendance?project=all&mode=month&month=${month}`, 200, admin);
+      assert.equal(merged.merged, true);
+      const named = merged.rows.filter((r: Row) => [a.id, b.id].includes(r.id));
+      assert.deepEqual(
+        named.map((r: Row) => r.project_id).sort(),
+        [p1, p2].sort(),
+        'both projects are in the one grid',
+      );
+      // The grid is the whole, and the per-project grids are its parts.
+      let parts = 0;
+      for (const id of [p1, p2])
+        parts += (await json('GET', `/api/attendance?project=${id}&mode=month&month=${month}`, 200, admin))
+          .rows.length;
+      assert.equal(merged.rows.length, parts, 'the merged grid is the sum of the projects');
+      // A mark needs a project: the merged scope refuses with a sentence instead of failing later.
+      const refused = await send('POST', '/api/attendance?project=all', admin, {
+        mode: 'day',
+        date: '2026-05-04',
+        cells: [{ kind: 'employee', id: a.id, status: 'present', version: null }],
+      });
+      assert.equal(refused.statusCode, 400);
+      assert.match(JSON.parse(refused.body).error, /پروژه/);
+      // And one project still records normally.
+      const saved = await json('POST', `/api/attendance?project=${p1}`, 200, admin, {
+        mode: 'day',
+        date: '2026-05-04',
+        cells: [{ kind: 'employee', id: a.id, status: 'present', version: null }],
+      });
+      assert.equal(saved.saved, 1);
+    });
+
     await t.test('the undo log turns away a project it cannot filter by', async () => {
       // The log filters by project in the query text, so anything that is not a project id has to be
       // refused before it is spliced in: `all` used to reach the database as NaN and answer 500,

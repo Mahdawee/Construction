@@ -1,6 +1,16 @@
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { BookOpenCheck, CalendarDays, Check, Download, FileText, Printer, Save, Truck } from 'lucide-react';
+import {
+  BookOpenCheck,
+  CalendarDays,
+  Check,
+  Download,
+  FileText,
+  Layers,
+  Printer,
+  Save,
+  Truck,
+} from 'lucide-react';
 import { accountKinds, canWrite, marks, modules } from '../shared/catalog';
 import { formatFixed, today } from '../shared/values';
 import { api, message, query, scopeValue, useRemote, type Row, type Scope, type Session } from './api';
@@ -48,15 +58,21 @@ const nextMark = (current: string | null | undefined) => {
 type Cell = { status: string | null; version: number | null };
 type Grid = {
   mode: string;
+  /** The grid covers every project the reader may open: a report, not a place to mark people. */
+  merged?: boolean;
   date?: string;
   month?: string;
   days?: { date: string; weekday: number }[];
   rows: Row[];
   machines: Row[];
 };
-export function Attendance({ project, session }: { project: number | null; session: Session }) {
+export function Attendance({ project, session }: { project: Scope; session: Session }) {
   const i18n = useI18n();
   const { t, tt } = i18n;
+  // One project is a workplace to mark; every project is a report over all of them. A person's mark
+  // belongs to the project that employes them, so the merged grid is read-only by design.
+  const merged = project === 'all';
+  const single = typeof project === 'number' ? project : null;
   const [mode, setMode] = useState('month'),
     [date, setDate] = useState(today()),
     [month, setMonth] = useState(today().slice(0, 7)),
@@ -66,7 +82,7 @@ export function Attendance({ project, session }: { project: number | null; sessi
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [flash, setFlash] = useState('');
-  const editable = canWrite(session.user!.role);
+  const editable = canWrite(session.user!.role) && !merged;
   // Moving to another month, day or project starts a fresh grid, so any mark typed but not yet
   // saved would vanish without a word. The grid is held until the reader says which they meant.
   const [pending, setPending] = useState<null | (() => void)>(null);
@@ -81,7 +97,7 @@ export function Attendance({ project, session }: { project: number | null; sessi
     next();
   };
   const r = useRemote<Grid>(
-    project && (mode === 'day' ? date : month)
+    project !== null && (mode === 'day' ? date : month)
       ? '/api/attendance' + query({ project, date, mode, month })
       : null,
     rev,
@@ -122,7 +138,7 @@ export function Attendance({ project, session }: { project: number | null; sessi
         return { kind, id, status: cell.status, date: day, version: cell.version };
       });
       const data = await api<{ saved: number; cleared: number }>(
-        '/api/attendance' + query({ project }),
+        '/api/attendance' + query({ project: single }),
         'POST',
         { mode, month, date, cells },
       );
@@ -148,17 +164,23 @@ export function Attendance({ project, session }: { project: number | null; sessi
         title={t('ops.attendanceTitle')}
         detail={t('ops.attendanceHint')}
         actions={
-          editable && project ? (
+          editable && single ? (
             <button className="btn primary" disabled={busy || !dirty} onClick={() => void save()}>
               <Save size={18} /> {busy ? t('common.saving') : t('ops.saveAttendance')}
             </button>
           ) : null
         }
       />
-      {!project ? (
+      {project === null ? (
         <NoProject />
       ) : (
         <>
+          {merged && (
+            <div className="scope-note" role="status">
+              <Layers size={16} />
+              <span>{t('ops.attendanceMerged')}</span>
+            </div>
+          )}
           {error && (
             <ErrorBox
               text={error}
@@ -296,6 +318,7 @@ export function Attendance({ project, session }: { project: number | null; sessi
                 <table>
                   <thead>
                     <tr>
+                      {merged && <th>{t('records.project')}</th>}
                       <th>{t('ops.attendanceRow')}</th>
                       <th>{t('ops.position')}</th>
                       <th>{t('ops.status')}</th>
@@ -305,6 +328,7 @@ export function Attendance({ project, session }: { project: number | null; sessi
                   <tbody>
                     {[...(r.data?.rows ?? []), ...(r.data?.machines ?? [])].map((p) => (
                       <tr key={`${p.kind}-${p.id}`}>
+                        {merged && <td>{p.project_name ?? '—'}</td>}
                         <td>
                           <b>{p.name}</b>
                         </td>
@@ -343,6 +367,7 @@ export function Attendance({ project, session }: { project: number | null; sessi
                 <table className="att-grid">
                   <thead>
                     <tr>
+                      {merged && <th className="att-name">{t('records.project')}</th>}
                       <th className="att-name">{t('ops.attendanceRow')}</th>
                       {days.map((d) => (
                         <th
@@ -360,6 +385,7 @@ export function Attendance({ project, session }: { project: number | null; sessi
                   <tbody>
                     {r.data?.rows.length ? (
                       <tr className="att-group">
+                        {merged && <td className="att-name" />}
                         <td className="att-name">{t('ops.staffGroup')}</td>
                         <td colSpan={days.length} />
                         <td className="att-total" />
@@ -370,6 +396,7 @@ export function Attendance({ project, session }: { project: number | null; sessi
                         key={`e-${p.id}`}
                         row={p}
                         days={days}
+                        merged={merged}
                         editable={editable}
                         markOf={markOf}
                         cycle={cycle}
@@ -385,6 +412,7 @@ export function Attendance({ project, session }: { project: number | null; sessi
                     ))}
                     {r.data?.machines.length ? (
                       <tr className="att-group">
+                        {merged && <td className="att-name" />}
                         <td className="att-name">{t('ops.machineGroup')}</td>
                         <td colSpan={days.length} />
                         <td className="att-total" />
@@ -395,6 +423,7 @@ export function Attendance({ project, session }: { project: number | null; sessi
                         key={`m-${p.id}`}
                         row={p}
                         days={days}
+                        merged={merged}
                         editable={editable}
                         markOf={markOf}
                         cycle={cycle}
@@ -427,6 +456,7 @@ const weekdayShort = (name: string) => name.replace(/\u200c/g, '').slice(0, 2);
 function AttendanceRow({
   row,
   days,
+  merged,
   editable,
   markOf,
   cycle,
@@ -435,6 +465,7 @@ function AttendanceRow({
 }: {
   row: Row;
   days: { date: string; weekday: number }[];
+  merged: boolean;
   editable: boolean;
   markOf: (row: Row, day: string) => string | null;
   cycle: (row: Row, day: string) => void;
@@ -445,6 +476,7 @@ function AttendanceRow({
   const present = days.filter((d) => markOf(row, d.date) === 'present').length;
   return (
     <tr>
+      {merged && <td className="att-name">{row.project_name ?? '—'}</td>}
       <td className="att-name">
         <b>{row.name}</b>
         <small>
@@ -504,6 +536,11 @@ function AttendanceRow({
 function Finance({ data }: { data: Overview }) {
   const { t, tt } = useI18n();
   const read = financeReader(data.totals);
+  // One project is one book. More than one is the merged sheet, and then the figures above are the
+  // sum of the projects — which is right only because no document may name another project's account
+  // (the schema enforces it with a composite key), so no riyal is counted in two books. The table
+  // below spells the same figures out project by project, so the sum can be checked line by line.
+  const merged = data.projects.length > 1;
   const byCategory = new Map<string, Map<string, string>>();
   for (const r of data.categories) {
     if (!byCategory.has(r.name)) byCategory.set(r.name, new Map());
@@ -537,6 +574,50 @@ function Finance({ data }: { data: Overview }) {
           </tbody>
         </table>
       </div>
+      {merged && (
+        <div className="table-scroll">
+          <h3>{t('ops.everyProject')}</h3>
+          <p className="help">{t('ops.everyProjectHint')}</p>
+          <table>
+            <thead>
+              <tr>
+                <th>{t('dashboard.colProject')}</th>
+                <th>{t('dashboard.receipts')}</th>
+                <th>{t('dashboard.expenses')}</th>
+                <th>{t('dashboard.balance')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.projects.map((p) => (
+                <tr key={p.id}>
+                  <td>{p.name}</td>
+                  <td>
+                    <Money value={read('receipt', 'AFN', p.id)} />
+                  </td>
+                  <td>
+                    <Money value={read('expense', 'AFN', p.id)} />
+                  </td>
+                  <td>
+                    <Money value={read('balance', 'AFN', p.id)} />
+                  </td>
+                </tr>
+              ))}
+              <tr className="total-row">
+                <td>{t('ops.allProjectsSheet')}</td>
+                <td>
+                  <Money value={read('receipt', 'AFN')} />
+                </td>
+                <td>
+                  <Money value={read('expense', 'AFN')} />
+                </td>
+                <td>
+                  <Money value={read('balance', 'AFN')} />
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      )}
       <div className="finance-breakdown">
         <div>
           <h3>{t('ops.advanceByType')}</h3>

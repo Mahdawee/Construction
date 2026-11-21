@@ -1423,6 +1423,17 @@ export async function buildApp(db: Database, opts: AppOptions) {
               ])
               .commit();
           }
+        // The merged sheet also carries the sum itself, beside the project-by-project figures it
+        // sums: a reader who adds the lines above can see the total agree with them.
+        if (model.projects.length > 1)
+          for (const [key, label] of financeLines)
+            sheet
+              .addRow([
+                'همهٔ پروژه‌ها (مدغم)',
+                label,
+                ...currencies.map(([c]) => asNumber(String(read(key, c)))),
+              ])
+              .commit();
         sheet.commit();
         const categories = workbookSheet(book, 'کتگوری‌های مصرف', ['کتگوری', 'واحد پولی', 'مصرف تأییدشده']);
         for (const r of model.categories)

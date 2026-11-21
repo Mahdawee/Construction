@@ -356,6 +356,8 @@ export const fa = {
   'ops.weekday.4': 'پنجشنبه',
   'ops.weekday.5': 'جمعه',
   'ops.weekday.6': 'شنبه',
+  'ops.attendanceMerged':
+    'این جدول حاضری همهٔ پروژه‌ها را یک‌جا نشان می‌دهد و برای دیدن است. برای ثبت یا اصلاح حاضری، از انتخاب‌گر بالای صفحه یک پروژه را برگزینید.',
   'ops.gridHint': 'روی هر روز کلیک کنید تا حالت عوض شود؛ کلیک راست یک حالت عقب می‌رود.',
   'ops.daily': 'ثبت روزانه',
   'ops.monthly': 'راپور ماهانه',
@@ -377,6 +379,9 @@ export const fa = {
   'ops.statementLine': 'شرح صورت‌حساب',
   'ops.afn': 'افغانی',
   'ops.usd': 'دالر',
+  'ops.everyProject': 'همان ارقام، پروژه به پروژه',
+  'ops.everyProjectHint':
+    'ستون بالا مجموع است. این جدول همان مجموع را به تفکیک هر پروژه نشان می‌دهد، تا سطر به سطر قابل بررسی باشد. هیچ سند این برنامه نمی‌تواند به حساب پروژهٔ دیگر اشاره کند، پس هر افغانی فقط یک بار شمرده می‌شود.',
   'ops.advanceByType': 'پیش‌پرداخت بر اساس نوع کهاته',
   'ops.accountType': 'نوع حساب',
   'ops.expensesByCategory': 'مصارف تأییدشده بر اساس کتگوری',
@@ -1102,6 +1107,8 @@ export const ps: Dict = {
   'ops.weekday.4': 'پنجشنبه',
   'ops.weekday.5': 'جمعه',
   'ops.weekday.6': 'شنبه',
+  'ops.attendanceMerged':
+    'دا جدول د ټولو پروژو حاضرۍ یوځای ښیي او د کتلو لپاره دی. د حاضرۍ ثبت یا سمون لپاره د پاڼې له پورتني ټاکونکي یوه پروژه وټاکئ.',
   'ops.gridHint': 'پر هرې ورځې کلیک وکړئ چې حالت بدل شي؛ ښي کلیک یو حالت شاته بېرته ځي.',
   'ops.daily': 'ورځنی ثبت',
   'ops.monthly': 'میاشتنی راپور',
@@ -1123,6 +1130,9 @@ export const ps: Dict = {
   'ops.statementLine': 'د بیل شرح',
   'ops.afn': 'افغانۍ',
   'ops.usd': 'ډالر',
+  'ops.everyProject': 'همدا ارقام، پروژه په پروژه',
+  'ops.everyProjectHint':
+    'پورتنۍ مجموعه ده. دا جدول همدا مجموعه هرې پروژې له مخې ښیي، تر څو کرښه په کرښه وګورئ. د دې پروګرام هېڅ سند د بلې پروژې حساب ته اشاره نه شي کولی، نو هر افغاني یوازې یو ځل شمېرل کېږي.',
   'ops.advanceByType': 'پیش‌تادیه د کهاتې ډول له مخې',
   'ops.accountType': 'د حساب ډول',
   'ops.expensesByCategory': 'تایید شوي لګښتونه د کټګورۍ له مخې',
@@ -1823,6 +1833,8 @@ export const en: Dict = {
   'ops.weekday.4': 'Thu',
   'ops.weekday.5': 'Fri',
   'ops.weekday.6': 'Sat',
+  'ops.attendanceMerged':
+    'This grid shows attendance for every project together, for reading. To record or correct a mark, choose a single project in the selector above.',
   'ops.gridHint': 'Click a day to move it to the next mark; right-click goes back one.',
   'ops.daily': 'Daily entry',
   'ops.monthly': 'Monthly report',
@@ -1844,6 +1856,9 @@ export const en: Dict = {
   'ops.statementLine': 'Statement line',
   'ops.afn': 'Afghani',
   'ops.usd': 'Dollar',
+  'ops.everyProject': 'The same figures, project by project',
+  'ops.everyProjectHint':
+    "The table above is the sum. This one shows that same sum for each project, so it can be checked line by line. No document in this app can name another project's account, so no riyal is counted twice.",
   'ops.advanceByType': 'Advances by kahta type',
   'ops.accountType': 'Account type',
   'ops.expensesByCategory': 'Approved expenses by category',
