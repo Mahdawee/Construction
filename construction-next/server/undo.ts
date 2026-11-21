@@ -225,10 +225,7 @@ export async function undoApply(sql: Sql, user: Actor, activityId: number) {
         [restored.account_id, restored.project_id],
       );
       if (!account || account.archived_at)
-        fail(
-          409,
-          'حساب این سند بایگانی شده است؛ نخست حساب را از سابقه بازگردانید، سپس سند را.',
-        );
+        fail(409, 'حساب این سند بایگانی شده است؛ نخست حساب را از سابقه بازگردانید، سپس سند را.');
     }
     await sql.query('UPDATE deleted_records SET restored_at=now() WHERE activity_id=$1', [activityId]);
     // Money documents come back into the ledger exactly as they were: the posting is rebuilt from the
