@@ -3,7 +3,15 @@ import { promisify } from 'node:util';
 import type { FastifyRequest, FastifyReply } from 'fastify';
 import type { Role } from '../shared/catalog';
 import { canArchive, canWrite } from '../shared/catalog';
-import { digits, isDate, maxPageSize, normalizeText, monthRange } from '../shared/values';
+import {
+  digits,
+  isDate,
+  maxPageSize,
+  monthRange,
+  normalizeText,
+  passwordMaxLength,
+  passwordMinLength,
+} from '../shared/values';
 import { audit, type Sql } from './db';
 
 export class AppError extends Error {
@@ -87,8 +95,8 @@ export interface Actor {
 }
 const scryptAsync = promisify(scrypt);
 export async function hashPassword(p: unknown) {
-  if (typeof p !== 'string' || p.length < 12 || p.length > 160)
-    return fail(400, 'رمز عبور باید بین ۱۲ تا ۱۶۰ کاراکتر باشد.');
+  if (typeof p !== 'string' || p.length < passwordMinLength || p.length > passwordMaxLength)
+    return fail(400, `رمز عبور باید بین ${passwordMinLength} تا ${passwordMaxLength} کاراکتر باشد.`);
   const salt = randomBytes(16).toString('hex');
   const key = (await scryptAsync(p, salt, 64)) as Buffer;
   return `${salt}:${key.toString('hex')}`;

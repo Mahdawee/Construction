@@ -27,6 +27,7 @@ import {
 } from './ui';
 import { useI18n, type Key, type Lang, type Translate } from './i18n';
 import { auditActionLabel, auditEntityLabel, type AuditEntity } from '../shared/audit';
+import { passwordMaxLength, passwordMinLength } from '../shared/values';
 
 // The activity log stores stable machine keys (`create`, `login_failed`, `auth`, …); the wording
 // comes from the shared table and the server's Dari label is only a fallback for a key this build
@@ -131,7 +132,8 @@ function UserForm({
               {t('admin.password')} {row ? t('admin.passwordKeep') : ''}
               <PasswordField
                 autoComplete="new-password"
-                minLength={12}
+                minLength={passwordMinLength}
+                maxLength={passwordMaxLength}
                 required={!row}
                 title={t('admin.passwordRule')}
                 value={data.password ?? ''}
@@ -868,6 +870,7 @@ export function Profile({ session, onReload }: { session: Session; onReload: () 
                 {t('admin.currentPassword')}
                 <PasswordField
                   autoComplete="current-password"
+                  maxLength={passwordMaxLength}
                   required={!!d.password}
                   value={d.currentPassword ?? ''}
                   onChange={(next) => update('currentPassword', next)}
@@ -877,7 +880,8 @@ export function Profile({ session, onReload }: { session: Session; onReload: () 
                 {t('admin.newPassword')}
                 <PasswordField
                   autoComplete="new-password"
-                  minLength={12}
+                  minLength={passwordMinLength}
+                  maxLength={passwordMaxLength}
                   title={t('admin.passwordRule')}
                   value={d.password ?? ''}
                   onChange={(next) => update('password', next)}

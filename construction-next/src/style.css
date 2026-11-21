@@ -1742,15 +1742,30 @@ td .money small {
    The browser's own eye is switched off on purpose: Chrome and Edge draw it only while the field is
    focused and non-empty, so it appeared once and then vanished — the reader who wanted to check what
    they had typed found no button at all. One control of our own, in the same place in every state. */
+/* The wrapper is pinned to the direction the field itself was given, whatever the page's direction
+   is. The input is `dir="ltr"` (a password is Latin), so its `padding-inline-end` resolves to the
+   *right*; the eye used to sit in a wrapper that followed the page's rtl, so its `inset-inline-end`
+   resolved to the *left*. The reserved 42px and the button were on opposite sides, and the dots ran
+   underneath the icon. Both now resolve in the same frame, which is the whole fix. */
 .password-field {
   position: relative;
   display: block;
   min-width: 0;
+  direction: ltr;
+}
+/* Anything that is not the field itself takes the page's direction back, so an RTL office still reads
+   «رمز عبور» and the Caps Lock hint from the right. `inherit` reads the direction from the ancestor
+   that set it on the page (the document), whereas `initial` means ltr — which silently forces any
+   label that ever gets rendered inside this wrapper into English reading order. */
+.password-field > :not(input, .password-eye) {
+  direction: inherit;
 }
 .password-field input {
   inline-size: 100%;
   /* Room for the eye, on the tail of the line, whichever side that is. */
   padding-inline-end: 42px;
+  /* The field starts at the same end as its label, in the office's own direction. */
+  text-align: start;
 }
 .password-field input::-ms-reveal,
 .password-field input::-ms-clear {
@@ -1759,6 +1774,9 @@ td .money small {
 .password-eye {
   position: absolute;
   inset-block: 0;
+  /* Explicitly ltr like the field it sits in: the rule above hands the page's direction back to
+     every other child, and the button must keep resolving `inline-end` to the right. */
+  direction: ltr;
   inset-inline-end: 0;
   inline-size: 40px;
   display: grid;
@@ -2227,9 +2245,15 @@ body:has(.dialog[open]) {
   position: relative;
   min-width: 0;
 }
+/* A picker's text can be a name in Dari or a serial in Latin, so the field keeps the page's
+   direction — but the clear button and the room reserved for it must agree on which side that is.
+   The button is 22px wide at 4px from the edge, so 30px of padding is what it actually needs; the
+   26px it had left the last character of a long name sitting under the X. The button keeps its own
+   22px height and centres itself with `margin-block: auto`, so it sits on the line rather than
+   stretching over the field. */
 .picker input {
   width: 100%;
-  padding-inline-end: 26px;
+  padding-inline-end: 30px;
 }
 .picker.needed input {
   border-color: color-mix(in srgb, var(--danger) 45%, var(--line));

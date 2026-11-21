@@ -48,6 +48,18 @@ export function roundDiv(n: bigint, d: bigint): bigint {
  * server so the picker can never offer a size the API would refuse (the API caps a page at 100 and
  * says so), and the same list is used everywhere so «۵۰» means fifty rows on every screen.
  */
+/**
+ * Password length, stated once.
+ *
+ * Eight characters is the floor the office asked for: long enough that a hand-typed phrase is
+ * meaningfully better than a word, short enough that a worker on a shared terminal will actually set
+ * one instead of writing it on the monitor. The form and the server read the same number, so a field
+ * that accepts a password can never be refused by the check behind it.
+ */
+export const passwordMinLength = 8;
+/** The column is `text`; this is a sanity cap on a pasted blob, not a security limit. */
+export const passwordMaxLength = 160;
+
 export const pageSizes = [25, 50, 100] as const;
 export type PageSize = (typeof pageSizes)[number];
 export const defaultPageSize: PageSize = 25;

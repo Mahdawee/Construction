@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import type { LicenseStatus } from '../shared/licensing';
+import { passwordMaxLength, passwordMinLength } from '../shared/values';
 import { api, message } from './api';
 import { Brand, ErrorBox, Loading, PasswordField } from './ui';
 import { useI18n } from './i18n';
@@ -530,8 +531,8 @@ export function FirstAdmin({ reload }: { reload: () => Promise<void> }) {
               name="password"
               label={t('firstAdmin.password')}
               autoComplete="new-password"
-              minLength={12}
-              maxLength={160}
+              minLength={passwordMinLength}
+              maxLength={passwordMaxLength}
               required
             />
           </label>
@@ -541,8 +542,8 @@ export function FirstAdmin({ reload }: { reload: () => Promise<void> }) {
               name="repeat"
               label={t('firstAdmin.repeat')}
               autoComplete="new-password"
-              minLength={12}
-              maxLength={160}
+              minLength={passwordMinLength}
+              maxLength={passwordMaxLength}
               required
             />
           </label>

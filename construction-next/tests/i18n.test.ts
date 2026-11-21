@@ -236,3 +236,35 @@ test('every server message speaks Pashto and English', async () => {
   );
   assert.ok(wrappers.length <= 3, `unexpected untranslated wrappers: ${wrappers.join(' | ')}`);
 });
+
+// The check above reads only single-quoted messages. Every field check in the guard builds its
+// sentence in a template literal — `${label} معتبر نیست.` — and those were never collected, so two
+// families of error went out in Dari to a Pashto or English reader: the shared length and number
+// rules, and the per-field sentences the record form builds from `f.label`. The sentence is
+// translated by its frame and its label, so the test renders it the way the guard does.
+test('a sentence built around a field label is translated in all three languages', () => {
+  const files = readdirSync('./server').filter((f) => f.endsWith('.ts'));
+  const shapes = new Set<string>();
+  for (const file of files) {
+    const text = readFileSync('./server/' + file, 'utf8');
+    // Only a sentence in *message* position: the argument of `fail(...)` or of `new AppError(...)`.
+    // Dari text elsewhere is a document the office prints (a ledger description, a sheet column
+    // head), which is data rather than an error, and is not translated by this table.
+    for (const m of text.matchAll(
+      /(?:fail\(\s*\d{3}\s*,|new AppError\(\s*\d{3}\s*,)\s*`([^`]*\$\{[^`]*)`/g,
+    )) {
+      shapes.add(m[1].replace(/\$\{[^}]*\}/g, 'X'));
+    }
+  }
+  assert.ok(shapes.size > 5, `only ${shapes.size} built messages were found`);
+  // A template is rendered twice: a frame may require a number where another expects a name, and the
+  // test cannot know which. A sentence counts as translated when one rendering answers in both
+  // languages; a rendering that is refused is not evidence either way.
+  const untranslated = [...shapes].filter((shape) =>
+    ['3', 'X'].every((fill) => {
+      const sentence = shape.split('X').join(fill);
+      return say('ps', sentence) === sentence || say('en', sentence) === sentence;
+    }),
+  );
+  assert.deepEqual(untranslated, [], 'built sentences with no Pashto or English form');
+});

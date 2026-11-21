@@ -2,9 +2,11 @@
 // The browser sends the interface language with every request, and the error handler replays the
 // same sentence in that language — one catalogue, no duplicated validation logic.
 
+import { EN_VOCAB, PS_VOCAB } from '../src/i18n/vocab';
+
 export type ServerLang = 'fa' | 'ps' | 'en';
 
-const ps: Record<string, string> = {
+const psMessages: Record<string, string> = {
   'اجازهٔ بایگانی این رکورد را ندارید.': 'دې ریکارډ د ارشیف کولو اجازه نلرئ.',
   'این بخش وجود ندارد.': 'دا برخه نشته.',
   'این راپور وجود ندارد.': 'دا راپور نشته.',
@@ -25,7 +27,10 @@ const ps: Record<string, string> = {
   'دسترسی شما فقط برای مشاهده است.': 'ستاسو لاسرسی یوازې د کتلو دی.',
   'دسترسی مدیریت شما تغییر کرده است.': 'ستاسو د مدیریت لاسرسی بدل شوی دی.',
   'دورهٔ آزمایشی فقط در نصب محلی در دسترس است.': 'ازموینه‌ای موده یوازې په محلي نصب کې ده.',
-  'رمز عبور باید بین ۱۲ تا ۱۶۰ کاراکتر باشد.': 'پاسورډ باید له ۱۲ تر ۱۶۰ توري وي.',
+  // The guard builds this sentence from the shared limits, so the key carries the digits it
+  // actually produces (Latin), not the Persian digits a reader would like to see: a key that
+  // does not match the sentence is simply not found, and the Pashto reader gets Dari instead.
+  'رمز عبور باید بین 8 تا 160 کاراکتر باشد.': 'پاسورډ باید له ۸ تر ۱۶۰ توري وي.',
   'رمز فعلی نادرست است.': 'اوسنی پاسورډ سم نه دی.',
   'روزهای قابل پرداخت نباید از تعداد روزهای ماه بیشتر باشد.':
     'د تادیې وړ ورځې دې د میاشتې له ورځو ډېرې نه وي.',
@@ -139,7 +144,7 @@ const ps: Record<string, string> = {
   'یک خانه دو بار فرستاده شده است.': 'یوه خانه دوه ځله لېږل شوې ده.',
 };
 
-const en: Record<string, string> = {
+const enMessages: Record<string, string> = {
   'اجازهٔ بایگانی این رکورد را ندارید.': 'You may not archive this record.',
   'این بخش وجود ندارد.': 'This section does not exist.',
   'این راپور وجود ندارد.': 'That report does not exist.',
@@ -160,7 +165,7 @@ const en: Record<string, string> = {
   'دسترسی شما فقط برای مشاهده است.': 'You have read-only access.',
   'دسترسی مدیریت شما تغییر کرده است.': 'Your administrator access has changed.',
   'دورهٔ آزمایشی فقط در نصب محلی در دسترس است.': 'The trial is only available in a local installation.',
-  'رمز عبور باید بین ۱۲ تا ۱۶۰ کاراکتر باشد.': 'The password must be 12 to 160 characters.',
+  'رمز عبور باید بین 8 تا 160 کاراکتر باشد.': 'The password must be 8 to 160 characters.',
   'رمز فعلی نادرست است.': 'The current password is wrong.',
   'روزهای قابل پرداخت نباید از تعداد روزهای ماه بیشتر باشد.':
     'Payable days cannot exceed the number of days in the month.',
@@ -312,6 +317,117 @@ const extra: Record<string, [string, string]> = {
   'فایل ناشناس': ['ناسم فایل', 'Unknown file'],
 };
 
+/**
+ * The wrapper sentences the field checks are built from.
+ *
+ * `text(v, 180, f.label)` and friends cannot be looked up as one sentence: the label inside them is
+ * the catalogue's Dari and the sentence around it is the guard's own, so no table of whole sentences
+ * can hold them. They are translated in two pieces instead — the label comes from the interface
+ * vocabulary (`src/i18n/vocab.ts`, the same words the form shows above the field), and the frame
+ * around it is below. The frame is anchored so it cannot swallow a label that happens to end in a
+ * shared word: `د مدیر نوم را وارد کنید.` is a sentence of its own and stays untranslated as a whole.
+ */
+const framePatterns: [RegExp, [string, string]][] = [
+  [
+    /^(.+): عدد یا تعداد اعشار معتبر نیست\.$/,
+    ['په $1 کې عدد یا د اعشارو شمېره سمه نه ده.', '$1: the number or its decimal places are not valid.'],
+  ],
+  [
+    /^(.+) باید به صورت متن عددی معتبر وارد شود\.$/,
+    ['$1 باید د سم عددي متن په توګه ولیکل شي.', '$1 must be entered as a valid numeric value.'],
+  ],
+  [
+    /^(.+) خارج از محدودهٔ مجاز است\.$/,
+    ['$1 له اجازه‌ورې حد څخه بهر دی.', '$1 is outside the allowed range.'],
+  ],
+  [/^(.+) بیش‌ازحد طولانی یا نامعتبر است\.$/, ['$1 ډېر اوږد یا ناسم دی.', '$1 is too long or not valid.']],
+  [
+    /^(.+) در این پروژه معتبر نیست\.$/,
+    ['$1 په دې پروژه کې معتبر نه دی.', '$1 is not valid in this project.'],
+  ],
+  [/^(.+) باید بزرگ‌تر از صفر باشد\.$/, ['$1 باید له صفر څخه لوی وي.', '$1 must be greater than zero.']],
+  [/^(.+) را وارد کنید\.$/, ['$1 ولیکئ.', 'Enter $1.']],
+  [/^(.+) معتبر نیست\.$/, ['$1 معتبر نه دی.', '$1 is not valid.']],
+  // The sentence carries a bare number, so it has its own frame rather than the label machinery.
+  // The limits are interpolated from the shared constants, so the sentence must be recognised for any
+  // numbers, not only the ones it happens to be today.
+  [
+    /^رمز عبور باید بین (\d+) تا (\d+) کاراکتر باشد\.$/,
+    ['پاسورډ باید له $1 تر $2 توري وي.', 'The password must be $1 to $2 characters.'],
+  ],
+  [
+    /^تعداد ردیف نباید بیشتر از (\d+) باشد\.$/,
+    ['د ردیفو شمېر دې له $1 څخه ډېر نه وي.', 'The page cannot hold more than $1 rows.'],
+  ],
+  // The sheet checks name the row they stopped at and then their own reason. The reason may itself be
+  // a label from the catalogue or a sentence this file already knows, so it is translated first and
+  // the row is put in front of it.
+  [
+    /^ردیف (\d+): (.+) را وارد کنید\. این ستون در برگه خالی است و پر کردنش با مقدار پیش‌فرض، سند را بی‌آنکه کسی بداند عوض می‌کند\.$/,
+    [
+      '$1 کرښه: $2 ولیکئ. دا ستون په پاڼه کې تش دی او په خپل سریښ ارزش ډکول سند بې‌خبره بدلوي.',
+      'Row $1: enter $2. The column is empty in the sheet, and filling it with a default would change the document without anyone noticing.',
+    ],
+  ],
+  [
+    /^ردیف (\d+): (.+) «(.+)» در این پروژه پیدا نشد\.$/,
+    ['$1 کرښه: $2 «$3» په دې پروژه کې ونه موندل شو.', 'Row $1: $2 "$3" was not found in this project.'],
+  ],
+  [
+    /^ردیف (\d+): (.+) نمبر سند را خالی بگذارید تا خودکار شمرده شود\.$/,
+    [
+      '$1 کرښه: $2 د سند نمبر تش پرېږدئ چې پخپله وشمېرل شي.',
+      'Row $1: $2 leave the document number empty so it is counted automatically.',
+    ],
+  ],
+  // The plain «row N: reason» form comes last: it matches anything, so the frames above must be
+  // tried first or they would never be reached.
+  [/^ردیف (\d+): (.+)$/, ['$1 کرښه: $2', 'Row $1: $2']],
+  [
+    /^این ستون‌ها در برگه نیستند: (.+)\. عنوان ستون‌ها را از «قالب ورودی» بردارید\.$/,
+    [
+      'دا ستونونه په پاڼه کې نشته: $1. د ستونونو سرلیکونه له «د ننوتلو بڼه» واخلئ.',
+      'These columns are not in the sheet: $1. Take the column headings from the import template.',
+    ],
+  ],
+];
+
+/**
+ * A sentence the guard does not know, translated through its frame and its label.
+ * Returns null when neither piece recognises it, so `say` can fall back as before.
+ */
+function fromParts(lang: Exclude<ServerLang, 'fa'>, text: string): string | null {
+  // The guard builds these sentences on every save; the answer never changes, so it is kept.
+  const key = lang + '\u0000' + text;
+  const hit = partCache.get(key);
+  if (hit !== undefined) return hit;
+  let answer: string | null = null;
+  for (const [pattern, [psText, enText]] of framePatterns) {
+    const m = pattern.exec(text);
+    if (!m) continue;
+    const label = (lang === 'ps' ? PS_VOCAB : EN_VOCAB)[m[1]] ?? m[1];
+    // A nested reason (a row sentence around a database message) is translated before it is used.
+    const inner = (n: number) => {
+      if (n === 1) return label;
+      const raw = m[n] ?? '';
+      // A quoted reference is a name the sheet typed, not a sentence: it is shown as written.
+      return n === 3 ? raw : ((lang === 'ps' ? PS_VOCAB : EN_VOCAB)[raw] ?? raw);
+    };
+    const value = (n: number) => {
+      const raw = inner(n);
+      if (n === 1) return raw;
+      const nested = extra[raw];
+      if (nested) return lang === 'ps' ? nested[0] : nested[1];
+      return (lang === 'ps' ? psMessages : enMessages)[raw] ?? raw;
+    };
+    answer = (lang === 'ps' ? psText : enText).replace(/\$(\d)/g, (_, n: string) => value(Number(n)));
+    break;
+  }
+  partCache.set(key, answer);
+  return answer;
+}
+const partCache = new Map<string, string | null>();
+
 export function serverLang(value: unknown): ServerLang {
   return value === 'ps' || value === 'en' ? value : 'fa';
 }
@@ -321,6 +437,6 @@ export function say(lang: ServerLang, text: string): string {
   if (lang === 'fa') return text;
   const hit = extra[text];
   if (hit) return lang === 'ps' ? hit[0] : hit[1];
-  const table = lang === 'ps' ? ps : en;
-  return table[text] ?? text;
+  const table = lang === 'ps' ? psMessages : enMessages;
+  return table[text] ?? fromParts(lang, text) ?? text;
 }

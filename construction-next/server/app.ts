@@ -290,7 +290,7 @@ function sheetRows(
   if (missing.length)
     fail(
       400,
-      `این ستون‌ها در برگه نیستند: ${missing.join('، ')}. عنوان ستون‌ها را از «قالب ورودی» بردارید.`,
+      `این ستون‌ها در برگه نیستند: ${missing.map((label) => label).join('، ')}. عنوان ستون‌ها را از «قالب ورودی» بردارید.`,
     );
   const lines: [number, Row][] = [];
   // A row the template marked is its own example or its note, never a record to import. It is counted
