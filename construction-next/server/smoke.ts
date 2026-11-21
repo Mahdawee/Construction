@@ -240,12 +240,15 @@ export async function fillSmokeOffice(
         ? dayOffset(todayIso, -Math.min(rnd.int(120, 400), Math.max(30, served - 30)))
         : dayOffset(startDate, rnd.int(0, Math.min(120, Math.max(0, served))));
       const [emp] = await sql.query<{ id: number }>(
-        `INSERT INTO employees(project_id,name,father_name,position,department,employment_type,hire_date,termination_date,salary,currency,status,account_id,created_by,phone)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'AFN',$10,$11,$12,$13) RETURNING id`,
+        `INSERT INTO employees(project_id,name,father_name,identity_no,position,department,employment_type,hire_date,termination_date,salary,currency,status,account_id,created_by,phone)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'AFN',$11,$12,$13,$14) RETURNING id`,
         [
           pid,
           name,
           rnd.pick(LAST),
+          // Every worker carries a tazkira number: it is a required field on the form, and a sample
+          // office without one cannot hand its own staff list back as a sheet.
+          `13${rnd.int(10, 99)}-${rnd.int(1000, 9999)}-${rnd.int(100, 999)}`,
           POSITIONS[i % POSITIONS.length],
           DEPARTMENTS[i % DEPARTMENTS.length],
           kind,

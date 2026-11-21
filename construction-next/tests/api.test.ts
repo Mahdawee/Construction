@@ -1117,8 +1117,19 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       // An Excel file with the exported headers fills the section, and a bad row rejects all of it.
       const book = new ExcelJS.Workbook(),
         sheet = book.addWorksheet('داده‌ها');
-      sheet.addRow(['نام ماشین', 'نوع ماشین', 'پلیت / سریال', 'واحد پولی']);
-      sheet.addRow(['تراکتور وارد‌شده', 'تراکتور', 'IMP-1', 'AFN']);
+      // The sheet carries the section's own template header: a required column that is left out is a
+      // fault of the header row, and the import now says so once instead of once per row.
+      const machineryHead = [
+        'نام ماشین',
+        'نوع ماشین',
+        'پلیت / سریال',
+        'مالکیت',
+        'نوعیت کرایه',
+        'وضعیت',
+        'واحد پولی',
+      ];
+      sheet.addRow(machineryHead);
+      sheet.addRow(['تراکتور وارد‌شده', 'تراکتور', 'IMP-1', 'ملکیت شرکت', 'روزانه', 'فعال', 'AFN']);
       const upload = async (workbook: ExcelJS.Workbook) =>
         json('POST', '/api/import/machinery', 200, admin, {
           project: p1,
@@ -1128,9 +1139,9 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.ok((await list('machinery')).rows.some((r: Row) => r.name === 'تراکتور وارد‌شده'));
       const broken = new ExcelJS.Workbook(),
         brokenSheet = broken.addWorksheet('داده‌ها');
-      brokenSheet.addRow(['نام ماشین', 'نوع ماشین', 'پلیت / سریال']);
-      brokenSheet.addRow(['درست', 'لودر', 'OK-1']);
-      brokenSheet.addRow(['بی‌نوع', '', 'OK-2']);
+      brokenSheet.addRow(machineryHead);
+      brokenSheet.addRow(['درست', 'لودر', 'OK-1', 'ملکیت شرکت', 'روزانه', 'فعال', 'AFN']);
+      brokenSheet.addRow(['بی‌نوع', '', 'OK-2', 'ملکیت شرکت', 'روزانه', 'فعال', 'AFN']);
       await json('POST', '/api/import/machinery', 400, admin, {
         project: p1,
         file: Buffer.from(await broken.xlsx.writeBuffer()).toString('base64'),
@@ -1231,6 +1242,66 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         roundTripCount + 1,
         'a refused sheet writes nothing',
       );
+      // ── A real Excel date cell is a date, not an empty cell. Written through a text branch it was
+      //    read as nothing, so a sheet of dates answered «enter the date» for every row. ──
+      const dated = new ExcelJS.Workbook(),
+        datedSheet = dated.addWorksheet('داده‌ها');
+      datedSheet
+        .addRow([
+          'نام کامل',
+          'سمت',
+          'نمبر تذکره',
+          'نوع استخدام',
+          'وضعیت',
+          'واحد پولی',
+          'تاریخ استخدام',
+          'معاش ماهانه',
+        ])
+        .commit();
+      for (const [index, name] of ['کارمند با تاریخ واقعی', 'کارمند دوم با تاریخ'].entries())
+        datedSheet
+          .addRow([
+            name,
+            'کارگر',
+            `QA-DATE-${index + 1}`,
+            'قراردادی',
+            'فعال',
+            'افغانی',
+            new Date(Date.UTC(2026, 0, 15 + index)),
+            45000,
+          ])
+          .commit();
+      const secondRowDate = '2026-01-16';
+      assert.deepEqual(
+        await json('POST', '/api/import/employees', 200, admin, {
+          project: p1,
+          file: Buffer.from(await dated.xlsx.writeBuffer()).toString('base64'),
+        }),
+        { imported: 2 },
+      );
+      assert.equal(
+        (await list('employees')).rows.find((r: Row) => r.name === 'کارمند با تاریخ واقعی').hire_date,
+        '2026-01-15',
+        'the day the sheet shows is the day that is saved',
+      );
+      assert.equal(
+        (await list('employees')).rows.find((r: Row) => r.name === 'کارمند دوم با تاریخ').hire_date,
+        secondRowDate,
+        'the next row keeps its own day',
+      );
+      // A missing required column is one fault, told once, instead of one fault per row: the sheet
+      // fails before a row is read, so it is not counted against the import allowance either way.
+      const narrow = new ExcelJS.Workbook(),
+        narrowSheet = narrow.addWorksheet('داده‌ها');
+      narrowSheet.addRow(['نام کامل']).commit();
+      narrowSheet.addRow(['فقط نام']).commit();
+      const headers = await json('POST', '/api/import/employees', 400, admin, {
+        project: p1,
+        file: Buffer.from(await narrow.xlsx.writeBuffer()).toString('base64'),
+      });
+      assert.match(headers.error, /این ستون‌ها در برگه نیستند/);
+      assert.match(headers.error, /نمبر تذکره/);
+      assert.equal(headers.error.includes('ردیف'), false, 'the fault is the headers, not a row');
       await json('GET', `/api/next/receipts?project=${p1}`, 401);
     });
   });

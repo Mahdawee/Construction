@@ -220,6 +220,33 @@ async function csvRows(
  */
 /** Marks the example row in a downloaded template, so importing it untouched writes nothing. */
 const TEMPLATE_MARK = 'ردیف نمونه — پاک شود';
+/**
+ * The day a spreadsheet shows for a date cell. Excel stores a date as midnight UTC, and a reader in
+ * Kabul (UTC+4:30) would otherwise see the previous day if the cell were shifted into local time —
+ * so the cell's own calendar day is what is read, never a converted instant.
+ */
+function localDay(date: Date, width = 10) {
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, width);
+}
+/**
+ * A date cell reaches this point as text once the workbook is loaded, and a spreadsheet writes a date
+ * as an instant. Checking the text alone refused the office's own dates («تاریخ معتبر نیست»), so the
+ * day it shows is taken here — as written, never converted to another time zone.
+ */
+function readDay(v: unknown): unknown {
+  if (v instanceof Date) return localDay(v);
+  if (typeof v !== 'string') return v;
+  const iso = /^(\d{4})-(\d{2})-(\d{2})T/.exec(v.trim());
+  return iso ? `${iso[1]}-${iso[2]}-${iso[3]}` : v;
+}
+/**
+ * A month cell written as text: either the plain month an office types, or the ISO instant a
+ * spreadsheet cell serialises to. The month is taken as written, never converted.
+ */
+function dayText(text: string, width: number) {
+  const iso = /^(\d{4}-\d{2}-\d{2})T/.exec(text);
+  return iso ? iso[1].slice(0, width) : text.slice(0, width);
+}
 function sheetRows(sheet: ExcelJS.Worksheet, m: Module): { lines: [number, Row][]; marked: number } {
   const labels = new Map<string, string>();
   for (const f of [...m.fields, ...m.columns.map((k) => fieldFor(m, k))])
@@ -227,6 +254,15 @@ function sheetRows(sheet: ExcelJS.Worksheet, m: Module): { lines: [number, Row][
   const header = (sheet.getRow(1).values as unknown[]).slice(1).map((v) => String(v ?? '').trim());
   const keys = header.map((h) => labels.get(h) ?? null);
   if (!keys.some(Boolean)) fail(400, 'عنوان ستون‌ها با قالب این بخش نمی‌خواند؛ نخست خروجی اکسل بگیرید.');
+  // A required column absent from the sheet can never be filled: every row would be refused one by
+  // one with «enter …», which reads like a mistake in the rows rather than in the headers. The sheet
+  // is told once, by name, before a single row is read.
+  const missing = m.fields.filter((f) => f.required && !keys.includes(f.key)).map((f) => f.label);
+  if (missing.length)
+    fail(
+      400,
+      `این ستون‌ها در برگه نیستند: ${missing.join('، ')}. عنوان ستون‌ها را از «قالب ورودی» بردارید.`,
+    );
   const lines: [number, Row][] = [];
   // A row the template marked is its own example or its note, never a record to import. It is counted
   // so that an office which typed its data *over* the example row is told why nothing arrived,
@@ -242,13 +278,31 @@ function sheetRows(sheet: ExcelJS.Worksheet, m: Module): { lines: [number, Row][
     (row.values as unknown[]).slice(1).forEach((raw, i) => {
       const field = keys[i] ? fieldFor(m, keys[i]!) : null;
       if (!field) return;
-      // A rich-text cell and a formula both count as their displayed text.
-      const raw2 = raw as { text?: string; result?: unknown; richText?: { text: string }[] } | null;
+      // A rich-text cell and a formula both count as their displayed text — and a date is read from
+      // its own value. An Excel date cell is an object, and reading it through the text branches
+      // turned it into an empty string: the office typed a date and the import answered «enter the
+      // date». A date cell is now read as the day it shows.
+      const raw2 = raw as {
+        text?: string;
+        result?: unknown;
+        richText?: { text: string }[];
+        value?: unknown;
+      } | null;
+      // `??` would stop at the empty string a date cell carries in `text`, so each form is tested for
+      // content: the displayed text first, then a formula's result, then the cell's own value.
+      const first = (...options: unknown[]) => options.find((o) => o != null && o !== '') ?? '';
       const value =
         raw2 && typeof raw2 === 'object'
-          ? (raw2.richText?.map((x) => x.text).join('') ??
-            raw2.text ??
-            (raw2.result == null ? '' : String(raw2.result)))
+          ? // An object that is neither rich text nor a formula is the cell's own value, written as a
+            // date, a number or a hyperlink. It used to be read as an empty cell.
+            !Array.isArray(raw2.richText) && raw2.text == null && raw2.result == null
+            ? first(raw)
+            : first(
+                raw2.richText?.map((x) => x.text).join(''),
+                raw2.text,
+                raw2.result == null ? null : String(raw2.result),
+                raw2.value,
+              )
           : raw;
       if (value == null || value === '') return;
       const text = String(value).trim();
@@ -262,35 +316,41 @@ function sheetRows(sheet: ExcelJS.Worksheet, m: Module): { lines: [number, Row][
       else if (field.type === 'ref')
         // A reference is written by its name; the numeric id still works.
         data[field.key] = /^\d+$/.test(text) ? text : `=${text}`;
-      else if (field.type === 'date')
-        data[field.key] = value instanceof Date ? value.toISOString().slice(0, 10) : text.slice(0, 10);
+      // A date reaches this point either as a Date or as the instant a Date serialises to, so both
+      // forms are read as the day the sheet shows. A month cell keeps its own width.
+      else if (field.type === 'date') data[field.key] = readDay(value);
       else if (field.type === 'month')
-        data[field.key] = value instanceof Date ? value.toISOString().slice(0, 7) : text.slice(0, 7);
+        data[field.key] = value instanceof Date ? localDay(value, 7) : dayText(text, 7);
       else data[field.key] = text;
     });
     if (Object.keys(data).length) lines.push([index, data]);
   });
   return { lines, marked };
 }
-/** A named reference inside the same project (or a shared list such as the exchange offices). */
+/**
+ * A named reference inside the same project (or a shared list such as the exchange offices).
+ *
+ * A reference can be named two ways, and both are written by this app: the plain name, which the
+ * import guide asks for, and the label an export shows — «U6 · مؤسسهٔ حیدری ساخت» or
+ * «CT-011 · دیوار احاطه». Matching only the name meant an office that exported its sheet, edited it
+ * and handed it back was told its own records do not exist, so both spellings are accepted here and
+ * the exact name still wins. A contract has a title, not a name, and naming the column after the
+ * module is what keeps one query honest for every referenced section.
+ */
 async function referenceByName(sql: Sql, user: Actor, f: Field, name: string, project: unknown) {
-  const target = spec(f.ref!);
-  // A reference can be named two ways, and both are written by this app: the plain name, which the
-  // import guide asks for, and the label an export shows — «U6 · مؤسسهٔ حیدری ساخت» or
-  // «۱۲۳ · قرارداد …». Matching only the name meant an office that exported its sheet, edited it and
-  // handed it back was told its own accounts do not exist, so both spellings are accepted here and
-  // the exact name still wins.
-  const label =
-    f.ref === 'kahta'
-      ? "concat(r.code, ' · ', r.name)"
-      : f.ref === 'contracts'
-        ? "concat(r.doc_no, ' · ', r.title)"
-        : null;
-  const scope = target.scope ? 'TRUE' : 'project_id=$2';
+  const target = spec(f.ref!),
+    column = f.ref === 'contracts' ? 'title' : 'name',
+    label =
+      f.ref === 'kahta'
+        ? `concat(r.code, ' · ', r.${column})`
+        : f.ref === 'contracts'
+          ? `concat(r.doc_no, ' · ', r.${column})`
+          : null,
+    scoped = target.scope ? 'TRUE' : 'project_id=$2';
   const [found] = await sql.query(
     `SELECT r.id FROM ${target.table} r
-      WHERE ${scope} AND r.archived_at IS NULL AND (r.name=$1${label ? ` OR ${label}=$1` : ''})
-      ORDER BY (r.name=$1) DESC, r.id LIMIT 1`,
+      WHERE ${scoped} AND r.archived_at IS NULL AND (r.${column}=$1${label ? ` OR ${label}=$1` : ''})
+      ORDER BY (r.${column}=$1) DESC, r.id LIMIT 1`,
     target.scope ? [name] : [name, await projectAccess(sql, user, project)],
   );
   return found ? (found.id as number) : null;
@@ -954,7 +1014,14 @@ export async function buildApp(db: Database, opts: AppOptions) {
       return { ...queued, safety: safety.name };
     },
   );
-  app.get('/api/lookup/:key', async (req) => lookup(db, await actor(req), params(req).key, query(req)));
+  // A lookup runs on every keystroke of a picker (a project list holds hundreds of accounts), so it
+  // gets its own headroom: sharing the default limit with every other read made a fast typist meet a
+  // 429 in the middle of a form. It is still bounded per minute.
+  app.get(
+    '/api/lookup/:key',
+    { config: { rateLimit: { max: 240, timeWindow: '1 minute' } } },
+    async (req) => lookup(db, await actor(req), params(req).key, query(req)),
+  );
   // The number the next save would get, shown in the form before it is written. Read-only: a form
   // that is cancelled never skips a number.
   app.get('/api/next/:key', async (req) => {
@@ -1250,7 +1317,10 @@ export async function buildApp(db: Database, opts: AppOptions) {
   });
   app.post(
     '/api/import/:key',
-    { bodyLimit: 24 * 1024 * 1024, config: { rateLimit: { max: 6, timeWindow: '1 minute' } } },
+    // A setup session imports one sheet per section, one after another; six a minute refused the
+    // seventh file of an ordinary afternoon. It stays bounded, and the body limit is what protects
+    // the machine.
+    { bodyLimit: 24 * 1024 * 1024, config: { rateLimit: { max: 12, timeWindow: '1 minute' } } },
     async (req) => {
       const u = await actor(req),
         key = params(req).key,
@@ -1445,6 +1515,18 @@ export async function buildApp(db: Database, opts: AppOptions) {
     }
     return fail(404, 'این راپور وجود ندارد.');
   });
+  // An unknown API path answers in the office's language whether or not the website has been built:
+  // the handler used to live with the built files, so a server run without them — development, a
+  // test, a fresh install — fell back to Fastify's own English «Not Found».
+  app.setNotFoundHandler((req, res) => {
+    const path = req.url.split('?')[0];
+    return !['GET', 'HEAD'].includes(req.method) ||
+      path === '/api' ||
+      path.startsWith('/api/') ||
+      /\.[a-z0-9]+$/i.test(path)
+      ? res.code(404).send({ error: 'صفحه پیدا نشد.' })
+      : res.sendFile('index.html');
+  });
   const dist = resolve(opts.dist ?? './dist');
   if (existsSync(resolve(dist, 'index.html'))) {
     await app.register(staticFiles, {
@@ -1463,15 +1545,6 @@ export async function buildApp(db: Database, opts: AppOptions) {
             : 'no-cache',
         );
       },
-    });
-    app.setNotFoundHandler((req, res) => {
-      const path = req.url.split('?')[0];
-      return !['GET', 'HEAD'].includes(req.method) ||
-        path === '/api' ||
-        path.startsWith('/api/') ||
-        /\.[a-z0-9]+$/i.test(path)
-        ? res.code(404).send({ error: 'صفحه پیدا نشد.' })
-        : res.sendFile('index.html');
     });
   }
   return app;

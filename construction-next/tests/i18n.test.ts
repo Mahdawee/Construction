@@ -6,6 +6,7 @@ import { EN_VOCAB, PS_VOCAB } from '../src/i18n/vocab';
 import { createI18n, translate } from '../src/i18n';
 import { DEFAULTS, LANGS } from '../src/i18n/preferences';
 import { en, fa, ps } from '../src/i18n/messages';
+import { say } from '../server/messages';
 
 // The module catalogue is authored in Dari and every other language is looked up by that Dari text.
 // Anything missing silently falls back to Dari, which is how the English and Pashto screens ended up
@@ -188,4 +189,29 @@ test('the equivalent date is the same day in the other calendar', () => {
   const thisYear = jalali.otherDate(new Date()).split('/')[0];
   assert.equal(jalali.altDate('2026-11-19').split('/').length, thisYear === '2026' ? 2 : 3);
   assert.equal(jalali.altDate('2001-02-03'), gregorian.date('2001-02-03'));
+});
+
+// The server answers in the office's language: the browser sends its interface language with every
+// request and the error handler replays the same sentence. A message with no entry fell back to Dari,
+// so a Pashto or English screen showed a Persian error in the middle of its own words. Every sentence
+// the server can say now has both translations, checked against the source itself.
+test('every server message speaks Pashto and English', async () => {
+  const { readdirSync, readFileSync } = await import('node:fs');
+  const source = readdirSync('./server')
+    .filter((f) => f.endsWith('.ts'))
+    .map((f) => readFileSync('./server/' + f, 'utf8'))
+    .join('\n');
+  const said = new Set<string>();
+  for (const m of source.matchAll(/fail\(\s*\d{3}\s*,\s*'([^'\\]+)'/g)) said.add(m[1]);
+  for (const m of source.matchAll(/new AppError\(\s*\d{3}\s*,\s*`([^`]+)`/g)) said.add(m[1]);
+  assert.ok(said.size > 80, `only ${said.size} server messages were found`);
+  const missing = [...said].filter((s) => say('en', s) === s || say('ps', s) === s);
+  // A message built around another message is translated by its parts, not as one sentence.
+  const wrappers = missing.filter((s) => s.includes('${'));
+  assert.deepEqual(
+    missing.filter((s) => !s.includes('${')),
+    [],
+    'server messages with no Pashto or English translation',
+  );
+  assert.ok(wrappers.length <= 3, `unexpected untranslated wrappers: ${wrappers.join(' | ')}`);
 });
