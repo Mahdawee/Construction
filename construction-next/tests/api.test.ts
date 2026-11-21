@@ -1499,6 +1499,63 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(posted.c, 1, 'the receipt posts once the account is back');
     });
 
+    await t.test(
+      'a day of absence reaches the wage, and a hand-edited day count survives a re-run',
+      async () => {
+        // The payroll upsert kept the old `paid_days` unconditionally and rebuilt `gross` from it, so a
+        // day marked absent *after* the first payroll run never reached the money: the slip read «۳۰ روز
+        // حاضر» beside a wage for ۳۱, and the month's total did not move either.
+        const account = await post('kahta', { name: 'حساب معاش', kind: 'S' });
+        const month = '2027-03';
+        const days = 31;
+        const person = await post('employees', {
+          name: 'کارمند معاش آزمون',
+          identity_no: 'PAY-TEST-1',
+          position: 'کارگر',
+          hire_date: '2027-01-01',
+          salary: '31000',
+          currency: 'AFN',
+          status: 'active',
+        });
+        const marks = (status: string, version: number | null, day: string) =>
+          json('POST', `/api/attendance?project=${p1}`, 200, admin, {
+            mode: 'month',
+            month,
+            cells: [{ kind: 'employee', id: person.id, date: day, status, version }],
+          });
+        for (let day = 1; day <= days; day++)
+          await marks('present', null, `${month}-${String(day).padStart(2, '0')}`);
+        await json('POST', `/api/payroll/generate?project=${p1}`, 200, admin, { month });
+        const readSlip = async () =>
+          (
+            await json('GET', `/api/data/payroll?project=${p1}&month=${month}&limit=100`, 200, admin)
+          ).rows.find((r: Row) => r.employee_id === person.id);
+        let slip = await readSlip();
+        assert.equal(slip.paid_days, days);
+        assert.equal(slip.gross, '3100000');
+
+        // One day absent, then a re-run: the slip pays for thirty days, not thirty-one.
+        const [mark] = await db.query<{ version: number }>(
+          'SELECT version FROM attendance WHERE employee_id=$1 AND entry_date=$2',
+          [person.id, `${month}-31`],
+        );
+        await marks('absent', mark.version, `${month}-31`);
+        await json('POST', `/api/payroll/generate?project=${p1}`, 200, admin, { month });
+        slip = await readSlip();
+        assert.equal(slip.present_days, 30);
+        assert.equal(slip.paid_days, 30, 'the wage follows the attendance');
+        assert.equal(slip.gross, '3000000');
+
+        // A day count the office typed by hand is not overwritten by the next run.
+        await patch('payroll', slip, { paid_days: '31' });
+        await json('POST', `/api/payroll/generate?project=${p1}`, 200, admin, { month });
+        slip = await readSlip();
+        assert.equal(slip.paid_days, 31, 'a hand-edited day count survives the re-run');
+        assert.equal(slip.gross, '3100000');
+        void account;
+      },
+    );
+
     await t.test('the undo log turns away a project it cannot filter by', async () => {
       // The log filters by project in the query text, so anything that is not a project id has to be
       // refused before it is spliced in: `all` used to reach the database as NaN and answer 500,

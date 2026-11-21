@@ -439,6 +439,14 @@ export async function generatePayroll(db: Database, user: Actor, q: Row, raw: un
     const p = await projectAccess(sql, user, q.project);
     await sql.query('SELECT id FROM projects WHERE id=$1 FOR UPDATE', [p]);
     const [result] = await sql.query(
+      // Paid days follow the attendance, with one exception: a slip the office edited by hand keeps the
+      // number it was given. The two cases are told apart by comparing the stored `paid_days` with the
+      // `present_days` the same run produced — while they agree the figure is the machine's, and the
+      // moment they differ somebody typed it.
+      //
+      // This used to keep the old `paid_days` unconditionally, so a day marked absent after the first
+      // payroll run never reached the money: a slip read «۳۰ روز حاضر» beside a wage for ۳۱, and the
+      // `gross` was rebuilt from the same stale number, so the total did not move either.
       `WITH marks AS (
         SELECT employee_id,COUNT(*)::integer AS present FROM attendance WHERE project_id=$1 AND entry_date BETWEEN $2 AND $3 AND status='present' GROUP BY employee_id
       ), paid_in_month AS (
@@ -473,15 +481,26 @@ export async function generatePayroll(db: Database, user: Actor, q: Row, raw: un
         ON CONFLICT(project_id,employee_id,pay_month) DO UPDATE SET
           present_days=excluded.present_days,
           salary=excluded.salary,
-          paid_days=CASE WHEN payroll.archived_at IS NULL THEN payroll.paid_days ELSE excluded.paid_days END,
-          gross=CASE WHEN payroll.archived_at IS NULL THEN round(excluded.salary::numeric*payroll.paid_days/$5::integer)::bigint ELSE excluded.gross END,
+          paid_days=CASE
+            WHEN payroll.archived_at IS NULL AND payroll.paid_days <> payroll.present_days THEN payroll.paid_days
+            ELSE excluded.paid_days END,
+          gross=CASE
+            WHEN payroll.archived_at IS NULL THEN round(excluded.salary::numeric * CASE
+              WHEN payroll.paid_days <> payroll.present_days THEN payroll.paid_days
+              ELSE excluded.paid_days END / $5::integer)::bigint
+            ELSE excluded.gross END,
           currency=excluded.currency,advance=excluded.advance,
           deductions=CASE WHEN payroll.archived_at IS NULL THEN payroll.deductions ELSE 0 END,
           additions=CASE WHEN payroll.archived_at IS NULL THEN payroll.additions ELSE 0 END,
           topup=CASE WHEN payroll.archived_at IS NULL THEN payroll.topup ELSE 0 END,
           tax=CASE WHEN payroll.archived_at IS NULL THEN payroll.tax ELSE 0 END,
           notes=CASE WHEN payroll.archived_at IS NULL THEN payroll.notes ELSE NULL END,
-          net=CASE WHEN payroll.archived_at IS NULL THEN round(excluded.salary::numeric*payroll.paid_days/$5::integer)::bigint-payroll.deductions-payroll.tax-excluded.advance+payroll.additions+payroll.topup ELSE excluded.net END,
+          net=CASE WHEN payroll.archived_at IS NULL
+            THEN round(excluded.salary::numeric * CASE
+                 WHEN payroll.paid_days <> payroll.present_days THEN payroll.paid_days
+                 ELSE excluded.paid_days END / $5::integer)::bigint
+               - payroll.deductions - payroll.tax - excluded.advance + payroll.additions + payroll.topup
+            ELSE excluded.net END,
           version=payroll.version+1,updated_at=now(),archived_at=NULL
         WHERE payroll.archived_at IS NOT NULL OR payroll.currency=excluded.currency
         RETURNING id
