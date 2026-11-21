@@ -87,6 +87,7 @@ import {
   generatePayroll,
   overview,
   saveAttendance,
+  pendingReviews,
   setupProgress,
 } from './reports';
 
@@ -838,7 +839,18 @@ export async function buildApp(db: Database, opts: AppOptions) {
       FROM users u WHERE u.archived_at IS NULL AND ($1::int IS NULL OR u.id<$1) AND ($2::text IS NULL OR u.name ILIKE $2 OR u.username ILIKE $2) ORDER BY u.id DESC LIMIT $3`,
       [cursor ? Number(cursor) : null, term, size + 1],
     );
-    return { rows: rows.slice(0, size), next: rows.length > size ? rows[size - 1].id : null, size };
+    // The size of the user list, for a pager that can name the page count rather than only offering
+    // «next» until it runs out.
+    const [counted] = await db.query<{ total: number }>(
+      'SELECT COUNT(*)::integer AS total FROM users u WHERE u.archived_at IS NULL AND ($1::text IS NULL OR u.name ILIKE $1 OR u.username ILIKE $1)',
+      [term],
+    );
+    return {
+      rows: rows.slice(0, size),
+      next: rows.length > size ? rows[size - 1].id : null,
+      size,
+      total: counted?.total ?? 0,
+    };
   });
   async function lockAdministrator(sql: import('./db').Sql, u: Actor) {
     if (db.engine === 'postgres') await sql.query('SELECT pg_advisory_xact_lock(728431905)');
@@ -957,10 +969,20 @@ export async function buildApp(db: Database, opts: AppOptions) {
     );
     // `action` stays the machine key the client translates; `action_label` is the Dari fallback
     // for any key this build does not know yet. Searching accepts either spelling.
+    // The pager names the number of pages, which a cursor page cannot work out for itself: the count
+    // is the same filter without the cursor, so a reader sees «صفحهٔ ۳ از ۹» instead of counting
+    // presses of «بعدی».
+    const [counted] = await db.query<{ total: number }>(
+      `SELECT COUNT(*)::integer AS total FROM activity a LEFT JOIN users u ON u.id=a.actor_id
+      WHERE ($1::text IS NULL OR a.entity ILIKE $1 OR u.name ILIKE $1 OR a.action ILIKE $1
+        OR a.action = ANY($2::text[]) OR a.entity = ANY($3::text[]))`,
+      [term, matchedActions(term), matchedEntities(term)],
+    );
     return {
       rows: rows.slice(0, n).map((r) => ({ ...r, action_label: actions[r.action] ?? r.action })),
       next: rows.length > n ? rows[n - 1].id : null,
       size: n,
+      total: counted?.total ?? 0,
     };
   });
   // ── Undo ─────────────────────────────────────────────────────────────────────────────────────
@@ -1133,6 +1155,10 @@ export async function buildApp(db: Database, opts: AppOptions) {
   app.get('/api/overview', async (req) => {
     const u = await actor(req);
     return inSnapshot((sql) => overview(sql, u, query(req)));
+  });
+  app.get('/api/pending-reviews', async (req) => {
+    const u = await actor(req);
+    return pendingReviews(db, u, query(req));
   });
   app.get('/api/setup/progress', async (req) => {
     const u = await actor(req);

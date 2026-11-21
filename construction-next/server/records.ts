@@ -251,11 +251,16 @@ export async function recordList(
   ]);
   const data = pageRows.slice(0, size),
     last = data.at(-1);
-  const result = {
+  const result: { rows: Row[]; next: string | number | null; total?: number } = {
     rows: data,
     next:
       pageRows.length > size && last ? (m.date ? `${last[m.date] ?? 'none'}:${last.id}` : last.id) : null,
   };
+  // The pager used to be able to say only «rows on this page» and «is there a next one», so a reader
+  // who wanted page seven of nine had to press «next» six times with no idea how far the end was. A
+  // cursor list cannot know that from the rows it has, so the filter is counted once here — the same
+  // conditions, the same parameters, no cursor — and the count travels with the page.
+  result.total = await recordCount(sql, m, pid, q, allowed);
   // The totals beside a listing ignore the page cursor on purpose (they describe the whole filter).
   // Sections without a totals definition simply do not get one.
   if (!withTotals) return result;
@@ -269,6 +274,28 @@ const totalled: Record<string, true> = {
   revenue: true,
   payroll: true,
 };
+/**
+ * How many rows the current filter holds, in total.
+ *
+ * `recordList` binds the cursor into `conditions` before this runs only for its own page, so the
+ * count is built from a fresh filter: a list that is three pages deep still reports the number of
+ * documents the office has, not the number left after its cursor.
+ */
+export async function recordCount(
+  sql: Sql,
+  m: Module,
+  pid: number | null | 'all',
+  q: Row,
+  allowed: number[] = [],
+) {
+  const { conditions, p } = filter(m, pid, q, allowed);
+  const [row] = await sql.query<{ total: number }>(
+    `SELECT COUNT(*)::integer AS total FROM ${m.table} t WHERE ${conditions.join(' AND ')}`,
+    p,
+  );
+  return row?.total ?? 0;
+}
+
 export async function recordTotals(
   sql: Sql,
   m: Module,
@@ -972,6 +999,23 @@ export async function recordArchive(
     );
     const before = await recordGet(sql, m, rid, pid, true);
     if (validVersion(obj(raw)) !== before.version) fail(409, 'رکورد تغییر کرده است؛ فهرست را تازه کنید.');
+    // An account that still holds a balance cannot be archived. Archiving it took it out of the
+    // chart of accounts while its ledger rows stayed in the project's figures: the account list no
+    // longer named an account that the balance sheet still counted, so the office could not explain
+    // its own total and had no screen left to reach the money. The document that moved the money has
+    // to be archived first — that takes the ledger rows out with it — and only then the account.
+    if (m.table === 'kahta') {
+      const [held] = await sql.query<{ n: number }>(
+        `SELECT COUNT(*)::integer AS n FROM ledger
+          WHERE project_id=$1 AND account_id=$2 AND approval_status='approved' AND (debit<>0 OR credit<>0)`,
+        [pid, rid],
+      );
+      if (held?.n)
+        fail(
+          409,
+          'این حساب گردش مالی دارد و بایگانی نمی‌شود؛ نخست اسنادِ آن را بایگانی کنید یا حساب را غیرفعال کنید.',
+        );
+    }
     await sql.query(
       `UPDATE ${m.table} SET archived_at=now(),version=version+1,updated_at=now() WHERE id=$1`,
       [rid],

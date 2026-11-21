@@ -582,6 +582,29 @@ export async function fuelReport(sql: Sql, user: Actor, q: Row, max = 500) {
   return { detail, totals, rows: rows.slice(0, max), truncated: rows.length > max, start, end };
 }
 /**
+ * How many bills are waiting for a review in the header's scope.
+ *
+ * The bell in the header used to carry a dot that was drawn whether or not anything waited, so every
+ * reader was told there was work and found none. It asks this instead — one count over the same set
+ * the link opens (`/m/expenses?status=pending`), so a dot that is lit means a bill is really there.
+ * Reading the whole dashboard to learn one number was the alternative, and it counts currencies,
+ * categories and a twelve-week chart to answer a question with one digit in it.
+ */
+export async function pendingReviews(sql: Sql, user: Actor, q: Row = {}) {
+  const projects = await visibleProjects(sql, user);
+  const pids =
+    q.project && q.project !== 'all'
+      ? [await projectAccess(sql, user, q.project)]
+      : projects.map((p) => p.id);
+  const [row] = await sql.query<{ count: number }>(
+    `SELECT COUNT(*)::integer AS count FROM expenses
+     WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL AND approval_status='pending'`,
+    [pids],
+  );
+  return { pending: row?.count ?? 0 };
+}
+
+/**
  * How far the workspace has been set up, for the first-run guide on the dashboard.
  * Every step is a plain existence check, so the guide can never claim more than the data shows.
  */
@@ -684,10 +707,19 @@ export async function accountLedger(sql: Sql, user: Actor, q: Row, rebuild: bool
   ]);
   const page = rows.slice(0, size),
     last = page.at(-1);
+  // How many movements the account has, so the pager can name the page count beside the whole-account
+  // totals it already shows. The statement had a next-cursor but no end, so a reader could not tell
+  // «one more page» from «a year more pages».
+  const [counted] = await sql.query<{ total: number }>(
+    `SELECT COUNT(*)::integer AS total FROM ledger l
+      WHERE l.project_id=$1 AND l.account_id=$2 AND l.approval_status='approved'`,
+    [p, account],
+  );
   return {
     detail,
     rows: page,
     totals,
+    total: counted?.total ?? 0,
     rebuilt: rebuild,
     size,
     // The cursor is the row's date and id: two movements on one day are common, so the id keeps the

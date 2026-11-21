@@ -294,6 +294,7 @@ export function Users({ session, onReload }: { session: Session; onReload: () =>
               page={cursor.length - 1}
               hasMore={!!r.data.next}
               count={r.data.rows.length}
+              total={r.data.total}
               size={size}
               onSize={changeSize}
               busy={r.loading}
@@ -458,7 +459,7 @@ export function Audit({ session }: { session: Session }) {
   // The reversible view used to be a fixed list of sixty entries with no pager at all: once a line
   // was older than the last sixty changes it could not be reached from this screen. It walks the
   // same cursor as the log now.
-  const undoable = useRemote<{ rows: Row[]; next: unknown }>(
+  const undoable = useRemote<{ rows: Row[]; next: unknown; total?: number }>(
     allowed && only === 'undo' ? '/api/undo' + query({ limit: size, before: cursor.at(-1) }) : null,
     rev,
   );
@@ -614,6 +615,7 @@ export function Audit({ session }: { session: Session }) {
             <Pager
               page={cursor.length - 1}
               count={rows.length}
+              total={only === 'undo' ? undoable.data?.total : r.data?.total}
               size={size}
               onSize={changeSize}
               busy={loading}

@@ -37,7 +37,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { roles } from '../shared/catalog';
-import { api, message, type Scope, type Session } from './api';
+import { api, message, query, scopeValue, useRemote, type Scope, type Session } from './api';
 import { Brand, ErrorBox } from './ui';
 import { useI18n } from './i18n';
 import type { Key } from './i18n/messages';
@@ -226,6 +226,26 @@ export function Shell({
   // The licence badge reads the state the boundary already polls and keeps current (it refreshes
   // on focus and on expiry). Asking the gate a second time from here was the same question twice.
   const { status: license } = useLicenseStatus();
+  // The bell's dot means «a bill is waiting for a review», so it is drawn from a count, never from
+  // the fact that the bell exists. The count follows the header's scope — the same variables the
+  // link below carries — and is re-read on every move through the workspace, so a bill reviewed on
+  // the expenses page does not leave the dot lit behind it.
+  // `waitingAt` counts the moves through the workspace: `useRemote` re-reads whenever it changes, so
+  // the dot is right after a review, an archive or a new bill without the header polling on a timer.
+  const [waitingAt, setWaitingAt] = useState(0);
+  const firstVisit = useRef(true);
+  useEffect(() => {
+    if (firstVisit.current) {
+      firstVisit.current = false;
+      return;
+    }
+    setWaitingAt((n) => n + 1);
+  }, [pathname, search]);
+  const waiting = useRemote<{ pending: number }>(
+    `/api/pending-reviews${query({ project: scopeValue(project) })}`,
+    waitingAt,
+  );
+  const pendingCount = waiting.data?.pending ?? 0;
   const user = session.user!,
     // The housekeeping pages — company, sarafi, categories, projects, users, activity log — are the
     // administrator's: they are the only role the server lets read them.
@@ -424,7 +444,16 @@ export function Shell({
               onClick={() => setMenu((v) => (v === 'bell' ? '' : 'bell'))}
             >
               <Bell size={19} />
-              <i />
+              {/* The dot is a fact, not decoration: it appears only while the queue is non-empty,
+                  and the same number is read out to a screen reader. */}
+              {pendingCount > 0 && (
+                <>
+                  <i />
+                  <span className="visually-hidden">
+                    {t('top.pendingCount').replace('{n}', String(pendingCount))}
+                  </span>
+                </>
+              )}
             </button>
             <button
               className="user-button"

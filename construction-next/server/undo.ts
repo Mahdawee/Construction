@@ -136,7 +136,26 @@ export async function undoList(sql: Sql, q: Row) {
       module: m.table,
     });
   }
-  return { rows: entries, next: rows.length > n ? (page.at(-1)?.id ?? null) : null };
+  // The count behind the list, so the pager can say «صفحهٔ ۲ از ۵» instead of leaving the reader to
+  // press «بعدی» and guess. Same conditions as the page, without the cursor — including the entity
+  // list: a log line about a user, a session or a backup is skipped by the loop above (there is no
+  // form to put one back), so counting it here would promise a page that never arrives.
+  const [counted] = await sql.query<{ total: number }>(
+    `SELECT COUNT(*)::integer AS total
+       FROM activity a
+       LEFT JOIN deleted_records d ON d.activity_id = a.id
+      WHERE a.reversible AND a.record_id IS NOT NULL
+        AND a.entity = ANY($1::text[])
+        ${project ? ' AND a.project_id = ' + project : ''}
+        AND (d.id IS NULL OR d.restored_at IS NULL)
+        AND NOT EXISTS (SELECT 1 FROM activity x WHERE x.undo_of = a.id)`,
+    [Object.keys(specTable())],
+  );
+  return {
+    rows: entries,
+    next: rows.length > n ? (page.at(-1)?.id ?? null) : null,
+    total: counted?.total ?? 0,
+  };
 }
 
 /** A value as the log stores it: dates become ISO strings, so a column read back from the table and

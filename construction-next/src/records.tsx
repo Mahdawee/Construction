@@ -675,7 +675,15 @@ function ReviewDialog({
   onSaved: () => void;
 }) {
   const { t } = useI18n();
-  const [state, set] = useState('approved'),
+  // The dialog opens on the state the bill is actually in. It started on «تأیید» for every bill, so a
+  // reviewer opening a bill that was already approved had only to press the confirm button to move
+  // it — and a bill they had rejected could be approved by a second press of the same button without
+  // ever choosing to. A bill waiting for review has no state yet, and then approval is the answer.
+  const [state, set] = useState(
+      ['approved', 'rejected', 'recheck'].includes(String(row.approval_status))
+        ? String(row.approval_status)
+        : 'approved',
+    ),
     [note, setNote] = useState(row.approval_note ?? ''),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
@@ -807,10 +815,32 @@ function AccountDialog({
   const [cursor, setCursor] = useState<(string | number | null)[]>([null]),
     [size, setSize] = useState<number>(readPageSize);
   useEffect(() => setCursor([null]), [size, row.id]);
-  const r = useRemote<Row & { next?: string | null }>(
+  const r = useRemote<Row & { next?: string | null; total?: number }>(
     `/api/accounts/ledger` + query({ project, account: row.id, before: cursor.at(-1), limit: size }),
     rev,
   );
+  // A jump by number needs the cursors, so the target lives here and one page is read per arrival —
+  // the same rule the record listings follow.
+  const [targetPage, setTargetPage] = useState<number | null>(null);
+  const jumpTo = (wanted: number, direction: 'back' | 'forward') => {
+    if (direction === 'back') {
+      setCursor((a) => a.slice(0, wanted + 1));
+      setTargetPage(null);
+      return;
+    }
+    setTargetPage(wanted);
+  };
+  useEffect(() => {
+    if (targetPage === null) return;
+    const at = cursor.length - 1;
+    if (at >= targetPage) {
+      if (at > targetPage) setCursor((a) => a.slice(0, targetPage + 1));
+      return setTargetPage(null);
+    }
+    if (r.loading || !r.data) return;
+    if (!r.data.next) return setTargetPage(null);
+    setCursor((a) => [...a, r.data!.next ?? null]);
+  }, [targetPage, cursor.length, r.data, r.loading]);
   const [rebuilding, setRebuilding] = useState(false),
     [note, setNote] = useState('');
   // A repair recomputes the balance from the documents; it never edits a document.
@@ -919,6 +949,7 @@ function AccountDialog({
               <Pager
                 page={cursor.length - 1}
                 count={r.data.rows.length}
+                total={r.data.total}
                 size={size}
                 onSize={(next) => {
                   setSize(next);
@@ -929,6 +960,7 @@ function AccountDialog({
                 hasMore={!!r.data.next}
                 previous={() => setCursor((a) => a.slice(0, -1))}
                 next={() => setCursor((a) => [...a, r.data!.next ?? null])}
+                onGoTo={jumpTo}
               />
             )}
             {note && <p className="muted">{note}</p>}
@@ -1152,6 +1184,12 @@ export function Records({
     picked = typeof project === 'number' ? project : null,
     // A document lives in one project: while the merged view is on, the forms that file a new
     // document ask for a project instead of being handed an empty one.
+    // Anything the reader narrowed by: a search, a status, a date window, a month, a category, or a
+    // link that opened this list for one account, contract or machine. Used only to tell «the office
+    // has no such documents» from «nothing here matches what you asked for» — two different screens.
+    filtered = Boolean(
+      q || filter || dates.from || dates.to || month || category || account || contract || machine,
+    ),
     needsProject = !m?.scope && picked === null,
     // A row opened from the merged list carries its own project; an action on it belongs there.
     rowProject = (row: Row) => (everyone ? Number(row.project_id) : (picked ?? Number(row.project_id))),
@@ -1198,6 +1236,20 @@ export function Records({
   const changeSize = (next: number) => {
     setSize(next);
     writePageSize(next);
+  };
+  // «پاک کردن صافی‌ها» puts the list back to the section itself: the boxes, the status, the dates and
+  // the month go, and the address loses the parts that carried them so a reload lands on the same
+  // honest list rather than the filter the reader just cleared.
+  const clearFilters = () => {
+    setFind('');
+    setFilter('');
+    setDates({ from: '', to: '' });
+    setCategory('');
+    setMonth(kind === 'payroll' ? today().slice(0, 7) : '');
+    const next = new URLSearchParams(params);
+    for (const key of ['status', 'account', 'contract', 'machine', 'from', 'to', 'category'])
+      next.delete(key);
+    setParams(next, { replace: true });
   };
   useEffect(() => {
     if (
@@ -1252,6 +1304,34 @@ export function Records({
     if (!res.data || res.loading || res.data.rows.length || cursor.length <= 1) return;
     setCursor((a) => (a.length > 1 ? a.slice(0, -1) : a));
   }, [res.data, res.loading, cursor.length]);
+  // Moving to a page by number. Backwards is a slice of cursors already used; forwards has to read
+  // each page to learn the next cursor, so the target is remembered and one page is opened per
+  // arrival — never a loop of calls against a cursor that has not been read yet.
+  const [target, setTarget] = useState<number | null>(null);
+  const goTo = (wanted: number, direction: 'back' | 'forward') => {
+    if (direction === 'back') {
+      setCursor((a) => a.slice(0, wanted + 1));
+      setTarget(null);
+      return;
+    }
+    setTarget(wanted);
+  };
+  useEffect(() => {
+    if (target === null) return;
+    const at = cursor.length - 1;
+    if (at === target) return setTarget(null);
+    if (at > target) {
+      setCursor((a) => a.slice(0, target + 1));
+      return setTarget(null);
+    }
+    if (res.loading || !res.data) return;
+    const after = res.data.next;
+    // The end arrived before the wanted page: the filter is shorter than the count said (a document
+    // was archived in another window). Stopping here is honest — the pager will re-read the total and
+    // show the pages that really exist instead of an empty page numbered seven.
+    if (!after) return setTarget(null);
+    setCursor((a) => [...a, after as string | number]);
+  }, [target, cursor.length, res.data, res.loading]);
   const stats = { data: totalled ? (res.data?.totals ?? null) : null };
   if (!m)
     return (
@@ -1558,23 +1638,40 @@ export function Records({
         ) : res.error ? (
           <ErrorBox text={res.error} onRetry={() => setRev((n) => n + 1)} />
         ) : !res.data?.rows.length ? (
-          <Empty
-            title={kind === 'payroll' ? t('records.payrollEmpty') : undefined}
-            description={kind === 'payroll' ? t('records.payrollEmptyHint') : undefined}
-            action={
-              // Payroll has no «new record» form: an empty month is filled by the generate button
-              // that is already at the top of this page, so the empty state points at it instead of
-              // offering a second copy of the same button.
-              kind === 'payroll' ? undefined : add ? (
-                <button
-                  className="btn primary"
-                  onClick={() => setModal({ action: 'edit', row: null, project: picked })}
-                >
-                  <FilePlus2 size={17} /> {tt(m.singular)}
+          // An empty list is two different facts, and the screen used to tell only one of them. With
+          // no filter in force the office has no documents of this kind yet, and «new» is the answer.
+          // With a filter in force the documents exist and the words in the boxes match none of them —
+          // a fresh «new» button there is the beginning of a duplicate, so the screen offers to clear
+          // the filter instead and says that the section is not empty.
+          filtered ? (
+            <Empty
+              title={t('records.noMatch')}
+              description={t('records.noMatchHint')}
+              action={
+                <button className="btn" onClick={clearFilters}>
+                  {t('records.clearFilters')}
                 </button>
-              ) : undefined
-            }
-          />
+              }
+            />
+          ) : (
+            <Empty
+              title={kind === 'payroll' ? t('records.payrollEmpty') : undefined}
+              description={kind === 'payroll' ? t('records.payrollEmptyHint') : undefined}
+              action={
+                // Payroll has no «new record» form: an empty month is filled by the generate button
+                // that is already at the top of this page, so the empty state points at it instead of
+                // offering a second copy of the same button.
+                kind === 'payroll' ? undefined : add ? (
+                  <button
+                    className="btn primary"
+                    onClick={() => setModal({ action: 'edit', row: null, project: picked })}
+                  >
+                    <FilePlus2 size={17} /> {tt(m.singular)}
+                  </button>
+                ) : undefined
+              }
+            />
+          )
         ) : (
           <>
             <div className="table-scroll">
@@ -1661,12 +1758,14 @@ export function Records({
               page={cursor.length - 1}
               hasMore={!!res.data.next}
               count={res.data.rows.length}
+              total={res.data.total}
               size={size}
               onSize={changeSize}
               busy={res.loading}
               onFirst={() => setCursor([null])}
               previous={() => setCursor((a) => a.slice(0, -1))}
               next={() => setCursor((a) => [...a, res.data!.next])}
+              onGoTo={goTo}
             />
           </>
         )}

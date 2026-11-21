@@ -1390,6 +1390,131 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       await json('GET', `/api/overview?project=${p1}&setup=all`, 401);
     });
 
+    await t.test(
+      'a cursor page reports the whole filter and the header bell counts what it opens',
+      async () => {
+        // The pager names the size of the filter, the range the reader is inside and the page count, so
+        // it has to come from the server: a cursor page cannot know how many pages follow it.
+        const all = await json('GET', `/api/data/receipts?project=${p1}&limit=100`, 200, accountant);
+        const total = all.rows.length;
+        assert.equal(all.total, total, 'a single page reports the size of the filter');
+        const first = await json('GET', `/api/data/receipts?project=${p1}&limit=2`, 200, accountant);
+        assert.equal(first.total, total);
+        const second = await json(
+          'GET',
+          `/api/data/receipts?project=${p1}&limit=2&before=${first.next}`,
+          200,
+          accountant,
+        );
+        // The count describes the filter, not what is left after the cursor: a page three deep must not
+        // claim the office has fewer documents than it has.
+        assert.equal(second.total, total, 'the filter is counted once, not once per page');
+        // A narrowed filter counts its own rows.
+        const pending = await json(
+          'GET',
+          `/api/data/expenses?project=${p1}&status=pending&limit=1`,
+          200,
+          admin,
+        );
+        const [pendingDb] = await db.query<{ c: number }>(
+          `SELECT COUNT(*)::integer AS c FROM expenses WHERE project_id=$1 AND archived_at IS NULL AND approval_status='pending'`,
+          [p1],
+        );
+        assert.equal(pending.total, pendingDb.c);
+        // And the merged view counts every project's rows.
+        const merged = await json('GET', '/api/data/receipts?project=all&limit=1', 200, admin);
+        const [mergedDb] = await db.query<{ c: number }>(
+          'SELECT COUNT(*)::integer AS c FROM receipts WHERE archived_at IS NULL',
+        );
+        assert.equal(merged.total, mergedDb.c);
+        // The bell's dot is drawn from this count, so it must agree with the dashboard tile and with
+        // the list its link opens — one scope, one number.
+        const bell = await json('GET', `/api/pending-reviews?project=${p1}`, 200, admin);
+        assert.equal(bell.pending, pendingDb.c);
+        const tile = await json('GET', `/api/overview?project=${p1}`, 200, admin);
+        assert.equal(bell.pending, tile.pending, 'the bell and the dashboard count the same bills');
+        assert.equal(
+          (await json('GET', '/api/pending-reviews?project=all', 200, admin)).pending,
+          (await json('GET', '/api/overview?project=all', 200, admin)).pending,
+        );
+      },
+    );
+
+    await t.test('every paged list can name its page count', async () => {
+      // Users, the undo log and an account statement each have their own route and their own cursor;
+      // all three must still answer with the size of the whole list, or the pager can only offer
+      // «next» until it runs out.
+      const users = await json('GET', '/api/users?limit=1', 200, admin);
+      const [userCount] = await db.query<{ c: number }>(
+        'SELECT COUNT(*)::integer AS c FROM users WHERE archived_at IS NULL',
+      );
+      assert.equal(users.total, userCount.c);
+      assert.equal(users.rows.length, 1);
+
+      // An archived receipt is what the undo log offers back.
+      const [victim] = await db.query<{ id: number; version: number }>(
+        'SELECT id,version FROM receipts WHERE project_id=$1 AND archived_at IS NULL LIMIT 1',
+        [p1],
+      );
+      await json('DELETE', `/api/data/receipts/${victim.id}?project=${p1}`, 200, admin, {
+        version: victim.version,
+      });
+      const undo = await json('GET', '/api/undo?limit=1', 200, admin);
+      // The same conditions the list applies: a line about a module with no restorable form, a record
+      // already put back, and a line that was itself undone are all left out — so the count must too.
+      const [undoCount] = await db.query<{ c: number }>(
+        `SELECT COUNT(*)::integer AS c FROM activity a
+           LEFT JOIN deleted_records d ON d.activity_id = a.id
+          WHERE a.reversible AND a.record_id IS NOT NULL AND a.entity = ANY($1::text[])
+            AND (d.id IS NULL OR d.restored_at IS NULL)
+            AND NOT EXISTS (SELECT 1 FROM activity x WHERE x.undo_of = a.id)`,
+        [
+          [
+            'receipts',
+            'expenses',
+            'advances',
+            'revenue',
+            'exchange',
+            'kahta',
+            'customers',
+            'employees',
+            'contracts',
+            'settlements',
+            'machinery',
+            'logbook',
+            'leaves',
+            'payroll',
+            'projects',
+            'sarafi',
+            'categories',
+          ],
+        ],
+      );
+      assert.equal(undo.total, undoCount.c);
+      assert.ok(undo.total >= 1, 'the archived receipt is offered back');
+
+      // The statement counts the account's approved movements, not the page of them.
+      const [busy] = await db.query<{ account_id: number; c: number }>(
+        `SELECT account_id,COUNT(*)::integer AS c FROM ledger
+         WHERE project_id=$1 AND approval_status='approved' GROUP BY account_id ORDER BY c DESC LIMIT 1`,
+        [p1],
+      );
+      const firstPage = await json(
+        'GET',
+        `/api/accounts/ledger?project=${p1}&account=${busy.account_id}&limit=2`,
+        200,
+        admin,
+      );
+      assert.equal(firstPage.total, busy.c);
+      const secondPage = await json(
+        'GET',
+        `/api/accounts/ledger?project=${p1}&account=${busy.account_id}&limit=2&before=${encodeURIComponent(firstPage.next)}`,
+        200,
+        admin,
+      );
+      assert.equal(secondPage.total, busy.c, 'a later page still counts the whole account');
+    });
+
     await t.test('project assignment revocation and logout take effect on existing sessions', async () => {
       await json('PATCH', `/api/users/${viewerUser.id}`, 200, admin, { ...viewerUser, projects: [] });
       assert.deepEqual((await json('GET', '/api/session', 200, viewer)).projects, []);

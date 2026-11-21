@@ -46,6 +46,8 @@ export interface PageRows {
   next: number | string | null;
   /** The size the server actually used, when it says so. */
   size?: number;
+  /** How many rows the whole filter holds, so a pager can name the page count. */
+  total?: number;
 }
 /** The rows-per-page the reader last chose. One key for every list, so the choice carries over. */
 const PAGE_KEY = 'bonyaad_page_size';

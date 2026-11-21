@@ -262,38 +262,101 @@ export function Pager({
   previous,
   next,
   count,
+  total,
   size,
   onSize,
   onFirst,
+  onLast,
+  onGoTo,
   busy,
 }: {
   page: number;
   hasMore: boolean;
   previous: () => void;
   next: () => void;
+  /** How many rows are on the page being read. */
   count?: number;
+  /**
+   * How many rows the filter holds altogether. Given it, the pager can name the range the reader is
+   * inside, the number of pages, and the last page — a cursor list otherwise offers «next» for ever
+   * and a reader who wants page seven of nine has to count presses.
+   */
+  total?: number;
   /** The rows per page; when `onSize` is given the pager offers the shared sizes. */
   size?: number;
   onSize?: (size: number) => void;
   onFirst?: () => void;
+  /** Shown only when the filter's length is known, since it needs the page count to make sense. */
+  onLast?: () => void;
+  /**
+   * Move to a page by number. The list owns the cursors and the requests, so the pager asks rather
+   * than trying to press its own buttons: `direction` says whether the reader collected the cursors
+   * already (`back`, a slice) or the pages still have to be read from the server (`forward`).
+   */
+  onGoTo?: (page: number, direction: 'back' | 'forward') => void;
   busy?: boolean;
 }) {
   const i18n = useI18n();
   const { t, n } = i18n;
+  const per = size ?? pageSizes[0];
+  const pages = total !== undefined ? Math.max(1, Math.ceil(total / per)) : null;
+  // The range is worked out from the total, not from the rows on screen: the count of a page is 25,
+  // or 3 on the last one, and reading the second number as the first made the last page claim to end
+  // at a row the office does not have.
+  const from = page * per + 1,
+    to = total !== undefined ? Math.min((page + 1) * per, total) : (count ?? 0) + page * per;
+  // A jump box is only honest when the number of pages is known; otherwise it would be a box that
+  // cannot check what was typed into it.
+  //
+  // Going *back* is free: the cursors the reader has already used are in hand, so it is a slice of an
+  // array. Going *forward* is a request per page and cannot be done from here — the cursor for the
+  // page after this one is not known until this page has been read, so calling `next` three times in
+  // a row would append the same cursor three times and land on the same page. The parent owns the
+  // fetching, so it receives the target page instead.
+  const [jump, setJump] = useState('');
+  const goTo = () => {
+    const wanted = Number(jump);
+    if (!pages || !Number.isInteger(wanted) || wanted < 1 || wanted > pages) return setJump('');
+    if (wanted - 1 < page && onGoTo) onGoTo(wanted - 1, 'back');
+    else if (onGoTo) onGoTo(wanted - 1, 'forward');
+    else if (wanted - 1 < page) for (let i = page; i > wanted - 1; i--) previous();
+    setJump('');
+  };
   return (
     <div className={'pagination' + (busy ? ' busy' : '')}>
       <span>
-        {count !== undefined && (
+        {total !== undefined ? (
           <>
-            {n(count)} {count === 1 ? t('common.recordOne') : t('common.records')} ·{' '}
+            {n(total)} {total === 1 ? t('common.recordOne') : t('common.records')}
+            {total > 0 && (
+              <>
+                {' · '}
+                <small className="page-range">
+                  {n(from)}–{n(to)}
+                </small>
+              </>
+            )}
+            {' · '}
           </>
+        ) : (
+          count !== undefined && (
+            <>
+              {n(count)} {count === 1 ? t('common.recordOne') : t('common.records')} ·{' '}
+            </>
+          )
         )}
         {t('common.page')} {n(page + 1)}
-        {count !== undefined && count > 0 && (
+        {pages !== null && pages > 1 && (
+          <>
+            {' '}
+            <small className="page-range">{t('common.ofPages').replace('{n}', n(pages))}</small>
+          </>
+        )}
+        {pages === null && count !== undefined && count > 0 && (
           <>
             {' '}
             <small className="page-range">
-              {n(page * (size ?? pageSizes[0]) + 1)}–{n(page * (size ?? pageSizes[0]) + count)}
+              {n(page * per + 1)}–{n(page * per + count)}
             </small>
           </>
         )}
@@ -328,9 +391,43 @@ export function Pager({
             </select>
           </label>
         )}
+        {pages !== null && (
+          <label className="page-jump">
+            <span>{t('common.goToPage')}</span>
+            <input
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={pages}
+              value={jump}
+              aria-label={t('common.goToPage')}
+              placeholder={String(page + 1)}
+              // Enter and the button do the same thing; blurring with a number typed in commits it,
+              // because a reader who typed «7» and clicked away meant page seven.
+              onChange={(e) => setJump(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  goTo();
+                }
+              }}
+              onBlur={() => jump && goTo()}
+            />
+          </label>
+        )}
         <button className="btn compact" disabled={!hasMore || busy} onClick={next}>
           {t('common.next')} <DirChevron back={false} />
         </button>
+        {(onLast || onGoTo) && pages !== null && pages > 1 && (
+          <button
+            className="btn compact"
+            disabled={busy || page + 1 >= pages}
+            onClick={() => (onGoTo ? onGoTo(pages - 1, 'forward') : onLast?.())}
+            aria-label={t('common.last')}
+          >
+            {t('common.last')}
+          </button>
+        )}
       </div>
     </div>
   );
@@ -426,7 +523,14 @@ export function Lookup({
   );
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
-  const wrap = useRef<HTMLDivElement>(null);
+  const wrap = useRef<HTMLDivElement>(null),
+    list = useRef<HTMLUListElement>(null);
+  // Two pickers with the same label on one screen (a filter row and a dialog, say) used to build the
+  // same element ids from `target` and the label, so `aria-controls` pointed at the first list and the
+  // second one named a list it did not own. An id from React belongs to this control and to nothing else.
+  const uid = useId(),
+    listId = `${uid}-list`,
+    optionId = (id: number | string) => `${uid}-opt-${id}`;
   const needle = useDebounce(term, 180);
   // `selected` rides along with the search, so a form never needs a second request just to name the
   // row it already holds.
@@ -461,6 +565,19 @@ export function Lookup({
   useEffect(() => {
     setActive(0);
   }, [needle]);
+  // The highlight follows the list it is on: reopening after a narrow search, or a list that came back
+  // with fewer rows, must not leave `active` pointing past the last option — a stale index made Enter
+  // pick nothing and the arrow keys appear to do nothing at all.
+  useEffect(() => {
+    setActive((i) => Math.min(i, Math.max(opts.length - 1, 0)));
+  }, [opts.length, open]);
+  // Keyboard users never see the mouse highlight, so the row they moved to has to be scrolled into
+  // view — a list taller than the box otherwise announces a row nobody can see.
+  useEffect(() => {
+    if (!open) return;
+    const row = list.current?.children[active]?.querySelector('button');
+    row?.scrollIntoView?.({ block: 'nearest' });
+  }, [active, open]);
   const pick = (o: { id: number; label: string }) => {
     setPicked({ id: String(o.id), label: o.label });
     onChange(String(o.id));
@@ -471,7 +588,11 @@ export function Lookup({
     setPicked(null);
     onChange('');
   };
-  const show = open ? term : chosen;
+  // What the field reads. Focusing a picker that already holds a choice must keep showing that choice:
+  // «open ? term : chosen» emptied the box the moment it was clicked, so a filled form looked blank at
+  // the one moment the reader was checking it. `term` is only ever what the reader typed, so it wins
+  // while it is there and the committed label returns when it is erased.
+  const show = term || chosen;
   return (
     <div className="lookup" ref={wrap}>
       <div className={'picker' + (open ? ' open' : '') + (required && !value ? ' needed' : '')}>
@@ -479,7 +600,9 @@ export function Lookup({
           type="text"
           role="combobox"
           aria-expanded={open}
-          aria-controls={`${target}-${label}-list`}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-activedescendant={open && opts[active] ? optionId(opts[active].id) : undefined}
           autoComplete="off"
           aria-label={label}
           aria-required={required || undefined}
@@ -493,7 +616,12 @@ export function Lookup({
             setTerm(e.target.value);
             setOpen(true);
             setEverOpened(true);
-            if (!e.target.value) setPicked(null);
+            // Erasing the text erases the choice. Keeping the old id behind an empty box meant a
+            // form saved a value the reader could no longer see.
+            if (!e.target.value) {
+              setPicked(null);
+              onChange('');
+            }
           }}
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -517,7 +645,7 @@ export function Lookup({
           </button>
         )}
         {open && (
-          <ul className="picker-list" id={`${target}-${label}-list`} role="listbox" aria-label={label}>
+          <ul className="picker-list" id={listId} role="listbox" aria-label={label} ref={list}>
             {res.loading && !opts.length && <li className="picker-note">{t('common.loading')}</li>}
             {!res.loading && !opts.length && <li className="picker-note">{t('common.none')}</li>}
             {opts.map((o, i) => (
@@ -525,6 +653,7 @@ export function Lookup({
                 <button
                   type="button"
                   role="option"
+                  id={optionId(o.id)}
                   aria-selected={String(o.id) === value}
                   className={i === active ? 'active' : String(o.id) === value ? 'chosen' : ''}
                   onPointerDown={(e) => {
