@@ -72,6 +72,8 @@ const ps: Record<string, string> = {
     'دا پاڼه د «ټولو پروژو» پایله ده او د پروژې ستنه لري؛ د واردولو لپاره د یوې پروژې پایله واخلئ یا د «پروژې» ستنه لرې کړئ.',
   'این حساب گردش مالی دارد و بایگانی نمی‌شود؛ نخست اسنادِ آن را بایگانی کنید یا حساب را غیرفعال کنید.':
     'دا حساب مالي ګردش لري او ارشیف نه کیږي؛ لومړی یې اسناد ارشیف کړئ یا حساب غیر فعال کړئ.',
+  'حساب این سند بایگانی شده است؛ نخست حساب را از سابقه بازگردانید، سپس سند را.':
+    'د دې سند حساب ارشیف شوی دی؛ لومړی حساب له سابقې راوګرځوئ، بیا سند.',
   'همهٔ ماشین‌ها باید متعلق به همین پروژه باشند.': 'ټول ماشینونه باید همدې پروژې ته اړ وي.',
   'برای کارمند غیرفعال نمی‌توان حاضری نوشت؛ فقط پاک‌کردن روزها ممکن است.':
     'غیر فعال کارکوونکي ته حاضري نه شي لیکل کیدای؛ یوازې د ورځو پاکول ممکن دي.',
@@ -209,6 +211,8 @@ const en: Record<string, string> = {
     'This sheet is the “all projects” export and has a project column; import a single project’s export, or remove that column.',
   'این حساب گردش مالی دارد و بایگانی نمی‌شود؛ نخست اسنادِ آن را بایگانی کنید یا حساب را غیرفعال کنید.':
     'This account still has movements and cannot be archived; archive its documents first, or mark it inactive.',
+  'حساب این سند بایگانی شده است؛ نخست حساب را از سابقه بازگردانید، سپس سند را.':
+    'This document’s account is archived; restore the account from the history first, then the document.',
   'همهٔ ماشین‌ها باید متعلق به همین پروژه باشند.': 'Every machine must belong to this project.',
   'برای کارمند غیرفعال نمی‌توان حاضری نوشت؛ فقط پاک‌کردن روزها ممکن است.':
     'Attendance cannot be written for an inactive employee; only clearing a day is allowed.',

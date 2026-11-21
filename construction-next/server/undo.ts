@@ -215,6 +215,21 @@ export async function undoApply(sql: Sql, user: Actor, activityId: number) {
       )
       .catch(() => []);
     if (!restored) fail(409, 'ردیف حذف‌شده دیگر در جدول نیست؛ از نسخهٔ پشتیبان بازیابی کنید.');
+    // A money document names the account whose balance it moves. If that account was archived while the
+    // document was away, putting the document back posts an approved ledger row against an account no
+    // list shows — the finance report counts the money and the account card that could explain it is
+    // gone. The restore has to be refused with a way out, not performed into an unreconcilable book.
+    if (Object.hasOwn(restored, 'account_id') && restored.account_id != null) {
+      const [account] = await sql.query<Row>(
+        'SELECT archived_at FROM kahta WHERE id=$1 AND project_id=$2',
+        [restored.account_id, restored.project_id],
+      );
+      if (!account || account.archived_at)
+        fail(
+          409,
+          'حساب این سند بایگانی شده است؛ نخست حساب را از سابقه بازگردانید، سپس سند را.',
+        );
+    }
     await sql.query('UPDATE deleted_records SET restored_at=now() WHERE activity_id=$1', [activityId]);
     // Money documents come back into the ledger exactly as they were: the posting is rebuilt from the
     // restored row, not re-typed.

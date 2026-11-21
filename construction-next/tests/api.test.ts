@@ -1452,6 +1452,53 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(first.amount, '100', '1.00 AFN is stored as 100 minor units');
     });
 
+    await t.test('a restored document cannot post into an account that is gone', async () => {
+      // A receipt was archived, then the account it names was archived, and then the receipt was
+      // restored: the posting came back as an approved ledger row against an account no list shows.
+      // The finance report counted the money and the card that could explain it did not exist.
+      const account = await post('kahta', { name: 'حساب بازگردانی', kind: 'S' });
+      const receipt = await post('receipts', {
+        entry_date: date,
+        account_id: account.id,
+        sender: 'سند حساب بایگانی',
+        receiver: 'دفتر مرکزی',
+        amount: '70',
+        currency: 'AFN',
+      });
+      await json('DELETE', `/api/data/receipts/${receipt.id}?project=${p1}`, 200, admin, {
+        version: receipt.version,
+      });
+      const archivedAccount = (
+        await json('GET', `/api/data/kahta?project=${p1}&limit=100`, 200, admin)
+      ).rows.find((r: Row) => r.id === account.id);
+      await json('DELETE', `/api/data/kahta/${account.id}?project=${p1}`, 200, admin, {
+        version: archivedAccount.version,
+      });
+      const entry = (await json('GET', `/api/undo?limit=100&project=${p1}`, 200, admin)).rows.find(
+        (r: Row) => r.record_id === receipt.id && r.entity === 'receipts',
+      );
+      assert.ok(entry, 'the archived receipt is offered back');
+      await json('POST', `/api/undo/${entry.activity_id}`, 409, admin, {});
+      const [orphan] = await db.query<{ c: number }>(
+        `SELECT COUNT(*)::integer AS c FROM ledger
+          WHERE project_id=$1 AND account_id=$2 AND approval_status='approved'`,
+        [p1, account.id],
+      );
+      assert.equal(orphan.c, 0, 'nothing was posted against the archived account');
+      // Bringing the account back first makes the same restore work.
+      const accountEntry = (await json('GET', `/api/undo?limit=100&project=${p1}`, 200, admin)).rows.find(
+        (r: Row) => r.record_id === account.id && r.entity === 'kahta',
+      );
+      await json('POST', `/api/undo/${accountEntry.activity_id}`, 200, admin, {});
+      await json('POST', `/api/undo/${entry.activity_id}`, 200, admin, {});
+      const [posted] = await db.query<{ c: number }>(
+        `SELECT COUNT(*)::integer AS c FROM ledger
+          WHERE project_id=$1 AND account_id=$2 AND approval_status='approved' AND debit>0`,
+        [p1, account.id],
+      );
+      assert.equal(posted.c, 1, 'the receipt posts once the account is back');
+    });
+
     await t.test('the undo log turns away a project it cannot filter by', async () => {
       // The log filters by project in the query text, so anything that is not a project id has to be
       // refused before it is spliced in: `all` used to reach the database as NaN and answer 500,
