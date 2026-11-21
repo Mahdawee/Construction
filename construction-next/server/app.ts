@@ -759,7 +759,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
     await db.transaction((tx) => logoutSession(tx, req, res, opts.demo));
     return { ok: true };
   });
-  app.patch('/api/profile', async (req) => {
+  app.patch('/api/profile', async (req, res) => {
     const u = await actor(req),
       b = obj(req.body),
       name = text(b.name),
@@ -768,7 +768,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
     if (!name) fail(400, 'نام را وارد کنید.');
     const passwordChanged = Boolean(b.password);
     const hash = passwordChanged ? await hashPassword(b.password) : null;
-    return db.transaction(async (sql) => {
+    const result = await db.transaction(async (sql) => {
       const [before] = await sql.query('SELECT * FROM users WHERE id=$1 FOR UPDATE', [u.id]);
       if (hash && !(await verifyPassword(b.currentPassword, before.password_hash)))
         fail(400, 'رمز فعلی نادرست است.');
@@ -776,10 +776,16 @@ export async function buildApp(db: Database, opts: AppOptions) {
         `UPDATE users SET name=$1,email=$2,phone=$3,password_hash=coalesce($4,password_hash),version=version+1,updated_at=now() WHERE id=$5 RETURNING ${USER_FIELDS}`,
         [name, email, phone, hash, u.id],
       );
+      // A new password ends every other session — that is the point of changing one — but the person
+      // doing it is standing in front of this screen, and signing them out of their own window made
+      // the screen empty itself while the save answered «done». Every other session goes; this one is
+      // replaced by a fresh one below, after the change is committed.
       if (hash) await sql.query('DELETE FROM sessions WHERE user_id=$1', [u.id]);
       await audit(sql, u.id, 'update', 'users', u.id, null, before, after);
       return { user: after, passwordChanged };
     });
+    if (hash) await loginSession(db, req, res, u.id);
+    return result;
   });
   app.get('/api/users', async (req) => {
     const u = await actor(req);

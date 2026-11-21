@@ -1304,5 +1304,45 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(headers.error.includes('ردیف'), false, 'the fault is the headers, not a row');
       await json('GET', `/api/next/receipts?project=${p1}`, 401);
     });
+    // ── Changing your own password keeps you signed in here and ends every other session. The save
+    //    used to answer «done» while the screen behind it had already been signed out. This runs last
+    //    because it replaces the password every other check signs in with. ──
+    await t.test('changing your own password keeps this window and ends the others', async () => {
+      const other = await send('POST', '/api/login', '', { username: 'qa-admin', password });
+      const otherCookie = String(other.headers['set-cookie']).split(';')[0];
+      const changed = await send('PATCH', '/api/profile', admin, {
+        name: 'QA admin',
+        password: 'a-brand-new-password-2026',
+        currentPassword: password,
+      });
+      assert.equal(changed.statusCode, 200);
+      assert.equal(changed.json().passwordChanged, true);
+      // This window keeps its own copy of the session…
+      const mine = String(changed.headers['set-cookie'] ?? '').split(';')[0] || admin;
+      assert.equal((await send('GET', `/api/data/receipts?project=${p1}&limit=2`, mine)).statusCode, 200);
+      // …the other device does not…
+      assert.equal(
+        (await send('GET', `/api/data/receipts?project=${p1}&limit=2`, otherCookie)).statusCode,
+        401,
+      );
+      // …and the old password no longer opens the door.
+      // (The same window is still signed in, so the old-password check below is a fresh client.)
+      const freshClient = await app.inject({
+        method: 'POST',
+        url: '/api/login',
+        payload: { username: 'qa-admin', password },
+        headers: { 'x-bonyaad-request': '1' },
+      });
+      assert.equal(freshClient.statusCode, 401, 'the old password no longer opens the door');
+      const withNewPassword = await app.inject({
+        method: 'POST',
+        url: '/api/login',
+        payload: { username: 'qa-admin', password: 'a-brand-new-password-2026' },
+        headers: { 'x-bonyaad-request': '1' },
+      });
+      assert.equal(withNewPassword.statusCode, 200);
+      const session = String(withNewPassword.headers['set-cookie']).split(';')[0];
+      assert.equal((await send('GET', '/api/session', session)).statusCode, 200);
+    });
   });
 }
