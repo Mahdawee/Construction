@@ -1148,6 +1148,53 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.ok(csv.body.replace(/^\uFEFF/, '').startsWith('پروژه,'), csv.body.slice(0, 60));
     });
 
+    await t.test('a filled import template is imported in the unit the template asks for', async () => {
+      // The guide line in the template told the office that `160000` means «۱۶۰٬۰۰۰ افغانی», while
+      // the importer reads a typed number the way the export writes it — a hundredth of a unit. A
+      // sheet filled in exactly as instructed was therefore saved one hundred times too large, and
+      // the only way to notice was to add the ledger up afterwards.
+      const { default: ExcelJS } = await import('exceljs');
+      const template = await send('GET', '/api/import-template/receipts', admin);
+      assert.equal(template.statusCode, 200);
+      const book = new ExcelJS.Workbook();
+      await book.xlsx.load(template.rawPayload as never);
+      const sheet = book.worksheets[0];
+      const headers = (sheet.getRow(1).values as unknown[]).slice(1).map(String);
+      const at = (name: string) => headers.indexOf(name) + 1;
+      // Fill the example row the way the guide describes: a plain number of currency units.
+      const row = sheet.getRow(2);
+      row.getCell(at('تاریخ حصول')).value = '2026-02-02';
+      row.getCell(at('فرستنده (صرافی / منبع)')).value = 'دفتر کابل';
+      row.getCell(at('گیرنده')).value = 'دفتر مرکزی';
+      row.getCell(at('مبلغ')).value = 1600; // ۱۶۰۰ افغانی, as line ۵ of the guide now says
+      row.getCell(at('واحد پولی')).value = 'افغانی';
+      row.getCell(at('نمبر سند')).value = null;
+      // The guide must state that unit, not the one that was a hundred times off.
+      const guide = book.getWorksheet('راهنما')!;
+      const lines: string[] = [];
+      guide.eachRow((r) => lines.push(String(r.getCell(1).value ?? '')));
+      const line = lines.find((text) => /^۵\./.test(text)) ?? '';
+      assert.match(line, /۱۶۰۰ یعنی/, line);
+      const filled = new ExcelJS.Workbook();
+      const only = filled.addWorksheet('داده‌ها');
+      only.addRow(headers);
+      // Only the columns this test fills: a reference column left as the template's placeholder would
+      // be read as a name, and the receipt would be refused for naming nothing.
+      const keep = ['تاریخ حصول', 'فرستنده (صرافی / منبع)', 'گیرنده', 'مبلغ', 'واحد پولی'];
+      headers.forEach((name, i) => {
+        only.getRow(2).getCell(i + 1).value = keep.includes(name)
+          ? (row.getCell(i + 1).value ?? null)
+          : null;
+      });
+      const payload = Buffer.from((await filled.xlsx.writeBuffer()) as ArrayBuffer).toString('base64');
+      const result = await send('POST', '/api/import/receipts', admin, { project: p1, file: payload });
+      assert.equal(result.statusCode, 200, result.body);
+      const rows = await json('GET', `/api/data/receipts?project=${p1}&limit=100`, 200, admin);
+      const written = rows.rows.find((r: Row) => r.entry_date === '2026-02-02');
+      assert.equal(written.amount, '160000', '1600.00 AFN is stored as 160000 minor units');
+      void db;
+    });
+
     await t.test('the undo log turns away a project it cannot filter by', async () => {
       // The log filters by project in the query text, so anything that is not a project id has to be
       // refused before it is spliced in: `all` used to reach the database as NaN and answer 500,

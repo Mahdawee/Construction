@@ -3594,6 +3594,12 @@ td .date-stack {
 .attendance-page .attendance-panel {
   padding-bottom: 8px;
 }
+/* The project in a merged day table: the person is the row, the project is a quiet note beside it. */
+.muted-cell {
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
 .att-note {
   margin: 0 16px 8px;
   font-size: 12px;
@@ -3645,6 +3651,38 @@ td .date-stack {
 }
 .att-grid thead .att-name {
   z-index: 4;
+}
+/* A merged grid puts the project in a column of its own before the name. It is a `td.att-name` too,
+   so it inherited the same `position: sticky` and `inset-inline-start: 0` and landed **on top of** the
+   person's name as soon as the month was scrolled sideways — two names drawn in one place. The first
+   frozen column keeps its place; the project column scrolls with the days between it and the name,
+   and the name is pinned after it. */
+.att-grid .att-name.att-project {
+  position: static;
+  z-index: auto;
+  min-width: 0;
+  max-width: 128px;
+  border-inline-end: 0;
+  padding-inline-end: 4px;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.att-grid thead .att-name.att-project {
+  position: static;
+  z-index: auto;
+}
+/* With the project column in front, the person's column is pinned *after* it rather than at zero:
+   both are frozen, and they must not sit on the same spot. */
+.att-grid:has(.att-project) .att-name:not(.att-project) {
+  inset-inline-start: 0;
+  z-index: 5;
+}
+.att-grid:has(.att-project) thead .att-name:not(.att-project) {
+  z-index: 6;
 }
 .att-grid .att-name b {
   display: block;

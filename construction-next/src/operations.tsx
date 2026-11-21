@@ -365,7 +365,7 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
                   <tbody>
                     {[...(r.data?.rows ?? []), ...(r.data?.machines ?? [])].map((p) => (
                       <tr key={`${p.kind}-${p.id}`}>
-                        {merged && <td>{p.project_name ?? '—'}</td>}
+                        {merged && <td className="muted-cell">{p.project_name ?? '—'}</td>}
                         <td>
                           <b>{p.name}</b>
                         </td>
@@ -404,7 +404,7 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
                 <table className="att-grid">
                   <thead>
                     <tr>
-                      {merged && <th className="att-name">{t('records.project')}</th>}
+                      {merged && <th className="att-name att-project">{t('records.project')}</th>}
                       <th className="att-name">{t('ops.attendanceRow')}</th>
                       {days.map((d) => (
                         <th
@@ -422,7 +422,7 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
                   <tbody>
                     {r.data?.rows.length ? (
                       <tr className="att-group">
-                        {merged && <td className="att-name" />}
+                        {merged && <td className="att-name att-project" />}
                         <td className="att-name">{t('ops.staffGroup')}</td>
                         <td colSpan={days.length} />
                         <td className="att-total" />
@@ -449,7 +449,7 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
                     ))}
                     {r.data?.machines.length ? (
                       <tr className="att-group">
-                        {merged && <td className="att-name" />}
+                        {merged && <td className="att-name att-project" />}
                         <td className="att-name">{t('ops.machineGroup')}</td>
                         <td colSpan={days.length} />
                         <td className="att-total" />
@@ -513,7 +513,11 @@ function AttendanceRow({
   const present = days.filter((d) => markOf(row, d.date) === 'present').length;
   return (
     <tr>
-      {merged && <td className="att-name">{row.project_name ?? '—'}</td>}
+      {merged && (
+        <td className="att-name att-project" title={row.project_name ?? undefined}>
+          {row.project_name ?? '—'}
+        </td>
+      )}
       <td className="att-name">
         <b>{row.name}</b>
         <small>
@@ -619,9 +623,26 @@ function Finance({ data }: { data: Overview }) {
             <thead>
               <tr>
                 <th>{t('dashboard.colProject')}</th>
-                <th>{t('dashboard.receipts')}</th>
-                <th>{t('dashboard.expenses')}</th>
-                <th>{t('dashboard.balance')}</th>
+                {/* Both currencies, like the statement above: a project that bills in dollars only
+                    used to read as a row of zeros beside a total that was all AFN. */}
+                <th>
+                  {t('dashboard.receipts')} · {t('ops.afn')}
+                </th>
+                <th>
+                  {t('dashboard.receipts')} · {t('ops.usd')}
+                </th>
+                <th>
+                  {t('dashboard.expenses')} · {t('ops.afn')}
+                </th>
+                <th>
+                  {t('dashboard.expenses')} · {t('ops.usd')}
+                </th>
+                <th>
+                  {t('dashboard.balance')} · {t('ops.afn')}
+                </th>
+                <th>
+                  {t('dashboard.balance')} · {t('ops.usd')}
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -632,10 +653,19 @@ function Finance({ data }: { data: Overview }) {
                     <Money value={read('receipt', 'AFN', p.id)} />
                   </td>
                   <td>
+                    <Money value={read('receipt', 'USD', p.id)} />
+                  </td>
+                  <td>
                     <Money value={read('expense', 'AFN', p.id)} />
                   </td>
                   <td>
+                    <Money value={read('expense', 'USD', p.id)} />
+                  </td>
+                  <td>
                     <Money value={read('balance', 'AFN', p.id)} />
+                  </td>
+                  <td>
+                    <Money value={read('balance', 'USD', p.id)} />
                   </td>
                 </tr>
               ))}
@@ -645,10 +675,19 @@ function Finance({ data }: { data: Overview }) {
                   <Money value={read('receipt', 'AFN')} />
                 </td>
                 <td>
+                  <Money value={read('receipt', 'USD')} />
+                </td>
+                <td>
                   <Money value={read('expense', 'AFN')} />
                 </td>
                 <td>
+                  <Money value={read('expense', 'USD')} />
+                </td>
+                <td>
                   <Money value={read('balance', 'AFN')} />
+                </td>
+                <td>
+                  <Money value={read('balance', 'USD')} />
                 </td>
               </tr>
             </tbody>

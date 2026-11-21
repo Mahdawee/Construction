@@ -312,7 +312,13 @@ function sheetRows(sheet: ExcelJS.Worksheet, m: Module): { lines: [number, Row][
               )
           : raw;
       if (value == null || value === '') return;
-      const text = String(value).trim();
+      // A numeric cell is written as the number it is, not through JavaScript's float-to-string
+      // conversion: 0.1 + 0.2 typed by a spreadsheet, and any value a sheet stores as a double, came
+      // through as `160000.00000000003` and was refused as «too many decimals».
+      const text =
+        typeof value === 'number' && Number.isFinite(value)
+          ? value.toFixed(2).replace(/\.?0+$/, '')
+          : String(value).trim();
       if (!text) return;
       if (field.type === 'option')
         data[field.key] =
@@ -1328,7 +1334,11 @@ export async function buildApp(db: Database, opts: AppOptions) {
         .commit();
       guide
         .addRow([
-          '۵. مبلغ‌ها را مانند همین برگه به واحد پول بنویسید (۱۶۰۰۰۰ یعنی ۱۶۰٬۰۰۰ افغانی)؛ اعشار تا دو رقم پذیرفته می‌شود.',
+          // The guide used to tell the office that `160000` means «۱۶۰٬۰۰۰ افغانی», while the importer
+          // read a typed number as the unit the export writes — one hundredth of a unit — so a sheet
+          // filled in exactly as instructed was saved a hundred times too large. The guide now states
+          // the unit the importer actually uses: `1600.00` is ۱۶۰۰ افغانی.
+          '۵. مبلغ‌ها را با همان واحد پول بنویسید: ۱۶۰۰ یعنی ۱۶۰۰ افغانی و ۱۲٫۵۰ یعنی ۱۲ افغانی و ۵۰ پول؛ تا دو رقم اعشار پذیرفته می‌شود.',
         ])
         .commit();
       guide
