@@ -353,7 +353,7 @@ export async function saveAttendance(db: Database, user: Actor, q: Row, raw: unk
     }
     const conflict = () => fail(409, 'حاضری تغییر کرده است. صفحه را تازه کنید و دوباره ثبت کنید.');
     const saveOne = async (table: string, column: string, owner: number[]) => {
-      if (!owner.length) return 0;
+      if (!owner.length) return { saved: 0, cleared: 0 };
       const before = await sql.query(
         `SELECT ${column} AS owner,entry_date,version FROM ${table}
           WHERE project_id=$1 AND ${column}=ANY($2::int[]) AND entry_date = ANY($3::date[]) FOR UPDATE`,
@@ -368,14 +368,19 @@ export async function saveAttendance(db: Database, user: Actor, q: Row, raw: unk
       // grid of that rectangle, so clearing two diagonal cells wiped four — the two the office meant
       // and the two it had marked the day before. Each cell is named as the pair it is.
       const clear = mine.filter((c) => c.status === null);
-      if (clear.length)
-        await sql.query(
-          `DELETE FROM ${table} t USING jsonb_to_recordset($2::jsonb) AS c(owner int,entry_date date)
-            WHERE t.project_id=$1 AND t.${column}=c.owner AND t.entry_date=c.entry_date`,
-          [p, JSON.stringify(clear.map((c) => ({ owner: c.record, entry_date: c.date })))],
-        );
+      // A clear is reported as the number of cells that were really wiped, not the number asked for:
+      // the grid sends every cell the reader touched, and a day that was already blank has nothing to
+      // remove — counting it again told the reader «۳ پاک شد» for one deletion.
+      const wiped = clear.length
+        ? await sql.query(
+            `DELETE FROM ${table} t USING jsonb_to_recordset($2::jsonb) AS c(owner int,entry_date date)
+              WHERE t.project_id=$1 AND t.${column}=c.owner AND t.entry_date=c.entry_date
+              RETURNING t.entry_date`,
+            [p, JSON.stringify(clear.map((c) => ({ owner: c.record, entry_date: c.date })))],
+          )
+        : [];
       const write = mine.filter((c) => c.status !== null);
-      if (!write.length) return 0;
+      if (!write.length) return { saved: 0, cleared: wiped.length };
       const saved = await sql.query<Row>(
         `WITH changes AS (SELECT * FROM jsonb_to_recordset($3::jsonb) AS r(owner int,entry_date date,status text,notes text,version int))
          INSERT INTO ${table}(project_id,${column},entry_date,status,notes,updated_by)
@@ -399,10 +404,10 @@ export async function saveAttendance(db: Database, user: Actor, q: Row, raw: unk
         ],
       );
       if (saved.length !== write.length) conflict();
-      return saved.length;
+      return { saved: saved.length, cleared: wiped.length };
     };
-    const savedStaff = await saveOne('attendance', 'employee_id', staffIds);
-    const savedMachines = await saveOne('machine_attendance', 'machine_id', machineIds);
+    const staff = await saveOne('attendance', 'employee_id', staffIds);
+    const machines = await saveOne('machine_attendance', 'machine_id', machineIds);
     await audit(
       sql,
       user.id,
@@ -414,7 +419,7 @@ export async function saveAttendance(db: Database, user: Actor, q: Row, raw: unk
       { mode: monthly ? 'month' : 'day', date: single, month: month?.start?.slice(0, 7) ?? null },
       { reversible: false },
     );
-    return { saved: savedStaff + savedMachines, cleared: parsed.filter((c) => c.status === null).length };
+    return { saved: staff.saved + machines.saved, cleared: staff.cleared + machines.cleared };
   });
 }
 /** The dates a batch actually touches for one owner kind, so the version lock reads only those. */

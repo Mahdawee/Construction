@@ -263,7 +263,11 @@ function dayText(text: string, width: number) {
   const iso = /^(\d{4}-\d{2}-\d{2})T/.exec(text);
   return iso ? iso[1].slice(0, width) : text.slice(0, width);
 }
-function sheetRows(sheet: ExcelJS.Worksheet, m: Module): { lines: [number, Row][]; marked: number } {
+function sheetRows(
+  sheet: ExcelJS.Worksheet,
+  m: Module,
+  max = 1000,
+): { lines: [number, Row][]; marked: number; overflow: boolean; present: Set<string> } {
   const labels = new Map<string, string>();
   for (const f of [...m.fields, ...m.columns.map((k) => fieldFor(m, k))])
     if (!labels.has(f.label)) labels.set(f.label, f.key);
@@ -292,9 +296,20 @@ function sheetRows(sheet: ExcelJS.Worksheet, m: Module): { lines: [number, Row][
   // A row the template marked is its own example or its note, never a record to import. It is counted
   // so that an office which typed its data *over* the example row is told why nothing arrived,
   // instead of reading «هیچ ردیف داده‌ای ندارد» beside a sheet that looks full.
-  let marked = 0;
+  let marked = 0,
+    // A sheet with more rows than one import may carry used to be cut at the thousandth row without a
+    // word: the office saw «۱۰۰۰ سطر وارد شد» above a file it had filled with ۱۰۴۰ and kept the rest
+    // in Excel, unaware. The overflow is counted here and refused below, so a partial import is
+    // impossible — the reader is told to split the file instead of silently losing rows.
+    overflow = false;
   sheet.eachRow((row, index) => {
-    if (index === 1 || lines.length >= 1000) return;
+    if (index === 1) return;
+    if (lines.length >= max) {
+      // Only a row that really holds something counts as overflow; blank trailing rows in a used
+      // spreadsheet are not data and must not refuse a file.
+      if ((row.values as unknown[]).some((v) => String(v ?? '').trim() !== '')) overflow = true;
+      return;
+    }
     if ((row.values as unknown[]).some((v) => String(v ?? '').includes(TEMPLATE_MARK))) {
       marked += 1;
       return;
@@ -356,7 +371,12 @@ function sheetRows(sheet: ExcelJS.Worksheet, m: Module): { lines: [number, Row][
     });
     if (Object.keys(data).length) lines.push([index, data]);
   });
-  return { lines, marked };
+  // The fields whose column this sheet actually carries. A required column that is *missing* keeps the
+  // form's default (an older, narrower sheet still imports); a required column that is *there* and left
+  // blank in a row is a mistake in that row, and is reported instead of quietly taking the default —
+  // which is how an exchange row with both currency cells empty became «AFN → USD» and a receipt with
+  // no currency became افغانی, with no word to the office.
+  return { lines, marked, overflow, present: new Set(keys.filter((k): k is string => Boolean(k))) };
 }
 /**
  * A named reference inside the same project (or a shared list such as the exchange offices).
@@ -1427,7 +1447,25 @@ export async function buildApp(db: Database, opts: AppOptions) {
       }
       const sheet = book.worksheets[0];
       if (!sheet) fail(400, 'فایل اکسل هیچ برگه‌ای ندارد.');
-      const { lines, marked } = sheetRows(sheet, m);
+      const { lines, marked, overflow, present } = sheetRows(sheet, m);
+      // Every required column this sheet carries must be filled in every row it holds.
+      const demanding = m.fields.filter((f) => f.required && present.has(f.key));
+      for (const [line, data] of lines) {
+        const blank = demanding.find((f) => data[f.key] == null || data[f.key] === '');
+        if (blank)
+          fail(
+            400,
+            `ردیف ${line}: ${blank.label} را وارد کنید. این ستون در برگه خالی است و پر کردنش با مقدار پیش‌فرض، سند را بی‌آنکه کسی بداند عوض می‌کند.`,
+          );
+      }
+      // The size is refused before anything is written, so a file is either imported whole or not at
+      // all. This check used to sit after a reader that already stopped at the thousandth row, so it
+      // could never fire and the rest of the sheet was dropped in silence.
+      if (overflow)
+        fail(
+          400,
+          `در هر بار حداکثر ۱۰۰۰ ردیف وارد می‌شود و این برگه ردیف بیشتری دارد. فایل را به بخش‌های ۱۰۰۰ ردیفی تقسیم کنید و هر بخش را جدا وارد کنید؛ هیچ ردیفی از این فایل ثبت نشد.`,
+        );
       if (!lines.length)
         fail(
           400,
@@ -1435,7 +1473,6 @@ export async function buildApp(db: Database, opts: AppOptions) {
             ? 'تنها ردیف نمونهٔ قالب در فایل بود؛ آن را پاک کنید و ردیف‌های خودتان را بنویسید.'
             : 'فایل اکسل هیچ ردیف داده‌ای ندارد.',
         );
-      if (lines.length > 1000) fail(400, 'در هر بار حداکثر ۱۰۰۰ ردیف وارد کنید.');
       const imported = await db.transaction(async (sql) => {
         await scope(sql, u, m, project);
         const ids: number[] = [];

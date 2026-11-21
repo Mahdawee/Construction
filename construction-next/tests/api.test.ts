@@ -912,6 +912,16 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         });
         assert.equal(cleared.cleared, 1);
         assert.equal(cleared.saved, 0);
+        // Clearing a day that is already blank wipes nothing, and says so: the count is what was
+        // really removed, not what the grid asked for. Reporting the request made one deletion read
+        // as three and hid a save that had not happened at all.
+        const noop = await json('POST', `/api/attendance?project=${p1}`, 200, admin, {
+          mode: 'month',
+          month: '2026-10',
+          cells: [{ kind: 'employee', id: staff.id, date: '2026-10-06', status: null, version: null }],
+        });
+        assert.equal(noop.cleared, 0, 'a clear of a blank day removes nothing');
+        assert.equal(noop.saved, 0);
       },
     );
 
@@ -1328,7 +1338,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       // sheet filled in exactly as instructed was therefore saved one hundred times too large, and
       // the only way to notice was to add the ledger up afterwards.
       const { default: ExcelJS } = await import('exceljs');
-      const template = await send('GET', '/api/import-template/receipts', admin);
+      const template = await send('GET', `/api/import-template/receipts?project=${p1}`, admin);
       assert.equal(template.statusCode, 200);
       const book = new ExcelJS.Workbook();
       await book.xlsx.load(template.rawPayload as never);
@@ -1367,6 +1377,79 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       const written = rows.rows.find((r: Row) => r.entry_date === '2026-02-02');
       assert.equal(written.amount, '160000', '1600.00 AFN is stored as 160000 minor units');
       void db;
+    });
+
+    await t.test('a sheet is imported whole or not at all', async () => {
+      // Two defects this replaces, both of which let an import tell the office something untrue:
+      //  (a) a required column that was *present but empty* kept the form's default, so a receipt with
+      //      no currency was booked as افغانی and an exchange row with both currency cells empty as
+      //      «AFN → USD» — while every other blank required cell was refused by name;
+      //  (b) `sheetRows` stopped reading at the thousandth row, so the `lines.length > 1000` check
+      //      after it could never fire: a ۱٬۰۴۰-row file imported ۱٬۰۰۰ and the rest stayed in Excel.
+      // These rows live in the second project so the first project's ledger totals stay untouched.
+      const template = await send('GET', `/api/import-template/receipts?project=${p2}`, admin);
+      const book = new ExcelJS.Workbook();
+      await book.xlsx.load(template.rawPayload as never);
+      const headers = (book.worksheets[0].getRow(1).values as unknown[]).slice(1).map(String);
+      const at = (name: string) => headers.findIndex((h) => h.includes(name)) + 1;
+      const build = (rows: Record<string, unknown>[]) => {
+        const b = new ExcelJS.Workbook();
+        const sh = b.addWorksheet('داده‌ها');
+        sh.addRow(headers);
+        for (const row of rows) {
+          const cells: unknown[] = new Array(headers.length).fill('');
+          for (const [k, v] of Object.entries(row)) cells[at(k) - 1] = v;
+          sh.addRow(cells);
+        }
+        return b;
+      };
+      const base = {
+        'تاریخ حصول': '2026-03-04',
+        'حساب کهاته': 'دفتر مرکزی',
+        فرستنده: 'فرستندهٔ آزمون',
+        گیرنده: 'دفتر مرکزی',
+        مبلغ: 800,
+        'واحد پولی': '',
+      };
+
+      // (a) the blank currency is refused by name, and nothing is written
+      const blank = await send('POST', `/api/import/receipts?project=${p2}`, admin, {
+        project: p2,
+        file: Buffer.from(await build([base]).xlsx.writeBuffer()).toString('base64'),
+      });
+      assert.equal(blank.statusCode, 400, blank.body);
+      assert.match(String(blank.json().error), /واحد پولی/);
+      assert.equal(
+        (await list('receipts', admin, p2, '&q=' + encodeURIComponent('فرستندهٔ آزمون'))).total,
+        0,
+      );
+
+      // (b) an oversized sheet is refused whole — not one row written …
+      const bulk = (count: number) =>
+        Array.from({ length: count }, (_, i) => ({
+          ...base,
+          فرستنده: `انبوه ${i}`,
+          'واحد پولی': 'AFN',
+          مبلغ: 1,
+        }));
+      const tooMany = await send('POST', `/api/import/receipts?project=${p2}`, admin, {
+        project: p2,
+        file: Buffer.from(await build(bulk(1001)).xlsx.writeBuffer()).toString('base64'),
+      });
+      assert.equal(tooMany.statusCode, 400, tooMany.body);
+      assert.match(String(tooMany.json().error), /۱۰۰۰/);
+      assert.equal((await list('receipts', admin, p2, '&q=' + encodeURIComponent('انبوه'))).total, 0);
+
+      // … and the same file at the limit imports, with the currency the office wrote.
+      const exactly = await send('POST', `/api/import/receipts?project=${p2}`, admin, {
+        project: p2,
+        file: Buffer.from(await build(bulk(1000)).xlsx.writeBuffer()).toString('base64'),
+      });
+      assert.equal(exactly.statusCode, 200, exactly.body);
+      assert.equal(exactly.json().imported, 1000);
+      const [first] = (await list('receipts', admin, p2, '&q=' + encodeURIComponent('انبوه'))).rows;
+      assert.equal(first.currency, 'AFN');
+      assert.equal(first.amount, '100', '1.00 AFN is stored as 100 minor units');
     });
 
     await t.test('the undo log turns away a project it cannot filter by', async () => {
