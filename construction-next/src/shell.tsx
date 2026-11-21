@@ -38,7 +38,7 @@ import {
 } from 'lucide-react';
 import { roles } from '../shared/catalog';
 import { api, message, query, scopeValue, useRemote, type Scope, type Session } from './api';
-import { Brand, ErrorBox, PasswordField } from './ui';
+import { Brand, ErrorBox, PasswordField, Select } from './ui';
 import { useI18n } from './i18n';
 import type { Key } from './i18n/messages';
 import { useLicenseStatus } from './activation';
@@ -424,25 +424,23 @@ export function Shell({
                 own project — while a single project is what every form, receipt and report works on.
                 The hint beside the name says which of the three answers is in force, so a figure is
                 never read as "this site" when it is the whole company. */}
-            <label className={`project-picker${merged ? ' merged' : ''}`} title={t('top.scopeHint')}>
+            <div className={`project-picker${merged ? ' merged' : ''}`} title={t('top.scopeHint')}>
               <MapPin size={16} />
-              <select
-                aria-label={t('top.projectScope')}
+              <Select
+                label={t('top.projectScope')}
                 value={project === null ? '' : String(project)}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  setProject(v === 'all' ? 'all' : v ? Number(v) : null);
-                }}
-              >
-                {session.projects.length === 0 && <option value="">{t('top.noProject')}</option>}
-                {session.projects.length > 1 && <option value="all">{t('top.allProjects')}</option>}
-                {session.projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown size={14} />
+                onChange={(v) => setProject(v === 'all' ? 'all' : v ? Number(v) : null)}
+                align="end"
+                options={[
+                  ...(session.projects.length === 0
+                    ? ([['', t('top.noProject')]] as [string, string][])
+                    : []),
+                  ...(session.projects.length > 1
+                    ? ([['all', t('top.allProjects')]] as [string, string][])
+                    : []),
+                  ...session.projects.map((p): [string, string] => [String(p.id), p.name]),
+                ]}
+              />
               <small className="scope-hint">
                 {/* With a single project «همهٔ پروژه‌ها» and that project are the same figures; the
                     hint must say "this project" rather than "every project", or the reader looks
@@ -453,7 +451,7 @@ export function Shell({
                     ? t('top.mergedHint')
                     : t('top.oneHint')}
               </small>
-            </label>
+            </div>
             <button
               className="icon-btn bell"
               aria-label={t('top.notifications')}

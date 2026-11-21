@@ -22,7 +22,7 @@ import { financeReader, type FlowTotal } from '../shared/finance';
 import { message, query, scopeValue, useRemote, type Project, type Row, type Scope } from './api';
 import { fileSize, useDownload } from './download';
 import { toJalali } from './i18n/jalali';
-import { Badge, Empty, ErrorBox, Money, Skeleton, dateNode } from './ui';
+import { Badge, Empty, ErrorBox, Money, Select, Skeleton, dateNode } from './ui';
 import { DatePicker } from './datepicker';
 import { useI18n, type Key } from './i18n';
 
@@ -538,40 +538,32 @@ export function Dashboard({
             {/* The same answer the header holds, and changing it here changes it there: two
                 independent scope switches used to let the top bar say «یک پروژه» while the tiles
                 below summed the whole company. */}
-            <label className="period">
+            <div className="period">
               <Building2 size={16} />
-              <select
-                aria-label={t('dashboard.projectScope')}
+              <Select
+                label={t('dashboard.projectScope')}
                 value={project === null ? '' : String(project)}
-                onChange={(e) => {
-                  const v = e.target.value;
-                  setProject(v === 'all' ? 'all' : v ? Number(v) : null);
-                }}
-              >
-                {projects.length > 1 && <option value="all">{t('dashboard.allProjects')}</option>}
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown size={14} />
-            </label>
-            <label className="period">
+                onChange={(v) => setProject(v === 'all' ? 'all' : v ? Number(v) : null)}
+                options={[
+                  ...(projects.length > 1
+                    ? ([['all', t('dashboard.allProjects')]] as [string, string][])
+                    : []),
+                  ...projects.map((p): [string, string] => [String(p.id), p.name]),
+                ]}
+              />
+            </div>
+            <div className="period">
               <CalendarDays size={16} />
-              <select
-                aria-label={t('dashboard.period')}
+              <Select
+                label={t('dashboard.period')}
                 value={period}
-                onChange={(e) => setPeriod(e.target.value)}
-              >
-                {Object.entries(periodNames).map(([value, key]) => (
-                  <option key={value} value={value}>
-                    {t(key)}
-                  </option>
-                ))}
-              </select>
-              <ChevronDown size={14} />
-            </label>
+                onChange={(v) => setPeriod(v as typeof period)}
+                options={Object.entries(periodNames).map(([value, key]): [string, string] => [
+                  value,
+                  t(key),
+                ])}
+              />
+            </div>
           </div>
         </div>
         {period === 'custom' && (
@@ -661,15 +653,17 @@ export function Dashboard({
                 <p>{t('dashboard.flowHint')}</p>
               </div>
             </div>
-            <select
+            <Select
               className="currency-picker"
-              aria-label={t('dashboard.chartCurrency')}
+              label={t('dashboard.chartCurrency')}
               value={unit}
-              onChange={(e) => setUnit(e.target.value)}
-            >
-              <option value="AFN">{t('currency.afn')}</option>
-              <option value="USD">{t('currency.usd')}</option>
-            </select>
+              onChange={(v) => setUnit(v as typeof unit)}
+              align="end"
+              options={[
+                ['AFN', t('currency.afn')],
+                ['USD', t('currency.usd')],
+              ]}
+            />
           </div>
           <div className="chart-legend">
             <span>

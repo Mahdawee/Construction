@@ -57,6 +57,7 @@ import {
   PageTitle,
   Pager,
   SearchBox,
+  Select,
   TableSkeleton,
   DateNode,
 } from './ui';
@@ -138,23 +139,19 @@ function FieldInput({
     );
   if (f.type === 'option')
     return (
-      <select
-        aria-label={tt(f.label)}
-        required={f.required}
+      <Select
+        label={tt(f.label)}
         value={String(v || '')}
-        onChange={(e) => change(e.target.value)}
-      >
-        {/* An empty option is a choice ("none"), not a search box — the field is a select. */}
-        <option value="">{f.required ? t('common.choose') : '—'}</option>
-        {/* The catalogue is authored in Dari, so an option's label is translated like every other
-            label. The list's own status filter already did this; the form did not, so an English or
-            Pashto reader chose from a dropdown that was still in Dari («حقیقی»، «حقوقی»، «افغانی»). */}
-        {f.options?.map(([value, l]) => (
-          <option key={value} value={value}>
-            {tt(l)}
-          </option>
-        ))}
-      </select>
+        onChange={change}
+        // The catalogue is authored in Dari, so an option's label is translated like every other
+        // label. The list's own status filter already did this; the form did not, so an English or
+        // Pashto reader chose from a dropdown that was still in Dari («حقیقی»، «حقوقی»، «افغانی»).
+        options={[
+          // An empty option is a choice ("none"), not a search box — the field is a select.
+          ['', f.required ? t('common.choose') : '—'],
+          ...(f.options ?? []).map(([value, l]): [string, string] => [value, tt(l)]),
+        ]}
+      />
     );
   if (f.type === 'bool')
     return (
@@ -718,11 +715,16 @@ function ReviewDialog({
           <Money value={row.amount} currency={row.currency} />
           <label>
             {t('records.reviewResult')}
-            <select value={state} onChange={(e) => set(e.target.value)}>
-              <option value="approved">{t('records.approve')}</option>
-              <option value="rejected">{t('records.reject')}</option>
-              <option value="recheck">{t('records.recheck')}</option>
-            </select>
+            <Select
+              label={t('records.reviewResult')}
+              value={state}
+              onChange={set}
+              options={[
+                ['approved', t('records.approve')],
+                ['rejected', t('records.reject')],
+                ['recheck', t('records.recheck')],
+              ]}
+            />
           </label>
           <label>
             {t('records.note')}
@@ -1546,24 +1548,21 @@ export function Records({
           <SearchBox value={find} onChange={setFind} />
           <div className="row-actions">
             {statuses && (
-              <select
-                aria-label={t('records.statusFilter')}
+              <Select
+                label={t('records.statusFilter')}
                 value={filter}
-                onChange={(e) => {
-                  setFilter(e.target.value);
+                onChange={(next) => {
+                  setFilter(next);
                   const p = new URLSearchParams(params);
-                  if (e.target.value) p.set('status', e.target.value);
+                  if (next) p.set('status', next);
                   else p.delete('status');
                   setParams(p, { replace: true });
                 }}
-              >
-                <option value="">{t('records.allStatuses')}</option>
-                {statuses.map(([s, label]) => (
-                  <option key={s} value={s}>
-                    {tt(label)}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  ['', t('records.allStatuses')],
+                  ...statuses.map(([s, label]): [string, string] => [s, tt(label)]),
+                ]}
+              />
             )}
             {m.date && (
               <button

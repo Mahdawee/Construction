@@ -32,6 +32,7 @@ import {
   Money,
   NoProject,
   PageTitle,
+  Select,
   TableSkeleton,
   dateNode,
   monthNode,
@@ -429,18 +430,16 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
                         <td>{p.position || p.machine_type || '—'}</td>
                         <td>
                           {editable ? (
-                            <select
-                              aria-label={`${t('ops.status')} ${p.name}`}
+                            <Select
+                              className="compact-select"
+                              label={`${t('ops.status')} ${p.name}`}
                               value={markOf(p, date) ?? ''}
-                              onChange={(e) => setMark(p, date, e.target.value || null)}
-                            >
-                              <option value="">{t('ops.notRecorded')}</option>
-                              {marks.map(([key, label]) => (
-                                <option key={key} value={key}>
-                                  {tt(label)}
-                                </option>
-                              ))}
-                            </select>
+                              onChange={(v) => setMark(p, date, v || null)}
+                              options={[
+                                ['', t('ops.notRecorded')],
+                                ...marks.map(([key, label]): [string, string] => [key, tt(label)]),
+                              ]}
+                            />
                           ) : markOf(p, date) ? (
                             <Badge
                               value={markOf(p, date)!}

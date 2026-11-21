@@ -32,7 +32,7 @@ import { usePrefs } from './prefs';
 import { toJalali } from './i18n/jalali';
 import { useI18n, type Key } from './i18n';
 import { ACCENTS, LANGS, THEMES, TIMEZONES, type Lang, type Preferences } from './i18n/preferences';
-import { Dialog, Empty, ErrorBox, Loading, PageTitle, PasswordField } from './ui';
+import { Dialog, Empty, ErrorBox, Loading, PageTitle, PasswordField, Select } from './ui';
 import { api, message, useRemote, type Row, type Session } from './api';
 
 function Segmented<T extends string | number>({
@@ -695,17 +695,13 @@ export function AppSettings({ session }: { session: Session }) {
                   <span>
                     <Globe2 size={15} /> {t('settings.timezone')}
                   </span>
-                  <select
+                  <Select
+                    label={t('settings.timezone')}
                     value={prefs.timezone}
-                    aria-label={t('settings.timezone')}
-                    onChange={(e) => change({ timezone: e.target.value })}
-                  >
-                    {TIMEZONES.map((z) => (
-                      <option key={z} value={z}>
-                        {z.replace('_', ' ')}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(v) => change({ timezone: v })}
+                    align="end"
+                    options={TIMEZONES.map((z): [string, string] => [z, z.replace('_', ' ')])}
+                  />
                 </div>
                 <div className="setting">
                   <span>

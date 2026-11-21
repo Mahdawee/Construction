@@ -2,6 +2,8 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircleHelp,
@@ -462,17 +464,14 @@ export function Pager({
         {onSize && (
           <label className="page-size">
             <span>{t('common.perPage')}</span>
-            <select
-              value={size}
-              aria-label={t('common.perPage')}
-              onChange={(e) => onSize(Number(e.target.value))}
-            >
-              {pageSizes.map((s) => (
-                <option key={s} value={s}>
-                  {n(s)}
-                </option>
-              ))}
-            </select>
+            <Select
+              className="page-size-select"
+              label={t('common.perPage')}
+              value={String(size)}
+              onChange={(v) => onSize(Number(v) as NonNullable<typeof size>)}
+              align="end"
+              options={pageSizes.map((s): [string, string] => [String(s), n(s)])}
+            />
           </label>
         )}
         {canJump && (
@@ -866,6 +865,191 @@ export function Lookup({
         )}
       </div>
       {res.error && <small className="field-error">{res.error}</small>}
+    </div>
+  );
+}
+/**
+ * A choice from a short, fixed list — a scope, a period, a page size, a status.
+ *
+ * This replaces the browser's own `<select>`. Its popup cannot be styled at all: it opens as a bare
+ * rectangle with a grey strip across the top, the chosen row drawn white on that grey, and on
+ * Windows it ignores the page's radius, shadow and font. It looked like part of another program.
+ * Here the button and the list are ordinary markup, so they follow the app's own tokens in all three
+ * themes.
+ *
+ * It keeps everything the native control gave for free, because losing those would be a worse trade
+ * than the ugly popup: the closed button is a real `<button>` in the tab order, the open list is a
+ * `role="listbox"` with `aria-activedescendant`, arrows and Home/End move, Enter and Space choose,
+ * Escape closes and returns focus, a click outside closes, and typing a letter jumps to the first row
+ * that starts with it. `disabled` and the form's `required` still mean what they meant.
+ */
+export function Select({
+  value,
+  onChange,
+  options,
+  label,
+  disabled = false,
+  id,
+  className,
+  align = 'start',
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  /** `[value, label]` pairs, in the order the office expects to read them. */
+  options: [string, string][];
+  /** The accessible name. Every one of these controls is icon-only or unlabelled on screen. */
+  label: string;
+  disabled?: boolean;
+  id?: string;
+  className?: string;
+  /** Which edge the list lines up with. Near the end of a row it opens inward instead. */
+  align?: 'start' | 'end';
+}) {
+  const [open, setOpen] = useState(false);
+  // The row the keyboard is on, which is not the same as the chosen row until Enter is pressed.
+  const [active, setActive] = useState(() =>
+    Math.max(
+      options.findIndex((o) => o[0] === value),
+      0,
+    ),
+  );
+  const wrap = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const base = useId();
+  const listId = `${base}-list`;
+  const optionId = (i: number) => `${base}-opt-${i}`;
+  const chosen = options.find((o) => o[0] === value);
+
+  const close = (refocus = true) => {
+    setOpen(false);
+    if (refocus) button.current?.focus();
+  };
+  const openList = () => {
+    setActive(
+      Math.max(
+        options.findIndex((o) => o[0] === value),
+        0,
+      ),
+    );
+    setOpen(true);
+  };
+  const pick = (i: number) => {
+    const o = options[i];
+    if (!o) return;
+    onChange(o[0]);
+    close();
+  };
+
+  // A click anywhere else closes the list. Pointer-down, so it happens before the click lands on
+  // whatever is underneath.
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => {
+      if (!wrap.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('pointerdown', away);
+    return () => document.removeEventListener('pointerdown', away);
+  }, [open]);
+
+  // The list can be longer than its box (a hundred page sizes never, a hundred projects possibly),
+  // so the row the keyboard moved to is scrolled into view: an active row nobody can see announces
+  // a choice that is not on screen.
+  useEffect(() => {
+    if (!open) return;
+    listRef.current?.children[active]?.scrollIntoView?.({ block: 'nearest' });
+  }, [active, open]);
+
+  // A control that goes away while its list is open would leave the list behind, floating.
+  useEffect(() => {
+    if (disabled && open) setOpen(false);
+  }, [disabled, open]);
+
+  return (
+    <div className={`select${className ? ' ' + className : ''}${open ? ' open' : ''}`} ref={wrap}>
+      <button
+        type="button"
+        id={id}
+        ref={button}
+        className="select-button"
+        role="combobox"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-label={label}
+        disabled={disabled}
+        onClick={() => (open ? close() : openList())}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (!open) return openList();
+            const step = e.key === 'ArrowDown' ? 1 : -1;
+            setActive((i) => Math.min(Math.max(i + step, 0), options.length - 1));
+          } else if (e.key === 'Home' || e.key === 'End') {
+            if (!open) return;
+            e.preventDefault();
+            setActive(e.key === 'Home' ? 0 : options.length - 1);
+          } else if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            if (open) pick(active);
+            else openList();
+          } else if (e.key === 'Escape') {
+            if (!open) return;
+            e.preventDefault();
+            close();
+          } else if (e.key === 'Tab') {
+            // Tabbing away is leaving; the list must not stay open over the next field.
+            if (open) setOpen(false);
+          } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            // Type-ahead, the way a native select works: the next row beginning with the letter.
+            const letter = e.key.toLocaleLowerCase();
+            const from = open ? active + 1 : 0;
+            const ordered = [...options.slice(from), ...options.slice(0, from)];
+            const hit = ordered.find((o) => o[1].toLocaleLowerCase().startsWith(letter));
+            if (hit) {
+              e.preventDefault();
+              const i = options.indexOf(hit);
+              if (open) setActive(i);
+              else onChange(hit[0]);
+            }
+          }
+        }}
+      >
+        <span className="select-value">{chosen?.[1] ?? ''}</span>
+        <ChevronDown className="select-caret" size={14} aria-hidden="true" />
+      </button>
+      {open && (
+        <ul
+          className={`select-list${align === 'end' ? ' end' : ''}`}
+          id={listId}
+          role="listbox"
+          aria-label={label}
+          ref={listRef}
+        >
+          {options.map(([optionValue, optionLabel], i) => (
+            <li key={optionValue}>
+              <button
+                type="button"
+                role="option"
+                id={optionId(i)}
+                aria-selected={optionValue === value}
+                className={(i === active ? 'active' : '') + (optionValue === value ? ' chosen' : '')}
+                // Pointer-down, not click: the button's own blur would otherwise close the list
+                // before the click was read, which is the classic "the menu closes and nothing is
+                // chosen" bug. The same reason `Lookup` uses it.
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  pick(i);
+                }}
+                onPointerMove={() => setActive(i)}
+              >
+                <span>{optionLabel}</span>
+                {optionValue === value && <Check size={14} aria-hidden="true" />}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

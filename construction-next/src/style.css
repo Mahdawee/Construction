@@ -385,9 +385,15 @@ textarea::placeholder {
   direction: inherit;
 }
 /* A number keeps its digits left-to-right so `1,200,000` never reverses, but the field itself still
-   starts where the reader starts: on the right in a right-to-left office. */
-:root[dir='rtl'] input:not([type='checkbox']):not([type='radio']):not([type='file']),
-:root[dir='rtl'] textarea {
+   starts where the reader starts: on the right in a right-to-left office.
+
+   `dir="ltr"` is excluded on purpose. That attribute is set by the callers that must read
+   left-to-right — a password, a username, a Latin serial — and `text-align: right` used to win over
+   it: the mask of a password was typed on the left and pushed to the right edge, and a caret at the
+   start of the field looked like it was at the end. A field whose direction was chosen deliberately
+   keeps that direction, alignment and all. */
+:root[dir='rtl'] input:not([type='checkbox']):not([type='radio']):not([type='file']):not([dir='ltr']),
+:root[dir='rtl'] textarea:not([dir='ltr']) {
   text-align: right;
 }
 :root[dir='rtl'] input[type='file']::file-selector-button {
@@ -886,20 +892,36 @@ input[type='search']::-webkit-search-cancel-button {
   padding: 0 9px;
   max-inline-size: min(250px, 35vw);
 }
-.project-picker select,
-.period select {
-  background: transparent;
-  border: 0;
-  appearance: none;
-  padding: 6px 0;
-  min-height: 36px;
-  color: var(--ink);
-  font-size: 12px;
-  font-weight: 650;
-  text-overflow: ellipsis;
-}
-.project-picker select {
+/* The Select inside these wrappers is borderless: the wrapper is the frame, so two hairlines would
+   read as a box inside a box. */
+.project-picker .select,
+.period .select {
   flex: 1 1 auto;
+  min-inline-size: 0;
+}
+.project-picker .select-button,
+.period .select-button {
+  border-color: transparent;
+  background: transparent;
+  min-block-size: 34px;
+  padding: 4px 2px;
+  font-size: 12px;
+}
+.project-picker .select-button:hover:not(:disabled),
+.period .select-button:hover:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+}
+.project-picker .select.open .select-button,
+.period .select.open .select-button {
+  box-shadow: none;
+  border-color: transparent;
+}
+/* The caret belongs to the wrapper, next to the icon; the button keeps its own for the open state,
+   so it is hidden here to avoid two. */
+.project-picker .select-caret,
+.period .select-caret {
+  display: none;
 }
 /* The scope the picker is on, worded under the name: «یک پروژه» or «مدغم — جمع تمام پروژه‌ها».
    It is the one place that answers "are these figures this site or the company", so it stays on
@@ -1266,9 +1288,6 @@ input[type='search']::-webkit-search-cancel-button {
   background: var(--surface);
   color: var(--muted);
 }
-.period select {
-  min-height: 35px;
-}
 .metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1451,8 +1470,8 @@ select:disabled {
   inline-size: 34px;
   block-size: 34px;
 }
-.currency-picker {
-  min-height: 32px;
+.currency-picker .select-button {
+  min-block-size: 32px;
   font-size: 11px;
   padding-block: 4px;
 }
@@ -2113,16 +2132,41 @@ body:has(.dialog[open]) {
   display: none;
 }
 .dialog-body {
-  padding: 15px 17px;
+  padding: 13px 17px;
 }
 .stack {
   display: grid;
   gap: 12px;
 }
+/* A record form is read top to bottom, and the office fills it dozens of times a day. Two columns
+   with a tight rhythm fits a whole receipt — date, party, amount, currency, description — above the
+   fold of a laptop dialog instead of ending in a scrollbar, and the fields keep a full 40px hit area
+   so the saving is in the gaps, not in the targets. */
 .form-grid {
   display: grid;
-  gap: 11px 14px;
+  gap: 9px 12px;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+/* A three-column rhythm where there is room for it: the wide dialogs hold six short fields in two
+   rows instead of three. */
+@media (min-width: 700px) {
+  .dialog.wide .form-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  /* Fields that need the whole width keep it, whatever the column count. */
+  .dialog.wide .form-grid > .span2,
+  .dialog.wide .form-grid > .span3 {
+    grid-column: 1/-1;
+  }
+}
+.span3 {
+  grid-column: 1/-1;
+}
+/* A description box is never half a line wide, in any column count: the prose belongs across the
+   form. It used to be whatever the grid gave it, which at three columns was a narrow strip. */
+.form-grid textarea,
+.form-grid .password-field {
+  grid-column: 1/-1;
 }
 .span2 {
   grid-column: 1/-1;
@@ -2135,7 +2179,7 @@ body:has(.dialog[open]) {
 .login-form label {
   display: grid;
   align-content: start;
-  gap: 4px;
+  gap: 3px;
   font-size: 12px;
   font-weight: 700;
   min-width: 0;
@@ -2208,6 +2252,144 @@ body:has(.dialog[open]) {
 .picker-clear:hover {
   background: var(--line);
   color: var(--text);
+}
+/* A chosen value out of a short list. The look is the app's own: the same hairline, radius and
+   accent ring as every other field, and a popup with a radius, a shadow and the theme's surface —
+   the browser's own popup had none of these and could not be given them. */
+.select {
+  position: relative;
+  min-inline-size: 0;
+  display: inline-flex;
+  max-inline-size: 100%;
+}
+.select-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  min-block-size: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 650;
+  text-align: start;
+}
+.select-button:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--line));
+  background: color-mix(in srgb, var(--accent) 4%, var(--surface));
+}
+.select.open .select-button {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+.select-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.select-button:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+.select-value {
+  /* A long project name ends in an ellipsis instead of widening the toolbar it sits in. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-inline-size: 0;
+}
+.select-caret {
+  flex: none;
+  color: var(--muted);
+  transition: transform 0.14s ease;
+}
+.select.open .select-caret {
+  transform: rotate(180deg);
+  color: var(--accent);
+}
+/* Inside a table cell the control is one line of the grid, not a toolbar: it takes the cell's own
+   width and a shorter height, so a day row does not grow twice as tall as its neighbours. */
+.compact-select {
+  inline-size: 100%;
+}
+.compact-select .select-button {
+  inline-size: 100%;
+  min-block-size: 30px;
+  padding: 3px 7px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.select-list {
+  position: absolute;
+  z-index: 60;
+  inset-inline-start: 0;
+  inset-block-start: calc(100% + 5px);
+  min-inline-size: max(100%, 168px);
+  max-inline-size: min(320px, 86vw);
+  max-block-size: 264px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 5px;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  box-shadow: var(--shadow-pop);
+}
+/* Near the end of a row the list opens inward, so it cannot hang off the screen edge. */
+.select-list.end {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+}
+.select-list li {
+  margin: 0;
+}
+.select-list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  inline-size: 100%;
+  min-block-size: 32px;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--ink);
+  font-size: 12.5px;
+  text-align: start;
+  white-space: nowrap;
+}
+.select-list button > span {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.select-list button svg {
+  flex: none;
+  color: var(--accent);
+}
+.select-list button.active {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.select-list button.chosen {
+  font-weight: 750;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .select-list {
+    animation: select-in 0.12s ease-out;
+    transform-origin: top center;
+  }
+  @keyframes select-in {
+    from {
+      opacity: 0;
+      transform: translateY(-4px) scale(0.985);
+    }
+  }
 }
 .picker-list {
   position: absolute;
@@ -2789,15 +2971,36 @@ pre {
     transition-duration: 0.01ms !important;
   }
 }
+/* A4, and only A4. `margin` here is the paper margin the browser must leave; a default margin from
+   the print dialog is *added* to it, which pushed a full-width sheet past the edge of the paper and
+   cut the last column off. Declaring the size and the margin together, plus a zero margin on the
+   sheet itself and a hard cap at the printable width, is what keeps everything inside the leaf. */
 @page {
-  size: A4;
-  margin: 14mm;
+  size: A4 portrait;
+  margin: 12mm 10mm 14mm;
+}
+@page :first {
+  margin-block-start: 10mm;
 }
 @media print {
   :root,
   body {
     background: var(--surface);
-    font-size: 11pt;
+    font-size: 10.5pt;
+  }
+  /* The page box is the paper. Anything wider than it is clipped by the printer, not by a scroll
+     bar, so every box is told it may not exceed the sheet. */
+  html,
+  body {
+    inline-size: auto;
+    max-inline-size: none;
+    margin: 0;
+    padding: 0;
+  }
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
   }
   body:has(dialog[open]) {
     overflow: visible;
@@ -2844,15 +3047,50 @@ pre {
   .report-sheet {
     padding: 0;
   }
+  /* The screen scrolls a wide table sideways; paper cannot. Inside the sheet the table is laid out
+     to fit the width and its cells are allowed to wrap, so a thirteen-column report ends at the
+     margin instead of running off the leaf. */
   .table-scroll {
     overflow: visible;
+    inline-size: 100%;
+    max-inline-size: 100%;
   }
   table {
-    font-size: 9pt;
+    inline-size: 100%;
+    max-inline-size: 100%;
+    font-size: 8.5pt;
+    table-layout: auto;
+    border-collapse: collapse;
   }
   th,
   td {
-    padding: 4pt;
+    padding: 3.5pt 4pt;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  /* A heading that repeats on every page is what makes a long table readable in print. */
+  thead {
+    display: table-header-group;
+  }
+  tfoot {
+    display: table-footer-group;
+  }
+  /* No row is split across two leaves: half a receipt on one page and half on the next is a
+     document nobody can file. */
+  tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  h1,
+  h2,
+  h3,
+  .document-head {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+  /* A footer/copyright that would otherwise be pushed onto a leaf of its own. */
+  .report-sheet {
+    max-inline-size: 100%;
   }
   tr,
   .signatures,
@@ -2867,6 +3105,34 @@ pre {
   .print-sheet * {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
+  }
+  /* On paper there is no theme: ink is black, and a «muted» grey that reads on a screen prints as a
+     washed-out line a cheap office printer drops completely. */
+  .print-sheet,
+  .print-sheet * {
+    color: #111;
+  }
+  .print-sheet .document-head {
+    border-bottom-color: #333;
+  }
+  .print-sheet .document-head span,
+  .print-sheet .document-head small,
+  .print-sheet dt,
+  .print-sheet .table-sub {
+    color: #444;
+  }
+  .print-sheet th {
+    background: #f0f0f0;
+    color: #111;
+  }
+  .print-sheet td,
+  .print-sheet th {
+    border-color: #999;
+  }
+  /* The dialog's frame and shadow are screen furniture. */
+  .print-sheet {
+    border: 0 !important;
+    box-shadow: none !important;
   }
 }
 .chart-note {

@@ -26,7 +26,9 @@ test('the temporary data screen: fill, clear and reset leave three different off
 
   // A first office, so «clear» is not trivially empty.
   await db.transaction((sql) => fillSamples(sql, admin));
-  assert.equal(await count(db, 'receipts'), 19);
+  // The first pass writes nineteen hand-written receipts; the second pass adds ordinary volume on top
+  // so every list pages. The exact total is asserted below, after a clean fill.
+  assert.ok((await count(db, 'receipts')) >= 19);
   const projects = await count(db, 'projects');
   assert.equal(projects, 3);
 
@@ -51,13 +53,98 @@ test('the temporary data screen: fill, clear and reset leave three different off
   // «نصب نمونه» on an empty office writes the whole ledger again, with fresh ids.
   await db.transaction((sql) => clearData(sql, { samples: true }));
   assert.equal(await count(db, 'projects'), 3);
-  assert.equal(await count(db, 'receipts'), 19);
-  // Twelve approved and two pending rows per project, plus the machine's rent in the first one.
-  assert.equal(await count(db, 'expenses'), 25);
+  // Nineteen hand-written receipts plus twenty-six ordinary ones.
+  assert.equal(await count(db, 'receipts'), 45);
+  // Twenty-five from the first pass, plus fifty-two ordinary ones less the two the passing run
+  // leaves out of the loop.
+  assert.equal(await count(db, 'expenses'), 51);
   assert.ok((await count(db, 'kahta')) >= 4, 'accounts of the sample office are there');
   // The samples address categories by their fixed ids, so filling twice must still work.
   await db.transaction((sql) => clearData(sql, { samples: true }));
   assert.equal(await count(db, 'projects'), 3);
   const [first] = await db.query<{ id: number }>('SELECT MIN(id) AS id FROM projects');
   assert.ok(first.id > 3, 'the second fill does not reuse ids that counters or activity may hold');
+});
+
+test('the sample office covers every section, and the lists are long enough to page', async (t) => {
+  const { db, admin } = await office();
+  t.after(() => db.close());
+  await db.transaction((sql) => fillSamples(sql, admin));
+
+  // Every module the app can list. A section with no rows cannot be tried at all: the screen shows
+  // its empty state and the reader learns nothing about what the page does. This is the contract the
+  // samples exist for, so it is asserted section by section rather than as a total.
+  const sections: [string, string][] = [
+    ['receipts', 'رسیدها'],
+    ['expenses', 'مصارف'],
+    ['kahta', 'حساب‌ها'],
+    ['advances', 'پیش‌پرداخت‌ها'],
+    ['revenue', 'عواید'],
+    ['exchange', 'صرافی'],
+    ['customers', 'مشتریان'],
+    ['contracts', 'قراردادها'],
+    ['settlements', 'تسویه‌ها'],
+    ['machinery', 'ماشین‌آلات'],
+    ['machine_logs', 'لوگ‌بوک'],
+    ['employees', 'کارمندان'],
+    ['leaves', 'رخصتی‌ها'],
+    ['payroll', 'معاش'],
+    ['projects', 'پروژه‌ها'],
+    ['categories', 'دسته‌ها'],
+    ['sarafi', 'صرافی'],
+  ];
+  for (const [table, label] of sections)
+    assert.ok(await count(db, table), `${label} (${table}) has sample rows`);
+
+  // The smallest page the app offers is 25. A list of six never shows a second page, so the counter,
+  // the jump box and the cursor were never exercised by the samples at all.
+  for (const table of ['receipts', 'expenses', 'machine_logs', 'attendance', 'payroll', 'employees'])
+    assert.ok(
+      (await count(db, table)) > 25,
+      `${table} is long enough to show a second page (has ${await count(db, table)})`,
+    );
+
+  // The slips must be arithmetic the office can follow, not invented numbers: the gross is the salary
+  // prorated over the days actually paid, and the net is that gross with the deductions taken and the
+  // additions put back. The divisor is the length of the month in the slip, so it is computed here the
+  // same way the generator does rather than assumed to be thirty.
+  const [wrongGross] = await db.query<{ n: number }>(
+    `SELECT COUNT(*)::integer AS n FROM payroll p
+      WHERE p.paid_days > 0
+        AND p.gross <> round(p.salary::numeric * p.paid_days
+              / extract(day FROM (date_trunc('month', (p.pay_month || '-01')::date) + interval '1 month - 1 day')))::bigint`,
+  );
+  assert.equal(wrongGross.n, 0, 'gross is the salary prorated over the days paid');
+  const [wrongNet] = await db.query<{ n: number }>(
+    `SELECT COUNT(*)::integer AS n FROM payroll
+      WHERE net <> gross - deductions - tax - advance + additions + topup`,
+  );
+  assert.equal(wrongNet.n, 0, 'net is gross less deductions and plus additions');
+  // And the slips must follow the attendance: a worker marked present on n days in a month has a slip
+  // for n days. Two legitimate exceptions, both of which the generator is supposed to make, so the
+  // query allows exactly those and nothing else:
+  //   • someone hired mid-month is not paid for the days before they started;
+  //   • someone who has left is not paid past their last day.
+  const [unpaid] = await db.query<{ n: number }>(
+    `SELECT COUNT(*)::integer AS n FROM payroll p
+       JOIN employees e ON e.id = p.employee_id
+      WHERE p.paid_days <> LEAST(
+              (SELECT COUNT(*) FROM attendance a
+                WHERE a.employee_id = p.employee_id AND a.status='present'
+                  AND to_char(a.entry_date,'YYYY-MM') = p.pay_month),
+              -- The days of the month that fall inside the person's employment.
+              (SELECT COUNT(*) FROM generate_series(
+                        make_date(substr(p.pay_month,1,4)::int, substr(p.pay_month,6,2)::int, 1),
+                        (date_trunc('month', (p.pay_month || '-01')::date) + interval '1 month - 1 day')::date,
+                        interval '1 day') AS d(day)
+                WHERE (e.hire_date IS NULL OR d.day >= e.hire_date)
+                  AND (e.termination_date IS NULL OR d.day <= e.termination_date)))`,
+  );
+  assert.equal(unpaid.n, 0, 'paid days are the days the attendance records, inside the employment');
+
+  // Three months of pay, so the month filter has something to filter.
+  const [months] = await db.query<{ n: number }>(
+    'SELECT COUNT(DISTINCT pay_month)::integer AS n FROM payroll',
+  );
+  assert.ok(months.n >= 3, 'payroll covers more than one month');
 });

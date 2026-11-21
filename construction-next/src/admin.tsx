@@ -22,6 +22,7 @@ import {
   Pager,
   PasswordField,
   SearchBox,
+  Select,
   TableSkeleton,
 } from './ui';
 import { useI18n, type Key, type Lang, type Translate } from './i18n';
@@ -118,13 +119,13 @@ function UserForm({
             </label>
             <label>
               {t('admin.role')}
-              <select value={data.role} onChange={(e) => value('role', e.target.value)} disabled={self}>
-                {roles.map(([r, l]) => (
-                  <option key={r} value={r}>
-                    {l}
-                  </option>
-                ))}
-              </select>
+              <Select
+                label={t('admin.role')}
+                value={data.role}
+                onChange={(v) => value('role', v)}
+                disabled={self}
+                options={roles.map(([r, l]): [string, string] => [r, l])}
+              />
             </label>
             <label>
               {t('admin.password')} {row ? t('admin.passwordKeep') : ''}

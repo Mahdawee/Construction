@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { Database, Sql } from './db';
 import { fail, hashPassword, text, username, type Actor } from './guard';
 import { postMovements } from './records';
+import { generatePayroll } from './reports';
 import { dayOffset, today } from '../shared/values';
 
 export const DEFAULT_CATEGORIES = [
@@ -286,6 +287,19 @@ export async function fillSamples(sql: Sql, actor: number) {
           AND r.project_id=$2`,
       [type, pid, code],
     );
+  await fillMoreSamples(sql, user, {
+    pid,
+    sarafi: sarafi.id,
+    staff: staff.id,
+    k2: k2.id,
+    k1: k1.id,
+    cu: cu.id,
+    mach: mach.id,
+    machAcc: machAcc.id,
+    contract: contract.id,
+    emp: emp.id,
+    offset,
+  });
   for (const [i, p] of projects.entries())
     for (const [key, value] of [
       ['receipts', i ? 106 : 107],
@@ -311,6 +325,338 @@ export async function fillSamples(sql: Sql, actor: number) {
          ON CONFLICT (project_id,namespace) DO UPDATE SET value=GREATEST(counters.value,excluded.value)`,
         [p.id, key, value],
       );
+}
+
+/**
+ * The rest of the sample office, added after the first, hand-written rows so that each list is worth
+ * paging through and the two sections the first pass left empty are filled.
+ *
+ * Why a second pass rather than more lines above: the first pass is a *story* — one contract, one
+ * machine, one worker, each row explaining the next — and it is deliberately short so a reader can
+ * see how the pieces connect. That is not enough to test a list: with 25 rows to a page, a section
+ * of six never shows a second page, never shows the «۱–۲۵ از ۶۲» counter, and never exercises the
+ * cursor. So this pass is *volume with plausible variety*: more workers, more vouchers, months of
+ * exchange and payroll, attendance across a month. Everything here goes through the same routines a
+ * save uses, so balances remain the balances of the documents.
+ *
+ * It writes nothing a reset cannot remove: every row lands in a table `clearData` empties.
+ */
+async function fillMoreSamples(
+  sql: Sql,
+  user: Actor,
+  ctx: {
+    pid: number;
+    sarafi: number;
+    staff: number;
+    k2: number;
+    k1: number;
+    cu: number;
+    mach: number;
+    machAcc: number;
+    contract: number;
+    emp: number;
+    offset: (n: number) => string;
+  },
+) {
+  const { offset } = ctx;
+  // ---- Workers: enough of them that the roster, the attendance grid and a payslip list all page.
+  const people = [
+    ['نصرالله کریمی', 'مسئول انبار', 'لوجستیک', 'permanent', 85, 2600000],
+    ['زهرا نوری', 'مهندس سایت', 'اجرایی', 'permanent', 140, 4100000],
+    ['عبدالبصیر شریفی', 'راننده لودر', 'ماشینری', 'contract', 62, 3100000],
+    ['سمیرا اکبری', 'کارشناس تدارکات', 'اداری', 'permanent', 210, 2900000],
+    ['گلاحمد نظری', 'استاد کار', 'اجرایی', 'permanent', 300, 2400000],
+    ['نجیبه رضایی', 'حسابدار', 'مالی', 'contract', 48, 3300000],
+    ['رحمتالله زاهدی', 'نگهبان ساحه', 'اداری', 'permanent', 175, 1800000],
+    ['بشیر احمد ساپی', 'کارگر ماهر', 'اجرایی', 'daily_wage', 25, 1600000],
+    ['محمد یاسین تره‌کی', 'آب‌رسان', 'ساحه', 'contract', 118, 1900000],
+    ['فرشته صدیقی', 'دفتردار', 'اداری', 'permanent', 95, 2500000],
+    ['عبدالرحیم یاور', 'مسئول تیل', 'لوجستیک', 'permanent', 132, 2200000],
+    ['حبیب‌الله منصوری', 'بنا', 'ساحه', 'daily_wage', 41, 1700000],
+    ['لیلما رسولی', 'کارشناس منابع بشری', 'اداری', 'permanent', 260, 3500000],
+    ['سید اولاد حیدری', 'راننده', 'ماشینری', 'contract', 88, 2000000],
+    ['عبدالغفار لعلزاد', 'آهن‌گر', 'ساحه', 'daily_wage', 33, 1750000],
+    ['مژگان اسحاق‌زاده', 'کارشناس مالی', 'مالی', 'permanent', 145, 3100000],
+    ['شاه ولی گفتنی', 'نگهبان', 'اداری', 'daily_wage', 12, 1500000],
+    ['احمد شکیب نیازی', 'نقاش', 'ساحه', 'contract', 70, 2100000],
+    ['رقیه احمدی', 'مسئول انبار ساحه', 'لوجستیک', 'permanent', 110, 2350000],
+    ['ولایت حسین خاوری', 'عمله', 'ساحه', 'daily_wage', 18, 1450000],
+    ['ثریا بامیک', 'کارمند اداری', 'اداری', 'contract', 52, 1950000],
+    ['عبدالمتین صافی', 'مسئول کیفیت', 'اجرایی', 'permanent', 230, 3800000],
+    ['نادیه سلطانی', 'ترجمان', 'اداری', 'contract', 36, 1850000],
+    ['راز محمد شریفی', 'راننده تانکر آب', 'ماشینری', 'contract', 76, 2050000],
+    ['عبدالحکیم راشد', 'برقکار', 'ساحه', 'daily_wage', 22, 1650000],
+    ['حفیظه ایوبی', 'اپراتور کمپیوتر', 'اداری', 'permanent', 158, 2400000],
+    ['محمد آصف کاویانی', 'سرپرست کارگران', 'ساحه', 'permanent', 205, 2650000],
+    ['نجم‌الدین فرملی', 'کارگر ساده', 'ساحه', 'daily_wage', 9, 1400000],
+  ] as const;
+  const workers: number[] = [ctx.emp];
+  for (const [name, position, department, type, ago, salary] of people) {
+    const [row] = await sql.query<{ id: number }>(
+      `INSERT INTO employees(project_id,name,position,department,employment_type,hire_date,salary,status,created_by)
+       VALUES($1,$2,$3,$4,$5,$6,$7,'active',$8) RETURNING id`,
+      [ctx.pid, name, position, department, type, offset(-ago), salary, user.id],
+    );
+    workers.push(row.id);
+  }
+  // A worker who has left: the payroll of the month they left must still hold their last slip, and
+  // the roster must show the row without offering them a new one.
+  await sql.query(
+    `INSERT INTO employees(project_id,name,position,department,employment_type,hire_date,termination_date,salary,status,created_by)
+     VALUES($1,'عزیزالله امینی','کارگر','اجرایی','daily_wage',$2,$3,1500000,'terminated',$4)`,
+    [ctx.pid, offset(-260), offset(-38), user.id],
+  );
+
+  // ---- Customers, suppliers and contracts, so those lists have more than one row each.
+  const others = await sql.query<{ id: number }>(
+    `INSERT INTO kahta(project_id,kind,code,name) VALUES
+      ($1,'U','U2','شرکت انکشافی نور'),($1,'U','U3','موسسهٔ خیریهٔ امید'),
+      ($1,'V','V2','تصدی سمنت غوری'),($1,'V','V3','شرکت تیل و روغن پامیر'),
+      ($1,'C','C2','شرکت مهندسی آریا'),($1,'C','C3','گروه ساختمانی البرز')
+     RETURNING id`,
+    [ctx.pid],
+  );
+  const [, , v2, v3, c2, c3] = others;
+  await sql.query(
+    `INSERT INTO customers(project_id,kind,name,contact,created_by) VALUES
+      ($1,'company','شرکت انکشافی نور','دفتر مرکزی',$2),
+      ($1,'individual','موسسهٔ خیریهٔ امید','کابل',$2)`,
+    [ctx.pid, user.id],
+  );
+  await sql.query(
+    `INSERT INTO contracts(project_id,title,doc_no,party_type,account_id,entry_date,amount,status,created_by) VALUES
+      ($1,'تأمین سمنت — فاز دوم','CT-003','kahta',$2,$3,42000000,'active',$4),
+      ($1,'کرایهٔ ماشینآلات خاکبرداری','CT-004','kahta',$5,$3,18500000,'completed',$4),
+      ($1,'اعمار دیوار حفاظتی','CT-005','kahta',$6,$7,96000000,'active',$4),
+      ($1,'تأمین تیل ماشینآلات','CT-006','kahta',$8,$7,12300000,'active',$4)`,
+    [ctx.pid, v2.id, offset(-120), user.id, c2.id, c3.id, offset(-200), v3.id],
+  );
+
+  // ---- Exchange: the one section that had no rows at all. A sarafi buying dollars is the ordinary
+  //      transaction in this office, and without a sample nobody could see what the screen is for.
+  for (const [i, [from, to, rate, amount]] of (
+    [
+      ['AFN', 'USD', 68, 34000000],
+      ['USD', 'AFN', 70, 4200000],
+      ['AFN', 'USD', 69, 15500000],
+      ['AFN', 'USD', 71, 28400000],
+      ['USD', 'AFN', 72, 190000],
+    ] as const
+  ).entries()) {
+    const fromAmount = BigInt(amount),
+      per = BigInt(rate);
+    // The rate is afghani per dollar, a plain number: 68 means 68 AFN for one USD. Buying dollars
+    // divides, selling multiplies — the same two directions the form offers.
+    const toAmount =
+      from === 'AFN'
+        ? // Rounded down to the nearest whole unit: half a cent is not a banknote.
+          fromAmount / per
+        : fromAmount * per;
+    const [row] = await sql.query(
+      `INSERT INTO exchange(project_id,sarafi_id,account_id,entry_date,from_amount,from_currency,to_amount,to_currency,rate,notes,created_by)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+      [
+        ctx.pid,
+        ctx.sarafi,
+        ctx.k2,
+        offset(-(i * 11 + 4)),
+        String(fromAmount),
+        from,
+        String(toAmount),
+        to,
+        String(per),
+        to === 'USD' ? 'خرید دالر برای تادیهٔ قرارداد' : 'تبدیل دالر به افغانی',
+        user.id,
+      ],
+    );
+    await postMovements(sql, user, 'exchange', row, ctx.pid);
+  }
+
+  // ---- A month of attendance, so the grid is not two marks in an otherwise empty page.
+  for (const worker of workers)
+    for (let d = 1; d <= 24; d++) {
+      // A plausible month: mostly present, Fridays off, the odd absence and a few half days.
+      const date = offset(-d);
+      const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+      // The four marks the grid offers: a Friday off, the odd absence and the odd leave.
+      const status =
+        weekday === 5 ? 'holiday' : d % 11 === 0 ? 'absent' : d % 17 === 0 ? 'leave' : 'present';
+      await sql.query(
+        `INSERT INTO attendance(project_id,employee_id,entry_date,status,updated_by) VALUES($1,$2,$3,$4,$5)
+         ON CONFLICT DO NOTHING`,
+        [ctx.pid, worker, date, status, user.id],
+      );
+    }
+
+  // ---- Payroll for the last three months. It is built by the same routine the «تولید معاش» button
+  //      calls, so the slips agree with the attendance above rather than being invented numbers.
+  for (const month of lastMonths(3))
+    await generatePayroll(
+      {
+        transaction: (fn: (s: Sql) => Promise<unknown>) => fn(sql),
+      } as unknown as Database,
+      user,
+      { project: String(ctx.pid) },
+      { month },
+    );
+
+  // ---- More vouchers, so receipts and expenses each page. Small amounts, ordinary descriptions.
+  for (let i = 0; i < 26; i++) {
+    const date = offset(-(i * 3 + 1));
+    const amount = 1200000 + ((i * 731) % 40) * 190000;
+    const [receipt] = await sql.query(
+      `INSERT INTO receipts(project_id,doc_no,entry_date,sender,receiver,description,amount,currency,created_by,account_id)
+       VALUES($1,$2,$3,'دفتر مرکزی','خزانهٔ پروژه',$4,$5,'AFN',$6,$7) RETURNING *`,
+      [
+        ctx.pid,
+        String(400 + i),
+        date,
+        ['دریافت وجه مرحلهٔ دوم', 'تسلیمی نقدی ساحه', 'وصول مطالبات قرارداد', 'دریافت پیشپرداخت'][i % 4],
+        String(amount),
+        user.id,
+        ctx.k2,
+      ],
+    );
+    await postMovements(sql, user, 'receipts', receipt, ctx.pid);
+    const [expense] = await sql.query(
+      `INSERT INTO expenses(project_id,doc_no,entry_date,payer,description,account_id,category_id,amount,currency,approval_status,reviewed_by,reviewed_at,created_by,pay_side)
+       VALUES($1,$2,$3,'دفتر ساحه',$4,$5,$6,$7,'AFN',$8,$9,now(),$9,'site') RETURNING *`,
+      [
+        ctx.pid,
+        String(500 + i),
+        date,
+        ['خرید مواد', 'کرایهٔ وسایل', 'تیل ماشینآلات', 'اجرت کارگران روزمزد', 'مصارف دفتری'][i % 5],
+        ctx.k2,
+        [1, 2, 4, 3, 5][i % 5],
+        String(Math.round(amount * 0.62)),
+        // Two rows are left waiting for review on purpose: the approval screen needs something to act on.
+        i % 9 === 0 ? 'pending' : 'approved',
+        user.id,
+      ],
+    );
+    await postMovements(sql, user, 'expenses', expense, ctx.pid);
+  }
+  // ---- The activity log: what the audit screen and the undo list read. The first pass writes almost
+  //      nothing here, so «سابقهٔ فعالیت» was three rows and the undo tab was empty even though the
+  //      sample office had just been filled with dozens of documents.
+  const logged = await sql.query<{ id: number; doc_no: string; amount: string }>(
+    `SELECT id, doc_no, amount FROM receipts WHERE project_id=$1 ORDER BY id DESC LIMIT 12`,
+    [ctx.pid],
+  );
+  for (const [i, row] of logged.entries())
+    await sql.query(
+      `INSERT INTO activity(actor_id,project_id,action,entity,record_id,before_data,after_data,created_at)
+       VALUES($1,$2,$3,'receipts',$4,$5,$6,$7)`,
+      [
+        user.id,
+        ctx.pid,
+        i % 5 === 4 ? 'archive' : i % 3 === 0 ? 'update' : 'create',
+        row.id,
+        i % 3 === 0 ? JSON.stringify({ amount: String(Number(row.amount) - 500000) }) : null,
+        JSON.stringify({ doc_no: row.doc_no, amount: row.amount }),
+        offset(-(i + 1)),
+      ],
+    );
+  for (const [i, month] of lastMonths(3).entries())
+    await sql.query(
+      `INSERT INTO activity(actor_id,project_id,action,entity,after_data,created_at)
+       VALUES($1,$2,'generate','payroll',$3,$4)`,
+      [user.id, ctx.pid, JSON.stringify({ pay_month: month }), offset(-(i * 30 + 2))],
+    );
+
+  // Counter behind those vouchers, so a new document does not collide with a sample one.
+  for (const [namespace, value] of [
+    ['receipts', 500],
+    ['expenses', 600],
+  ] as [string, number][])
+    await sql.query(
+      `INSERT INTO counters(project_id,namespace,value) VALUES($1,$2,$3)
+       ON CONFLICT (project_id,namespace) DO UPDATE SET value=GREATEST(counters.value,excluded.value)`,
+      [ctx.pid, namespace, value],
+    );
+
+  // ---- A second machine with its own logbook, so that list is not a single row either.
+  const [loader] = await sql.query<{ id: number }>(
+    `WITH a AS (INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'M','M2','لودر کوماتسو WA320') RETURNING id)
+     INSERT INTO machinery(project_id,name,machine_type,serial_no,ownership,owner,rental_type,daily_rate,status,account_id,created_by)
+     SELECT $1,'لودر کوماتسو WA320','لودر','KBL-3311','owned','دفتر مرکزی','daily',2100000,'active',id,$2 FROM a RETURNING id`,
+    [ctx.pid, user.id],
+  );
+  for (let i = 0; i < 34; i++) {
+    const km = 100000 + i * 210;
+    await sql.query(
+      `INSERT INTO machine_logs(project_id,machine_id,entry_date,driver,destination,time_out,time_in,km_out,km_in,hours,fuel_added,fuel_used,created_by)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+      [
+        ctx.pid,
+        loader.id,
+        offset(-(i * 2 + 1)),
+        ['عبدالبصیر شریفی', 'نصرالله کریمی'][i % 2],
+        ['ساحهٔ شمالی', 'معدن شن و ماسه', 'دپوی مرکزی'][i % 3],
+        '07:00',
+        '16:00',
+        String(km),
+        String(km + 180 + (i % 5) * 40),
+        String(480 + (i % 4) * 30),
+        String(15000 + (i % 3) * 2500),
+        String(11000 + (i % 4) * 900),
+        user.id,
+      ],
+    );
+  }
+
+  // ---- Leaves, in every state the screen can show, so the approve/reject path has an example.
+  for (const [i, status] of (['pending', 'approved', 'rejected'] as const).entries())
+    await sql.query(
+      `INSERT INTO leaves(project_id,employee_id,start_date,end_date,days,kind,status,reason,created_by)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+      [
+        ctx.pid,
+        workers[i],
+        offset(-(i * 6 + 3)),
+        offset(-(i * 6 + 2)),
+        2,
+        (['annual', 'sick', 'unpaid'] as const)[i],
+        status,
+        (['مسافرت خانوادگی', 'مریضی', 'کار شخصی'] as const)[i],
+        user.id,
+      ],
+    );
+
+  // ---- Revenue and settlements, so those two lists are not one row on a page of twenty-five.
+  for (let i = 0; i < 6; i++) {
+    const [row] = await sql.query(
+      `INSERT INTO revenue(project_id,doc_no,entry_date,amount,currency,submitter,receiver,description,created_by,sarafi_id)
+       VALUES($1,$2,$3,$4,'AFN','دفتر ساحه','صرافی اعتبار',$5,$6,$7) RETURNING *`,
+      [
+        ctx.pid,
+        String(10 + i),
+        offset(-(i * 9 + 2)),
+        String(3200000 + i * 1450000),
+        'تسلیمی عواید مرحلهٔ بعد',
+        user.id,
+        ctx.sarafi,
+      ],
+    );
+    await postMovements(sql, user, 'revenue', row, ctx.pid);
+  }
+  await sql.query(
+    `INSERT INTO settlements(project_id,contract_id,entry_date,kind,description,quantity,unit,unit_price,amount,currency,created_by) VALUES
+      ($1,$2,$3,'work','تسطیح و آمادهسازی ساحه',18000,'متر مربع',72000,1296000000,'AFN',$5),
+      ($1,$2,$4,'payment','تادیهٔ قسط دوم قرارداد',NULL,NULL,NULL,42000000,'AFN',$5)`,
+    [ctx.pid, ctx.contract, offset(-30), offset(-12), user.id],
+  );
+}
+
+/** The Jalali months' Gregorian labels for the last `count` months, newest first, as `YYYY-MM`. */
+function lastMonths(count: number): string[] {
+  const out: string[] = [];
+  const d = new Date(`${today()}T00:00:00Z`);
+  for (let i = 0; i < count; i++) {
+    const at = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - i, 1));
+    out.push(`${at.getUTCFullYear()}-${String(at.getUTCMonth() + 1).padStart(2, '0')}`);
+  }
+  return out;
 }
 
 /**
