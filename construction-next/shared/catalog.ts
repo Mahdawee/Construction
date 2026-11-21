@@ -15,6 +15,7 @@ export const PREF_KEYS = [
   'density',
   'startPage',
   'licenseBanner',
+  'navHints',
 ] as const;
 
 export type Role = 'super_admin' | 'project_manager' | 'accountant' | 'viewer';

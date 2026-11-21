@@ -123,13 +123,23 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
     await t.test('interface settings are stored per person and survive a new window', async () => {
       await json('GET', '/api/prefs', 401);
       assert.deepEqual((await json('GET', '/api/prefs', 200, admin)).prefs, null);
-      const saved = { lang: 'ps', theme: 'dark', dates: 'gregorian', fontSize: 16, nested: { a: 1 } };
+      const saved = {
+        lang: 'ps',
+        theme: 'dark',
+        dates: 'gregorian',
+        fontSize: 16,
+        navHints: false,
+        nested: { a: 1 },
+      };
       assert.deepEqual((await json('PUT', '/api/prefs', 200, admin, { prefs: saved })).ok, true);
       const read = (await json('GET', '/api/prefs', 200, admin)).prefs;
       assert.equal(read.lang, 'ps');
       assert.equal(read.theme, 'dark');
       assert.equal(read.dates, 'gregorian');
       assert.equal(read.fontSize, 16);
+      // Every setting the settings page offers is kept, including the folded menu: a setting the
+      // store refuses turns back into its default in the next window, with no word to the reader.
+      assert.equal(read.navHints, false);
       // Unknown keys, deep objects and oversized text are not a place to park data.
       assert.equal(read.nested, undefined);
       await json('PUT', '/api/prefs', 400, admin, { prefs: { unknown: 'x' } });
@@ -141,6 +151,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       await json('PUT', '/api/prefs', 200, viewer, { prefs: { lang: 'en' } });
       assert.equal((await json('GET', '/api/prefs', 200, viewer)).prefs.lang, 'en');
       assert.equal((await json('GET', '/api/prefs', 200, admin)).prefs.lang, 'ps');
+      assert.equal((await json('GET', '/api/prefs', 200, admin)).prefs.navHints, false);
       assert.equal((await json('GET', '/api/prefs', 200, await login('qa-admin'))).prefs.lang, 'ps');
     });
     await t.test('authentication, write/review roles, and cross-project references', async () => {
