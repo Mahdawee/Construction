@@ -494,13 +494,13 @@ export function ExportLink({ href, label }: { href: string; label?: string }) {
     </a>
   );
 }
-export function NoProject() {
+export function NoProject({ merged = false }: { merged?: boolean }) {
   const { t } = useI18n();
   return (
     <div className="panel">
       <Empty
-        title={t('dashboard.noProject')}
-        description={t('dashboard.noProjectHint')}
+        title={merged ? t('common.needsProject') : t('dashboard.noProject')}
+        description={merged ? t('common.needsProjectHint') : t('dashboard.noProjectHint')}
         action={<CircleHelp size={18} />}
       />
     </div>

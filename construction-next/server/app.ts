@@ -1405,6 +1405,14 @@ export async function buildApp(db: Database, opts: AppOptions) {
         const read = financeReader(model.totals);
         const sheet = workbookSheet(book, 'راپور مالی', ['پروژه', 'شرح', 'افغانی', 'دالر']);
         sheet.addRow(['بازه', model.from ?? 'از ابتدا', model.to ?? 'تا آخر']).commit();
+        // The saved sheet says which project(s) it covers, so a file that leaves the office is never
+        // a set of figures whose scope the reader has to guess from the filename.
+        sheet
+          .addRow([
+            'محدوده',
+            model.projects.length === 1 ? model.projects[0]!.name : 'همهٔ پروژه‌ها (مدغم)',
+          ])
+          .commit();
         for (const project of model.projects)
           for (const [key, label] of financeLines) {
             sheet

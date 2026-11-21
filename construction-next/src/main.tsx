@@ -4,7 +4,7 @@ import { BrowserRouter, Link, Navigate, Route, Routes, useParams } from 'react-r
 import '@fontsource-variable/vazirmatn';
 import '@fontsource-variable/inter';
 import './style.css';
-import { api, message, type Session } from './api';
+import { api, message, type Scope, type Session } from './api';
 import { Brand, Empty, ErrorBox, Loading } from './ui';
 import { Shell, Login } from './shell';
 import { Dashboard } from './dashboard';
@@ -29,7 +29,7 @@ function RecordRoute({
   session,
   reload,
 }: {
-  project: number | null;
+  project: Scope;
   session: Session;
   reload: () => Promise<void>;
 }) {
@@ -53,10 +53,13 @@ function App() {
   );
   const [session, setSession] = useState<Session | null>(null),
     [error, setError] = useState(''),
-    [project, setCurrent] = useState<number | null>(null);
-  const setProject = (p: number | null) => {
+    // The header's one project control: a project, every project the reader can see, or nothing yet.
+    // It is remembered between visits, so the office opens on the site it was working in yesterday.
+    [project, setCurrent] = useState<Scope>(null);
+  const setProject = (p: Scope) => {
     setCurrent(p);
-    if (p) localStorage.setItem('bonyaad_project', String(p));
+    if (p === null) localStorage.removeItem('bonyaad_project');
+    else localStorage.setItem('bonyaad_project', String(p));
   };
   const reload = useCallback(async (auto = false) => {
     let data = await api<Session>('/api/session');
@@ -71,7 +74,12 @@ function App() {
     setSession(data);
     setError('');
     setCurrent((old) => {
-      const preference = old ?? Number(localStorage.getItem('bonyaad_project'));
+      const stored = localStorage.getItem('bonyaad_project');
+      // A remembered choice survives a reload, including the deliberate "every project" one. A
+      // remembered project the reader can no longer open (archived, or taken off their list) falls
+      // back to the stand-in project the demo runs on, then to any active one.
+      const preference = old ?? (stored === 'all' ? 'all' : stored ? Number(stored) : null);
+      if (preference === 'all') return data.projects.length ? 'all' : null;
       const active =
         (data.demo ? data.projects.find((p) => p.code === 'PR-104') : null) ??
         data.projects.find((p) => p.status === 'active');
@@ -107,7 +115,17 @@ function App() {
     <Shell session={session} project={project} setProject={setProject} reload={() => reload()}>
       <Suspense fallback={fallback}>
         <Routes>
-          <Route path="/" element={<Dashboard project={project} role={session.user.role} />} />
+          <Route
+            path="/"
+            element={
+              <Dashboard
+                project={project}
+                setProject={setProject}
+                projects={session.projects}
+                role={session.user.role}
+              />
+            }
+          />
           {/* A saved bookmark to the sign-in or setup page, opened by someone already signed in,
               used to fall through to "page not found". It belongs on the workspace instead. */}
           <Route path="/login" element={<Navigate to="/" replace />} />
@@ -116,8 +134,16 @@ function App() {
             path="/m/:kind"
             element={<RecordRoute project={project} session={session} reload={() => reload()} />}
           />
-          <Route path="/attendance" element={<Attendance project={project} session={session} />} />
-          <Route path="/reports" element={<Reports key={project} project={project} session={session} />} />
+          <Route
+            path="/attendance"
+            element={
+              <Attendance project={typeof project === 'number' ? project : null} session={session} />
+            }
+          />
+          <Route
+            path="/reports"
+            element={<Reports key={String(project)} project={project} session={session} />}
+          />
           <Route path="/users" element={<Users session={session} onReload={() => reload()} />} />
           <Route path="/audit" element={<Audit session={session} />} />
           <Route path="/profile" element={<Profile session={session} onReload={() => reload()} />} />

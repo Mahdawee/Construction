@@ -19,7 +19,7 @@ import {
 import { canWrite, fieldFor, modules, type Role } from '../shared/catalog';
 import { dayOffset, today } from '../shared/values';
 import { financeReader, type FlowTotal } from '../shared/finance';
-import { message, query, useRemote, type Project, type Row } from './api';
+import { message, query, scopeValue, useRemote, type Project, type Row, type Scope } from './api';
 import { fileSize, useDownload } from './download';
 import { toJalali } from './i18n/jalali';
 import { Badge, Empty, ErrorBox, Loading, Money, dateNode } from './ui';
@@ -433,18 +433,37 @@ function SetupGuide({ progress, role }: { progress: SetupProgress | null | undef
 const projectStatusLabel = (status: unknown) =>
   fieldFor(modules.projects, 'status').options?.find(([value]) => value === status)?.[1] ?? 'فعال';
 
-export function Dashboard({ project, role }: { project: number | null; role: Role }) {
+export function Dashboard({
+  project,
+  setProject,
+  projects,
+  role,
+}: {
+  project: Scope;
+  setProject: (p: Scope) => void;
+  /** Every project the reader may open — the same list the header picker offers. */
+  projects: Project[];
+  role: Role;
+}) {
   const i18n = useI18n();
   const { t, tt } = i18n;
-  const [selection, setSelection] = useState('all'),
-    [period, setPeriod] = useState('all'),
+  const [period, setPeriod] = useState('all'),
     [from, setFrom] = useState(''),
     [to, setTo] = useState(''),
     [unit, setUnit] = useState('AFN'),
     [refresh, setRefresh] = useState(0);
   const dates = period === 'custom' ? { from, to } : getRange(period);
-  const filters = { project: selection === 'current' ? project : 'all', ...dates, currency: unit };
+  // The dashboard reads the header's scope — never a scope of its own. A page that answered a
+  // different question from the one the top bar asks is how a figure ends up saying "this project"
+  // while the report behind it said "the whole company".
+  const merged = project === 'all' || project === null;
+  const filters = { project: scopeValue(project), ...dates, currency: unit };
   const valid = !dates.from || !dates.to || dates.from <= dates.to;
+  // The list a figure opens must be the same set the figure counted: a tile that adds up every
+  // project but opens a single project's list shows a smaller number the moment it is clicked.
+  /** `?scope=all` (or `&scope=all`) for a link into a list that must keep the merged scope. */
+  const listScope = (link: string) =>
+    merged ? link + (link.includes('?') ? '&' : '?') + 'scope=all' : link;
   // A workspace that has put the guide away should not keep paying for its counters.
   const wantsGuide = !hiddenGuide();
   const { data, loading, error } = useRemote<Overview>(
@@ -474,7 +493,7 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
       tone: 'blue',
       amount: read('receipt', 'AFN'),
       secondary: read('receipt', 'USD'),
-      link: '/m/receipts',
+      link: listScope('/m/receipts'),
     },
     {
       label: t('dashboard.expenses'),
@@ -482,7 +501,7 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
       tone: 'teal',
       amount: read('expense', 'AFN'),
       secondary: read('expense', 'USD'),
-      link: '/m/expenses?status=approved',
+      link: listScope('/m/expenses?status=approved'),
     },
     {
       label: t('dashboard.balance'),
@@ -490,7 +509,9 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
       tone: 'purple',
       amount: read('balance', 'AFN'),
       secondary: read('balance', 'USD'),
-      link: '/reports',
+      // The balance is the same subtraction on the same scope, so the finance sheet is the page
+      // that can explain it — it now follows the header too.
+      link: listScope('/reports'),
     },
   ];
   return (
@@ -523,23 +544,28 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
             <p>{t('dashboard.overviewHint')}</p>
           </div>
           <div className="row-actions">
-            <div className="segments" aria-label={t('dashboard.projectScope')}>
-              <button
-                className={selection === 'all' ? 'on' : ''}
-                aria-pressed={selection === 'all'}
-                onClick={() => setSelection('all')}
+            {/* The same answer the header holds, and changing it here changes it there: two
+                independent scope switches used to let the top bar say «یک پروژه» while the tiles
+                below summed the whole company. */}
+            <label className="period">
+              <Building2 size={16} />
+              <select
+                aria-label={t('dashboard.projectScope')}
+                value={project === null ? '' : String(project)}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setProject(v === 'all' ? 'all' : v ? Number(v) : null);
+                }}
               >
-                {t('dashboard.allProjects')}
-              </button>
-              <button
-                disabled={!project}
-                className={selection === 'current' ? 'on' : ''}
-                aria-pressed={selection === 'current'}
-                onClick={() => setSelection('current')}
-              >
-                {t('dashboard.currentProject')}
-              </button>
-            </div>
+                {projects.length > 1 && <option value="all">{t('dashboard.allProjects')}</option>}
+                {projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown size={14} />
+            </label>
             <label className="period">
               <CalendarDays size={16} />
               <select
@@ -571,6 +597,14 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
         )}
         {!valid && <ErrorBox text={t('dashboard.badRange')} />}
         {error && <ErrorBox text={error} onRetry={() => setRefresh((v) => v + 1)} />}
+        <p className="scope-caption" role="status">
+          {t('dashboard.scopeCaption')}{' '}
+          <strong>
+            {merged
+              ? t('dashboard.allProjects')
+              : (projects.find((p) => p.id === project)?.name ?? t('top.noProject'))}
+          </strong>
+        </p>
         <div className="metrics" aria-busy={loading}>
           {metrics.map(({ label, icon: Icon, tone, amount, secondary, link }) => (
             <article className="metric" key={label}>
@@ -597,7 +631,7 @@ export function Dashboard({ project, role }: { project: number | null; role: Rol
               </span>
               {/* The count is the whole office; the list it opens must be the same set. */}
               <Link
-                to="/m/expenses?status=pending&scope=all"
+                to={listScope('/m/expenses?status=pending')}
                 aria-label={t('dashboard.pendingAria')}
                 className="metric-go"
               >

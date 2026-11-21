@@ -19,6 +19,20 @@ export interface Project {
   status: string;
   sarafi?: string | null;
 }
+/**
+ * The header's project picker. One control, three honest answers the whole workspace shares:
+ *  - a number: one project — everything the office reads and writes belongs to it;
+ *  - `'all'`: every project the reader can see, one document added to the next (each row keeps its
+ *    own project, the figures are the sum, and a write is refused until one project is chosen);
+ *  - `null`: no project chosen yet (or none visible), which is the same as `'all'` for reading.
+ *
+ * A merged list is never a place to file a document: a document belongs to one project, so the
+ * screens that create or act on one ask for a project first instead of guessing.
+ */
+export type Scope = number | 'all' | null;
+/** The `?project=` value a request should carry for a scope: the id, `all`, or nothing. */
+export const scopeValue = (scope: Scope): number | 'all' | undefined =>
+  scope === null ? undefined : scope === 'all' ? 'all' : scope;
 export interface Session {
   user: User | null;
   demo: boolean;

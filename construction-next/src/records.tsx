@@ -11,6 +11,7 @@ import {
   FileSpreadsheet,
   FileText,
   Filter,
+  Layers,
   Paperclip,
   Pencil,
   Plus,
@@ -29,7 +30,18 @@ import {
   type Role,
 } from '../shared/catalog';
 import { digits, formatFixed, parseFixed, roundDiv, today } from '../shared/values';
-import { api, message, query, useDebounce, useRemote, type PageRows, type Row, type Session } from './api';
+import {
+  api,
+  message,
+  query,
+  scopeValue,
+  useDebounce,
+  useRemote,
+  type PageRows,
+  type Row,
+  type Scope,
+  type Session,
+} from './api';
 import {
   Badge,
   Cell,
@@ -1064,7 +1076,7 @@ export function Records({
   onReload,
 }: {
   kind: string;
-  project: number | null;
+  project: Scope;
   session: Session;
   onReload: () => Promise<void>;
 }) {
@@ -1087,17 +1099,37 @@ export function Records({
     [busy, setBusy] = useState(false);
   const [saved_file, setSavedFile] = useState<{ name: string; bytes: number } | null>(null);
   const download = useDownload();
-  const [modal, setModal] = useState<{ action: string; row: Row | null } | null>(null);
-  const currentProject = session.projects.find((p) => p.id === project);
+  // `project` rides with the dialog: the project this particular action belongs to, which is the
+  // row's own project in a merged list and the header's pick otherwise.
+  const [modal, setModal] = useState<{ action: string; row: Row | null; project?: number | null } | null>(
+    null,
+  );
   const q = useDebounce(find),
     account = params.get('account'),
     contract = params.get('contract'),
     machine = params.get('machine'),
-    // A list can be opened across every project the reader can see — that is what the dashboard's
-    // «pending» figure counts, so the link into this page asks for the same scope and the number the
-    // reader clicked matches the rows they land on.
-    everyone = params.get('scope') === 'all' && !m?.scope,
-    allowed = m && (m.scope ? role === 'super_admin' : everyone || Boolean(project));
+    // The list reads exactly what the header's picker says. `?scope=all` still works, and now means
+    // the same thing as picking «همهٔ پروژه‌ها» above: it is the merged scope, kept for links that ask
+    // for it explicitly (the dashboard's figures, a saved bookmark).
+    everyone = !m?.scope && project === 'all',
+    allowed = m && (m.scope ? role === 'super_admin' : project !== null),
+    // A document belongs to one project. Every form here — a new record, a review, an archive, an
+    // account card, an import — acts inside one project, and while the reader is in the merged view
+    // there is no honest answer to «which one». Rather than quietly filing it under whichever
+    // project the header showed last, the page asks for a project first.
+    picked = typeof project === 'number' ? project : null,
+    // A document lives in one project: while the merged view is on, the forms that file a new
+    // document ask for a project instead of being handed an empty one.
+    needsProject = !m?.scope && picked === null,
+    // A row opened from the merged list carries its own project; an action on it belongs there.
+    rowProject = (row: Row) => (everyone ? Number(row.project_id) : (picked ?? Number(row.project_id))),
+    // The title of a merged list names the merged scope; a single-project list names its project,
+    // so the heading never leaves the reader guessing which figures are on screen.
+    heading = m?.scope
+      ? t('nav.workspace')
+      : picked !== null
+        ? (session.projects.find((p) => p.id === picked)?.name ?? '')
+        : t('records.allProjects');
   useEffect(() => {
     setFilter(params.get('status') ?? '');
   }, [url.search]);
@@ -1109,11 +1141,12 @@ export function Records({
       params.get('new') === '1' &&
       m &&
       allowed &&
+      picked !== null &&
       canWrite(role) &&
       !['payroll', 'company'].includes(kind)
     )
-      setModal({ action: 'edit', row: null });
-  }, [url.search, allowed, kind, role]);
+      setModal({ action: 'edit', row: null, project: picked });
+  }, [url.search, allowed, kind, role, picked]);
   useEffect(() => {
     if (flash) {
       const t = setTimeout(() => setFlash(''), 5000);
@@ -1121,7 +1154,7 @@ export function Records({
     }
   }, [flash]);
   const filters = {
-    project: m?.scope ? null : everyone ? 'all' : project,
+    project: m?.scope ? null : scopeValue(project),
     q,
     status: filter,
     ...dates,
@@ -1175,20 +1208,22 @@ export function Records({
     setFlash(t('common.saved'));
     if (['company', 'projects'].includes(kind)) void onReload().catch((e) => setError(message(e)));
   };
+  // Which project a dialog is about. A row read from the merged list belongs to its own project, so
+  // every action on it — review, archive, the account card — asks the server about that project and
+  // not about whichever one the header happens to show. Acting in the wrong project used to answer
+  // «رکورد یافت نشد» and look like a missing document.
+  const ownsRow = (row: Row): number | null => rowProject(row);
   const rowAction = async (action: string, row: Row) => {
     setError('');
+    const owner = ownsRow(row);
     if (['archive', 'review', 'account', 'sarafi'].includes(action)) {
-      setModal({ action, row });
+      setModal({ action, row, project: owner ?? picked });
       return;
     }
     setBusy(true);
     try {
-      // A row read from an all-project list belongs to its own project: ask for it there, not in
-      // whichever project the header happens to have selected.
-      const fresh = await api(
-        `/api/data/${kind}/${row.id}` + query({ project: everyone ? row.project_id : project }),
-      );
-      setModal({ action, row: fresh });
+      const fresh = await api(`/api/data/${kind}/${row.id}` + query({ project: owner ?? picked }));
+      setModal({ action, row: fresh, project: owner ?? picked });
     } catch (e) {
       setError(message(e));
     } finally {
@@ -1248,12 +1283,14 @@ export function Records({
       setError(message(e));
     }
   }
-  const add = canWrite(role) && kind !== 'company' && kind !== 'payroll';
+  // Filing a document needs a project: in the merged view the button is disabled and says why,
+  // instead of opening a form that would have to guess where the document belongs.
+  const add = canWrite(role) && kind !== 'company' && kind !== 'payroll' && !needsProject;
   const statuses = m.status ? fieldFor(m, m.status).options : null;
   return (
     <main className="page">
       <PageTitle
-        overline={m.scope ? t('nav.workspace') : (currentProject?.name ?? '')}
+        overline={heading}
         title={tt(m.title)}
         detail={tt(m.hint)}
         actions={
@@ -1283,33 +1320,53 @@ export function Records({
               </button>
             )}
             {canWrite(role) && importable(kind) && (
-              <label className="btn import-btn" title={t('records.importHint')}>
+              <label
+                className={`btn import-btn${needsProject ? ' disabled' : ''}`}
+                title={needsProject ? t('records.needsProject') : t('records.importHint')}
+              >
                 <Upload size={17} /> {t('records.import')}
                 <input
                   type="file"
                   accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                   hidden
+                  disabled={needsProject}
                   onChange={(e) => {
-                    const picked = e.target.files?.[0];
+                    const chosen = e.target.files?.[0];
                     e.target.value = '';
-                    if (picked) void importSheet(picked);
+                    if (chosen) void importSheet(chosen);
                   }}
                 />
               </label>
             )}
-            {add && (
-              <button className="btn primary" onClick={() => setModal({ action: 'edit', row: null })}>
+            {canWrite(role) && kind !== 'company' && kind !== 'payroll' && (
+              <button
+                className="btn primary"
+                disabled={needsProject}
+                title={needsProject ? t('records.needsProject') : undefined}
+                onClick={() => setModal({ action: 'edit', row: null, project: picked })}
+              >
                 <Plus size={18} /> {tt(m.singular)} {t('records.newBadge')}
               </button>
             )}
             {kind === 'payroll' && canWrite(role) && (
-              <button className="btn primary" onClick={() => void payroll()} disabled={busy || !month}>
+              <button
+                className="btn primary"
+                onClick={() => void payroll()}
+                disabled={busy || !month || needsProject}
+                title={needsProject ? t('records.needsProject') : undefined}
+              >
                 <RefreshCw size={17} /> {t('records.generatePayroll')}
               </button>
             )}
           </>
         }
       />
+      {everyone && !m.scope && (
+        <div className="scope-note" role="status">
+          <Layers size={16} />
+          <span>{t('records.mergedNote')}</span>
+        </div>
+      )}
       {saved_file && (
         <div role="status" className="feedback success">
           <Check size={18} />
@@ -1392,9 +1449,11 @@ export function Records({
           <div className="list-dates">
             <Dates from={dates.from} to={dates.to} onChange={(from, to) => setDates({ from, to })} />
             {kind === 'expenses' && (
+              // A category is office-wide, so the picker needs no project — and the filter must work
+              // in the merged list too, where there is no single project to hand it.
               <Lookup
                 target="categories"
-                project={project}
+                project={picked}
                 label={tt('کتگوری مصرف')}
                 value={category}
                 onChange={setCategory}
@@ -1434,7 +1493,10 @@ export function Records({
               // that is already at the top of this page, so the empty state points at it instead of
               // offering a second copy of the same button.
               kind === 'payroll' ? undefined : add ? (
-                <button className="btn primary" onClick={() => setModal({ action: 'edit', row: null })}>
+                <button
+                  className="btn primary"
+                  onClick={() => setModal({ action: 'edit', row: null, project: picked })}
+                >
                   <FilePlus2 size={17} /> {tt(m.singular)}
                 </button>
               ) : undefined
@@ -1536,8 +1598,10 @@ export function Records({
         <RecordEditor
           kind={kind}
           row={modal.row}
-          project={project}
-          projectName={m.scope ? undefined : currentProject?.name}
+          project={modal.project ?? picked}
+          projectName={
+            m.scope ? undefined : session.projects.find((p) => p.id === (modal.project ?? picked))?.name
+          }
           prefill={{ account_id: account, contract_id: contract, machine_id: machine }}
           onClose={close}
           onSaved={saved}
@@ -1548,26 +1612,32 @@ export function Records({
           kind={kind}
           row={modal.row}
           onClose={close}
-          project={m.scope ? null : project}
+          project={m.scope ? null : (modal.project ?? picked)}
           session={session}
         />
       )}
       {modal?.action === 'review' && modal.row && (
-        <ReviewDialog project={project} row={modal.row} onClose={close} onSaved={saved} />
+        <ReviewDialog project={modal.project ?? picked} row={modal.row} onClose={close} onSaved={saved} />
       )}
       {modal?.action === 'archive' && modal.row && (
-        <ArchiveDialog project={project} kind={kind} row={modal.row} onClose={close} onSaved={saved} />
+        <ArchiveDialog
+          project={modal.project ?? picked}
+          kind={kind}
+          row={modal.row}
+          onClose={close}
+          onSaved={saved}
+        />
       )}
       {modal?.action === 'account' && modal.row && (
-        <AccountDialog project={project} row={modal.row} role={role} onClose={close} />
+        <AccountDialog project={modal.project ?? picked} row={modal.row} role={role} onClose={close} />
       )}
       {modal?.action === 'sarafi' && modal.row && (
         <SarafiDialog
           row={modal.row}
-          project={project}
+          project={modal.project ?? picked}
           session={session}
           onClose={close}
-          onEdit={() => setModal({ action: 'edit', row: modal.row })}
+          onEdit={() => setModal({ action: 'edit', row: modal.row, project: modal.project })}
         />
       )}
     </main>

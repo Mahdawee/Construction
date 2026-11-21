@@ -843,6 +843,65 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       );
     });
 
+    // One project control for the whole workspace: a single project answers for that project,
+    // «همهٔ پروژه‌ها» answers for the company, and the two must tie exactly — every figure on the
+    // merged sheet is the sum of the same figure on the per-project sheets. A merged list is also a
+    // reading scope only: a document still has to be filed in one project.
+    await t.test('one project reflects that project and the merged view is the exact sum', async () => {
+      const sum = (rows: Row[], kind: string, currency: string) =>
+        rows
+          .filter((r) => (kind === 'all' || r.kind === kind) && r.currency === currency)
+          .reduce((n, r) => n + BigInt(r.total), 0n);
+      const only = await json('GET', `/api/reports/finance?project=${p1}`, 200, admin);
+      assert.deepEqual(
+        only.projects.map((p: Row) => p.id),
+        [p1],
+        'a single-project report names that project only',
+      );
+      const all = await json('GET', '/api/reports/finance?project=all', 200, admin);
+      const ids = (await json('GET', '/api/session', 200, admin)).projects.map((p: Row) => p.id);
+      assert.deepEqual(
+        all.projects.map((p: Row) => p.id).sort(),
+        [...ids].sort(),
+        'the merged report covers every project the reader may open',
+      );
+      let perProject: Row[] = [];
+      for (const id of ids)
+        perProject = perProject.concat(
+          (await json('GET', `/api/reports/finance?project=${id}`, 200, admin)).totals,
+        );
+      for (const kind of ['receipt', 'expense', 'revenue', 'advance_site'])
+        for (const currency of ['AFN', 'USD'])
+          assert.equal(
+            sum(all.totals, kind, currency),
+            sum(perProject, kind, currency),
+            `${kind} ${currency}: the merged figure is the sum of the projects`,
+          );
+      // The dashboard tiles and the report read the same model on the same scope.
+      const dash = await json('GET', '/api/overview?project=all', 200, admin);
+      assert.equal(sum(dash.totals, 'receipt', 'AFN'), sum(all.totals, 'receipt', 'AFN'));
+      // A merged list holds every project's rows and names each row's project.
+      const merged = await json('GET', '/api/data/expenses?project=all&limit=100&totals=1', 200, admin);
+      const projects = new Set(merged.rows.map((r: Row) => r.project_id));
+      assert.ok(projects.size > 1, 'a merged list really spans more than one project');
+      let counted = 0n;
+      for (const id of ids)
+        counted += sum((await list('expenses', admin, id, '&totals=1')).totals, 'all', 'AFN');
+      assert.equal(sum(merged.totals, 'all', 'AFN'), counted, 'merged totals tie to the parts');
+      // Reading merged is allowed; writing is not, and the refusal is a sentence rather than a 500.
+      const refused = await send('POST', '/api/data/expenses?project=all', admin, {
+        data: { entry_date: '2026-05-01', amount: '100', currency: 'AFN', payer: 'x' },
+      });
+      assert.equal(refused.statusCode, 400);
+      assert.match(JSON.parse(refused.body).error, /پروژه/);
+      // A row opened from the merged list belongs to its own project: an action asked for in the
+      // wrong project finds nothing, which is the trap the screen no longer walks into.
+      const row = merged.rows.find((r: Row) => r.project_id !== p1);
+      const wrong = ids.find((id: number) => id !== row.project_id);
+      await json('GET', `/api/data/expenses/${row.id}?project=${wrong}`, 404, admin);
+      await json('GET', `/api/data/expenses/${row.id}?project=${row.project_id}`, 200, admin);
+    });
+
     await t.test('the dashboard carries the first-run guide in its own reply', async () => {
       const plain = await json('GET', `/api/overview?project=${p1}`, 200, admin);
       assert.equal(plain.setup, null, 'the guide is opt-in, so exports stay lean');

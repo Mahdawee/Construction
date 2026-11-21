@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { BookOpenCheck, CalendarDays, Check, Download, FileText, Printer, Save, Truck } from 'lucide-react';
 import { accountKinds, canWrite, marks, modules } from '../shared/catalog';
 import { formatFixed, today } from '../shared/values';
-import { api, message, query, useRemote, type Row, type Session } from './api';
+import { api, message, query, scopeValue, useRemote, type Row, type Scope, type Session } from './api';
 import { Dates, type Overview } from './dashboard';
 import { useI18n, type Key } from './i18n';
 import { DatePicker } from './datepicker';
@@ -750,7 +750,7 @@ function Fuel({ data }: { data: Row }) {
     </div>
   );
 }
-export function Reports({ project, session }: { project: number | null; session: Session }) {
+export function Reports({ project, session }: { project: Scope; session: Session }) {
   const { t } = useI18n();
   const [params, setParams] = useSearchParams();
   const download = useDownload();
@@ -762,8 +762,13 @@ export function Reports({ project, session }: { project: number | null; session:
     [month, setMonth] = useState(''),
     [from, setFrom] = useState(''),
     [to, setTo] = useState('');
+  // The report follows the header's picker. With one project it is that project's sheet; with
+  // «همهٔ پروژه‌ها» it is the whole company — every figure summed and the paper naming the scope
+  // instead of one site — so the report a reader opens is never a single project's numbers under a
+  // title that says otherwise.
+  const merged = project === 'all' || project === null;
   const filters = {
-    project,
+    project: scopeValue(project),
     contract: tab === 'ledger' ? contract : null,
     machine: tab === 'fuel' ? machine : null,
     month: tab === 'finance' ? null : month,
@@ -782,7 +787,9 @@ export function Reports({ project, session }: { project: number | null; session:
   };
   const qs = query(filters),
     path = `/api/reports/${tab}`;
-  const ready = !!project && (tab === 'finance' || (tab === 'ledger' ? !!contract : !!machine));
+  // A contract statement and a machine's logbook are one contract's and one machine's: they need a
+  // single project, and in the merged view the picker above the sheet asks for one.
+  const ready = (merged || !!project) && (tab === 'finance' || (tab === 'ledger' ? !!contract : !!machine));
   const r = useRemote<Row>(ready ? path + qs : null);
   const current = session.projects.find((p) => p.id === project);
   const title =
@@ -835,8 +842,13 @@ export function Reports({ project, session }: { project: number | null; session:
           <ErrorBox text={fileError} />
         </div>
       )}
-      {!project ? (
+      {!merged && !project ? (
         <NoProject />
+      ) : merged && tab !== 'finance' ? (
+        // A contract statement and a machine's logbook are one contract's and one machine's books.
+        // They cannot be summed into a company-wide sheet, so the merged view points at the picker
+        // instead of quietly reporting one site.
+        <NoProject merged />
       ) : (
         <>
           <div className="panel report-tools no-print">
@@ -870,7 +882,7 @@ export function Reports({ project, session }: { project: number | null; session:
                       payments, and the buyer's contract, whose money is the project's receipts. */}
                   <Lookup
                     target={tab === 'ledger' ? 'contracts' : 'machinery'}
-                    project={project}
+                    project={typeof project === 'number' ? project : null}
                     label={tab === 'ledger' ? t('ops.contract') : t('ops.machine')}
                     value={tab === 'ledger' ? contract : machine}
                     onChange={tab === 'ledger' ? setContract : setMachine}
@@ -896,7 +908,11 @@ export function Reports({ project, session }: { project: number | null; session:
           ) : (
             r.data && (
               <article className="panel document print-sheet report-sheet">
-                <DocumentHeading title={title} company={session.company} project={current?.name} />
+                <DocumentHeading
+                  title={title}
+                  company={session.company}
+                  project={merged ? t('ops.allProjectsSheet') : current?.name}
+                />
                 {tab === 'finance' && current?.sarafi && (
                   <p className="help">
                     {t('ops.sarafiParty')} {current.sarafi}

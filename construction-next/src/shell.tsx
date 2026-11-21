@@ -37,7 +37,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { roles } from '../shared/catalog';
-import { api, message, type Session } from './api';
+import { api, message, type Scope, type Session } from './api';
 import { Brand, ErrorBox } from './ui';
 import { useI18n } from './i18n';
 import type { Key } from './i18n/messages';
@@ -140,8 +140,8 @@ export function Shell({
   children,
 }: {
   session: Session;
-  project: number | null;
-  setProject: (p: number | null) => void;
+  project: Scope;
+  setProject: (p: Scope) => void;
   reload: () => Promise<void>;
   children: ReactNode;
 }) {
@@ -230,7 +230,9 @@ export function Shell({
     // The housekeeping pages — company, sarafi, categories, projects, users, activity log — are the
     // administrator's: they are the only role the server lets read them.
     isAdmin = user.role === 'super_admin',
-    current = session.projects.find((x) => x.id === project);
+    // `all` (or no project at all) is the merged view: the reader is looking at the whole company,
+    // and the picker says so instead of naming a site whose figures are not the ones on screen.
+    merged = project === 'all' || project === null;
   const active = groups.flatMap((g) => g.entries).find((x) => x[0] === pathname);
   const page = active ? t(active[2]) : subPages[pathname] ? t(subPages[pathname]) : t('nav.workspace');
   const logout = async () => {
@@ -380,14 +382,23 @@ export function Shell({
             <strong>{page}</strong>
           </div>
           <div className="top-actions">
-            <label className="project-picker" title={current?.name}>
+            {/* One project control for the whole workspace. «همهٔ پروژه‌ها» is a reading scope —
+                the figures are the sum of every project the reader may open and each row keeps its
+                own project — while a single project is what every form, receipt and report works on.
+                The hint beside the name says which of the three answers is in force, so a figure is
+                never read as "this site" when it is the whole company. */}
+            <label className={`project-picker${merged ? ' merged' : ''}`} title={t('top.scopeHint')}>
               <MapPin size={16} />
               <select
-                aria-label={t('top.currentProject')}
-                value={project ?? ''}
-                onChange={(e) => setProject(e.target.value ? Number(e.target.value) : null)}
+                aria-label={t('top.projectScope')}
+                value={project === null ? '' : String(project)}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setProject(v === 'all' ? 'all' : v ? Number(v) : null);
+                }}
               >
                 {session.projects.length === 0 && <option value="">{t('top.noProject')}</option>}
+                {session.projects.length > 1 && <option value="all">{t('top.allProjects')}</option>}
                 {session.projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
@@ -395,6 +406,9 @@ export function Shell({
                 ))}
               </select>
               <ChevronDown size={14} />
+              <small className="scope-hint">
+                {merged || !session.projects.length ? t('top.mergedHint') : t('top.oneHint')}
+              </small>
             </label>
             <button
               className="icon-btn bell"
@@ -443,9 +457,10 @@ export function Shell({
             {menu === 'bell' && (
               <div className="top-pop notify">
                 <div className="pop-note">{t('top.followUp')}</div>
-                {/* The count on the dashboard covers every project; this link asks for the same
-                    scope so the page it opens does not show a smaller number than the one clicked. */}
-                <Link to="/m/expenses?status=pending&scope=all">
+                {/* The bell follows the header's scope: one project counts that project's waiting
+                    bills, the merged view counts all of them, and the list it opens shows exactly
+                    the set that was counted. */}
+                <Link to={'/m/expenses?status=pending' + (merged ? '&scope=all' : '')}>
                   <Bell size={16} /> {t('top.pendingReviews')} <ArrowLeft size={15} />
                 </Link>
                 <span className="pop-note">
