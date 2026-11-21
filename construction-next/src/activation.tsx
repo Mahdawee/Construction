@@ -26,7 +26,7 @@ import {
 import { Link, useLocation } from 'react-router-dom';
 import type { LicenseStatus } from '../shared/licensing';
 import { api, message } from './api';
-import { Brand, ErrorBox, Loading } from './ui';
+import { Brand, ErrorBox, Loading, PasswordField } from './ui';
 import { useI18n } from './i18n';
 import type { Key } from './i18n/messages';
 
@@ -526,10 +526,9 @@ export function FirstAdmin({ reload }: { reload: () => Promise<void> }) {
           </label>
           <label>
             {t('firstAdmin.password')}
-            <input
+            <PasswordField
               name="password"
-              dir="ltr"
-              type="password"
+              label={t('firstAdmin.password')}
               autoComplete="new-password"
               minLength={12}
               maxLength={160}
@@ -538,10 +537,9 @@ export function FirstAdmin({ reload }: { reload: () => Promise<void> }) {
           </label>
           <label>
             {t('firstAdmin.repeat')}
-            <input
+            <PasswordField
               name="repeat"
-              dir="ltr"
-              type="password"
+              label={t('firstAdmin.repeat')}
               autoComplete="new-password"
               minLength={12}
               maxLength={160}

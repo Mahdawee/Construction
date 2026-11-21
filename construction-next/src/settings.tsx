@@ -32,7 +32,7 @@ import { usePrefs } from './prefs';
 import { toJalali } from './i18n/jalali';
 import { useI18n, type Key } from './i18n';
 import { ACCENTS, LANGS, THEMES, TIMEZONES, type Lang, type Preferences } from './i18n/preferences';
-import { Dialog, Empty, ErrorBox, Loading, PageTitle } from './ui';
+import { Dialog, Empty, ErrorBox, Loading, PageTitle, PasswordField } from './ui';
 import { api, message, useRemote, type Row, type Session } from './api';
 
 function Segmented<T extends string | number>({
@@ -138,12 +138,12 @@ function DataLab({ session }: { session: Session }) {
           >
             <label>
               {t('dataLab.password')}
-              <input
-                type="password"
+              <PasswordField
                 autoComplete="current-password"
                 required
+                placeholder={t('dataLab.confirmHint')}
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={setPassword}
               />
             </label>
             {error && <small className="field-error">{error}</small>}
@@ -399,13 +399,11 @@ function Backups({ session }: { session: Session }) {
                 is what actually authorises the restore. */}
             <label>
               {t('dataLab.password')}
-              <input
-                type="password"
+              <PasswordField
                 autoComplete="current-password"
                 required
-                placeholder={t('dataLab.confirmHint')}
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={setPassword}
               />
             </label>
             <div className="dialog-foot">

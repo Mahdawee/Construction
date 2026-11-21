@@ -22,12 +22,20 @@
   --shadow-pop: 0 18px 50px -18px #0d1f302e;
   --gold: #b7791f;
   --gold-soft: #fdf4e3;
+  /* Semantic colours come in pairs: `--danger`/`--warn`/`--ok` are the ink a message is written
+     in, the `-soft` versions are the wash behind it, and the `-ink` versions are the same text on
+     that wash. The ink cannot be a single hex across themes — a red chosen for white paper is
+     unreadable on a charcoal panel — so every theme states its own, and no rule below hard-codes
+     one. */
   --danger: #a5303b;
   --danger-soft: #fdeef0;
+  --danger-ink: #8b293a;
   --ok: #0f6a5c;
   --ok-soft: #e9f5f1;
+  --ok-ink: #16644f;
   --warn: #9a5a12;
   --warn-soft: #fdf3e2;
+  --warn-ink: #7a5313;
   /* A panel inside a panel: a slightly sunken surface that is never hard-coded, so a nested box
      follows the theme instead of staying office-white inside a dark screen. */
   --panel-soft: #f7fafb;
@@ -37,6 +45,20 @@
   --chip-amber: #fff3df;
   --chip-grey: #eaf3f4;
   --chip-teal: #ecf7f3;
+  /* The ink for an icon sitting on a chip. Theme-aware for the same reason the semantic inks are. */
+  --chip-blue-ink: #195777;
+  --chip-green-ink: #137466;
+  --chip-violet-ink: #6c508d;
+  --chip-amber-ink: #89571b;
+  --chip-grey-ink: #3f6b76;
+  /* A field's placeholder is read before anything is typed into it, so it is held above the 4.5:1
+     floor rather than at the browser's very light default. */
+  --placeholder: #5a6b7b;
+  /* The red of a holiday and of a field that needs attention: a mark, not an alarm. */
+  --mark-red: #a8505a;
+  --btn-danger: #a8303b;
+  --btn-danger-hover: #902732;
+  --btn-danger-ink: #ffffff;
   --on-accent: #ffffff;
   color: var(--ink);
   background: var(--canvas);
@@ -93,10 +115,13 @@
   --gold-soft: #fdeccd;
   --danger: #8a1f2b;
   --danger-soft: #ffe4e7;
+  --danger-ink: #8a1f2b;
   --ok: #07564b;
   --ok-soft: #d9efe9;
+  --ok-ink: #07564b;
   --warn: #7a4406;
   --warn-soft: #fdedd2;
+  --warn-ink: #7a4406;
   --panel-soft: #f4f8fc;
   --chip-blue: #dcebfb;
   --chip-green: #d9efe9;
@@ -104,6 +129,13 @@
   --chip-amber: #fdeacf;
   --chip-grey: #dfe9f2;
   --chip-teal: #d9efe9;
+  --chip-blue-ink: #195777;
+  --chip-green-ink: #137466;
+  --chip-violet-ink: #6c508d;
+  --chip-amber-ink: #89571b;
+  --chip-grey-ink: #3f6b76;
+  --placeholder: #46596b;
+  --mark-red: #a8505a;
   --on-accent: #ffffff;
   color-scheme: light;
 }
@@ -172,9 +204,32 @@
   --shadow: 0 1px 2px #00000030, 0 14px 34px -18px #000000b8;
   --shadow-pop: 0 22px 60px -20px #000000cc;
   --gold-soft: #2a2114;
+  /* The trial-offer border mixes --gold with the line: on charcoal the light theme's brown
+     disappeared into the panel. */
+  --gold: #d9a45c;
   --danger-soft: #2c181b;
   --ok-soft: #122724;
   --warn-soft: #2a2113;
+  /* In dark mode the wash behind a message is deep, so the ink must be a light tint of the same
+     hue. The light theme's red on this panel measured 1.98:1 — invisible. These clear 8:1. */
+  --danger: #ffb3ba;
+  --danger-ink: #ffb3ba;
+  --ok: #7fd8bd;
+  --ok-ink: #7fd8bd;
+  --warn: #f3c88a;
+  --warn-ink: #f3c88a;
+  --chip-blue-ink: #8cc4ea;
+  --chip-green-ink: #6fd6b9;
+  --chip-violet-ink: #bda9f2;
+  --chip-amber-ink: #e9b878;
+  --chip-grey-ink: #9ec9d4;
+  --placeholder: #8496a6;
+  --mark-red: #e8a0a6;
+  /* A filled red stays a red the eye reads as danger, but light enough that the dark theme's ink
+     stays legible on it; the label goes dark for the same reason the primary button's does. */
+  --btn-danger: #f08b95;
+  --btn-danger-hover: #f5a3ab;
+  --btn-danger-ink: #2a1114;
   --panel-soft: #1a222b;
   --chip-blue: #17293b;
   --chip-green: #122724;
@@ -323,7 +378,7 @@ textarea {
 }
 input::placeholder,
 textarea::placeholder {
-  color: #687989;
+  color: var(--placeholder);
   /* A placeholder is the first thing the office reads in a field: it belongs on the same side as the
      label, not on the far edge the way a browser puts it under a Latin-only default. */
   text-align: inherit;
@@ -408,7 +463,18 @@ input[type='search']::-webkit-search-cancel-button {
 .btn:hover:not(:disabled),
 .icon-btn:hover:not(:disabled) {
   background: var(--accent-soft);
-  border-color: #d1e2e3;
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
+}
+/* A button that does not move when it is pressed feels like a picture of a button. One pixel is
+   enough to answer the finger without shifting the row around it. */
+.btn:active:not(:disabled),
+.icon-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.btn:focus-visible,
+.icon-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .btn.primary {
   background: var(--teal);
@@ -420,6 +486,13 @@ input[type='search']::-webkit-search-cancel-button {
   background: var(--teal-dark);
   border-color: var(--teal-dark);
 }
+/* On a filled button the ring has to sit against the fill, not outside it where it reads as a
+   second border. */
+.btn.primary:focus-visible,
+.btn.danger:focus-visible {
+  outline-color: var(--on-accent, #fff);
+  outline-offset: -4px;
+}
 .btn.gold {
   background: #edc484;
   border-color: #edc484;
@@ -430,14 +503,17 @@ input[type='search']::-webkit-search-cancel-button {
   background: #f7d39b;
   border-color: #f7d39b;
 }
+/* A destructive button is filled, and it is the one place a filled red is right. It takes its
+   colour from the theme: on charcoal the paper red reads as a dull brown slab, so the dark theme
+   swaps in a lighter red and a dark label instead of white on white-ish red. */
 .btn.danger {
-  background: #a8303b;
-  border-color: #a8303b;
-  color: #fff;
+  background: var(--btn-danger, #a8303b);
+  border-color: var(--btn-danger, #a8303b);
+  color: var(--btn-danger-ink, #fff);
 }
 .btn.danger:hover:not(:disabled) {
-  background: #902732;
-  border-color: #902732;
+  background: var(--btn-danger-hover, #902732);
+  border-color: var(--btn-danger-hover, #902732);
 }
 .btn.compact {
   min-height: 34px;
@@ -525,6 +601,42 @@ input[type='search']::-webkit-search-cancel-button {
   opacity: 0.75;
   font-size: 10px;
   margin-top: 4px;
+}
+/* Skipping the rail: present for the keyboard, out of the way for everyone else until it is
+   focused. It is drawn in the accent so it reads as a real control the moment it appears. */
+.skip-link {
+  position: fixed;
+  inset-block-start: 10px;
+  inset-inline-start: 10px;
+  z-index: 90;
+  transform: translateY(calc(-100% - 18px));
+  padding: 9px 16px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--on-accent, #fff);
+  font-weight: 700;
+  font-size: 13px;
+  box-shadow: var(--shadow-pop);
+  transition: transform 0.14s ease;
+}
+.skip-link:focus-visible {
+  transform: translateY(0);
+}
+/* The collapsed rail passes `tiny`, and until now nothing answered: the mark stayed 43px inside a
+   76px rail. On a narrow desk the rail is the only thing on screen, so the name goes too and the
+   mark is centred; on a phone the drawer is full width and keeps the name. */
+@media (min-width: 941px) {
+  .brand.tiny {
+    gap: 0;
+    justify-content: center;
+  }
+  .brand.tiny > div {
+    display: none;
+  }
+  .brand.tiny img {
+    inline-size: 30px;
+    block-size: 30px;
+  }
 }
 .workspace {
   display: flex;
@@ -1171,6 +1283,35 @@ input[type='search']::-webkit-search-cancel-button {
   box-shadow: var(--shadow);
   min-width: 0;
 }
+/* A field is the thing a bookkeeper is in all day, so it answers in three states rather than one:
+   the hairline it rests at, a warm border on hover, and the accent ring with the caret inside it.
+   The ring is a shadow so it never changes the layout, and it is drawn from the accent so it
+   follows all four accent colours and all three themes. */
+input:not([type='checkbox']):not([type='radio']):not([type='file']):hover:not(:disabled),
+textarea:hover:not(:disabled),
+select:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--line));
+}
+input:not([type='checkbox']):not([type='radio']):not([type='file']):focus,
+textarea:focus,
+select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+/* The search field draws its ring on the wrapper, because its own input has no border to sit on:
+   it must not also paint one inside. */
+.searchbox input:hover,
+.searchbox input:focus {
+  border-color: transparent;
+  box-shadow: none;
+}
+input:disabled,
+textarea:disabled,
+select:disabled {
+  background: color-mix(in srgb, var(--canvas) 70%, var(--surface));
+  color: var(--muted);
+  cursor: not-allowed;
+}
 .metric {
   padding: 14px 16px 13px;
   display: flex;
@@ -1189,7 +1330,7 @@ input[type='search']::-webkit-search-cancel-button {
   place-items: center;
   inline-size: 34px;
   block-size: 34px;
-  color: #195777;
+  color: var(--chip-blue-ink);
   background: var(--chip-blue);
   border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
   border-radius: 9px;
@@ -1197,17 +1338,20 @@ input[type='search']::-webkit-search-cancel-button {
 }
 .metric-icon.teal,
 .panel-icon {
-  color: #137466;
+  color: var(--chip-green-ink);
   background: var(--chip-green);
 }
 .metric-icon.purple {
-  color: #6c508d;
+  color: var(--chip-violet-ink);
   background: var(--chip-violet);
 }
 .metric-icon.amber {
-  color: #89571b;
+  color: var(--chip-amber-ink);
   background: var(--chip-amber);
 }
+/* The chevron that says "this whole tile opens a page" was drawn only under the pointer. A phone
+   has no pointer, so the affordance simply did not exist there. It is now always present but held
+   back (a third opacity) and comes forward on hover, focus and touch. */
 .metric-go {
   display: grid;
   place-items: center;
@@ -1216,18 +1360,25 @@ input[type='search']::-webkit-search-cancel-button {
   border: 1px solid transparent;
   border-radius: 8px;
   color: var(--muted);
-  opacity: 0;
+  opacity: 0.42;
   transition:
     opacity 0.15s ease,
-    background 0.15s ease;
+    background 0.15s ease,
+    color 0.15s ease;
 }
 .metric:hover .metric-go,
+.metric:focus-within .metric-go,
 .metric-go:focus-visible {
   opacity: 1;
 }
 .metric-go:hover {
   background: var(--accent-soft);
   color: var(--accent);
+}
+@media (hover: none) {
+  .metric-go {
+    opacity: 0.85;
+  }
 }
 .metric-label {
   color: var(--muted);
@@ -1568,6 +1719,59 @@ td .money small {
   appearance: textfield;
   -moz-appearance: textfield;
 }
+/* A password box with its reveal button inside the field.
+   The browser's own eye is switched off on purpose: Chrome and Edge draw it only while the field is
+   focused and non-empty, so it appeared once and then vanished — the reader who wanted to check what
+   they had typed found no button at all. One control of our own, in the same place in every state. */
+.password-field {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+.password-field input {
+  inline-size: 100%;
+  /* Room for the eye, on the tail of the line, whichever side that is. */
+  padding-inline-end: 42px;
+}
+.password-field input::-ms-reveal,
+.password-field input::-ms-clear {
+  display: none;
+}
+.password-eye {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  inline-size: 40px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  border-start-end-radius: 8px;
+  border-end-end-radius: 8px;
+  transition:
+    color 0.14s,
+    background 0.14s;
+}
+.password-eye:hover {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.password-eye[aria-pressed='true'] {
+  color: var(--accent);
+}
+.password-eye:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+/* The office's own "caps lock is on" hint sits under the field, not in a tooltip nobody reads. */
+.password-caps {
+  display: block;
+  margin-top: 4px;
+  color: var(--warn, #9a5a12);
+  font-size: 11px;
+  font-weight: 600;
+}
 .searchbox {
   display: flex !important;
   align-items: center;
@@ -1582,6 +1786,9 @@ td .money small {
 }
 .searchbox:focus-within {
   border-color: var(--accent);
+  /* The input inside turns its own outline off, so the wrapper carries the ring. A colour change
+     alone is not a focus indicator: it has to be a ring a keyboard user can find. */
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
 }
 .searchbox input {
   width: 100%;
@@ -1675,19 +1882,19 @@ td .money small {
 }
 .feedback.error {
   background: var(--danger-soft);
-  border-color: #f3d5da;
-  color: #8b293a;
+  border-color: color-mix(in srgb, var(--danger) 26%, transparent);
+  color: var(--danger-ink);
 }
 /* A line that says something was dropped or is out of the ordinary: not a failure, so not red, and
    not a confirmation, so not green either. */
 .feedback.warn {
-  background: var(--amber-soft, #fdf3e0);
-  border-color: #ecd6ab;
-  color: #7a5313;
+  background: var(--warn-soft);
+  border-color: color-mix(in srgb, var(--warn) 26%, transparent);
+  color: var(--warn-ink);
 }
 .feedback.success,
 .good {
-  color: #16644f;
+  color: var(--ok-ink);
   background: var(--ok-soft);
 }
 .good {
@@ -1732,7 +1939,7 @@ td .money small {
   border-radius: 10px;
   padding: 9px;
   background: var(--chip-grey);
-  color: #4c7b86;
+  color: var(--chip-grey-ink);
 }
 .dialog {
   color: var(--ink);
@@ -1768,6 +1975,28 @@ td .money small {
 }
 .dialog::backdrop {
   background: #0b20366f;
+  backdrop-filter: blur(1.5px);
+}
+/* A panel that appears between one frame and the next reads as a glitch; a short rise reads as a
+   panel the app opened. Both animations are cancelled by the reduced-motion rule further down. */
+@media (prefers-reduced-motion: no-preference) {
+  .dialog[open] {
+    animation: dialog-in 0.16s ease-out;
+  }
+  .dialog[open]::backdrop {
+    animation: backdrop-in 0.16s ease-out;
+  }
+}
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+}
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
 }
 body:has(.dialog[open]) {
   overflow: hidden;
@@ -1858,7 +2087,7 @@ body:has(.dialog[open]) {
 }
 .required,
 .field-error {
-  color: #9e323e;
+  color: var(--danger);
 }
 .lookup {
   display: grid;
@@ -1879,7 +2108,7 @@ body:has(.dialog[open]) {
   padding-inline-end: 26px;
 }
 .picker.needed input {
-  border-color: #d9a2a8;
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
 }
 .picker-clear {
   position: absolute;
@@ -1956,7 +2185,7 @@ body:has(.dialog[open]) {
 /* The build-phase data screen. Deliberately marked as temporary and visually set apart from the
    settings that stay. */
 .danger-card {
-  border-color: #e3c9cc;
+  border-color: color-mix(in srgb, var(--danger) 30%, var(--line));
 }
 .danger-card header {
   display: flex;
@@ -1966,7 +2195,7 @@ body:has(.dialog[open]) {
 .danger-card .badge.temp {
   margin-inline-start: auto;
   background: var(--warn-soft);
-  color: #8a5a18;
+  color: var(--warn-ink);
   font-size: 10px;
   padding: 2px 7px;
   border-radius: 999px;
@@ -1976,11 +2205,6 @@ body:has(.dialog[open]) {
   flex-wrap: wrap;
   gap: 8px;
   margin-block: 10px 8px;
-}
-.btn.danger {
-  background: #9e323e;
-  border-color: #9e323e;
-  color: #fff;
 }
 
 .help {
@@ -2679,7 +2903,7 @@ pre {
 }
 .license-pill.wait {
   background: var(--chip-amber);
-  color: #784517;
+  color: var(--chip-amber-ink);
 }
 .license-info,
 .license-times {
@@ -3219,7 +3443,7 @@ td .date-stack {
   font-weight: 800;
 }
 .date-cell.holiday {
-  color: #b06365;
+  color: var(--mark-red);
 }
 .date-cell.selected {
   background: var(--accent);
@@ -3965,11 +4189,11 @@ td .date-stack {
   text-decoration-color: color-mix(in srgb, var(--muted) 55%, transparent);
 }
 .audit-diff .after {
-  color: #16644f;
+  color: var(--ok);
   font-weight: 700;
 }
 :root[data-theme='dark'] .audit-diff .after {
-  color: #55c3a1;
+  color: var(--ok);
 }
 .badge.warn {
   --badge: #b0303f;

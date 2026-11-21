@@ -6,6 +6,8 @@ import {
   ChevronRight,
   CircleHelp,
   ClipboardList,
+  Eye,
+  EyeOff,
   LoaderCircle,
   Search,
   X,
@@ -501,6 +503,115 @@ export function Dialog({
  * row and the field shows that row's name, `Esc` or the × clears it. The list is still fetched while
  * you type, so a long ledger with hundreds of accounts stays usable.
  */
+/**
+ * A password box with a reveal button, in every place a password is typed — signing in, creating a
+ * user, changing your own, the data screens.
+ *
+ * The eye is our own control, drawn inside the field, and it is there every time: relying on the
+ * browser's own reveal meant it appeared once (while the field was being filled) and then vanished —
+ * Chrome and Edge draw it only for a focused, non-empty field and remove it again, so the one moment
+ * a reader wants to check what they typed had no button at all. It is a real `<button>` with
+ * `aria-pressed`, it keeps the caret where it was, and it says what it does in every language.
+ */
+export function PasswordField({
+  value,
+  onChange,
+  label,
+  autoComplete = 'current-password',
+  required = false,
+  minLength,
+  maxLength,
+  title,
+  placeholder,
+  dir = 'ltr',
+  onCaps,
+  name,
+  defaultValue,
+}: {
+  /**
+   * Controlled when `value` is given. The first-run form submits its fields by name, so the field also
+   * works on its own: without `value` it keeps its own state and still posts through the form.
+   */
+  value?: string;
+  onChange?: (next: string) => void;
+  name?: string;
+  defaultValue?: string;
+  /** Shown as the field's own caption; the caller may also print a label of its own. */
+  label?: string;
+  autoComplete?: 'current-password' | 'new-password';
+  required?: boolean;
+  minLength?: number;
+  /** The server refuses more than 160 characters; the field says so before it is submitted. */
+  maxLength?: number;
+  title?: string;
+  placeholder?: string;
+  dir?: 'ltr' | 'rtl';
+  /**
+   * Told whether Caps Lock is on while the reader is in the field. A masked password typed with the
+   * key on is refused with «wrong password», and the dots hide the reason; the caller prints the hint.
+   */
+  onCaps?: (on: boolean) => void;
+}) {
+  const { t } = useI18n();
+  const [shown, setShown] = useState(false);
+  const [own, setOwn] = useState(defaultValue ?? '');
+  const current = value !== undefined ? value : own;
+  const field = useRef<HTMLInputElement>(null);
+  const toggle = () => {
+    const input = field.current;
+    const at = input?.selectionStart ?? null;
+    setShown((v) => !v);
+    // The caret stays where the reader left it: re-rendering as text and back must not send a person
+    // typing a long password to the end of the line.
+    if (input && at !== null)
+      requestAnimationFrame(() => {
+        input.focus();
+        try {
+          input.setSelectionRange(at, at);
+        } catch {
+          /* Some engines refuse a selection on a field that is not of a text type yet; the focus stands. */
+        }
+      });
+  };
+  return (
+    <div className="password-field">
+      <input
+        ref={field}
+        name={name}
+        dir={dir}
+        type={shown ? 'text' : 'password'}
+        autoComplete={autoComplete}
+        required={required}
+        minLength={minLength}
+        maxLength={maxLength}
+        title={title}
+        placeholder={placeholder}
+        aria-label={label}
+        value={current}
+        onChange={(e) => {
+          if (value === undefined) setOwn(e.target.value);
+          onChange?.(e.target.value);
+        }}
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        onKeyDown={(e) => onCaps?.(e.getModifierState?.('CapsLock') ?? false)}
+        onKeyUp={(e) => onCaps?.(e.getModifierState?.('CapsLock') ?? false)}
+        onBlur={() => onCaps?.(false)}
+      />
+      <button
+        type="button"
+        className="password-eye"
+        onClick={toggle}
+        aria-pressed={shown}
+        aria-label={shown ? t('common.hidePassword') : t('common.showPassword')}
+        title={shown ? t('common.hidePassword') : t('common.showPassword')}
+      >
+        {shown ? <EyeOff size={17} /> : <Eye size={17} />}
+      </button>
+    </div>
+  );
+}
 export function Lookup({
   target,
   filter,

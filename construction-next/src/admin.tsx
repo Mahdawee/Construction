@@ -13,7 +13,7 @@ import {
   type Row,
   type Session,
 } from './api';
-import { Badge, Dialog, Empty, ErrorBox, Loading, PageTitle, Pager, SearchBox } from './ui';
+import { Badge, Dialog, Empty, ErrorBox, Loading, PageTitle, Pager, PasswordField, SearchBox } from './ui';
 import { useI18n, type Key, type Lang, type Translate } from './i18n';
 import { auditActionLabel, auditEntityLabel, type AuditEntity } from '../shared/audit';
 
@@ -118,15 +118,13 @@ function UserForm({
             </label>
             <label>
               {t('admin.password')} {row ? t('admin.passwordKeep') : ''}
-              <input
-                type="password"
-                dir="ltr"
+              <PasswordField
                 autoComplete="new-password"
                 minLength={12}
                 required={!row}
                 title={t('admin.passwordRule')}
                 value={data.password ?? ''}
-                onChange={(e) => value('password', e.target.value)}
+                onChange={(next) => value('password', next)}
               />
             </label>
             <label className="check-line">
@@ -823,24 +821,21 @@ export function Profile({ session, onReload }: { session: Session; onReload: () 
             <div className="form-grid">
               <label>
                 {t('admin.currentPassword')}
-                <input
-                  dir="ltr"
+                <PasswordField
                   autoComplete="current-password"
-                  type="password"
                   required={!!d.password}
                   value={d.currentPassword ?? ''}
-                  onChange={(e) => update('currentPassword', e.target.value)}
+                  onChange={(next) => update('currentPassword', next)}
                 />
               </label>
               <label>
                 {t('admin.newPassword')}
-                <input
-                  dir="ltr"
+                <PasswordField
                   autoComplete="new-password"
-                  type="password"
                   minLength={12}
+                  title={t('admin.passwordRule')}
                   value={d.password ?? ''}
-                  onChange={(e) => update('password', e.target.value)}
+                  onChange={(next) => update('password', next)}
                 />
               </label>
             </div>

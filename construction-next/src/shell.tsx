@@ -38,7 +38,7 @@ import {
 } from 'lucide-react';
 import { roles } from '../shared/catalog';
 import { api, message, query, scopeValue, useRemote, type Scope, type Session } from './api';
-import { Brand, ErrorBox } from './ui';
+import { Brand, ErrorBox, PasswordField } from './ui';
 import { useI18n } from './i18n';
 import type { Key } from './i18n/messages';
 import { useLicenseStatus } from './activation';
@@ -268,6 +268,23 @@ export function Shell({
   };
   return (
     <div className={`shell ${narrow ? 'min-nav' : ''}`}>
+      {/* The rail is thirty-odd links deep, and every page repeats it: a keyboard reader had to tab
+          through all of it to reach the page they had already opened. This is the first thing in
+          the tab order and it is invisible until it takes focus. It focuses the page's own <main>
+          rather than pointing at an id, because each screen owns its own main. */}
+      <a
+        className="skip-link"
+        href="#main"
+        onClick={(e) => {
+          const main = document.querySelector('main');
+          if (!main) return;
+          e.preventDefault();
+          main.setAttribute('tabindex', '-1');
+          main.focus();
+        }}
+      >
+        {t('common.skipToContent')}
+      </a>
       {open && <button className="shade" onClick={() => setOpen(false)} aria-label={t('top.closeNav')} />}
       <aside className={`sidebar ${open ? 'visible' : ''}`}>
         <div className="sidebar-top">
@@ -525,6 +542,9 @@ export function Login({ demo, reload }: { demo: boolean; reload: () => Promise<v
   const { t } = useI18n();
   const [username, setUsername] = useState(''),
     [password, setPassword] = useState(''),
+    // A password typed with Caps Lock on is the commonest reason a correct password is refused, and
+    // the field shows dots: the reader cannot see why. The hint appears while the key is on.
+    [caps, setCaps] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   async function sign(asDemo: boolean) {
@@ -580,15 +600,15 @@ export function Login({ demo, reload }: { demo: boolean; reload: () => Promise<v
             </label>
             <label>
               {t('login.password')}
-              <input
-                dir="ltr"
-                type="password"
-                autoComplete="current-password"
-                required
+              <PasswordField
                 value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                onChange={setPassword}
+                label={t('login.password')}
+                required
+                onCaps={setCaps}
               />
             </label>
+            {caps && <small className="password-caps">{t('common.capsLock')}</small>}
             <button className="btn primary" disabled={busy}>
               {busy ? t('login.busy') : t('login.submit')} <ArrowLeft size={17} />
             </button>
