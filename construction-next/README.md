@@ -48,6 +48,7 @@ npm run preview:demo
 - [ساخت نصب‌کنندهٔ ویندوز](docs/windows.md)
 - [توقف و اجرای دوبارهٔ دیتابیس](docs/database.md)
 - [پیشنهادها برای بهتر شدن برنامه](docs/improvements.md)
+- [آزمون شبیه‌سازی یک‌ساله و باگ‌های پیدا‌شده](docs/simulation.md)
 
 ## آزمون و ساختار
 
@@ -62,6 +63,7 @@ npx tsx scripts/offline-runtime.ts node_modules /tmp/rt/node_modules  # چه ب�
 # اختیاری: اجرای همان آزمون‌های API روی PostgreSQL آزمایشی با TEST_DATABASE_URL
 npx playwright-core install chromium
 npm run test:browser                # خروجی مرورگر؛ اول build کنید
+npm run smoke:office -- --big       # دفتر نمونهٔ یک‌ساله (~۲۰۸ کارمند) روی پورت ۴۱۸۰
 ```
 
 برای PostgreSQL از یک **دیتابیس مخصوص آزمون** با اجازهٔ `CREATE SCHEMA` و `CREATE EXTENSION pg_trgm` استفاده کنید. آزمون‌ها در schema موقت کار می‌کنند و همان schema را پاک می‌کنند. هرگز URL دیتابیس واقعی را به آزمون ندهید. اگر Chromium از قبل نصب است، `PLAYWRIGHT_CHROMIUM` را روی مسیر آن تنظیم کنید.

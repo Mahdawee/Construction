@@ -371,6 +371,8 @@ export const fa = {
   'ops.category': 'کتگوری',
   'ops.noExpenseInRange': 'در این بازه مصرف تأییدشده‌ای نیست.',
   'ops.party': 'طرف قرارداد:',
+  'ops.buyerContract':
+    'این قرارداد با خریدار بسته شده است؛ پول آن در رسیدات پروژه ثبت می‌شود و تسویهٔ قراردادی ندارد.',
   'ops.currency': 'ارز',
   'ops.opening': 'ماندهٔ انتقالی',
   'ops.workThisRange': 'کارکرد این بازه',
@@ -1101,6 +1103,8 @@ export const ps: Dict = {
   'ops.category': 'کټګوري',
   'ops.noExpenseInRange': 'دې مودې کې تایید شوی لګښت نشته.',
   'ops.party': 'قرارداد لوری:',
+  'ops.buyerContract':
+    'دا قرارداد له پیرودونکي سره شوی دی؛ پیسې یې د پروژې په رسیداتو کې ثبتېږي او قراردادي تصفیه نه لري.',
   'ops.currency': 'اسعار',
   'ops.opening': 'انتقالي پاتې',
   'ops.workThisRange': 'د دې مودې کارکرد',
@@ -1805,6 +1809,8 @@ export const en: Dict = {
   'ops.category': 'Category',
   'ops.noExpenseInRange': 'No approved expense in this range.',
   'ops.party': 'Counterparty:',
+  'ops.buyerContract':
+    'This contract is signed with a buyer: its money is recorded in the project receipts and it has no settlement lines.',
   'ops.currency': 'Currency',
   'ops.opening': 'Opening balance',
   'ops.workThisRange': 'Work done in range',

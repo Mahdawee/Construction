@@ -15,6 +15,8 @@ import {
   writer,
   type Actor,
 } from './guard';
+// The repair re-posts through the same routine a save uses, so the two can never disagree.
+import { postMovements } from './records';
 
 export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) {
   const projects = await visibleProjects(sql, user);
@@ -26,10 +28,15 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
     to = q.to ? checkedDate(q.to) : null;
   if (from && to && from > to) fail(400, 'بازهٔ تاریخ درست نیست.');
   const daily = Boolean(from && to && inclusiveDays(from, to) <= 62);
+  // The range is bound once and the same tokens are reused below: binding it a second time for the
+  // ledger left the chart asking for a parameter nothing referenced (a 500), and joining the two
+  // halves of the range without a separating space wrote `$4AND` into the statement.
   const params: unknown[] = [pids];
-  const dateFilter =
-    (from ? ` AND entry_date >= ${bind(params, from)}` : '') +
-    (to ? ` AND entry_date <= ${bind(params, to)}` : '');
+  const fromToken = from ? bind(params, from) : null,
+    toToken = to ? bind(params, to) : null;
+  const range = (column: string) =>
+    (fromToken ? ` AND ${column} >= ${fromToken}` : '') + (toToken ? ` AND ${column} <= ${toToken}` : '');
+  const dateFilter = range('entry_date');
   const cond = `project_id=ANY($1::integer[]) AND archived_at IS NULL${dateFilter}`;
   const union = `SELECT project_id,'receipt' AS kind,currency,amount FROM receipts WHERE ${cond}
     UNION ALL SELECT project_id,'expense',currency,amount FROM expenses WHERE approval_status='approved' AND ${cond}
@@ -38,8 +45,7 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
     UNION ALL SELECT project_id,'equivalent',equivalent_currency,equivalent_amount FROM receipts WHERE equivalent_amount IS NOT NULL AND ${cond}
     UNION ALL SELECT l.project_id,'sarafi_balance',l.currency,l.debit-l.credit
       FROM ledger l JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id AND k.owner_type='sarafi'
-      WHERE l.project_id=ANY($1::integer[]) AND l.approval_status='approved'
-        ${from ? `AND l.entry_date >= ${bind(params, from)}` : ''}${to ? `AND l.entry_date <= ${bind(params, to)}` : ''}`;
+      WHERE l.project_id=ANY($1::integer[]) AND l.approval_status='approved'${range('l.entry_date')}`;
   const currency = q.currency === 'USD' ? 'USD' : 'AFN';
   const chartParams = [...params];
   const curToken = bind(chartParams, currency);
@@ -426,8 +432,16 @@ export async function contractLedger(sql: Sql, user: Actor, q: Row, max = 500) {
   const p = await projectAccess(sql, user, q.project),
     contract = id(q.contract, 'قرارداد');
   const { start, end } = reportRange(q);
+  // A contract is signed either with one of the office's own accounts (a contractor) or with a
+  // buyer. The statement is the same paper in both cases, so both parties have to reach it: asking
+  // only for `party_type='kahta'` made every buyer contract answer 404.
   const [detail] = await sql.query(
-    "SELECT c.id,c.doc_no,c.title,c.currency,k.name AS party FROM contracts c JOIN kahta k ON k.project_id=c.project_id AND k.id=c.account_id WHERE c.project_id=$1 AND c.id=$2 AND c.party_type='kahta' AND c.archived_at IS NULL",
+    `SELECT c.id,c.doc_no,c.title,c.currency,c.party_type,
+       COALESCE(k.name,b.name) AS party
+     FROM contracts c
+     LEFT JOIN kahta k ON k.project_id=c.project_id AND k.id=c.account_id
+     LEFT JOIN customers b ON b.project_id=c.project_id AND b.id=c.customer_id
+     WHERE c.project_id=$1 AND c.id=$2 AND c.archived_at IS NULL`,
     [p, contract],
   );
   if (!detail) fail(404, 'قرارداد یافت نشد.');
@@ -451,7 +465,17 @@ export async function contractLedger(sql: Sql, user: Actor, q: Row, max = 500) {
     running.set(r.currency, balance);
     return { ...r, balance: balance.toString() } as Row;
   });
-  return { detail, totals, rows, truncated: page.length > max, start, end };
+  // A buyer contract has no settlement lines of its own — the money on it is the receipts of the
+  // project — so the statement says so instead of showing an empty book that looks broken.
+  return {
+    detail,
+    totals,
+    rows,
+    truncated: page.length > max,
+    start,
+    end,
+    settlements: detail.party_type === 'kahta',
+  };
 }
 export async function fuelReport(sql: Sql, user: Actor, q: Row, max = 500) {
   const p = await projectAccess(sql, user, q.project),
@@ -531,35 +555,19 @@ export async function accountLedger(sql: Sql, user: Actor, q: Row, rebuild: bool
   const [detail] = await sql.query('SELECT * FROM kahta WHERE id=$1 AND project_id=$2', [account, p]);
   if (!detail) fail(404, 'کهاته یافت نشد.');
   if (rebuild) {
-    // Documents are the truth; the ledger is their shadow. Every row is rewritten from the documents
-    // in one transaction, so a half-written ledger can never survive a repair.
-    await sql.query(
-      `DELETE FROM ledger WHERE project_id=$1 AND account_id=$2
-         AND (source_id IS NULL OR source<>'exchange'
-           OR NOT EXISTS (SELECT 1 FROM exchange x WHERE x.id=ledger.source_id AND x.archived_at IS NULL))`,
-      [p, account],
-    );
-    await sql.query(
-      `INSERT INTO ledger(project_id,account_id,entry_date,source,source_id,doc_no,description,debit,credit,currency,approval_status,direction,created_by)
-       SELECT a.project_id,a.account_id,a.entry_date,'advance',a.id,NULL,a.notes,a.amount,0,a.currency,'approved','in',a.created_by
-       FROM advances a WHERE a.project_id=$1 AND a.account_id=$2 AND a.archived_at IS NULL
-       ON CONFLICT DO NOTHING`,
-      [p, account],
-    );
-    await sql.query(
-      `INSERT INTO ledger(project_id,account_id,entry_date,source,source_id,doc_no,description,debit,credit,currency,approval_status,direction,created_by)
-       SELECT e.project_id,e.account_id,e.entry_date,'expense',e.id,e.doc_no,e.description,0,e.amount,e.currency,e.approval_status,'out',e.created_by
-       FROM expenses e WHERE e.project_id=$1 AND e.account_id=$2 AND e.archived_at IS NULL
-       ON CONFLICT DO NOTHING`,
-      [p, account],
-    );
-    await sql.query(
-      `INSERT INTO ledger(project_id,account_id,entry_date,source,source_id,doc_no,description,debit,credit,currency,approval_status,direction,created_by)
-       SELECT r.project_id,r.account_id,r.entry_date,'receipt',r.id,r.doc_no,r.description,r.amount,0,r.currency,'approved','in',r.created_by
-       FROM receipts r WHERE r.project_id=$1 AND r.account_id=$2 AND r.archived_at IS NULL
-       ON CONFLICT DO NOTHING`,
-      [p, account],
-    );
+    // Documents are the truth; the ledger is their shadow. This repair re-posts the project from its
+    // documents through the very routine a save uses, instead of keeping a second copy of those rules:
+    // the hand-written version had already drifted, rebuilding three of the five sources and losing a
+    // sarafi's revenue and exchange rows — a repair that changed the balance it was meant to fix.
+    await sql.query('DELETE FROM ledger WHERE project_id=$1', [p]);
+    for (const [key, statement] of [
+      ['receipts', 'SELECT * FROM receipts WHERE project_id=$1 AND archived_at IS NULL'],
+      ['expenses', 'SELECT * FROM expenses WHERE project_id=$1 AND archived_at IS NULL'],
+      ['advances', 'SELECT * FROM advances WHERE project_id=$1 AND archived_at IS NULL'],
+      ['revenue', 'SELECT * FROM revenue WHERE project_id=$1 AND archived_at IS NULL'],
+      ['exchange', 'SELECT * FROM exchange WHERE project_id=$1 AND archived_at IS NULL'],
+    ] as const)
+      for (const row of await sql.query<Row>(statement, [p])) await postMovements(sql, user, key, row, p);
     await audit(sql, user.id, 'generate', 'kahta', account, p, null, { rebuild: true });
   }
   const rows = await sql.query(

@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Database, Sql } from './db';
-import { fail, hashPassword, text, username } from './guard';
+import { fail, hashPassword, text, username, type Actor } from './guard';
+import { postMovements } from './records';
 import { dayOffset, today } from '../shared/values';
 
 export const DEFAULT_CATEGORIES = [
@@ -98,7 +99,14 @@ export async function seedDemo(sql: Sql, samples: boolean) {
  * Settings, so "fill with samples" and "start the demo" produce the same office.
  */
 export async function fillSamples(sql: Sql, actor: number) {
-  const user = { id: actor };
+  // The samples post through the same routine a save uses, so the demo office's balances are the
+  // balances of its documents — including the sarafi's account and the receipt's currency equivalent,
+  // which a hand-written ledger row used to lose.
+  const [account] = await sql.query<Actor>(
+    'SELECT id,username,name,role,email,phone FROM users WHERE id=$1',
+    [actor],
+  );
+  const user: Actor = { ...account, role: account.role };
   const day = today(),
     offset = (n: number) => dayOffset(day, n);
   await sql.query("UPDATE company SET name='شرکت ساختمانی بنیاد',address='کابل، افغانستان' WHERE id=1");
@@ -166,10 +174,10 @@ export async function fillSamples(sql: Sql, actor: number) {
       const date = offset(-(j * 29 + 2 + i));
       const amounts = [73500000, 48750000, 92500000, 61250000, 82800000, 55000000];
       const value = String(Math.round(amounts[j] * (i === 0 ? 1 : i === 1 ? 0.71 : 0.29)));
-      await sql.query(
+      const [posted] = await sql.query(
         `INSERT INTO receipts(project_id,doc_no,entry_date,sender,receiver,description,amount,currency,transfer_no,created_by,sarafi_id,account_id)
           VALUES($1,$2,$3,'صرافی اعتبار','دفتر مالی پروژه',$4,$5,'AFN',$6,$7,(SELECT id FROM sarafi WHERE name='صرافی اعتبار' LIMIT 1),
-            (SELECT id FROM kahta WHERE project_id=$1 AND kind='P' AND code='P1' LIMIT 1))`,
+            (SELECT id FROM kahta WHERE project_id=$1 AND kind='P' AND code='P1' LIMIT 1)) RETURNING *`,
         [
           project.id,
           String(106 - j),
@@ -180,10 +188,11 @@ export async function fillSamples(sql: Sql, actor: number) {
           user.id,
         ],
       );
+      await postMovements(sql, user, 'receipts', posted, project.id);
       const expense = String(Math.round(Number(value) * [0.64, 0.51, 0.72, 0.65, 0.58, 0.59][j]));
-      await sql.query(
+      const [postedExpense] = await sql.query(
         `INSERT INTO expenses(project_id,doc_no,entry_date,payer,description,account_id,category_id,amount,currency,approval_status,reviewed_by,reviewed_at,created_by,pay_side)
-          VALUES($1,$2,$3,'دفتر ساحه',$4,$5,$6,$7,'AFN','approved',$8,now(),$8,'site')`,
+          VALUES($1,$2,$3,'دفتر ساحه',$4,$5,$6,$7,'AFN','approved',$8,now(),$8,'site') RETURNING *`,
         [
           project.id,
           String(220 - j),
@@ -202,6 +211,7 @@ export async function fillSamples(sql: Sql, actor: number) {
           user.id,
         ],
       );
+      await postMovements(sql, user, 'expenses', postedExpense, project.id);
     }
     for (const n of [0, 1])
       await sql.query(
@@ -217,35 +227,24 @@ export async function fillSamples(sql: Sql, actor: number) {
         ],
       );
   }
-  await sql.query(
+  const [usdReceipt] = await sql.query(
     `INSERT INTO receipts(project_id,doc_no,entry_date,sender,receiver,amount,currency,exchange_rate,equivalent_amount,equivalent_currency,description,created_by)
-      VALUES($1,'107',$2,'دفتر مرکزی','محاسب ساحه',1450000,'USD',700000,101500000,'AFN','وجه ارزی قرارداد',$3)`,
+      VALUES($1,'107',$2,'دفتر مرکزی','محاسب ساحه',1450000,'USD',700000,101500000,'AFN','وجه ارزی قرارداد',$3) RETURNING *`,
     [pid, offset(-5), user.id],
   );
-  await sql.query(
-    `INSERT INTO advances(project_id,account_id,entry_date,source,amount,currency,created_by,notes) VALUES($1,$2,$3,'site',350000,'AFN',$4,'پیش‌پرداخت معاش'),($1,$5,$3,'center',19000000,'AFN',$4,'تخصیص بودجه خرید مواد')`,
+  await postMovements(sql, user, 'receipts', usdReceipt, pid);
+  for (const advance of await sql.query(
+    `INSERT INTO advances(project_id,account_id,entry_date,source,amount,currency,created_by,notes) VALUES($1,$2,$3,'site',350000,'AFN',$4,'پیش‌پرداخت معاش'),($1,$5,$3,'center',19000000,'AFN',$4,'تخصیص بودجه خرید مواد') RETURNING *`,
     [pid, staff.id, offset(-2), user.id, k2.id],
-  );
-  await sql.query(
+  ))
+    await postMovements(sql, user, 'advances', advance, pid);
+  const [delivered] = await sql.query(
     `INSERT INTO revenue(project_id,doc_no,entry_date,amount,currency,submitter,receiver,description,created_by,sarafi_id)
       VALUES($1,'1',$2,7100000,'AFN','دفتر ساحه','صرافی اعتبار','تسلیمی عواید پروژه',$3,
-        (SELECT id FROM sarafi WHERE name='صرافی اعتبار' LIMIT 1))`,
+        (SELECT id FROM sarafi WHERE name='صرافی اعتبار' LIMIT 1)) RETURNING *`,
     [pid, offset(-3), user.id],
   );
-  // A sarafi is a party with a balance: the money handed over is a credit in its account, so the
-  // sample office also shows what the sarafi still holds.
-  await sql.query(
-    `WITH acc AS (
-       INSERT INTO kahta(project_id,kind,code,name,owner_type,owner_id)
-       SELECT $1,'X','X1',s.name,'sarafi',s.id FROM sarafi s WHERE s.name='صرافی اعتبار'
-       ON CONFLICT DO NOTHING RETURNING id
-     ), found AS (SELECT id FROM acc UNION ALL
-       SELECT k.id FROM kahta k JOIN sarafi s ON s.id=k.owner_id
-       WHERE k.project_id=$1 AND k.owner_type='sarafi' AND s.name='صرافی اعتبار' LIMIT 1)
-     INSERT INTO ledger(project_id,account_id,entry_date,source,source_id,doc_no,description,debit,credit,currency,approval_status,direction,created_by)
-     SELECT $1,found.id,$2,'revenue',(SELECT id FROM revenue WHERE project_id=$1 AND doc_no='1'),'1','تسلیمی عواید پروژه',0,7100000,'AFN','approved','out',$3 FROM found`,
-    [pid, offset(-3), user.id],
-  );
+  await postMovements(sql, user, 'revenue', delivered, pid);
   await sql.query(
     `INSERT INTO settlements(project_id,contract_id,entry_date,kind,description,quantity,unit,unit_price,amount,currency,created_by) VALUES
       ($1,$2,$3,'work','خاک‌برداری مرحلهٔ اول',25000,'متر مکعب',96000,24000000,'AFN',$5),($1,$2,$4,'payment','تادیهٔ قسط اول',NULL,NULL,NULL,13500000,'AFN',$5)`,
@@ -253,11 +252,12 @@ export async function fillSamples(sql: Sql, actor: number) {
   );
   // The machine's own account is paid for its work: six rented days of the contract above, so the
   // machine account shows what it earned instead of standing empty.
-  await sql.query(
+  const [rent] = await sql.query(
     `INSERT INTO expenses(project_id,doc_no,entry_date,payer,description,account_id,category_id,amount,currency,approval_status,reviewed_by,reviewed_at,created_by,pay_side)
-      VALUES($1,'223',$2,'دفتر ساحه','کرایهٔ بیل مکانیکی — ۶ روز',$3,3,9900000,'AFN','approved',$4,now(),$4,'site')`,
+      VALUES($1,'223',$2,'دفتر ساحه','کرایهٔ بیل مکانیکی — ۶ روز',$3,3,9900000,'AFN','approved',$4,now(),$4,'site') RETURNING *`,
     [pid, offset(-1), machAcc.id, user.id],
   );
+  await postMovements(sql, user, 'expenses', rent, pid);
   await sql.query(
     `INSERT INTO machine_logs(project_id,machine_id,entry_date,driver,destination,time_out,time_in,km_out,km_in,hours,fuel_added,fuel_used,created_by) VALUES
       ($1,$2,$3,'عبدالله صالحی','ساحهٔ شمالی','07:00','15:30',125000,125900,750,12000,7500,$4)`,
@@ -286,26 +286,6 @@ export async function fillSamples(sql: Sql, actor: number) {
           AND r.project_id=$2`,
       [type, pid, code],
     );
-  // The sample ledger reads exactly like a real one: every document above is also one dated row in
-  // its account, so the balances of the sample office are the balances of its documents.
-  await sql.query(
-    `INSERT INTO ledger(project_id,account_id,entry_date,source,source_id,doc_no,description,debit,credit,currency,approval_status,direction,created_by)
-     SELECT r.project_id,r.account_id,r.entry_date,'receipt',r.id,r.doc_no,r.description,r.amount,0,r.currency,'approved','in',r.created_by
-     FROM receipts r WHERE r.project_id=ANY($1::integer[]) AND r.account_id IS NOT NULL ON CONFLICT DO NOTHING`,
-    [projects.map((p: any) => p.id)],
-  );
-  await sql.query(
-    `INSERT INTO ledger(project_id,account_id,entry_date,source,source_id,doc_no,description,debit,credit,currency,approval_status,direction,created_by)
-     SELECT e.project_id,e.account_id,e.entry_date,'expense',e.id,e.doc_no,e.description,0,e.amount,e.currency,e.approval_status,'out',e.created_by
-     FROM expenses e WHERE e.project_id=ANY($1::integer[]) AND e.account_id IS NOT NULL ON CONFLICT DO NOTHING`,
-    [projects.map((p: any) => p.id)],
-  );
-  await sql.query(
-    `INSERT INTO ledger(project_id,account_id,entry_date,source,source_id,description,debit,credit,currency,approval_status,direction,created_by)
-     SELECT a.project_id,a.account_id,a.entry_date,'advance',a.id,a.notes,a.amount,0,a.currency,'approved','in',a.created_by
-     FROM advances a WHERE a.project_id=ANY($1::integer[]) ON CONFLICT DO NOTHING`,
-    [projects.map((p: any) => p.id)],
-  );
   for (const [i, p] of projects.entries())
     for (const [key, value] of [
       ['receipts', i ? 106 : 107],
@@ -324,11 +304,13 @@ export async function fillSamples(sql: Sql, actor: number) {
           ] as [string, number][])),
       ['revenue', 1],
     ])
-      await sql.query('INSERT INTO counters(project_id,namespace,value) VALUES($1,$2,$3)', [
-        p.id,
-        key,
-        value,
-      ]);
+      // A document saved above may already have opened an account of this kind and moved the counter
+      // to where that account lives; the sample's own numbering must not step it back or collide.
+      await sql.query(
+        `INSERT INTO counters(project_id,namespace,value) VALUES($1,$2,$3)
+         ON CONFLICT (project_id,namespace) DO UPDATE SET value=GREATEST(counters.value,excluded.value)`,
+        [p.id, key, value],
+      );
 }
 
 /**

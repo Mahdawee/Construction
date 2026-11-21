@@ -26,6 +26,7 @@ import { financeLines, financeReader } from '../shared/finance';
 import { digits, formatFixed } from '../shared/values';
 import { audit, openDb, type Database, type Row, type Sql } from './db';
 import { clearData, createFirstAdmin } from './seed';
+import { SMOKE_USER } from './smoke';
 import {
   inspectBackup,
   lastRestore,
@@ -206,7 +207,7 @@ async function csvRows(
  */
 /** Marks the example row in a downloaded template, so importing it untouched writes nothing. */
 const TEMPLATE_MARK = 'ردیف نمونه — پاک شود';
-function sheetRows(sheet: ExcelJS.Worksheet, m: Module): [number, Row][] {
+function sheetRows(sheet: ExcelJS.Worksheet, m: Module): { lines: [number, Row][]; marked: number } {
   const labels = new Map<string, string>();
   for (const f of [...m.fields, ...m.columns.map((k) => fieldFor(m, k))])
     if (!labels.has(f.label)) labels.set(f.label, f.key);
@@ -214,10 +215,16 @@ function sheetRows(sheet: ExcelJS.Worksheet, m: Module): [number, Row][] {
   const keys = header.map((h) => labels.get(h) ?? null);
   if (!keys.some(Boolean)) fail(400, 'عنوان ستون‌ها با قالب این بخش نمی‌خواند؛ نخست خروجی اکسل بگیرید.');
   const lines: [number, Row][] = [];
+  // A row the template marked is its own example or its note, never a record to import. It is counted
+  // so that an office which typed its data *over* the example row is told why nothing arrived,
+  // instead of reading «هیچ ردیف داده‌ای ندارد» beside a sheet that looks full.
+  let marked = 0;
   sheet.eachRow((row, index) => {
     if (index === 1 || lines.length >= 1000) return;
-    // A row the template marked is its own example or its note, never a record to import.
-    if ((row.values as unknown[]).some((v) => String(v ?? '').includes(TEMPLATE_MARK))) return;
+    if ((row.values as unknown[]).some((v) => String(v ?? '').includes(TEMPLATE_MARK))) {
+      marked += 1;
+      return;
+    }
     const data: Row = {};
     (row.values as unknown[]).slice(1).forEach((raw, i) => {
       const field = keys[i] ? fieldFor(m, keys[i]!) : null;
@@ -250,7 +257,7 @@ function sheetRows(sheet: ExcelJS.Worksheet, m: Module): [number, Row][] {
     });
     if (Object.keys(data).length) lines.push([index, data]);
   });
-  return lines;
+  return { lines, marked };
 }
 /** A named reference inside the same project (or a shared list such as the exchange offices). */
 async function referenceByName(sql: Sql, user: Actor, f: Field, name: string, project: unknown) {
@@ -431,6 +438,24 @@ export async function buildApp(db: Database, opts: AppOptions) {
       return licence!.startTrial();
     },
   );
+  // The sample office is used to try the whole workspace against a year of books and a hundred
+  // staff. Getting into that account must not need a hand-typed name: while a demo installation is
+  // running, the launcher may ask for the sample administrator itself, exactly as `/api/demo` does
+  // for the small showcase office.
+  if (opts.demo)
+    app.post(
+      '/api/demo/smoke',
+      { config: { rateLimit: { max: 6, timeWindow: '1 minute' } } },
+      async (req, res) => {
+        const [smoke] = await db.query(
+          "SELECT id FROM users WHERE username=$1 AND role='super_admin' AND active AND archived_at IS NULL",
+          [SMOKE_USER],
+        );
+        if (!smoke) return fail(404, 'دفتر نمونهٔ بزرگ در این نصب بارگذاری نشده است.');
+        await db.transaction((tx) => loginSession(tx, req, res, smoke.id, true));
+        return { ok: true };
+      },
+    );
   app.post(
     '/api/license/renew',
     { bodyLimit: 2048, config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
@@ -1190,8 +1215,14 @@ export async function buildApp(db: Database, opts: AppOptions) {
       }
       const sheet = book.worksheets[0];
       if (!sheet) fail(400, 'فایل اکسل هیچ برگه‌ای ندارد.');
-      const lines = sheetRows(sheet, m);
-      if (!lines.length) fail(400, 'فایل اکسل هیچ ردیف داده‌ای ندارد.');
+      const { lines, marked } = sheetRows(sheet, m);
+      if (!lines.length)
+        fail(
+          400,
+          marked
+            ? 'تنها ردیف نمونهٔ قالب در فایل بود؛ آن را پاک کنید و ردیف‌های خودتان را بنویسید.'
+            : 'فایل اکسل هیچ ردیف داده‌ای ندارد.',
+        );
       if (lines.length > 1000) fail(400, 'در هر بار حداکثر ۱۰۰۰ ردیف وارد کنید.');
       const imported = await db.transaction(async (sql) => {
         await scope(sql, u, m, project);

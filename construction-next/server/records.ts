@@ -782,6 +782,13 @@ export async function recordSave(
       }
       if (data.equivalent_amount != null && !data.equivalent_currency)
         fail(400, 'واحد پولی معادل را انتخاب کنید.');
+      // An equivalent in the receipt's own currency is not an equivalent: it would be a second posting
+      // of the same money in the same currency — once as a receipt, once as its own mirror — so the
+      // balance of the account would double. The form only offers the other currency, but the importer
+      // and an older sheet can still carry this, and the office saw it silently vanish into a rejected
+      // ledger row instead of being told.
+      if (data.equivalent_amount != null && data.equivalent_currency === data.currency)
+        fail(400, 'واحد پولی معادل باید با واحد پولی خود رسید متفاوت باشد.');
     }
     if (key === 'exchange') {
       positive(data.from_amount, 'مبلغ داده‌شده');

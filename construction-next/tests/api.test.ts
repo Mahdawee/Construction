@@ -1102,7 +1102,9 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         project: p1,
         file: template.rawPayload.toString('base64'),
       });
-      assert.match(untouched.error, /هیچ ردیف داده‌ای ندارد/);
+      // The message names the real cause when the sheet holds nothing but the template's own example,
+      // so an office that typed over that row is not left guessing why nothing was imported.
+      assert.match(untouched.error, /ردیف نمونهٔ قالب/);
       assert.equal(
         (await list('customers')).rows.some((r: Row) => r.name === 'الزامی'),
         false,

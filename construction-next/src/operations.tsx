@@ -616,6 +616,7 @@ function Ledger({ data }: { data: Row }) {
           {t('ops.party')} {data.detail.party}
         </p>
       )}
+      {data.settlements === false && <p className="help">{t('ops.buyerContract')}</p>}
       <div className="table-scroll">
         <table>
           <thead>
@@ -865,9 +866,10 @@ export function Reports({ project, session }: { project: number | null; session:
                 />
               ) : (
                 <>
+                  {/* Both kinds of contract have a statement: the contractor's book of work and
+                      payments, and the buyer's contract, whose money is the project's receipts. */}
                   <Lookup
                     target={tab === 'ledger' ? 'contracts' : 'machinery'}
-                    filter={tab === 'ledger' ? 'contractor' : undefined}
                     project={project}
                     label={tab === 'ledger' ? t('ops.contract') : t('ops.machine')}
                     value={tab === 'ledger' ? contract : machine}

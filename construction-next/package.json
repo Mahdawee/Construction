@@ -24,6 +24,7 @@
     "license:installation": "tsx scripts/license-install.ts",
     "data:tool": "tsx tools/maintenance/server.ts",
     "preview:license": "tsx server/main.ts --demo --license",
+    "smoke:office": "tsx scripts/smoke-office.ts",
     "publisher:check": "tsx scripts/publisher-check.ts",
     "bundle:check": "tsx scripts/bundle-check.ts"
   },
