@@ -12,9 +12,11 @@ import {
   Eye,
   EyeOff,
   LoaderCircle,
+  Printer,
   Search,
   X,
 } from 'lucide-react';
+import { officeMonth } from '../shared/months';
 import { formatFixed, pageSizes } from '../shared/values';
 import { useI18n } from './i18n';
 import { fieldFor, type Module } from '../shared/catalog';
@@ -213,16 +215,25 @@ export function Money({ value, currency }: { value: unknown; currency?: string }
     </span>
   );
 }
-/** A month value (`2026-11` or `1405-08`) with the other calendar's month beside it. */
+/**
+ * A stored month key with the office's own month beside it.
+ *
+ * The key is a Gregorian `YYYY-MM`, and the office month it names is read through the same pair the
+ * month field writes and reads with (`shared/months`) — so a slip filed under `2026-11` says «قوس
+ * ۱۴۰۵» in a Jalali office, and not «عقرب», which is what the key's own 1st would have said.
+ */
 export function MonthNode({ month }: { month: unknown }) {
   const { date, otherDate } = useI18n();
   const raw = String(month ?? '');
   if (!/^\d{4}-\d{2}$/.test(raw)) return <>{raw || '—'}</>;
-  const first = `${raw}-01`;
+  // The office month the key names, written on its own first day so it keeps the app's numerals and
+  // its zero padding — `date()` of the month's start, cut back to the month.
+  const start = officeMonth(raw, 'jalali').start;
+  const keyDay = `${raw}-01`;
   return (
     <span className="date-stack">
-      <time title={date(first)}>{date(first).slice(0, 7)}</time>
-      <small className="date-alt">{otherDate(first).slice(0, 7)}</small>
+      <time title={otherDate(keyDay)}>{date(start).slice(0, 7)}</time>
+      <small className="date-alt">{otherDate(start).slice(0, 7)}</small>
     </span>
   );
 }
@@ -307,7 +318,11 @@ export function Cell({ module: m, name, row }: { module: Module; name: string; r
     );
   if (f.type === 'date') return <DateNode date={v} />;
   if (f.type === 'bool') return <Badge value={v} label={v ? t('common.active') : t('common.inactive')} />;
-  if (f.type === 'month' || f.type === 'int' || name === 'doc_no' || name === 'code')
+  // A month is a value of the office's calendar, not a raw key: the payroll list printed `2026-11` in
+  // a column headed «ماه معاش» on a Jalali screen, which is neither the month the clerk chose nor a
+  // number anybody can read. `MonthNode` writes it the way the field above it writes it.
+  if (f.type === 'month') return <MonthNode month={v} />;
+  if (f.type === 'int' || name === 'doc_no' || name === 'code')
     return <bdi className="number">{String(v)}</bdi>;
   return (
     <span className="cell-truncate" title={typeof v === 'string' ? v : undefined}>
@@ -326,6 +341,12 @@ export function PageTitle({
   detail?: string;
   actions?: ReactNode;
 }) {
+  // Every page prints, because every page is something the office has to hand somebody: the account
+  // of a kahta, the month's payroll, the dashboard for the week's meeting. It used to be a per-screen
+  // affair, so «چاپ» existed on a receipt and nowhere else — a reader who wanted the list in front of
+  // them had to photograph the screen. One button here reaches every page that has a title, and the
+  // stylesheet already knows how to lay a page of paper out.
+  const { t } = useI18n();
   return (
     <div className="page-title">
       <div>
@@ -333,8 +354,26 @@ export function PageTitle({
         <h1>{title}</h1>
         {detail && <p>{detail}</p>}
       </div>
-      {actions && <div className="row-actions">{actions}</div>}
+      <div className="row-actions">
+        {actions}
+        <PagePrintButton label={t('common.print')} />
+      </div>
     </div>
+  );
+}
+/** «چاپ» in the header of every page. Hidden on paper: a printed sheet does not offer to print. */
+export function PagePrintButton({ label }: { label: string }) {
+  return (
+    <button
+      type="button"
+      className="btn no-print"
+      onClick={() => window.print()}
+      title={label}
+      aria-label={label}
+    >
+      <Printer size={17} />
+      <span className="print-label">{label}</span>
+    </button>
   );
 }
 export function SearchBox({
@@ -455,7 +494,9 @@ export function Pager({
     setJump('');
   };
   return (
-    <div className={'pagination' + (busy ? ' busy' : '')}>
+    // The pager is a tool for finding a page in the app; on paper it prints as «page 3 of 3» beside
+    // rows the reader can already see the end of, which is noise on a filed document.
+    <div className={'pagination no-print' + (busy ? ' busy' : '')}>
       <span>
         {total !== undefined ? (
           <>

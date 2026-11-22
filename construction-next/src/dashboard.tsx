@@ -330,7 +330,7 @@ function SetupGuide({ progress, role }: { progress: SetupProgress | null | undef
   // office can still see that the setup is complete and put the card away for good.
   if (done === steps.length)
     return (
-      <section className="guide guide-complete" aria-label={t('setup.title')}>
+      <section className="guide guide-complete no-print" aria-label={t('setup.title')}>
         <span className="guide-icon">
           <Check size={18} />
         </span>
@@ -497,6 +497,9 @@ export function Dashboard({
   ];
   return (
     <main className="page dashboard">
+      {/* The dashboard prints as a whole page, so it is deliberately *not* a `.print-sheet`: that class
+          means «this document is the page» and would hide every figure under the hero. Its actions and
+          its setup card are screen furniture and say so with `no-print`. */}
       <section className="hero">
         <div className="hero-content">
           <div className="hero-tag">
@@ -505,7 +508,7 @@ export function Dashboard({
           <h1>{t('dashboard.title')}</h1>
           <p>{t('dashboard.subtitle')}</p>
         </div>
-        <div className="hero-actions">
+        <div className="hero-actions no-print">
           <span className="hero-date">
             <CalendarDays size={15} />
             {dateNode(today())}

@@ -872,11 +872,13 @@ function AccountDialog({
   row,
   project,
   role,
+  session,
   onClose,
 }: {
   row: Row;
   project: number | null;
   role: Role;
+  session: Session;
   onClose: () => void;
 }) {
   const { t, tt } = useI18n();
@@ -937,7 +939,20 @@ function AccountDialog({
   };
   return (
     <Dialog title={`${row.code} · ${row.name}`} hint={t('records.kahtaHint')} onClose={onClose} wide>
-      <div className="dialog-body stack">
+      {/* The account card prints, and this wrapper is what makes that work. The print rule shows the
+          `.print-sheet` of a page and hides everything else — the listing underneath included. A head
+          that was merely `.print-only` left the dialog's sheet outside the rule, so the card printed on
+          top of the full list of every kahta in the office. */}
+      <div className="dialog-body stack print-sheet">
+        {/* The page an office hands a contractor or files beside a balance sheet: it was the one screen
+            with money on it and no way out onto paper. */}
+        <div className="print-only">
+          <DocumentHeading
+            title={t('records.kahtaCard')}
+            company={session.company}
+            project={session.projects.find((p) => p.id === project)?.name}
+          />
+        </div>
         {r.loading ? (
           <Loading />
         ) : r.error ? (
@@ -1039,7 +1054,10 @@ function AccountDialog({
           </>
         )}
       </div>
-      <div className="dialog-foot">
+      <div className="dialog-foot no-print">
+        <button className="btn primary" onClick={() => window.print()}>
+          <Printer size={17} /> {t('records.printPdf')}
+        </button>
         <Link className="btn" to={`/m/expenses?account=${row.id}`} onClick={onClose}>
           {tt('مصارف')}
         </Link>
@@ -1909,7 +1927,13 @@ export function Records({
         />
       )}
       {modal?.action === 'account' && modal.row && (
-        <AccountDialog project={modal.project ?? picked} row={modal.row} role={role} onClose={close} />
+        <AccountDialog
+          project={modal.project ?? picked}
+          row={modal.row}
+          role={role}
+          session={session}
+          onClose={close}
+        />
       )}
       {modal?.action === 'sarafi' && modal.row && (
         <SarafiDialog

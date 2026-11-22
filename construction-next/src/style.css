@@ -2923,9 +2923,42 @@ pre {
   display: block;
   color: var(--muted);
 }
+/* A date wraps to two lines rather than breaking the figures in half: in print the head had a single
+   narrow column, and «۱۴۰۵/۰۹/۰۱» came out as three stacked digits with the alternate date beside it. */
+/* A date is one figure, never a column of digits. A narrow cell wrapped `۱۴۰۵/۰۸/۲۶` into three
+   lines — on screen the row grew, and on paper the date became unreadable in the one place an office
+   reads it. The alternate reading is allowed to drop for the table's sake, but the date itself is not
+   broken. */
+.date-stack time {
+  white-space: nowrap;
+}
+.document-head .date-stack small {
+  white-space: nowrap;
+}
+.document-head > div:last-child {
+  text-align: end;
+  flex: 0 0 auto;
+  min-inline-size: max-content;
+}
+/* The name and the project take the room they need. Left to shrink, the column fell back to its
+   narrowest word and the project line ran off the edge of the sheet — in print that is a heading
+   clipped by the printer, not a wrap. */
+.document-head > div:first-child {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+.document-head small {
+  overflow-wrap: anywhere;
+}
 .document-head h2 {
   font-size: 20px;
   margin: 2px 0;
+}
+/* A document head that exists only on paper. A screen already says where it is in the app; a sheet of
+   paper arrives at somebody with no window around it, so the sheet carries the company, the project
+   and the date itself. */
+.print-only {
+  display: none;
 }
 /* The office's own logo on a document it hands out: rounded to match the app's mark, so a square
    photograph and a dark logo both sit on the printed line the same way. */
@@ -3405,15 +3438,61 @@ pre {
     max-width: none;
     padding: 0;
   }
+  /* A page that carries a document sheet prints that sheet alone: its filters, its search and its
+     buttons are tools for finding the document, not part of it. */
   body:has(.print-sheet) .page > :not(.print-sheet):not(.dialog),
   body:has(dialog[open] .print-sheet) .page > :not(dialog) {
     display: none;
+  }
+  /* Every *other* page prints too — a list, a report, a dashboard — and paper has no controls. What
+     the reader typed into a box to narrow the list is not part of the list. */
+  .page button,
+  .page input,
+  .page select,
+  .page textarea,
+  .page .searchbox,
+  .page .pager,
+  .page .pagination,
+  .page .segments,
+  .page .row-actions,
+  .page .scope-note,
+  .page .feedback,
+  .page .tabs,
+  .page .tool-row,
+  .page .report-controls {
+    display: none !important;
+  }
+  /* The table and its heading are what is left; give them the width of the leaf and no rounded card. */
+  /* A card is a card on screen. On paper only the dashboard's figures keep theirs: they are the whole
+     document there, and stripping the boxes turned a page of six totals into six loose numbers. A
+     listing's card is just a frame around a table that is already bordered, so it goes. */
+  .page .listing,
+  body:not(:has(.dashboard)) .page .panel {
+    border: none;
+    box-shadow: none;
+    background: none;
+    padding: 0;
+  }
+  .page .page-title {
+    margin: 0 0 12pt;
+  }
+  .page .page-title h1 {
+    font-size: 16pt;
+  }
+  /* The list's own scroll box becomes the page: a clipped row would be a row the office never sees. */
+  .page .table-scroll {
+    overflow: visible;
+    inline-size: 100%;
+    max-inline-size: 100%;
   }
   .print-sheet {
     width: 100%;
     box-shadow: none;
     border: none;
     padding: 0;
+  }
+  .print-only {
+    display: block;
   }
   .dialog[open] {
     position: static;
@@ -3450,6 +3529,15 @@ pre {
     padding: 3.5pt 4pt;
     white-space: normal;
     overflow-wrap: anywhere;
+  }
+  /* A figure that breaks in half is not a figure. Words wrap; a date, a money amount and a document
+     number stay whole, and the printer shrinks the column to fit them instead of the other way round. */
+  td .number,
+  td bdi,
+  td .money,
+  td .date-stack time {
+    white-space: nowrap;
+    overflow-wrap: normal;
   }
   /* A heading that repeats on every page is what makes a long table readable in print. */
   thead {
