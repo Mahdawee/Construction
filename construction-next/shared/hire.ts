@@ -1,3 +1,4 @@
+import { monthKeyOfDay, officeMonthKey, type Calendar } from './months';
 import { inclusiveDays } from './values';
 
 /**
@@ -26,6 +27,8 @@ export interface HireWindow {
   /** `daily` bills the days worked; `monthly` bills the months the machine was at our disposal. */
   rental: 'daily' | 'monthly';
   rate: string | null;
+  /** The office's calendar, for counting monthly hire in months rather than 30-day blocks. */
+  calendar?: Calendar;
 }
 export interface HireTotal {
   /** Days inside the window that the office marked at all. */
@@ -40,6 +43,30 @@ export interface HireTotal {
   units: number | null;
   total: string | null;
   basis: 'attendance' | 'calendar';
+}
+
+/** How many of the office's months a window touches: 1–30 Nov is one, 22 Nov – 22 Dec is two. */
+export function officeMonths(start: string, end: string, calendar: Calendar = 'gregorian'): number {
+  const first = monthKeyOfDay(start, calendar),
+    last = monthKeyOfDay(end, calendar);
+  if (first === last) return 1;
+  // Count the distinct month keys between the two ends. A window is at most a few years long, and one
+  // step per boundary is cheap and exact in either calendar.
+  const seen = new Set<string>([first]);
+  let key = first;
+  while (key < last) {
+    const [y, m] = key.split('-').map(Number);
+    key = calendar === 'jalali' ? nextOfficeKey(y, m) : nextCalendarKey(y, m);
+    seen.add(key);
+  }
+  return seen.size;
+}
+function nextCalendarKey(year: number, month: number) {
+  return month === 12 ? `${year + 1}-01` : `${year}-${String(month + 1).padStart(2, '0')}`;
+}
+function nextOfficeKey(year: number, month: number) {
+  const next = month === 12 ? { year: year + 1, month: 1 } : { year, month: month + 1 };
+  return officeMonthKey(next.year, next.month);
 }
 
 /**
@@ -72,7 +99,12 @@ export function hireTotals(line: HireWindow, marks: HireMark[]): HireTotal {
   // A day marked twice cannot happen (the table's key is machine + day) but a mark outside the window
   // could, so the counts are held inside it by the caller and capped here.
   const days = attended ? Math.min(workDays, windowDays) : windowDays;
-  const units = line.rental === 'monthly' ? Math.ceil(windowDays / 30) : days;
+  // A monthly hire is counted in the office's own months, not in 30-day blocks: a window of 31 days
+  // that touches two months (22 Nov – 22 Dec is 31 days of «قوس» and «جدی») is two months' rent, and a
+  // July of 31 days inside one Gregorian month is one. The block rule charged one month for the first
+  // and rounded a real month up, which is neither the calendar nor the market.
+  const months = officeMonths(line.start, line.end, line.calendar ?? 'gregorian');
+  const units = line.rental === 'monthly' ? months : days;
   const total = line.rate == null ? null : (BigInt(line.rate) * BigInt(units >= 0 ? units : 0)).toString();
   return {
     marked,

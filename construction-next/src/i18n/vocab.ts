@@ -4,6 +4,9 @@
 // by the Dari text itself, and anything missing falls back to Dari — readable, never broken.
 
 export const PS_VOCAB: Record<string, string> = {
+  'تقویم ماه': 'د میاشتې تقویم',
+  میلادی: 'میلادي',
+  'هجری شمسی': 'هجري شمسي',
   'فرستنده (صرافی / منبع)': 'لېږدونکی (صرافي / سرچینه)',
   'حساب کهاته (محل ثبت پول)': 'د کهاتې حساب (د پیسو د ثبت ځای)',
   'پرداخت از (حساب پرداخت‌کننده)': 'تادیه له (د تادیه کوونکي حساب)',
@@ -277,6 +280,9 @@ export const PS_VOCAB: Record<string, string> = {
 };
 
 export const EN_VOCAB: Record<string, string> = {
+  'تقویم ماه': 'Month calendar',
+  میلادی: 'Gregorian',
+  'هجری شمسی': 'Solar Hijri',
   'فرستنده (صرافی / منبع)': 'Sender (sarafi / source)',
   'حساب کهاته (محل ثبت پول)': 'Kahta account (where the money is recorded)',
   'پرداخت از (حساب پرداخت‌کننده)': 'Paid from (payer account)',

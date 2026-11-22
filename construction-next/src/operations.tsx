@@ -14,6 +14,7 @@ import {
   Truck,
 } from 'lucide-react';
 import { accountKinds, canWrite, fieldFor, marks, modules } from '../shared/catalog';
+import { currentMonthKey } from '../shared/months';
 import { formatFixed, today } from '../shared/values';
 import { api, message, query, scopeValue, useRemote, type Row, type Scope, type Session } from './api';
 import { Dates, type Overview } from './dashboard';
@@ -84,7 +85,9 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
   const single = typeof project === 'number' ? project : null;
   const [mode, setMode] = useState('month'),
     [date, setDate] = useState(today()),
-    [month, setMonth] = useState(today().slice(0, 7)),
+    // «این ماه» is the office's month, not the Gregorian one: on 10 November a Jalali office is in
+    // «عقرب», which is filed as `2026-10`. Opening `2026-11` showed a month that had not begun.
+    [month, setMonth] = useState(currentMonthKey(session.company?.calendar ?? 'gregorian')),
     [rev, setRev] = useState(0);
   // The edits live here until they are saved: `person:date` → the mark to write (null clears it).
   const [edits, setEdits] = useState<Record<string, Cell>>({}),
@@ -426,7 +429,18 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
             </div>
             {mode === 'month' && (
               <div className="att-subbar">
-                <p className="muted att-note">{t('ops.gridHint')}</p>
+                <p className="muted att-note">
+                  {t('ops.gridHint')}
+                  {/* The month's real days, written out. «قوس» is 22 Nov – 21 Dec, and a reader who
+                      cannot see that has no way to tell whether the grid is covering the month the
+                      office means — the old screen silently covered 1–30 November and looked right. */}
+                  {days.length > 0 && (
+                    <span className="att-range">
+                      {' '}
+                      {i18n.date(days[0].date)} — {i18n.date(days[days.length - 1].date)}
+                    </span>
+                  )}
+                </p>
                 <div className="att-tools-legend" role="group" aria-label={t('ops.status')}>
                   {marks.map(([key, label]) => (
                     <span key={key}>

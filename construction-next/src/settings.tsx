@@ -678,6 +678,10 @@ export function AppSettings({ session }: { session: Session }) {
               title={t('settings.datetime')}
               hint={t('settings.datetimeHint')}
             >
+              {/* The calendar has two jobs, and they were being done by one switch. How a date is
+                  *written* is the reader's choice; which *days* a month contains decides money, so it
+                  is the company's and is set in «مشخصات شرکت». Two clerks with different display
+                  preferences must still bill, mark and pay the same month the same way. */}
               <div className="setting">
                 <span>{t('settings.calendar')}</span>
                 <Segmented
@@ -689,6 +693,7 @@ export function AppSettings({ session }: { session: Session }) {
                     { value: 'gregorian', label: t('settings.calendar.gregorian') },
                   ]}
                 />
+                <small className="setting-note">{t('settings.calendarOffice')}</small>
               </div>
               <div className="setting-row">
                 <div className="setting">

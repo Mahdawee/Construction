@@ -2,12 +2,14 @@ import { createHash } from 'node:crypto';
 import { canWrite, modules, type Field, type Module } from '../shared/catalog';
 import { digits, inclusiveDays, parseFixed, roundDiv } from '../shared/values';
 import { hireTotals, type HireMark } from '../shared/hire';
+import type { Calendar } from '../shared/months';
 import { bind, audit, type Sql, type Database, type Row } from './db';
 import {
   admin,
   archiver,
   checkedDate,
   checkedMonth,
+  checkedMonthKey,
   fail,
   id,
   limit,
@@ -151,7 +153,14 @@ export async function recordGet(sql: Sql, m: Module, rid: number, pid: number | 
   );
   return row ?? fail(404, 'رکورد یافت نشد.');
 }
-export function filter(m: Module, pid: number | null | 'all', q: Row, allowed: number[] = []) {
+export function filter(
+  m: Module,
+  pid: number | null | 'all',
+  q: Row,
+  allowed: number[] = [],
+  /** The office's calendar: it decides which days a stored month key covers for a dated section. */
+  calendar: Calendar = 'gregorian',
+) {
   const p: unknown[] = [];
   const conditions = ['t.archived_at IS NULL'];
   // `all` means the projects this reader can see, never every project in the office.
@@ -178,11 +187,14 @@ export function filter(m: Module, pid: number | null | 'all', q: Row, allowed: n
     if (from) conditions.push(`t.${m.date}>=${bind(p, from)}`);
     if (to) conditions.push(`t.${m.date}<=${bind(p, to)}`);
   }
-  if (q.month && m.table === 'payroll')
-    conditions.push(`t.pay_month=${bind(p, checkedMonth(q.month).month)}`);
+  // A payroll's month is a *key* — the slip is filed under the month it was made for — so it is
+  // matched as a key, exactly the way it was stored.
+  if (q.month && m.table === 'payroll') conditions.push(`t.pay_month=${bind(p, checkedMonthKey(q.month))}`);
   if (q.category && m.table === 'expenses') conditions.push(`t.category_id=${bind(p, id(q.category))}`);
+  // A logbook month is a span of *days*: in a Jalali office «قوس» is 22 Nov – 21 Dec, and the report
+  // for that machine already reads those days, so the listing beside it must too.
   if (q.month && m.table === 'machine_logs') {
-    const { start, end } = checkedMonth(q.month);
+    const { start, end } = checkedMonth(q.month, calendar);
     conditions.push(`t.entry_date BETWEEN ${bind(p, start)} AND ${bind(p, end)}`);
   }
   if (q.account && ['expenses', 'advances'].includes(m.table))
@@ -219,8 +231,9 @@ export async function recordList(
   max = 100,
   withTotals = false,
   allowed: number[] = [],
+  calendar: Calendar = 'gregorian',
 ) {
-  const { conditions, p } = filter(m, pid, q, allowed);
+  const { conditions, p } = filter(m, pid, q, allowed, calendar);
   if (q.before) addCursor(m, q.before, conditions, p);
   const size = limit(q.limit, 25, max),
     order = recordOrder(m);
@@ -449,7 +462,13 @@ async function checkReferences(sql: Sql, m: Module, data: Row, previous: Row | n
     });
   await Promise.all(checks);
 }
-async function saveMachines(sql: Sql, pid: number, cid: number, raw: unknown) {
+async function saveMachines(
+  sql: Sql,
+  pid: number,
+  cid: number,
+  raw: unknown,
+  calendar: Calendar = 'gregorian',
+) {
   if (!Array.isArray(raw) || raw.length > 100) return fail(400, 'فهرست ماشین‌ها معتبر نیست.');
   const before = await sql.query(
     'SELECT * FROM contract_machines WHERE contract_id=$1 ORDER BY machine_id',
@@ -482,7 +501,7 @@ async function saveMachines(sql: Sql, pid: number, cid: number, raw: unknown) {
     if (start && end && end < start) fail(400, 'تاریخ ختم کرایه نمی‌تواند پیش از آغازش باشد.');
     const rental = (old?.rental_type ?? machine!.rental_type) as 'daily' | 'monthly';
     const rate = old ? old.rate : rental === 'monthly' ? machine!.monthly_rate : machine!.daily_rate;
-    return { mid, start, end, rental, rate: rate == null ? null : String(rate) };
+    return { mid, start, end, rental, rate: rate == null ? null : String(rate), calendar };
   });
   // The attendance of every machine on this contract, in one read. A daily hire is billed on the days
   // the machine was marked *working* (see `shared/hire.ts`), so the grid the office fills each morning
@@ -769,6 +788,8 @@ export async function recordSave(
   raw: unknown,
   /** An open transaction to save inside (a bulk import), instead of one transaction per record. */
   outer?: Sql,
+  /** The office's calendar — it decides how a monthly machine hire is counted (see `shared/hire.ts`). */
+  calendar: Calendar = 'gregorian',
 ) {
   writer(user);
   const envelope = obj(raw),
@@ -943,7 +964,7 @@ export async function recordSave(
       fail(400, 'کیلومتر ورود نمی‌تواند از کیلومتر خروج کمتر باشد.');
     if (key === 'leaves') data.days = span(data.start_date, data.end_date);
     if (key === 'payroll') {
-      const { days } = checkedMonth(before!.pay_month);
+      const { days } = checkedMonth(before!.pay_month, calendar);
       if (data.paid_days > days) fail(400, 'روزهای قابل پرداخت نباید از تعداد روزهای ماه بیشتر باشد.');
       for (const f of ['salary', 'deductions', 'additions', 'topup', 'tax', 'advance']) data[f] ??= '0';
       const gross = roundDiv(BigInt(data.salary) * BigInt(data.paid_days), BigInt(days));
@@ -1010,7 +1031,7 @@ export async function recordSave(
     if (POSTS.has(key)) await postMovements(sql, user, key, current, pid);
     const assignments =
       key === 'contracts' && (envelope.machines != null || !before)
-        ? await saveMachines(sql, pid!, current.id, envelope.machines ?? [])
+        ? await saveMachines(sql, pid!, current.id, envelope.machines ?? [], calendar)
         : null;
     // An edit can be walked back from this line: it keeps the values it replaced.
     await audit(

@@ -12,6 +12,7 @@ import {
   periodRange,
   today,
 } from '../shared/values';
+import { currentMonthKey, monthKeyOfDay, officeMonth, officeMonthOf } from '../shared/months';
 import { jalaliMonthOf, storedMonthOf } from '../src/i18n/jalali';
 
 test('fixed-point amounts, Persian/Arabic digits, and symmetric rounding', () => {
@@ -88,4 +89,43 @@ test('a Jalali month survives the trip through the Gregorian month it is stored 
     }
   // The two months of one Gregorian March are still distinct, which is what makes the round trip work.
   assert.notEqual(storedMonthOf(1405, 12), storedMonthOf(1406, 1));
+});
+
+test('a Jalali month holds its own days, and a Gregorian month keeps the ones it always had', () => {
+  // The bug this closes: «قوس ۱۴۰۵» is filed as `2026-11` (the Gregorian month holding its 1st) but it
+  // is 22 Nov – 21 Dec. The grid, the day list, the mark guard and a machine's hire all read it as
+  // 1–30 November, so three weeks of one month were marked and paid as another.
+  const quws = officeMonth('2026-11', 'jalali');
+  assert.equal(quws.start, '2026-11-22');
+  assert.equal(quws.end, '2026-12-21');
+  assert.equal(quws.days, 30);
+  assert.equal(quws.year, 1405);
+  assert.equal(quws.monthNo, 9);
+  // A 31-day office month is 31 days, not the Gregorian month it is filed under.
+  const asad = officeMonth('2026-07', 'jalali');
+  assert.equal(asad.days, 31);
+  assert.equal(asad.start, '2026-07-23');
+  // The stored key never moves: a payroll filed under `2026-11` is still found under `2026-11`.
+  assert.equal(quws.month, '2026-11');
+  // A Gregorian office answers exactly what `monthRange` always answered.
+  const plain = officeMonth('2026-11', 'gregorian');
+  assert.deepEqual([plain.start, plain.end, plain.days], ['2026-11-01', '2026-11-30', 30]);
+  assert.equal(officeMonth('2024-02', 'gregorian').days, 29);
+  // The month a *day* belongs to follows the same calendar, which is what «this month» opens on.
+  assert.equal(monthKeyOfDay('2026-11-10', 'jalali'), '2026-10');
+  assert.equal(monthKeyOfDay('2026-11-10', 'gregorian'), '2026-11');
+  assert.equal(currentMonthKey('jalali', '2026-11-10'), '2026-10');
+  // Every office month of four years has a start, an end and a sane length — no month is skipped by
+  // the key round trip, which is the one thing that could silently lose a month's attendance.
+  for (const year of [1403, 1404, 1405, 1406])
+    for (let month = 1; month <= 12; month++) {
+      const key = storedMonthOf(year, month);
+      const own = officeMonth(key, 'jalali');
+      assert.equal(own.year, year, `${year}/${month}`);
+      assert.equal(own.monthNo, month, `${year}/${month}`);
+      assert.ok(own.days >= 29 && own.days <= 31, `${year}/${month} has ${own.days} days`);
+      assert.equal(officeMonthOf(key).month, month);
+    }
+  assert.throws(() => officeMonth('2026-13', 'jalali'));
+  assert.throws(() => officeMonth('نوامبر', 'jalali'));
 });

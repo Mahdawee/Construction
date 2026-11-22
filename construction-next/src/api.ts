@@ -39,7 +39,15 @@ export interface Session {
   demo: boolean;
   setupRequired?: boolean;
   projects: Project[];
-  company: { name: string; address?: string; phone?: string; logo: boolean; version: number } | null;
+  company: {
+    name: string;
+    address?: string;
+    phone?: string;
+    logo: boolean;
+    version: number;
+    /** The calendar that decides the *days* of a month for the whole office (see `shared/months`). */
+    calendar: 'jalali' | 'gregorian';
+  } | null;
 }
 export interface PageRows {
   rows: Row[];

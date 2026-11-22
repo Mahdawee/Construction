@@ -53,6 +53,7 @@ import {
   loginSession,
   logoutSession,
   obj,
+  officeCalendar,
   projectAccess,
   requireActor,
   searchTerm,
@@ -775,8 +776,12 @@ export async function buildApp(db: Database, opts: AppOptions) {
         setupRequired: local && !(await db.query('SELECT 1 FROM users LIMIT 1')).length,
       };
     // The shell needs both the company header and the project list; neither depends on the other.
+    // The office's calendar rides with the session: it decides which *days* a month means, so every
+    // screen that draws a month — attendance, payroll, a hire — has to know it before its first request.
     const [[company], projects] = await Promise.all([
-      db.query('SELECT name,address,phone,version,file_id IS NOT NULL AS logo FROM company WHERE id=1'),
+      db.query(
+        'SELECT name,address,phone,version,calendar,file_id IS NOT NULL AS logo FROM company WHERE id=1',
+      ),
       visibleProjects(db, user),
     ]);
     return { user, demo: Boolean(opts.demo), projects, company };
@@ -1127,7 +1132,16 @@ export async function buildApp(db: Database, opts: AppOptions) {
       m = spec(params(req).key),
       q = query(req),
       pid = await scope(db, u, m, q.project);
-    return recordList(db, m, pid, q, 100, q.totals === '1', pid === 'all' ? await readable(u) : []);
+    return recordList(
+      db,
+      m,
+      pid,
+      q,
+      100,
+      q.totals === '1',
+      pid === 'all' ? await readable(u) : [],
+      await officeCalendar(db, req),
+    );
   });
   app.get('/api/totals/:key', async (req) => {
     const u = await actor(req),
@@ -1145,7 +1159,17 @@ export async function buildApp(db: Database, opts: AppOptions) {
   });
   app.post('/api/data/:key', { bodyLimit: UPLOAD_LIMIT }, async (req, res) => {
     const key = params(req).key;
-    const row = await recordSave(db, await actor(req), key, spec(key), query(req).project, null, req.body);
+    const row = await recordSave(
+      db,
+      await actor(req),
+      key,
+      spec(key),
+      query(req).project,
+      null,
+      req.body,
+      undefined,
+      await officeCalendar(db, req),
+    );
     return res.code(201).send(row);
   });
   app.patch('/api/data/:key/:id', { bodyLimit: UPLOAD_LIMIT }, async (req) => {
@@ -1158,6 +1182,8 @@ export async function buildApp(db: Database, opts: AppOptions) {
       query(req).project,
       id(params(req).id),
       req.body,
+      undefined,
+      await officeCalendar(db, req),
     );
   });
   app.delete('/api/data/:key/:id', async (req) => {
@@ -1201,22 +1227,31 @@ export async function buildApp(db: Database, opts: AppOptions) {
     const u = await actor(req);
     return inSnapshot((sql) => accountSummary(sql, u, query(req).project, params(req).id));
   });
-  app.get('/api/attendance', async (req) => attendanceList(db, await actor(req), query(req)));
-  app.post('/api/attendance', async (req) => saveAttendance(db, await actor(req), query(req), req.body));
+  // Every month-scoped endpoint reads the office's calendar first: it decides which *days* a stored
+  // month key covers, and it is an office fact rather than the reader's display setting (see
+  // `officeCalendar`). The key itself is unchanged, so nothing that filters by `pay_month` moves.
+  app.get('/api/attendance', async (req) =>
+    attendanceList(db, await actor(req), query(req), await officeCalendar(db, req)),
+  );
+  app.post('/api/attendance', async (req) =>
+    saveAttendance(db, await actor(req), query(req), req.body, await officeCalendar(db, req)),
+  );
   app.post('/api/payroll/generate', async (req) =>
-    generatePayroll(db, await actor(req), query(req), req.body),
+    generatePayroll(db, await actor(req), query(req), req.body, await officeCalendar(db, req)),
   );
   app.get('/api/reports/finance', async (req) => {
     const u = await actor(req);
     return inSnapshot((sql) => overview(sql, u, query(req), false));
   });
   app.get('/api/reports/ledger', async (req) => {
-    const u = await actor(req);
-    return inSnapshot((sql) => contractLedger(sql, u, query(req)));
+    const u = await actor(req),
+      calendar = await officeCalendar(db, req);
+    return inSnapshot((sql) => contractLedger(sql, u, query(req), 500, calendar));
   });
   app.get('/api/reports/fuel', async (req) => {
-    const u = await actor(req);
-    return inSnapshot((sql) => fuelReport(sql, u, query(req)));
+    const u = await actor(req),
+      calendar = await officeCalendar(db, req);
+    return inSnapshot((sql) => fuelReport(sql, u, query(req), 500, calendar));
   });
   app.get('/api/file/:key/:id', async (req, res) => {
     const u = await actor(req),

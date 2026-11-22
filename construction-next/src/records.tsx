@@ -30,6 +30,7 @@ import {
   type Module,
   type Role,
 } from '../shared/catalog';
+import { currentMonthKey } from '../shared/months';
 import { digits, formatFixed, parseFixed, roundDiv, today } from '../shared/values';
 import {
   api,
@@ -627,6 +628,17 @@ function RecordView({
               {t('records.reviewNote')}: {row.approval_note}
             </p>
           )}
+          {/* A payslip is priced from the days of the month it is filed under, and the office's
+              calendar decides what those days are. A slip made before the calendar was chosen (or
+              under the other one) says so, so nobody rereads old money through new rules. */}
+          {kind === 'payroll' && row.priced_calendar && (
+            <p className="help">
+              {t('records.pricedCalendar')}:{' '}
+              {row.priced_calendar === 'jalali'
+                ? t('settings.calendar.jalali')
+                : t('settings.calendar.gregorian')}
+            </p>
+          )}
           {row.machines?.length > 0 && (
             <div className="table-scroll">
               <table>
@@ -1205,14 +1217,17 @@ export function Records({
   const i18n = useI18n();
   const { t, tt } = i18n;
   const m = Object.hasOwn(modules, kind) ? modules[kind] : undefined,
-    role = session.user!.role;
+    role = session.user!.role,
+    // The office's calendar (a company-wide fact, not this reader's display setting) decides which
+    // stored month a payroll list opens on and how a month's days are counted.
+    officeCalendar = session.company?.calendar ?? 'gregorian';
   const [params, setParams] = useSearchParams();
   const url = useLocation();
   const [filter, setFilter] = useState(params.get('status') ?? ''),
     [find, setFind] = useState(''),
     [dates, setDates] = useState({ from: '', to: '' }),
     [dateFilter, setDateFilter] = useState(false),
-    [month, setMonth] = useState(kind === 'payroll' ? today().slice(0, 7) : ''),
+    [month, setMonth] = useState(kind === 'payroll' ? currentMonthKey(officeCalendar) : ''),
     [category, setCategory] = useState(''),
     [cursor, setCursor] = useState<(string | number | null)[]>([null]),
     // The rows per page is the reader's choice and is remembered across lists, so a bookkeeper who
@@ -1270,7 +1285,7 @@ export function Records({
     setDates({ from: '', to: '' });
     setDateFilter(false);
     setCategory('');
-    setMonth(kind === 'payroll' ? today().slice(0, 7) : '');
+    setMonth(kind === 'payroll' ? currentMonthKey(officeCalendar) : '');
   }, [kind]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     setFilter(params.get('status') ?? '');
@@ -1305,7 +1320,7 @@ export function Records({
     setFilter('');
     setDates({ from: '', to: '' });
     setCategory('');
-    setMonth(kind === 'payroll' ? today().slice(0, 7) : '');
+    setMonth(kind === 'payroll' ? currentMonthKey(officeCalendar) : '');
     const next = new URLSearchParams(params);
     for (const key of ['status', 'account', 'contract', 'machine', 'from', 'to', 'category'])
       next.delete(key);

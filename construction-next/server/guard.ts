@@ -12,7 +12,15 @@ import {
   passwordMaxLength,
   passwordMinLength,
 } from '../shared/values';
+import { officeMonth, type Calendar } from '../shared/months';
 import { audit, type Sql } from './db';
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    /** Read once per request by `officeCalendar`, so a report pays for one lookup, not three. */
+    officeCalendar?: Calendar;
+  }
+}
 
 export class AppError extends Error {
   constructor(
@@ -49,9 +57,28 @@ export function checkedDate(v: unknown, title = 'تاریخ'): string {
   if (!isDate(d)) return fail(400, `${title} معتبر نیست.`);
   return d;
 }
-export function checkedMonth(v: unknown) {
+/**
+ * A month the office picked, in the days it really covers.
+ *
+ * `calendar` is the office's own calendar setting (`ui_prefs.dates`). It matters to the *days* and
+ * never to the *key*: `2026-11` still names the stored month `2026-11`, but in a Jalali office that key
+ * is «قوس» — 22 Nov to 21 Dec — and billing, attendance and payroll all read those days. With
+ * `gregorian` this is the plain month it always was.
+ *
+ * `keyOnly()` is for the callers that ask about *stored keys* rather than days (a payroll list, a
+ * logbook month filter): those keep the Gregorian boundaries and the `month` string they filter on.
+ */
+export function checkedMonth(v: unknown, calendar: Calendar = 'gregorian') {
   try {
-    return monthRange(typeof v === 'string' ? digits(v) : v);
+    return officeMonth(typeof v === 'string' ? digits(v) : v, calendar);
+  } catch {
+    return fail(400, 'ماه معتبر انتخاب کنید.');
+  }
+}
+/** The key a month filter names, validated the same way every other month is. */
+export function checkedMonthKey(v: unknown) {
+  try {
+    return monthRange(typeof v === 'string' ? digits(v) : v).month;
   } catch {
     return fail(400, 'ماه معتبر انتخاب کنید.');
   }
@@ -126,6 +153,22 @@ export async function currentActor(db: Sql, req: FastifyRequest): Promise<Actor 
 }
 export async function requireActor(db: Sql, req: FastifyRequest) {
   return (await currentActor(db, req)) ?? fail(401, 'لطفاً دوباره وارد شوید.');
+}
+/**
+ * The calendar that decides the *days* of a month, for this office.
+ *
+ * It is read from the company row rather than from the reader's settings on purpose: it changes what
+ * a month means to the money, so two clerks with two different display preferences must still bill a
+ * month the same way. The days a hire, a payslip or a month grid covers are an office fact.
+ *
+ * The read is cached per request (`req.officeCalendar`) so a report that asks three times pays once.
+ */
+export async function officeCalendar(sql: Sql, req?: FastifyRequest): Promise<Calendar> {
+  if (req && req.officeCalendar) return req.officeCalendar;
+  const [row] = await sql.query<{ calendar?: string }>('SELECT calendar FROM company WHERE id=1');
+  const value: Calendar = row?.calendar === 'jalali' ? 'jalali' : 'gregorian';
+  if (req) req.officeCalendar = value;
+  return value;
 }
 export function admin(u: Actor) {
   if (u.role !== 'super_admin') fail(403, 'این عملیات فقط برای سوپر ادمین مجاز است.');

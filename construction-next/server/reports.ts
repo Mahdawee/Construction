@@ -1,5 +1,6 @@
 import { marks } from '../shared/catalog';
 import { type FlowTotal } from '../shared/finance';
+import type { Calendar } from '../shared/months';
 import { maxPageSize, roundDiv } from '../shared/values';
 import { today, inclusiveDays } from '../shared/values';
 import { audit, bind, type Database, type Row, type Sql } from './db';
@@ -166,7 +167,7 @@ export async function accountSummary(sql: Sql, user: Actor, project: unknown, ac
 async function readableProjects(sql: Sql, user: Actor) {
   return (await visibleProjects(sql, user)).map((p: Row) => Number(p.id));
 }
-export async function attendanceList(sql: Sql, user: Actor, q: Row) {
+export async function attendanceList(sql: Sql, user: Actor, q: Row, calendar: Calendar = 'gregorian') {
   // `all` is the merged reading view: the same grid over every project the reader can open, with
   // each person's project beside their name. Marks are per project (a person belongs to one project),
   // so the merged grid is a report — the screen does not let it be edited, and a save always names
@@ -179,7 +180,7 @@ export async function attendanceList(sql: Sql, user: Actor, q: Row) {
   // today's single day would show an empty grid and look like a month with no attendance.
   const monthly = q.mode === 'month';
   if (monthly && !q.month) fail(400, 'ماه را انتخاب کنید.');
-  const { start, end, days } = monthly ? checkedMonth(q.month) : { ...dayRange(q), days: 1 };
+  const { start, end, days } = monthly ? checkedMonth(q.month, calendar) : { ...dayRange(q), days: 1 };
   if (!monthly) {
     const rows = await sql.query(
       `SELECT e.id,e.name,e.position,e.project_id,pr.name AS project_name,a.status,a.notes,a.version
@@ -270,7 +271,13 @@ const markKeys = new Set(marks.map(([m]) => m));
  * version-checked, so two people marking the same month cannot overwrite each other, and the whole
  * month lands in one transaction — a half-saved month would make a wrong payslip.
  */
-export async function saveAttendance(db: Database, user: Actor, q: Row, raw: unknown) {
+export async function saveAttendance(
+  db: Database,
+  user: Actor,
+  q: Row,
+  raw: unknown,
+  calendar: Calendar = 'gregorian',
+) {
   writer(user);
   const b = obj(raw);
   const monthly = b.mode === 'month';
@@ -282,7 +289,7 @@ export async function saveAttendance(db: Database, user: Actor, q: Row, raw: unk
   if (q.project === 'all') fail(400, 'برای ثبت حاضری، یک پروژه را انتخاب کنید.');
   return db.transaction(async (sql) => {
     const p = await projectAccess(sql, user, q.project);
-    const month = monthly ? checkedMonth(b.month) : null;
+    const month = monthly ? checkedMonth(b.month, calendar) : null;
     const single = monthly ? null : checkedDate(b.date);
     const seen = new Set<string>();
     const parsed = (cells as unknown[]).map((raw) => {
@@ -432,9 +439,15 @@ function datesOf(cells: { kind: string | null; date: string }[], column: string)
     ),
   ];
 }
-export async function generatePayroll(db: Database, user: Actor, q: Row, raw: unknown) {
+export async function generatePayroll(
+  db: Database,
+  user: Actor,
+  q: Row,
+  raw: unknown,
+  calendar: Calendar = 'gregorian',
+) {
   writer(user);
-  const { start, end, days, month } = checkedMonth(obj(raw).month);
+  const { start, end, days, month } = checkedMonth(obj(raw).month, calendar);
   return db.transaction(async (sql) => {
     const p = await projectAccess(sql, user, q.project);
     await sql.query('SELECT id FROM projects WHERE id=$1 FOR UPDATE', [p]);
@@ -486,10 +499,10 @@ export async function generatePayroll(db: Database, user: Actor, q: Row, raw: un
           AND (e.hire_date IS NULL OR e.hire_date <= $3::date)
           AND (e.termination_date IS NULL OR e.termination_date >= $2::date)
       ), published AS (
-        INSERT INTO payroll(project_id,employee_id,pay_month,present_days,paid_days,salary,gross,advance,net,currency,created_by)
+        INSERT INTO payroll(project_id,employee_id,pay_month,present_days,paid_days,salary,gross,advance,net,currency,created_by,priced_calendar)
         SELECT $1,id,$4,LEAST(present,last_day-first_day+1),LEAST(paid,last_day-first_day+1),salary,
           round(salary::numeric*LEAST(paid,last_day-first_day+1)/$5::integer)::bigint,advance,
-          round(salary::numeric*LEAST(paid,last_day-first_day+1)/$5::integer)::bigint-advance,currency,$6 FROM employees_in_month
+          round(salary::numeric*LEAST(paid,last_day-first_day+1)/$5::integer)::bigint-advance,currency,$6,$7 FROM employees_in_month
         ON CONFLICT(project_id,employee_id,pay_month) DO UPDATE SET
           present_days=excluded.present_days,
           salary=excluded.salary,
@@ -513,11 +526,12 @@ export async function generatePayroll(db: Database, user: Actor, q: Row, raw: un
                  ELSE excluded.paid_days END / $5::integer)::bigint
                - payroll.deductions - payroll.tax - excluded.advance + payroll.additions + payroll.topup
             ELSE excluded.net END,
+          priced_calendar=excluded.priced_calendar,
           version=payroll.version+1,updated_at=now(),archived_at=NULL
         WHERE payroll.archived_at IS NOT NULL OR payroll.currency=excluded.currency
         RETURNING id
       ) SELECT (SELECT COUNT(*)::integer FROM published) AS saved,(SELECT COUNT(*)::integer FROM employees_in_month) AS eligible`,
-      [p, start, end, month, days, user.id],
+      [p, start, end, month, days, user.id, calendar],
     );
     if (result.saved !== result.eligible)
       fail(409, 'واحد پولی معاش تغییر کرده است. پیش از تولید مجدد، فیش موجود را بررسی و بایگانی کنید.');
@@ -540,17 +554,23 @@ export async function generatePayroll(db: Database, user: Actor, q: Row, raw: un
     return { saved: result.saved as number, removed: stale.length };
   });
 }
-function reportRange(q: Row) {
-  if (q.month) return checkedMonth(q.month);
+function reportRange(q: Row, calendar: Calendar = 'gregorian') {
+  if (q.month) return checkedMonth(q.month, calendar);
   const start = q.from ? checkedDate(q.from) : '1900-01-01',
     end = q.to ? checkedDate(q.to) : '2199-12-31';
   if (start > end) fail(400, 'بازهٔ تاریخ درست نیست.');
   return { start, end };
 }
-export async function contractLedger(sql: Sql, user: Actor, q: Row, max = 500) {
+export async function contractLedger(
+  sql: Sql,
+  user: Actor,
+  q: Row,
+  max = 500,
+  calendar: Calendar = 'gregorian',
+) {
   const p = await projectAccess(sql, user, q.project),
     contract = id(q.contract, 'قرارداد');
-  const { start, end } = reportRange(q);
+  const { start, end } = reportRange(q, calendar);
   // A contract is signed either with one of the office's own accounts (a contractor) or with a
   // buyer. The statement is the same paper in both cases, so both parties have to reach it: asking
   // only for `party_type='kahta'` made every buyer contract answer 404.
@@ -596,10 +616,16 @@ export async function contractLedger(sql: Sql, user: Actor, q: Row, max = 500) {
     settlements: detail.party_type === 'kahta',
   };
 }
-export async function fuelReport(sql: Sql, user: Actor, q: Row, max = 500) {
+export async function fuelReport(
+  sql: Sql,
+  user: Actor,
+  q: Row,
+  max = 500,
+  calendar: Calendar = 'gregorian',
+) {
   const p = await projectAccess(sql, user, q.project),
     mid = id(q.machine, 'ماشین');
-  const { start, end } = reportRange(q);
+  const { start, end } = reportRange(q, calendar);
   const [detail] = await sql.query(
     'SELECT id,name,serial_no FROM machinery WHERE project_id=$1 AND id=$2 AND archived_at IS NULL',
     [p, mid],

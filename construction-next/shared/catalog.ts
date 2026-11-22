@@ -715,10 +715,21 @@ export const modules: Record<string, Module> = {
     table: 'company',
     title: 'مشخصات شرکت',
     singular: 'شرکت',
-    hint: 'نام، آدرس و لوگوی مشترک در راپورها و اسناد چاپی.',
+    hint: 'نام، آدرس، لوگو و تقویمِ ماه — مشترک در راپورها، کرایه‌ها و اسناد چاپی.',
     scope: 'admin',
     attach: file,
-    fields: [text('name', 'نام شرکت', true), text('phone', 'شماره تماس'), text('address', 'آدرس')],
+    fields: [
+      text('name', 'نام شرکت', true),
+      text('phone', 'شماره تماس'),
+      text('address', 'آدرس'),
+      // The calendar that decides the *days* of a month. It is the company's, not the reader's: a
+      // display setting that changed what a month means to the money would let two clerks bill the
+      // same month differently. The stored key of a month never changes with it.
+      pick('calendar', 'تقویم ماه', [
+        ['gregorian', 'میلادی'],
+        ['jalali', 'هجری شمسی'],
+      ]),
+    ],
     columns: ['name', 'phone', 'address'],
     search: ['name'],
   },
