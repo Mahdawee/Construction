@@ -1633,14 +1633,6 @@ export function Records({
                 <FileText size={16} /> {t('records.statement')}
               </Link>
             )}
-            {/* The rule the money follows, said on the screen that spends it: attendance is the only
-                input of a payslip, and a day nobody recorded is not paid. It was nowhere in the app
-                before — the office had to infer it from a wage that came out short. */}
-            {kind === 'payroll' && (
-              <p className="help payroll-rule">
-                <Info size={15} /> {t('records.payrollRule')}
-              </p>
-            )}
             {kind === 'logbook' && (
               <Link className="btn" to="/reports?tab=fuel">
                 <FileText size={16} /> {t('records.fuelReport')}
@@ -1652,6 +1644,15 @@ export function Records({
               </Link>
             )}
           </div>
+          {/* The rule the money follows, said on the screen that spends it: attendance is the only
+              input of a payslip, and a day nobody recorded is not paid. It was nowhere in the app
+              before — the office had to infer it from a wage that came out short. It sits under the
+              toolbar rather than inside it, so the month picker keeps the line it belongs on. */}
+          {kind === 'payroll' && (
+            <p className="help payroll-rule">
+              <Info size={15} /> {t('records.payrollRule')}
+            </p>
+          )}
         </div>
         {dateFilter && (
           <div className="list-dates">

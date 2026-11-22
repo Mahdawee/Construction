@@ -1739,16 +1739,19 @@ td .money small {
 }
 /* The payroll rule, on the line its button is on: a sentence, not a banner. */
 .payroll-rule {
-  display: inline-flex;
-  align-items: center;
+  display: flex;
+  align-items: flex-start;
   gap: 7px;
-  margin: 0;
-  max-inline-size: 62ch;
+  /* Its own line under the toolbar: read between the month picker and the search box, a sentence of
+     three lines was cramped into a strip that had nothing to do with it. */
+  margin: 10px 14px 2px;
+  max-inline-size: 90ch;
   font-size: 11.5px;
-  line-height: 1.5;
+  line-height: 1.55;
 }
 .payroll-rule svg {
   flex: none;
+  margin-block-start: 2px;
   color: var(--teal);
 }
 .list-dates {
