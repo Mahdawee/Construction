@@ -80,9 +80,18 @@ function readLastPage(): string {
   }
 }
 
+// The offline notice. Registered once, from the entry point, and only in a served production build:
+// the installed window has its own server beside it and never loses it, and a development page must
+// not claim a cache. It used to be registered from the licence screen, which is also drawn when an
+// activation page is due — so a locked installation cached the notice before the app had ever run.
+if (import.meta.env.PROD && 'serviceWorker' in navigator)
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+
 function App() {
   const { t } = useI18n();
-  const { prefs, restored } = usePrefs();
+  const { prefs, restored, onSession } = usePrefs();
   const { pathname } = useLocation();
   const fallback = (
     <main className="page">
@@ -157,6 +166,11 @@ function App() {
   const go = useNavigate();
   // The page in the address is remembered on every move, so «آخرین صفحه» is the page the reader had
   // in front of them when they left.
+  // The interface settings live with the office, not with this browser, and the store can only be read
+  // once somebody is signed in. Until then the provider keeps the local copy and writes nothing.
+  useEffect(() => {
+    onSession(Boolean(session?.user));
+  }, [session?.user, onSession]);
   useEffect(() => {
     if (restored) rememberPage(pathname);
   }, [pathname, restored]);

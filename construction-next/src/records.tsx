@@ -1498,8 +1498,13 @@ export function Records({
               </button>
             )}
             {canWrite(role) && importable(kind) && (
+              // A file picker dressed as a button. It carried a `disabled` class that no rule ever
+              // drew, so with no project chosen it looked exactly like a live button, opened the
+              // system dialog and then refused the file. `aria-disabled` and the pointer are what make
+              // it read as unavailable, and the title says why.
               <label
                 className={`btn import-btn${needsProject ? ' disabled' : ''}`}
+                aria-disabled={needsProject || undefined}
                 title={needsProject ? t('records.needsProject') : t('records.importHint')}
               >
                 <Upload size={17} /> {t('records.import')}

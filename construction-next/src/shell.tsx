@@ -2,7 +2,6 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   Repeat,
-  ArrowLeft,
   Bell,
   BookOpen,
   Building2,
@@ -38,7 +37,7 @@ import {
 } from 'lucide-react';
 import { roles } from '../shared/catalog';
 import { api, message, query, scopeValue, useRemote, type Scope, type Session } from './api';
-import { Brand, ErrorBox, FormField, PasswordField, Select } from './ui';
+import { Brand, ErrorBox, FormField, OnwardArrow, PasswordField, Select } from './ui';
 import { useI18n } from './i18n';
 import type { Key } from './i18n/messages';
 import { useLicenseStatus } from './activation';
@@ -515,7 +514,7 @@ export function Shell({
                 <Link
                   to={`/m/expenses?status=pending&project=${project === 'all' ? 'all' : (project ?? '')}`}
                 >
-                  <Bell size={16} /> {t('top.pendingReviews')} <ArrowLeft size={15} />
+                  <Bell size={16} /> {t('top.pendingReviews')} <OnwardArrow size={15} />
                 </Link>
                 <span className="pop-note">
                   {todayLabel} <small className="date-alt">{i18n.otherDate(new Date())}</small>
@@ -585,15 +584,23 @@ export function Login({ demo, reload }: { demo: boolean; reload: () => Promise<v
               void sign(false);
             }}
           >
+            {/* The placeholder is an example of the shape the field wants, not the field's name: a
+                bare «username» in Latin letters inside a Dari card said nothing to a reader who was
+                not sure whether to type a name, an e-mail or a number. The password field had no
+                placeholder at all, so it read as the one field on the card with nothing to say. */}
             <FormField label={t('login.username')} required labelFor="login-user">
               <input
                 id="login-user"
                 dir="ltr"
                 autoComplete="username"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                inputMode="text"
                 required
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="username"
+                placeholder={t('login.usernamePlaceholder')}
               />
             </FormField>
             <FormField label={t('login.password')} required>
@@ -603,13 +610,21 @@ export function Login({ demo, reload }: { demo: boolean; reload: () => Promise<v
                 value={password}
                 onChange={setPassword}
                 label={t('login.password')}
+                placeholder={t('login.passwordPlaceholder')}
                 required
                 onCaps={setCaps}
               />
             </FormField>
-            {caps && <small className="password-caps">{t('common.capsLock')}</small>}
-            <button className="btn primary" disabled={busy}>
-              {busy ? t('login.busy') : t('login.submit')} <ArrowLeft size={17} />
+            {/* A short reminder about why the password the reader knows is being refused. It sits
+                under both fields rather than inside the password field, so showing it cannot move
+                the field the caret is in. */}
+            {caps && (
+              <div className="password-caps" role="status">
+                <span aria-hidden="true">⇪</span> {t('common.capsLock')}
+              </div>
+            )}
+            <button className="btn primary login-submit" disabled={busy}>
+              {busy ? t('login.busy') : t('login.submit')} <OnwardArrow />
             </button>
           </form>
           {!demo && (

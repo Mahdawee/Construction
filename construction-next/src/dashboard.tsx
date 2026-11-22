@@ -3,7 +3,6 @@ import { Link } from 'react-router-dom';
 import {
   Activity,
   ArrowDownLeft,
-  ArrowLeft,
   ArrowUpRight,
   Building2,
   CalendarDays,
@@ -22,7 +21,7 @@ import { financeReader, type FlowTotal } from '../shared/finance';
 import { message, query, scopeValue, useRemote, type Project, type Row, type Scope } from './api';
 import { fileSize, useDownload } from './download';
 import { toJalali } from './i18n/jalali';
-import { Badge, Empty, ErrorBox, Money, Select, Skeleton, dateNode } from './ui';
+import { Badge, Empty, ErrorBox, Money, OnwardArrow, Select, Skeleton, dateNode } from './ui';
 import { DatePicker } from './datepicker';
 import { useI18n, type Key } from './i18n';
 
@@ -596,7 +595,7 @@ export function Dashboard({
                   <Icon size={21} />
                 </span>
                 <Link to={link} className="metric-go" aria-label={label}>
-                  <ArrowLeft size={17} />
+                  <OnwardArrow />
                 </Link>
               </div>
               <div className="metric-label">{label}</div>
@@ -627,7 +626,7 @@ export function Dashboard({
                 aria-label={t('dashboard.pendingAria')}
                 className="metric-go"
               >
-                <ArrowLeft size={17} />
+                <OnwardArrow />
               </Link>
             </div>
             <div className="metric-label">{t('dashboard.pending')}</div>

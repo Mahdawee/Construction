@@ -10,7 +10,6 @@ import {
   type FormEvent,
 } from 'react';
 import {
-  ArrowRight,
   BadgeCheck,
   ClipboardCopy,
   ClipboardPaste,
@@ -27,7 +26,7 @@ import { Link, useLocation } from 'react-router-dom';
 import type { LicenseStatus } from '../shared/licensing';
 import { passwordMaxLength, passwordMinLength } from '../shared/values';
 import { api, message } from './api';
-import { Brand, ErrorBox, FormField, Loading, PasswordField } from './ui';
+import { BackArrow, Brand, ErrorBox, FormField, Loading, PasswordField } from './ui';
 import { useI18n } from './i18n';
 import type { Key } from './i18n/messages';
 
@@ -142,10 +141,6 @@ export function LicenseBoundary({ children }: { children: ReactNode }) {
     }, until * 1000);
     return () => clearTimeout(timer);
   }, [status, refresh]);
-  useEffect(() => {
-    if (import.meta.env.PROD && status && !status.desktop && 'serviceWorker' in navigator)
-      void navigator.serviceWorker.register('/sw.js').catch(() => {});
-  }, [status?.desktop, status?.mode]);
   if (!status)
     return (
       <main className="startup">
@@ -470,7 +465,7 @@ function Activation({ status, refresh }: { status: LicenseStatus; refresh: () =>
           )}
           {status.active && (
             <Link className="btn" to="/">
-              <ArrowRight size={17} /> {t('license.backToApp')}
+              <BackArrow /> {t('license.backToApp')}
             </Link>
           )}
         </div>
@@ -520,7 +515,14 @@ export function FirstAdmin({ reload }: { reload: () => Promise<void> }) {
         <p>{t('firstAdmin.hint')}</p>
         <form className="license-setup" onSubmit={(e) => void submit(e)}>
           <FormField label={t('firstAdmin.name')} required labelFor="first-name">
-            <input id="first-name" name="name" autoComplete="name" maxLength={180} required />
+            <input
+              id="first-name"
+              name="name"
+              autoComplete="name"
+              maxLength={180}
+              required
+              placeholder={t('firstAdmin.namePlaceholder')}
+            />
           </FormField>
           <FormField label={t('firstAdmin.username')} required labelFor="first-username">
             <input
@@ -530,12 +532,14 @@ export function FirstAdmin({ reload }: { reload: () => Promise<void> }) {
               autoComplete="username"
               pattern="[a-zA-Z0-9_.\-]{3,60}"
               required
+              placeholder={t('firstAdmin.usernamePlaceholder')}
             />
           </FormField>
           <FormField label={t('firstAdmin.password')} required>
             <PasswordField
               name="password"
               label={t('firstAdmin.password')}
+              placeholder={t('firstAdmin.passwordPlaceholder')}
               autoComplete="new-password"
               minLength={passwordMinLength}
               maxLength={passwordMaxLength}
@@ -546,6 +550,7 @@ export function FirstAdmin({ reload }: { reload: () => Promise<void> }) {
             <PasswordField
               name="repeat"
               label={t('firstAdmin.repeat')}
+              placeholder={t('firstAdmin.repeatPlaceholder')}
               autoComplete="new-password"
               minLength={passwordMinLength}
               maxLength={passwordMaxLength}

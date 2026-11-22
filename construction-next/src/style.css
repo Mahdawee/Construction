@@ -586,9 +586,14 @@ input[type='search']::-webkit-search-cancel-button {
   align-items: center;
   white-space: nowrap;
 }
+/* The mark is 34px beside 19px type. It used to be 43px beside 23px, which made the icon the loudest
+   thing in the rail and left the wordmark looking like a caption under a picture. The mark is also
+   given the radii the icon file itself no longer carries: the PNG icons are opaque squares so no
+   launcher has to fill a transparent corner with black, and on screen the app rounds them itself. */
 .brand img {
-  inline-size: 43px;
-  block-size: 43px;
+  inline-size: 34px;
+  block-size: 34px;
+  border-radius: 9px;
   object-fit: contain;
   flex: none;
 }
@@ -597,10 +602,10 @@ input[type='search']::-webkit-search-cancel-button {
   display: block;
 }
 .brand strong {
-  font-size: 23px;
+  font-size: 19px;
   font-weight: 850;
   letter-spacing: 0.1px;
-  line-height: 1.25;
+  line-height: 1.2;
 }
 .brand small {
   color: inherit;
@@ -640,8 +645,9 @@ input[type='search']::-webkit-search-cancel-button {
     display: none;
   }
   .brand.tiny img {
-    inline-size: 30px;
-    block-size: 30px;
+    inline-size: 28px;
+    block-size: 28px;
+    border-radius: 8px;
   }
 }
 .workspace {
@@ -1632,6 +1638,39 @@ th {
   font-weight: 750;
   white-space: nowrap;
 }
+/* Figures in a column are compared by eye, down the column: a total, the row above it, the row below.
+   Left to the text alignment they came out ragged — `1,200` and `12,000.5` start at the same edge and
+   end wherever the digits happen to stop — so every cell that holds a number is set flush to its own
+   edge and the digits line up. The `.number` class is what the app already puts on every figure
+   (`Money`, `n()`, a balance); it is only given the column behaviour here, never a direction, so a
+   amount still reads left-to-right in a right-to-left office. */
+th.number,
+td.number,
+th:has(> .number),
+td:has(> .number),
+td:has(> .money) {
+  text-align: end;
+  white-space: nowrap;
+}
+/* A money cell is set as a figure and its unit: the unit is small and muted, so the digits take the
+   column's edge and the currency sits outside them. */
+td:has(> .money) .money {
+  justify-content: flex-end;
+}
+/* A column header for a figure sits on the same edge as the figures under it — the alignment is the
+   heading's job too, or the column reads as if it had two different right edges. */
+th:has(> .number),
+th.number {
+  font-variant-numeric: tabular-nums;
+}
+/* A total row is the sum of the column above it, so it is drawn heavier and separated by a line rather
+   than by another tint — on the daylight theme two tints next to each other are hard to tell apart. */
+tfoot td,
+tr.total td {
+  font-weight: 750;
+  border-block-start: 1.5px solid color-mix(in srgb, var(--ink) 22%, var(--line));
+  background: color-mix(in srgb, var(--canvas) 55%, var(--surface));
+}
 tbody tr:last-child td {
   border-bottom: 0;
 }
@@ -1819,12 +1858,20 @@ td .money small {
   outline-offset: -3px;
 }
 /* The office's own "caps lock is on" hint sits under the field, not in a tooltip nobody reads. */
+/* Caps Lock: a quiet warning chip, not a line of loose red text. It is a reminder, not a failure,
+   so it takes the warn tokens (which follow all three themes) and the app's own radius. */
 .password-caps {
-  display: block;
-  margin-top: 4px;
-  color: var(--warn, #9a5a12);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  margin-top: -2px;
+  border-radius: 8px;
+  background: var(--warn-soft);
+  color: var(--warn-ink);
   font-size: 11px;
-  font-weight: 600;
+  font-weight: 650;
+  line-height: 1.4;
 }
 .searchbox {
   display: flex !important;
@@ -2683,6 +2730,17 @@ body:has(.dialog[open]) {
   opacity: 0;
   cursor: pointer;
 }
+/* A picker with no project to import into: dimmed and inert, the same as a disabled button, because
+   it *is* one — it used to keep its full colour, open the file dialog and then refuse the file. */
+.import-btn.disabled,
+.import-btn[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.import-btn.disabled input,
+.import-btn[aria-disabled='true'] input {
+  cursor: not-allowed;
+}
 /* The build-phase data screen. Deliberately marked as temporary and visually set apart from the
    settings that stay. */
 .danger-card {
@@ -2821,10 +2879,13 @@ pre {
   font-size: 20px;
   margin: 2px 0;
 }
+/* The office's own logo on a document it hands out: rounded to match the app's mark, so a square
+   photograph and a dark logo both sit on the printed line the same way. */
 .print-logo {
   width: 45px;
   height: 45px;
   object-fit: contain;
+  border-radius: 6px;
   float: inline-start;
   margin-inline-end: 8px;
 }
@@ -2913,6 +2974,20 @@ pre {
 .login-mission {
   padding-bottom: clamp(25px, 9vw, 130px);
 }
+/* The sign-in card's mark was drawn at the rail's 43px, where it is the only logo on the screen and
+   sits above a 24px heading — an icon nearly twice the size of the title beside it. The card gives the
+   mark the room it deserves instead: bigger, on its own line, with a soft plate behind it. */
+.login-form .brand {
+  gap: 13px;
+}
+.login-form .brand img {
+  inline-size: 44px;
+  block-size: 44px;
+  border-radius: 12px;
+}
+.login-form .brand strong {
+  font-size: 23px;
+}
 .login-mission span {
   color: #a7e1d4;
   font-size: 13px;
@@ -2952,9 +3027,29 @@ pre {
   gap: 11px;
   margin-top: 17px;
 }
+/* The one action on the card. It used to be the same height as the demo button under it and the same
+   weight as the field labels above it, so nothing said which of the two buttons was «sign in». */
+.login-form .login-submit {
+  min-block-size: 44px;
+  margin-top: 3px;
+  font-size: 13.5px;
+  justify-content: center;
+}
+.login-form .login-submit svg {
+  margin-inline-start: 2px;
+}
 .login-form .demo-login {
   width: 100%;
   margin-top: 10px;
+  /* A quieter second way in: same box, no competing weight. */
+  background: transparent;
+  border-style: dashed;
+  color: var(--muted);
+  font-weight: 600;
+}
+.login-form .demo-login:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
 }
 .login-mobile-brand {
   display: none;
@@ -4197,6 +4292,18 @@ td .date-stack {
   transform: scaleX(-1);
 }
 :root[dir='ltr'] .dir-arrow {
+  transform: none;
+}
+/* An arrow drawn for the reading direction. «onward» points the way the eye travels — left in a
+   right-to-left office, right in an English one; «back» points against it. These used to be fixed
+   glyphs, so an English reader saw the way back to the workspace pointing forward and the way into a
+   page pointing back. */
+:root[dir='ltr'] .onward-arrow,
+:root[dir='rtl'] .back-arrow {
+  transform: scaleX(-1);
+}
+:root[dir='rtl'] .onward-arrow,
+:root[dir='ltr'] .back-arrow {
   transform: none;
 }
 

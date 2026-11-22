@@ -91,6 +91,7 @@ function UserForm({
                 id="user-name"
                 required
                 value={data.name ?? ''}
+                placeholder={t('admin.namePlaceholder')}
                 onChange={(e) => value('name', e.target.value)}
               />
             </FormField>
@@ -105,6 +106,7 @@ function UserForm({
                 dir="ltr"
                 pattern="[A-Za-z0-9_.\-]{3,60}"
                 title={t('admin.usernameRule')}
+                placeholder={t('admin.usernamePlaceholder')}
                 value={data.username ?? ''}
                 onChange={(e) => value('username', e.target.value)}
                 disabled={Boolean(self && session.demo)}
@@ -115,6 +117,7 @@ function UserForm({
                 id="user-email"
                 dir="ltr"
                 type="email"
+                placeholder={t('admin.emailPlaceholder')}
                 value={data.email ?? ''}
                 onChange={(e) => value('email', e.target.value)}
               />
@@ -123,6 +126,8 @@ function UserForm({
               <input
                 id="user-phone"
                 dir="ltr"
+                inputMode="tel"
+                placeholder={t('admin.phonePlaceholder')}
                 value={data.phone ?? ''}
                 onChange={(e) => value('phone', e.target.value)}
               />
@@ -870,6 +875,7 @@ export function Profile({ session, onReload }: { session: Session; onReload: () 
                 id="profile-email"
                 type="email"
                 dir="ltr"
+                placeholder={t('admin.emailPlaceholder')}
                 value={d.email ?? ''}
                 onChange={(e) => update('email', e.target.value)}
               />
@@ -878,6 +884,8 @@ export function Profile({ session, onReload }: { session: Session; onReload: () 
               <input
                 id="profile-phone"
                 dir="ltr"
+                inputMode="tel"
+                placeholder={t('admin.phonePlaceholder')}
                 value={d.phone ?? ''}
                 onChange={(e) => update('phone', e.target.value)}
               />

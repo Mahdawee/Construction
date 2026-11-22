@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } f
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowRight,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -23,6 +24,22 @@ import { query, useDebounce, useRemote, type Row } from './api';
 function DirChevron({ back }: { back: boolean }) {
   const Icon = back ? ChevronLeft : ChevronRight;
   return <Icon className="dir-arrow" size={16} />;
+}
+/**
+ * An arrow that carries a meaning rather than a direction, so the reading direction draws it.
+ *
+ * Every one of these was a fixed `ArrowLeft` (or `ArrowRight`), which is right in Dari and Pashto and
+ * wrong the moment the office switches to English: «How the trial works →» pointed left, and the way
+ * back to the workspace pointed forward. The glyph is only one part of the meaning here, so the two
+ * components below name the meaning — outward and back — and one CSS rule flips them in a
+ * left-to-right office. They are separate from `.dir-arrow` because that one is used for the pager's
+ * previous/next, which must not move with the language in the same way.
+ */
+export function OnwardArrow({ size = 17 }: { size?: number }) {
+  return <ArrowLeft className="onward-arrow" size={size} aria-hidden="true" />;
+}
+export function BackArrow({ size = 17 }: { size?: number }) {
+  return <ArrowRight className="back-arrow" size={size} aria-hidden="true" />;
 }
 export function Brand({ tiny = false }: { tiny?: boolean }) {
   const { t } = useI18n();
@@ -1218,7 +1235,8 @@ export function ExportLink({ href, label }: { href: string; label?: string }) {
   label ??= t('common.export');
   return (
     <a className="btn" href={href} download>
-      <ArrowLeft size={17} />
+      {/* An export goes outward, to a file: the arrow follows the reading direction like the rest. */}
+      <OnwardArrow />
       {tt(label)}
     </a>
   );

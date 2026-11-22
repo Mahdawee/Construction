@@ -20,13 +20,17 @@ import {
 
 interface PrefsApi {
   prefs: Preferences;
-  /** True once the office's stored copy has been read (or found to be unavailable). */
+  /** True once the first attempt to read the office's copy has finished (found or not). */
   restored: boolean;
   i18n: I18n;
   update: (patch: Partial<Preferences>) => void;
   reset: () => void;
   /** The last failed write of the settings, as a sentence key; empty when the last write landed. */
   saveError: string;
+  /** Read the office's copy again — call it when the reader signs in. */
+  restore: () => void;
+  /** Tell the provider that a session now exists (or ended), so it knows when the store is readable. */
+  onSession: (signedIn: boolean) => void;
 }
 
 const PrefsContext = createContext<PrefsApi>({
@@ -36,6 +40,8 @@ const PrefsContext = createContext<PrefsApi>({
   update: () => {},
   reset: () => {},
   saveError: '',
+  restore: () => {},
+  onSession: () => {},
 });
 export const usePrefs = () => useContext(PrefsContext);
 
@@ -63,6 +69,10 @@ const same = (a: Preferences, b: Preferences) =>
 export function PreferencesProvider({ children }: { children: ReactNode }) {
   const [prefs, setPrefs] = useState<Preferences>(readPreferences);
   const [restored, setRestored] = useState(false);
+  /** Bumped to read the office's copy again — after a sign-in the first attempt was refused. */
+  const [restoreTick, setRestoreTick] = useState(0);
+  /** Whether somebody is signed in, which is the one moment the store becomes readable. */
+  const [sessionSignedIn, setSignedIn] = useState(false);
   // The settings screen says «ذخیره شد» on its own; the provider's writes are the quiet ones. A
   // failed write was silent, so a setting the office kept failing to save looked saved until the
   // next window. The last failure is kept here and shown once, at the top of the settings page.
@@ -70,42 +80,73 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   // What the office store last held. Saving only when the value really differs keeps a plain page
   // load from writing the settings back to the database on every refresh.
   const stored = useRef<Preferences | null>(null);
-  // The window's storage is keyed by origin and a new profile starts empty, so the copy kept with
-  // the office is the authority: it is read once before the first paint and wins over the local one.
-  // A failed read (signed out, offline) simply leaves the local settings in place.
+  // The window's storage is keyed by origin and a new profile starts empty, so the copy kept with the
+  // office is the authority: it is read before the first paint and wins over the local one.
+  //
+  // Two facts, deliberately kept apart, because they are true at different moments:
+  //
+  //   `restored` — the first attempt has finished, whatever it found. The start page and the last page
+  //                are chosen once this is true, and they must not wait for a sign-in.
+  //   `synced`   — the office's copy is known, so writing ours cannot destroy it. Only a read that
+  //                actually reached the store sets this.
+  //
+  // They used to be one flag, and the first version returned a promise that never settled on 401, so
+  // on a fresh profile — the sign-in screen — it was false for the whole session. Two things followed:
+  // the office's settings were never read back after signing in, and every later change was skipped by
+  // the save effect, so the settings looked saved and were gone on the next window. Making one flag
+  // true on 401 instead would have been worse: the provider would then post a new profile's defaults
+  // over the office's settings before anyone had signed in.
+  const [synced, setSynced] = useState(false);
+  const restore = useCallback(() => setRestoreTick((n) => n + 1), []);
   useEffect(() => {
     let live = true;
-    const read = (): Promise<{ prefs: unknown } | null> =>
-      fetch('/api/prefs', { headers: { 'x-bonyaad-request': '1' } }).then((r) => {
-        // 401/503 just means nobody is signed in yet (or the licence is not active): wait for the
-        // screen that follows the sign-in instead of letting the local defaults overwrite the store.
-        if (r.status === 401 || r.status === 503) return new Promise(() => {});
-        return r.ok ? r.json() : null;
-      });
-    read()
+    fetch('/api/prefs', { headers: { 'x-bonyaad-request': '1' } })
+      .then((r) => {
+        if (!live) return null;
+        // Nobody is signed in yet, or the licence is locked: there is no copy to read, and no copy to
+        // write over either. The caller that signs in asks again (`restore`).
+        if (!r.ok) return null;
+        return r.json();
+      })
       .then((body) => {
+        if (!live) return;
         const saved = body?.prefs;
-        if (live && saved && typeof saved === 'object') {
+        if (saved && typeof saved === 'object') {
           const merged = { ...DEFAULTS, ...saved } as Preferences;
           apply(merged);
           writePreferences(merged);
-          stored.current = merged;
           setPrefs(merged);
         }
+        // What the store now holds: its own values, or nothing — in which case the local copy is about
+        // to become the store's, and `stored` stays null so that first write is not skipped as a
+        // no-change. Either way a later change may be written.
+        const office =
+          saved && typeof saved === 'object' ? ({ ...DEFAULTS, ...saved } as Preferences) : null;
+        stored.current = office && !same(office, prefs) ? office : stored.current;
+        setSynced(true);
       })
       .catch(() => {})
       .finally(() => live && setRestored(true));
     return () => {
       live = false;
     };
+  }, [restoreTick]);
+  // Signed in, the store can be read at last. This is what a fresh profile needs: the first attempt met
+  // the sign-in screen and was refused.
+  const onSession = useCallback((signedIn: boolean) => {
+    setSignedIn((was) => (was === signedIn ? was : signedIn));
   }, []);
+  useEffect(() => {
+    if (!sessionSignedIn) return;
+    restore();
+  }, [sessionSignedIn, restore]);
   useEffect(() => {
     apply(prefs);
     writePreferences(prefs);
-    // Before the restore finishes the local copy is all there is; posting it would overwrite the
-    // office's stored settings with a fresh profile's defaults. And a value the office already holds
-    // is not written again: only a real change is a save.
-    if (!restored || (stored.current && same(stored.current, prefs))) return;
+    // Before the store is known the local copy is all there is; posting it would overwrite the office's
+    // settings with a fresh profile's defaults. And a value the office already holds is not written
+    // again: only a real change is a save.
+    if (!synced || (stored.current && same(stored.current, prefs))) return;
     stored.current = prefs;
     fetch('/api/prefs', {
       method: 'PUT',
@@ -115,7 +156,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       .then((r) => (r.ok ? '' : 'save-failed'))
       .catch(() => 'save-failed')
       .then((failed) => setSaveError(failed));
-  }, [prefs, restored]);
+  }, [prefs, synced]);
   useEffect(() => {
     if (prefs.theme !== 'system' || !window.matchMedia) return;
     const media = window.matchMedia('(prefers-color-scheme: dark)');
@@ -133,7 +174,7 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   }, []);
   const i18n = useMemo(() => createI18n(prefs), [prefs]);
   return (
-    <PrefsContext.Provider value={{ prefs, restored, i18n, update, reset, saveError }}>
+    <PrefsContext.Provider value={{ prefs, restored, i18n, update, reset, saveError, restore, onSession }}>
       <I18nContext.Provider value={i18n}>{children}</I18nContext.Provider>
     </PrefsContext.Provider>
   );

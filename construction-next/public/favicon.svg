@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <!-- The tab icon, drawn for 16px rather than scaled down from the detailed mark.
+       At 16px the full drawing's outlines and windows are thinner than one pixel, so they smear into
+       a grey blob; this keeps the one thing that still reads at that size — the app's own stepped
+       skyline — and drops everything that cannot resolve. The towers share one mass so the shape
+       reads as a building rather than as a bar chart, and the colours are the mark's own, so the tab,
+       the taskbar and the sidebar are recognisably one product. -->
+  <rect width="512" height="512" rx="112" fill="#1b4e55"/>
+  <path d="M104 402V292h84v-72h92v104h76v78z" fill="#f3cf91"/>
+  <path d="M104 402h252v20H104z" fill="#f3cf91"/>
+</svg>
