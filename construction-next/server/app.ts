@@ -154,10 +154,13 @@ function workbookSheet(book: ExcelJS.stream.xlsx.WorkbookWriter, title: string, 
 }
 /** The columns a section exports: what the table shows, plus every field of its form. */
 function fieldsForExport(key: string, m: Module) {
+  // A retired field is not on the form, so its column holds a copy of what the one box wrote: an
+  // exported sheet with both columns carried the same sentence twice, under two headings that read as
+  // the same question. The sheet keeps the one the office sees; the database keeps both.
   return [
     ...new Set([
       ...m.columns,
-      ...m.fields.map((f) => f.key),
+      ...m.fields.filter((f) => !f.retired).map((f) => f.key),
       ...(m.fields.some((f) => f.key === 'currency') || key === 'payroll' ? ['currency'] : []),
     ]),
   ];
@@ -1253,13 +1256,10 @@ export async function buildApp(db: Database, opts: AppOptions) {
     const projectNames = new Map(
       p === 'all' ? (await visibleProjects(db, u)).map((x: Row) => [Number(x.id), String(x.name)]) : [],
     );
-    const columns = [
-      ...new Set([
-        ...m.columns,
-        ...m.fields.map((f) => f.key),
-        ...(m.fields.some((f) => f.key === 'currency') || key === 'payroll' ? ['currency'] : []),
-      ]),
-    ];
+    // The Excel sheet and the CSV file are one list of columns (`fieldsForExport`), so a column the
+    // sheet leaves out — a retired field — is left out of both. This handler kept its own copy of the
+    // list, and the copy still offered «ملاحظات» beside «شرح / تفصیل» with the same sentence in both.
+    const columns = fieldsForExport(key, m);
     filter(m, p, q, allowed); // Validate filters before sending download headers.
     // A sheet that spans the office must say which project each row belongs to. The merged list on
     // screen has a project column for exactly that reason, and the file it hands out had none: a

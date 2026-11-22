@@ -447,8 +447,17 @@ export async function generatePayroll(db: Database, user: Actor, q: Row, raw: un
       // This used to keep the old `paid_days` unconditionally, so a day marked absent after the first
       // payroll run never reached the money: a slip read «۳۰ روز حاضر» beside a wage for ۳۱, and the
       // `gross` was rebuilt from the same stale number, so the total did not move either.
+      //
+      // A *paid* day is a day present or a day on paid leave (the payroll's own «مرخصی» mark); an
+      // absence and a holiday are the two days that are not paid. `present_days` keeps its own
+      // meaning — the days the office marked present — so a printed slip still says what it always
+      // said. While the generator paid `present` only, a worker on approved paid leave lost a day's
+      // wage for a day they were entitled to: the one place attendance was *wrong* about money
+      // rather than silent.
       `WITH marks AS (
         SELECT employee_id,COUNT(*)::integer AS present FROM attendance WHERE project_id=$1 AND entry_date BETWEEN $2 AND $3 AND status='present' GROUP BY employee_id
+      ), paid_marks AS (
+        SELECT employee_id,COUNT(*)::integer AS paid FROM attendance WHERE project_id=$1 AND entry_date BETWEEN $2 AND $3 AND status IN ('present','leave') GROUP BY employee_id
       ), paid_in_month AS (
         -- Money a worker has already received this month, read from the one ledger: an advance paid into
         -- their account, or a wage posted straight to the person as an expense. Both are already in
@@ -464,10 +473,13 @@ export async function generatePayroll(db: Database, user: Actor, q: Row, raw: un
         -- for the days they worked, with their last month cut at their leaving date. Reading only
         -- 'active' gave a December slip to everybody hired the following spring, and dropped the
         -- final month of everyone who had left — the one payslip an office is sure to look for.
-        SELECT e.id,e.salary,e.currency,coalesce(m.present,0) AS present,coalesce(a.amount,0) AS advance,
+        SELECT e.id,e.salary,e.currency,coalesce(m.present,0) AS present,coalesce(pm.paid,0) AS paid,
+          coalesce(a.amount,0) AS advance,
           GREATEST($2::date,COALESCE(e.hire_date,$2::date)) AS first_day,
           LEAST($3::date,COALESCE(e.termination_date,$3::date)) AS last_day
-        FROM employees e LEFT JOIN marks m ON m.employee_id=e.id LEFT JOIN paid_in_month a ON a.account_id=e.account_id AND a.currency=e.currency
+        FROM employees e LEFT JOIN marks m ON m.employee_id=e.id
+          LEFT JOIN paid_marks pm ON pm.employee_id=e.id
+          LEFT JOIN paid_in_month a ON a.account_id=e.account_id AND a.currency=e.currency
         WHERE e.project_id=$1 AND e.archived_at IS NULL
           -- A staff row saved before the hire date was required has no date to compare: it is paid
           -- as it always was, rather than silently dropped from every month.
@@ -475,9 +487,9 @@ export async function generatePayroll(db: Database, user: Actor, q: Row, raw: un
           AND (e.termination_date IS NULL OR e.termination_date >= $2::date)
       ), published AS (
         INSERT INTO payroll(project_id,employee_id,pay_month,present_days,paid_days,salary,gross,advance,net,currency,created_by)
-        SELECT $1,id,$4,LEAST(present,last_day-first_day+1),LEAST(present,last_day-first_day+1),salary,
-          round(salary::numeric*LEAST(present,last_day-first_day+1)/$5::integer)::bigint,advance,
-          round(salary::numeric*LEAST(present,last_day-first_day+1)/$5::integer)::bigint-advance,currency,$6 FROM employees_in_month
+        SELECT $1,id,$4,LEAST(present,last_day-first_day+1),LEAST(paid,last_day-first_day+1),salary,
+          round(salary::numeric*LEAST(paid,last_day-first_day+1)/$5::integer)::bigint,advance,
+          round(salary::numeric*LEAST(paid,last_day-first_day+1)/$5::integer)::bigint-advance,currency,$6 FROM employees_in_month
         ON CONFLICT(project_id,employee_id,pay_month) DO UPDATE SET
           present_days=excluded.present_days,
           salary=excluded.salary,

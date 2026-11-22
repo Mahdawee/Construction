@@ -598,14 +598,20 @@ export async function fillSmokeOffice(
       if (month > monthOf(todayIso)) continue;
       const length = daysInMonth(month);
       await sql.query(
+        // A paid day is a day present or a day on paid leave, exactly as `generatePayroll` counts it:
+        // a simulated month whose figures disagree with the generator's would fail the checks that
+        // expect the two to be one rule.
         `WITH marks AS (
-           SELECT employee_id,COUNT(*)::integer AS present FROM attendance
-           WHERE project_id=$1 AND entry_date BETWEEN $2 AND $3 AND status='present' GROUP BY employee_id
+           SELECT employee_id,COUNT(*) FILTER (WHERE status='present')::integer AS present,
+                  COUNT(*) FILTER (WHERE status IN ('present','leave'))::integer AS paid
+             FROM attendance
+           WHERE project_id=$1 AND entry_date BETWEEN $2 AND $3 AND status IN ('present','leave')
+           GROUP BY employee_id
          )
          INSERT INTO payroll(project_id,employee_id,pay_month,present_days,paid_days,salary,gross,advance,net,currency,created_by)
-         SELECT $1,e.id,$4,COALESCE(m.present,0),COALESCE(m.present,0),e.salary,
-                round(e.salary::numeric*COALESCE(m.present,0)/$5::integer)::bigint,0,
-                round(e.salary::numeric*COALESCE(m.present,0)/$5::integer)::bigint,e.currency,$6
+         SELECT $1,e.id,$4,COALESCE(m.present,0),COALESCE(m.paid,0),e.salary,
+                round(e.salary::numeric*COALESCE(m.paid,0)/$5::integer)::bigint,0,
+                round(e.salary::numeric*COALESCE(m.paid,0)/$5::integer)::bigint,e.currency,$6
          FROM employees e LEFT JOIN marks m ON m.employee_id=e.id
          -- Who was employed in this month, by date: someone hired afterwards is not on it, and someone
          -- who left during it still is, with the marks they actually worked.

@@ -82,6 +82,23 @@ export interface Field {
   refFilter?: string;
   initial?: string | boolean;
   wide?: boolean;
+  /**
+   * A field the form no longer shows.
+   *
+   * The office asked for one explanation box per form instead of two («شرح / تفصیل» and «ملاحظات»),
+   * and documents already saved carry text in the column that is being retired. Deleting the column
+   * would delete that text; hiding it without saying so would hide it silently. A retired field is
+   * still part of the module — the record's detail sheet, the search and the audit log still read it
+   * — but the form does not offer it and a save never writes over it.
+   */
+  retired?: boolean;
+  /**
+   * Another column of the same row that the one form box writes as well.
+   *
+   * The kept box writes both columns, so what the office types there is found by the searches and the
+   * printed sheets that read the old one. Emptying the box empties both.
+   */
+  mirror?: string;
 }
 export interface Module {
   table: string;
@@ -134,8 +151,35 @@ const ref = (key: string, label: string, name: string, required = false, refFilt
 });
 const enabled = (label = 'فعال'): Field => ({ key: 'active', type: 'bool', label, initial: true });
 const cash = pick('currency', 'واحد پولی', currencies, 'AFN');
-const notes = area('notes', 'ملاحظات');
+// One explanation box per form.
+//
+// Reza's reading is right: «شرح / تفصیل» and «ملاحظات» are asked of the reader as one question, and the
+// office filled one and left the other — the same document explained twice, or not at all. Every form
+// now offers **«شرح / تفصیل»** only. Its column stays the primary one (`description`, which the ledger
+// lines of receipts and expenses are written from and the settlement statement prints), and where the
+// module also had a `notes` column the box writes both: the text is still found by the searches and
+// the print sheets that read `notes`, and a document already saved with only a note keeps its text
+// (it is shown on the record's detail sheet, and the next save carries it into the box).
+//
+// The second column is not dropped from the database: nothing that was written is lost, and a printed
+// document from before this change still prints what it printed then.
 const desc = area('description', 'شرح / تفصیل');
+/**
+ * The one explanation box of a section whose column is called `notes`.
+ *
+ * The label is «شرح / تفصیل» everywhere, so the office reads the same question on every form. The
+ * column keeps its own name in the database — nothing that was written is renamed — and the detail
+ * sheet, the printed document and the exported sheet carry it under the one label.
+ */
+const notes = area('notes', 'شرح / تفصیل');
+/**
+ * The retired «ملاحظات» of a module whose one box is «شرح / تفصیل» and whose other column is `notes`.
+ *
+ * It keeps its own label because it is still its own column — the export leaves it out (see
+ * `fieldsForExport`) so a sheet has one explanation column, not two with the same words in them.
+ */
+const mirrored = (): Field => ({ ...area('notes', 'ملاحظات'), retired: true });
+
 const entry = date('entry_date', 'تاریخ', true);
 const doc = text('doc_no', 'نمبر سند');
 const amount = num('amount', 'مبلغ', 'money', true);
@@ -172,8 +216,8 @@ export const modules: Record<string, Module> = {
       num('exchange_rate', 'نرخ تبدیل', 'rate'),
       pick('equivalent_currency', 'واحد پولی معادل', currencies, undefined, false),
       num('equivalent_amount', 'مبلغ معادل'),
-      desc,
-      notes,
+      { ...desc, mirror: 'notes' },
+      mirrored(),
     ],
     columns: ['doc_no', 'entry_date', 'account_id', 'sender', 'receiver', 'amount', 'equivalent_amount'],
     search: ['doc_no', 'sender', 'receiver', 'transfer_no', 'description'],
@@ -207,8 +251,8 @@ export const modules: Record<string, Module> = {
       ),
       amount,
       cash,
-      desc,
-      notes,
+      { ...desc, mirror: 'notes' },
+      mirrored(),
     ],
     columns: [
       'doc_no',
@@ -285,8 +329,8 @@ export const modules: Record<string, Module> = {
       text('location', 'موقعیت'),
       amount,
       cash,
-      desc,
-      notes,
+      { ...desc, mirror: 'notes' },
+      mirrored(),
     ],
     columns: ['doc_no', 'entry_date', 'sarafi_id', 'submitter', 'receiver', 'amount'],
     search: ['doc_no', 'submitter', 'receiver', 'description'],
@@ -420,8 +464,8 @@ export const modules: Record<string, Module> = {
       num('unit_price', 'فی واحد'),
       { ...amount, required: false },
       cash,
-      desc,
-      notes,
+      { ...desc, mirror: 'notes' },
+      mirrored(),
     ],
     columns: ['entry_date', 'contract_id', 'kind', 'description', 'quantity', 'amount'],
     search: ['description', 'notes'],

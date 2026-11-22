@@ -1737,6 +1737,20 @@ td .money small {
   padding: 12px 14px;
   border-bottom: 1px solid var(--line);
 }
+/* The payroll rule, on the line its button is on: a sentence, not a banner. */
+.payroll-rule {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  max-inline-size: 62ch;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.payroll-rule svg {
+  flex: none;
+  color: var(--teal);
+}
 .list-dates {
   justify-content: flex-start;
   align-items: flex-end;
@@ -4612,6 +4626,72 @@ td .date-stack {
 .attendance-page .attendance-panel {
   padding-bottom: 8px;
 }
+/* ── Attendance toolbar ───────────────────────────────────────────────────────────────────────
+   The mode, the month (or the day), and what can be done to the whole sheet, on one line.
+
+   The row used to be the shared `.tool-row`: `space-between` put the two halves at opposite ends,
+   and the date field inside the second half was a caption stacked over a box — 67px tall beside a
+   39px segment control, so the controls stood at three heights and the row grew to 92px on a wide
+   desk. Nothing was aligned to anything. Here the halves stay at the two ends (the mode on the side
+   the reader starts from, the month and the actions on the other), but every child is centred on
+   one baseline and the field's caption is drawn as a word on the same line instead of above it. */
+.att-tools {
+  justify-content: flex-start;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 12px 14px;
+}
+.att-tools-label {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+}
+/* The caption is written in the row, so the field itself is one box on the line: no label above it,
+   and no gap left where a label would have been. */
+.att-tools .date-field-wrap {
+  flex: 0 1 230px;
+  min-inline-size: 0;
+  gap: 0;
+}
+.att-tools .date-caption {
+  display: none;
+}
+.att-tools .date-field input {
+  min-height: 40px;
+}
+.att-tools-end {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-inline-start: auto;
+}
+/* On a narrow desk the words in front of the field are the first thing to go: the field already says
+   which month it is, and this label is only there to place it in the line. Taking it out keeps the
+   whole toolbar on one row down to 768px instead of wrapping the buttons onto a second one. */
+@media (max-width: 1150px) {
+  .att-tools-label {
+    display: none;
+  }
+}
+/* The sub-bar under the toolbar: the hint on one side and the key on the other, so the grid below
+   starts on a clean line rather than after two ragged paragraphs. */
+.att-subbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 9px 16px 4px;
+  border-bottom: 1px solid var(--line);
+}
+.attendance-page .att-note {
+  margin: 0;
+}
+.attendance-page .att-note-dirty {
+  padding: 8px 16px 0;
+}
 /* The project in a merged day table: the person is the row, the project is a quiet note beside it. */
 .muted-cell {
   color: var(--muted);
@@ -4622,8 +4702,20 @@ td .date-stack {
   margin: 0 16px 8px;
   font-size: 12px;
 }
+/* The grid takes the panel's whole width. The panel itself is a card inset from the page, so the
+   wrap is flush with it and the grid's own border is the card's edge. Four pixels of padding here
+   used to leave a strip of card on one side of the table and none on the other, which read as a
+   table that had been nudged sideways. */
 .att-grid-wrap {
-  padding: 0 4px 6px;
+  padding: 0 0 6px;
+}
+/* The day screen's note, written in the row it belongs to: the column had no input, so it only ever
+   echoed a note another path had put there. It is a compact field, not a form control on its own. */
+.att-note-input {
+  inline-size: 100%;
+  min-block-size: 32px;
+  padding: 5px 9px;
+  font-size: 12px;
 }
 .att-grid {
   border-collapse: separate;
@@ -4637,7 +4729,12 @@ td .date-stack {
      rather than sized by their widest cell. */
   table-layout: fixed;
   inline-size: 100%;
-  max-inline-size: 1500px;
+  /* At a very wide desk the month does not need more than this to stay readable, but it was capped
+     at 1500px while its panel went on to 1528px — 28px of bare card beside a table that was
+     supposed to fill it. The cap is a share of the panel, not a number: it fills every desk up to
+     the point where a day column would be wider than it needs to be, and it is never narrower than
+     the panel's own padding allows. */
+  max-inline-size: none;
   min-inline-size: min(100%, 700px);
 }
 .att-grid th,
@@ -4645,7 +4742,17 @@ td .date-stack {
   padding: 0;
   border-bottom: 1px solid var(--line);
 }
+/* A body cell clips too: the total column is 9px wide on a 1280px desk when the page is in English,
+   and a figure that does not fit must ellipsis rather than widen the table past its panel. */
+.att-grid tbody td {
+  overflow: hidden;
+}
+/* A header cell holds only its number and its weekday short form, and both ellipsis: the cell clips
+   its own overflow so a long label can never widen the fixed layout. In English the total column is
+   «Present» at 7px wide, and a `th` that does not clip makes the whole table 38px wider than its
+   panel — the side-scroll the office asked never to see again. */
 .att-grid thead th {
+  overflow: hidden;
   position: sticky;
   top: 0;
   z-index: 2;
@@ -4795,6 +4902,30 @@ td .date-stack {
 .att-grid .friday {
   background: color-mix(in srgb, var(--accent) 5%, transparent);
 }
+/* A Friday nobody has marked: the mark of a rest day, drawn hollow so a *default* is never mistaken
+   for a recorded holiday. A saved holiday is a solid purple square; this is its outline. */
+/* `display` is set here because an empty cell's mark is deliberately hidden
+   (`.att-cell.att-blank i`): the default is a mark drawn *on* an empty cell, so it has to be shown
+   again by this rule, which comes after it. */
+.att-grid .att-cell.att-friday i,
+.att-pill.att-friday i {
+  display: block;
+  background: transparent;
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, #7c6bb0 75%, transparent);
+}
+.att-grid .att-cell.att-friday:hover i {
+  background: color-mix(in srgb, #7c6bb0 30%, transparent);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, #7c6bb0 70%, transparent);
+}
+/* Today's column, in the header and down the grid: the office opens this screen to mark today, and
+   finding the column by counting from the first of the month is work the screen can do instead. */
+.att-grid thead th.today {
+  color: var(--teal);
+  box-shadow: inset 0 -2px 0 var(--teal);
+}
+.att-grid .att-cell.today {
+  background: color-mix(in srgb, var(--teal) 7%, transparent);
+}
 .att-grid tbody tr:hover .att-name {
   background: color-mix(in srgb, var(--accent) 6%, var(--surface));
 }
@@ -4867,6 +4998,11 @@ td .date-stack {
 }
 .att-tools-legend i.att-blank {
   border: 1px dashed color-mix(in srgb, var(--muted) 45%, transparent);
+  background: transparent;
+}
+/* The Friday default borrows the holiday's outline, so the key and the grid say the same thing. */
+.att-tools-legend i.att-friday-default {
+  border: 2px solid color-mix(in srgb, #7c6bb0 60%, transparent);
   background: transparent;
 }
 
@@ -5498,6 +5634,14 @@ thead th {
   :root[dir='ltr'] td {
     padding-inline: 6px;
   }
+}
+/* The attendance grid's last column is «حاضر» — a figure, not a row of buttons — so the 1% shrink that
+   serves the ledgers does not apply to it. Left at 1% in English it was 10px wide and its heading
+   «Present» was clipped to «P»; it keeps the same floor the right-to-left layout gives it. */
+:root[dir='ltr'] .att-grid th:last-child,
+:root[dir='ltr'] .att-grid td:last-child {
+  inline-size: 56px;
+  min-inline-size: 56px;
 }
 :root[dir='ltr'] td:last-child .row-actions {
   /* Two per line, never three: the column is only as wide as its content needs, and below 72px it

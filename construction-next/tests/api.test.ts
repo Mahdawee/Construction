@@ -925,6 +925,42 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       },
     );
 
+    await t.test('the one explanation box writes both columns, and a Friday mark is a mark', async () => {
+      // «در تمام فورم‌ها … فقط یکی شان را بگذار». The form now offers «شرح / تفصیل» only, and the box
+      // writes `notes` as well: the searches and the printed settlement line read `notes`, so the
+      // sentence has to be in both. These are the two ways a merge like this loses a document —
+      // a save that stops writing the old column, and one that keeps a stale value in it.
+      const acc = await post('kahta', { name: 'حساب شرح آزمون', kind: 'S' });
+      const sent = 'کارکرد دیوار غربی';
+      const doc = await post('receipts', {
+        entry_date: date,
+        sender: 'صرافی اعتبار',
+        receiver: 'دفتر',
+        account_id: acc.id,
+        amount: '1200',
+        currency: 'AFN',
+        description: sent,
+        notes: sent,
+      });
+      assert.equal(doc.description, sent);
+      assert.equal(doc.notes, sent, 'the retired column was not written by the one box');
+      // A later save that never names the second column keeps it in step with the first.
+      const edited = await patch('receipts', doc, { description: 'کارکرد دیوار شرقی' });
+      assert.equal(edited.notes, 'کارکرد دیوار شرقی');
+      // Emptying the box empties both — the office deleted the explanation, not one copy of it.
+      const blank = await patch('receipts', edited, { description: '' });
+      assert.equal(blank.description, null);
+      assert.equal(blank.notes, null);
+      // The exported sheet carries one explanation column, not two with the same sentence in
+      // them: the retired column is left out of the file (`fieldsForExport` in `server/app.ts`).
+      const csv = (await send('GET', `/api/export-csv/receipts?project=${p1}`, admin)).rawPayload.toString(
+        'utf8',
+      );
+      const header = csv.split('\r\n')[0];
+      assert.match(header, /شرح \/ تفصیل/);
+      assert.doesNotMatch(header, /ملاحظات/, 'the sheet still offers the retired column');
+    });
+
     await t.test('a list can span the projects the reader sees, and never anyone else’s', async () => {
       // The dashboard counts pending bills across the whole office, so the page it links to must be
       // able to list the same set — otherwise the number clicked and the rows shown disagree.
@@ -1544,6 +1580,30 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         slip = await readSlip();
         assert.equal(slip.present_days, 30);
         assert.equal(slip.paid_days, 30, 'the wage follows the attendance');
+        assert.equal(slip.gross, '3000000');
+
+        // Paid leave is paid, an absence is not: the two are different days on the grid and must be
+        // different days on the wage. The generator used to count only «حاضر», so a worker on
+        // approved leave lost the day's pay for a day they were entitled to.
+        const versionOf = async (day: number) => {
+          const [row] = await db.query<{ version: number }>(
+            'SELECT version FROM attendance WHERE employee_id=$1 AND entry_date=$2',
+            [person.id, `${month}-${String(day).padStart(2, '0')}`],
+          );
+          return row.version;
+        };
+        await marks('holiday', await versionOf(30), `${month}-30`);
+        await json('POST', `/api/payroll/generate?project=${p1}`, 200, admin, { month });
+        slip = await readSlip();
+        assert.equal(slip.present_days, 29, 'the present count still counts only what was present');
+        assert.equal(slip.paid_days, 29, 'a rest day nobody worked is not a day of wage');
+        assert.equal(slip.gross, '2900000');
+        // Paid leave *is* paid: same absence from the «حاضر» column, different money.
+        await marks('leave', await versionOf(30), `${month}-30`);
+        await json('POST', `/api/payroll/generate?project=${p1}`, 200, admin, { month });
+        slip = await readSlip();
+        assert.equal(slip.present_days, 29, 'a paid leave day is still not a present day');
+        assert.equal(slip.paid_days, 30, 'a day of paid leave is a paid day');
         assert.equal(slip.gross, '3000000');
 
         // A day count the office typed by hand is not overwritten by the next run.

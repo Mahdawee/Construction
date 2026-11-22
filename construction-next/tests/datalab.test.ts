@@ -140,8 +140,8 @@ test('the sample office covers every section, and the lists are long enough to p
       WHERE net <> gross - deductions - tax - advance + additions + topup`,
   );
   assert.equal(wrongNet.n, 0, 'net is gross less deductions and plus additions');
-  // And the slips must follow the attendance: a worker marked present on n days in a month has a slip
-  // for n days. Two legitimate exceptions, both of which the generator is supposed to make, so the
+  // And the slips must follow the attendance: a worker marked present — or on paid leave — on n days in
+  // a month has a slip for n days. Two legitimate exceptions, both of which the generator is supposed to make, so the
   // query allows exactly those and nothing else:
   //   • someone hired mid-month is not paid for the days before they started;
   //   • someone who has left is not paid past their last day.
@@ -150,7 +150,7 @@ test('the sample office covers every section, and the lists are long enough to p
        JOIN employees e ON e.id = p.employee_id
       WHERE p.paid_days <> LEAST(
               (SELECT COUNT(*) FROM attendance a
-                WHERE a.employee_id = p.employee_id AND a.status='present'
+                WHERE a.employee_id = p.employee_id AND a.status IN ('present','leave')
                   AND to_char(a.entry_date,'YYYY-MM') = p.pay_month),
               -- The days of the month that fall inside the person's employment.
               (SELECT COUNT(*) FROM generate_series(

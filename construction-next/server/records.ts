@@ -769,12 +769,20 @@ export async function recordSave(
       return fail(409, 'رکورد تغییر کرده است؛ آن را دوباره باز کنید.');
     const data: Row = {};
     for (const f of m.fields) {
+      // A retired field is not on the form, so its column is never written from a save: the value a
+      // document already holds stays exactly as it was, and the box that replaced it writes it (see
+      // `mirror` below). Keeping it out of the row also keeps it out of the UPDATE.
+      if (f.retired) continue;
       data[f.key] = Object.hasOwn(input, f.key)
         ? readField(f, input[f.key])
         : before
           ? before[f.key]
           : readField(f, f.initial ?? null);
     }
+    // The one explanation box writes both columns. The value it holds is the box's own, so a document
+    // whose text was in the retired column is carried into the one the office now sees — including
+    // when the box comes back empty, which empties both on purpose.
+    for (const f of m.fields) if (f.mirror) data[f.mirror] = data[f.key];
     if (key === 'contracts') {
       if (data.party_type === 'customer') {
         data.account_id = null;

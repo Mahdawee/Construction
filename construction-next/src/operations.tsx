@@ -8,6 +8,7 @@ import {
   Download,
   FileText,
   Layers,
+  Moon,
   Printer,
   Save,
   Truck,
@@ -58,7 +59,12 @@ const nextMark = (current: string | null | undefined) => {
   const i = order.indexOf(current);
   return i === -1 || i === order.length - 1 ? null : order[i + 1];
 };
-type Cell = { status: string | null; version: number | null };
+type Cell = {
+  status: string | null;
+  version: number | null;
+  /** The day's own note. The day screen edits it; the month grid leaves it as the record has it. */
+  notes?: string | null;
+};
 type Grid = {
   mode: string;
   /** The grid covers every project the reader may open: a report, not a place to mark people. */
@@ -142,6 +148,25 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
     row.versions?.[day] ??
     (mode === 'day' ? (row.version ?? null) : null);
   const setMark = (row: Row, day: string, status: string | null) => setCell(row, day, status);
+  /**
+   * The note the day screen shows for one row: what this session typed, else what the day record
+   * carries.
+   *
+   * The day table has always had a «یادداشت» column and the server has always accepted a note with a
+   * mark, but nothing on the screen could write one — the column only ever echoed a note that had
+   * been put there by another path, so it read as a broken field. Writing it here goes through the
+   * same cell the mark does, so one save carries both and the version lock covers both.
+   */
+  const noteOf = (row: Row, day: string) => {
+    const edit = edits[`${row.kind}:${row.id}:${day}`];
+    return edit && edit.notes !== undefined ? (edit.notes ?? '') : String(row.notes ?? '');
+  };
+  const setNote = (row: Row, day: string, notes: string) =>
+    setEdits((old) => {
+      const next = { ...old };
+      write(next, row, day, markOf(row, day), notes);
+      return next;
+    });
   const cycle = (row: Row, day: string) => setMark(row, day, nextMark(markOf(row, day)));
   const backwards = (row: Row, day: string) => {
     const order = ['present', 'absent', 'leave', 'holiday'];
@@ -157,12 +182,27 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
    * that was never recorded (it asks for the row to be active and present, and a fresh cell carries
    * no version), so sending those at all was one refused save for a grid with nothing to change.
    */
-  const write = (next: Record<string, Cell>, row: Row, day: string, status: string | null) => {
+  const write = (
+    next: Record<string, Cell>,
+    row: Row,
+    day: string,
+    status: string | null,
+    notes?: string,
+  ) => {
     const key = `${row.kind}:${row.id}:${day}`;
+    const kept = status === recorded(row, day);
     // A cell put back to what the server already holds is no longer an edit — and an empty cell set
-    // to empty is not one either, whatever the screen says.
-    if (status === recorded(row, day)) delete next[key];
-    else next[key] = { status, version: versionOf(row, day) };
+    // to empty is not one either, whatever the screen says. A note is an edit of its own: changing it
+    // without touching the mark still has to reach the server.
+    const field = notes === undefined ? undefined : notes;
+    const sameNote = field === undefined || field === String(row.notes ?? '');
+    if (kept && sameNote) delete next[key];
+    else
+      next[key] = {
+        status,
+        version: versionOf(row, day),
+        ...(field === undefined ? {} : { notes: field }),
+      };
   };
   const setCell = (row: Row, day: string, status: string | null) =>
     setEdits((old) => {
@@ -192,7 +232,16 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
     try {
       const cells = Object.entries(edits).map(([key, cell]) => {
         const [kind, id, day] = key.split(':');
-        return { kind, id, status: cell.status, date: day, version: cell.version };
+        return {
+          kind,
+          id,
+          status: cell.status,
+          date: day,
+          version: cell.version,
+          // Only a cell the day screen touched carries a note; the month grid's cells leave the
+          // record's own note alone (`undefined`, not `null`, which the server reads as "clear it").
+          ...(cell.notes === undefined ? {} : { notes: cell.notes || null }),
+        };
       });
       const data = await api<{ saved: number; cleared: number }>(
         '/api/attendance' + query({ project: single }),
@@ -216,6 +265,13 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
   };
   const days = mode === 'month' ? (r.data?.days ?? []) : [];
   const everyone = [...(r.data?.rows ?? []), ...(r.data?.machines ?? [])];
+  // Friday is the office's rest day, so a Friday nobody has marked reads as «رخصتی» — the same mark
+  // the office gives it when it does mark it (the seed and the smoke run both write `holiday` on
+  // Fridays). It is a *default*, not a record: it is drawn hollow, it is never pushed into `edits`,
+  // and «رخصت جمعه» is the one deliberate button that writes it into the month. Showing it without
+  // saving it keeps the wage honest too — an unrecorded day and a holiday are both "not present".
+  const fridays = days.filter((d) => d.weekday === 5).map((d) => d.date);
+  const todayIso = today();
   return (
     <main className="page attendance-page">
       <PageTitle
@@ -300,35 +356,56 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
             </Dialog>
           )}
           <section className="panel listing attendance-panel">
-            <div className="tool-row">
-              <div className="segments">
+            {/* One line, read from the start of the page: the mode, then the month or the day it
+                covers, then what can be done to the whole sheet. It used to be a `.tool-row`
+                split by `space-between` with a stacked date field inside it, so the picker, its
+                caption and the buttons stood at three different heights and the row grew to
+                ninety pixels on a wide desk. The caption is now the picker's own «aria-label» and
+                is written in the toolbar as a word, so every control in the line is 40px tall and
+                sits on one baseline. */}
+            <div className="tool-row att-tools">
+              <div className="segments" role="group" aria-label={t('ops.attendanceMode')}>
                 <button
                   className={mode === 'day' ? 'on' : ''}
+                  aria-pressed={mode === 'day'}
                   onClick={() => ask(() => relayout(() => setMode('day')))}
                 >
                   {t('ops.daily')}
                 </button>
                 <button
                   className={mode === 'month' ? 'on' : ''}
+                  aria-pressed={mode === 'month'}
                   onClick={() => ask(() => relayout(() => setMode('month')))}
                 >
                   {t('ops.monthly')}
                 </button>
               </div>
-              <div className="row-actions">
-                {mode === 'day' ? (
-                  <DatePicker
-                    label={t('ops.attendanceDate')}
-                    value={date}
-                    onChange={(v) => ask(() => relayout(() => setDate(v)))}
-                  />
-                ) : (
-                  <DatePicker
-                    mode="month"
-                    label={t('ops.attendanceMonth')}
-                    value={month}
-                    onChange={(v) => ask(() => relayout(() => setMonth(v)))}
-                  />
+              <span className="att-tools-label" aria-hidden="true">
+                {mode === 'day' ? t('ops.attendanceDate') : t('ops.attendanceMonth')}
+              </span>
+              {mode === 'day' ? (
+                <DatePicker
+                  label={t('ops.attendanceDate')}
+                  value={date}
+                  onChange={(v) => ask(() => relayout(() => setDate(v)))}
+                />
+              ) : (
+                <DatePicker
+                  mode="month"
+                  label={t('ops.attendanceMonth')}
+                  value={month}
+                  onChange={(v) => ask(() => relayout(() => setMonth(v)))}
+                />
+              )}
+              <div className="att-tools-end">
+                {editable && everyone.length > 0 && mode === 'month' && fridays.length > 0 && (
+                  <button
+                    className="btn compact"
+                    title={t('ops.fridayHint')}
+                    onClick={() => fill(everyone, fridays, 'holiday')}
+                  >
+                    <Moon size={16} /> {t('ops.fridayHoliday')}
+                  </button>
                 )}
                 {editable && everyone.length > 0 && (
                   <button
@@ -348,9 +425,9 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
               </div>
             </div>
             {mode === 'month' && (
-              <>
+              <div className="att-subbar">
                 <p className="muted att-note">{t('ops.gridHint')}</p>
-                <div className="att-tools-legend" aria-label={t('ops.status')}>
+                <div className="att-tools-legend" role="group" aria-label={t('ops.status')}>
                   {marks.map(([key, label]) => (
                     <span key={key}>
                       <i className={markTone[key] ?? ''} />
@@ -361,11 +438,17 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
                     <i className="att-blank" />
                     {t('ops.notRecorded')}
                   </span>
+                  {/* The Friday default is its own key in the legend: a hollow purple square is a
+                      Friday nobody has marked yet, and it must not be read as a saved holiday. */}
+                  <span className="att-legend-friday" title={t('ops.fridayHint')}>
+                    <i className="att-friday-default" />
+                    {t('ops.fridayDefault')}
+                  </span>
                 </div>
-              </>
+              </div>
             )}
             {dirty && (
-              <p className="muted att-note">
+              <p className="muted att-note att-note-dirty" role="status">
                 {t('ops.unsavedEdits')
                   .replace('{n}', i18n.n(Object.keys(edits).length))
                   .replace('{c}', i18n.n(clearedEdits))}
@@ -449,7 +532,21 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
                             <>{t('ops.notRecorded')}</>
                           )}
                         </td>
-                        <td>{p.notes || '—'}</td>
+                        <td>
+                          {editable ? (
+                            <input
+                              className="att-note-input"
+                              type="text"
+                              maxLength={500}
+                              aria-label={`${t('ops.note')} ${p.name}`}
+                              placeholder={t('ops.notePlaceholder')}
+                              value={noteOf(p, date)}
+                              onChange={(e) => setNote(p, date, e.target.value)}
+                            />
+                          ) : (
+                            p.notes || '—'
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -465,8 +562,12 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
                       {days.map((d) => (
                         <th
                           key={d.date}
-                          className={'att-day' + (d.weekday === 5 ? ' friday' : '')}
-                          title={d.date}
+                          className={
+                            'att-day' +
+                            (d.weekday === 5 ? ' friday' : '') +
+                            (d.date === todayIso ? ' today' : '')
+                          }
+                          title={`${d.date} · ${t(`ops.weekday.${d.weekday}` as Key)}`}
                         >
                           <span className="att-day-num">{i18n.n(Number(d.date.slice(8, 10)))}</span>
                           {/* The weekday is three letters — «یک» — and at 1024px a day column is
@@ -476,7 +577,9 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
                           <small>{weekdayShort(t(`ops.weekday.${d.weekday}` as Key))}</small>
                         </th>
                       ))}
-                      <th className="att-total">{t('ops.present')}</th>
+                      <th className="att-total" title={t('ops.presentHint')}>
+                        {t('ops.present')}
+                      </th>
                     </tr>
                   </thead>
                   <tbody>
@@ -495,6 +598,7 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
                         days={days}
                         merged={merged}
                         editable={editable}
+                        todayIso={todayIso}
                         markOf={markOf}
                         cycle={cycle}
                         backwards={backwards}
@@ -522,6 +626,7 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
                         days={days}
                         merged={merged}
                         editable={editable}
+                        todayIso={todayIso}
                         markOf={markOf}
                         cycle={cycle}
                         backwards={backwards}
@@ -555,6 +660,7 @@ function AttendanceRow({
   days,
   merged,
   editable,
+  todayIso,
   markOf,
   cycle,
   backwards,
@@ -564,13 +670,19 @@ function AttendanceRow({
   days: { date: string; weekday: number }[];
   merged: boolean;
   editable: boolean;
+  /** The office's day, drawn as a line down the grid so «today» is found without counting. */
+  todayIso: string;
   markOf: (row: Row, day: string) => string | null;
   cycle: (row: Row, day: string) => void;
   backwards: (row: Row, day: string) => void;
   fillRow: (status: string | null) => void;
 }) {
   const { t, tt } = useI18n();
+  // «حاضر» in the total is the days the office recorded as present — the same number the payroll
+  // reads. A Friday default is not one of them, and neither is an unmarked day.
   const present = days.filter((d) => markOf(row, d.date) === 'present').length;
+  const label = (mark: string | null) =>
+    mark ? tt(marks.find(([m]) => m === mark)?.[1] ?? mark) : t('ops.notRecorded');
   return (
     <tr>
       {merged && (
@@ -596,7 +708,12 @@ function AttendanceRow({
       </td>
       {days.map((d) => {
         const mark = markOf(row, d.date);
-        const label = mark ? tt(marks.find(([m]) => m === mark)?.[1] ?? mark) : t('ops.notRecorded');
+        // A Friday nobody has marked reads as «رخصتی» — it is the office's rest day — but it is drawn
+        // hollow, with a dashed edge, and it is *not* in `edits`: nothing is saved until the office
+        // presses «رخصت جمعه» or marks the cell itself. That keeps a month save from writing thirty
+        // phantom rows and keeps an unmarked day out of the record.
+        const fridayDefault = !mark && d.weekday === 5;
+        const text = fridayDefault ? t('ops.fridayDefault') : label(mark);
         return (
           <td
             key={d.date}
@@ -604,7 +721,9 @@ function AttendanceRow({
               'att-cell' +
               // `att-blank`, not `empty`: the shared `.empty` class is the empty-state block's own.
               (mark ? ` ${markTone[mark] ?? ''}` : ' att-blank') +
-              (d.weekday === 5 ? ' friday' : '')
+              (fridayDefault ? ' holiday att-friday' : '') +
+              (d.weekday === 5 ? ' friday' : '') +
+              (d.date === todayIso ? ' today' : '')
             }
           >
             {editable ? (
@@ -617,13 +736,16 @@ function AttendanceRow({
                   e.preventDefault();
                   backwards(row, d.date);
                 }}
-                aria-label={`${row.name} · ${d.date} · ${label}`}
-                title={label}
+                aria-label={`${row.name} · ${d.date} · ${text}`}
+                title={fridayDefault ? `${text} — ${t('ops.fridayHint')}` : text}
               >
-                {mark ? <i /> : null}
+                {mark || fridayDefault ? <i /> : null}
               </button>
-            ) : mark ? (
-              <span className={`att-pill ${markTone[mark] ?? ''}`} title={label}>
+            ) : mark || fridayDefault ? (
+              <span
+                className={'att-pill' + (mark ? ` ${markTone[mark] ?? ''}` : ' holiday att-friday')}
+                title={text}
+              >
                 <i />
               </span>
             ) : null}
@@ -884,7 +1006,11 @@ function Ledger({ data }: { data: Row }) {
                 <td>
                   <Cell module={modules.settlements} name="kind" row={r} />
                 </td>
-                <td>{r.description || '—'}</td>
+                {/* A line saved before the two boxes were merged can carry its text in `notes`
+                    only, and the statement has always printed `description`: those lines read as
+                    empty. The one box writes both columns now, so either holds the whole text — and
+                    a document from before is printed as it was written. */}
+                <td>{r.description || r.notes || '—'}</td>
                 <td>
                   {r.quantity == null ? '—' : formatFixed(r.quantity, 2, true)} {r.unit ?? ''}
                 </td>

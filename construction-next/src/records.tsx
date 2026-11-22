@@ -11,6 +11,7 @@ import {
   FileSpreadsheet,
   FileText,
   Filter,
+  Info,
   Layers,
   Paperclip,
   Pencil,
@@ -269,14 +270,30 @@ function RecordEditor({
       clearTimeout(t);
     };
   }, [kind, project, counterKind, row]);
-  const valueChange = (key: string, v: FormValue) => set((d) => ({ ...d, [key]: v }));
+  /**
+   * One answer, written to two columns.
+   *
+   * «شرح / تفصیل» is now the only explanation box on the form. Four sections also have a `notes`
+   * column, and the printed sheets, the searches and every document saved before this change read
+   * it — so the box writes both: what the office types is saved in `description` *and* in `notes`,
+   * and emptying the box empties both. The `notes` field itself is retired from the form, so the
+   * value is never drawn twice and a save never overwrites a column nobody was shown.
+   */
+  const mirrorOf = (key: string) => m.fields.find((f) => f.key === key)?.mirror;
+  const valueChange = (key: string, v: FormValue) => {
+    const mirror = mirrorOf(key);
+    set((d) => (mirror ? { ...d, [key]: v, [mirror]: v } : { ...d, [key]: v }));
+  };
   const show = (key: string) =>
-    kind !== 'contracts' ||
-    (key === 'customer_id'
-      ? data.party_type === 'customer'
-      : key === 'account_id'
-        ? data.party_type === 'kahta'
-        : true);
+    // A retired field is not on the form: the office asked for one box, and the second one is written
+    // from the first.
+    !m.fields.find((f) => f.key === key)?.retired &&
+    (kind !== 'contracts' ||
+      (key === 'customer_id'
+        ? data.party_type === 'customer'
+        : key === 'account_id'
+          ? data.party_type === 'kahta'
+          : true));
   let suggested = '';
   try {
     if (kind === 'receipts' && data.amount && data.exchange_rate)
@@ -564,7 +581,10 @@ function RecordView({
 }) {
   const { t, tt } = useI18n();
   const m = modules[kind],
-    keys = [...new Set([...m.columns, ...m.fields.map((f) => f.key)])];
+    // A retired field is not drawn on the document: the box that replaced it holds the same text, and
+    // the sheet used to print «شرح / تفصیل» and «ملاحظات» one under the other with the same sentence
+    // in both — the two boxes the office asked to be made one.
+    keys = [...new Set([...m.columns, ...m.fields.filter((f) => !f.retired).map((f) => f.key)])];
   return (
     <Dialog
       title={tt(m.singular)}
@@ -1612,6 +1632,14 @@ export function Records({
               <Link className="btn" to="/reports?tab=ledger">
                 <FileText size={16} /> {t('records.statement')}
               </Link>
+            )}
+            {/* The rule the money follows, said on the screen that spends it: attendance is the only
+                input of a payslip, and a day nobody recorded is not paid. It was nowhere in the app
+                before — the office had to infer it from a wage that came out short. */}
+            {kind === 'payroll' && (
+              <p className="help payroll-rule">
+                <Info size={15} /> {t('records.payrollRule')}
+              </p>
             )}
             {kind === 'logbook' && (
               <Link className="btn" to="/reports?tab=fuel">

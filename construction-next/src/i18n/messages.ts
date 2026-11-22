@@ -219,6 +219,8 @@ export const fa = {
   'records.payrollEmpty': 'برای این ماه معاشی ثبت نشده',
   'records.payrollEmptyHint':
     'با دکمهٔ بالا معاش همین ماه را تولید کنید؛ ماه را می‌توانید در همین صفحه عوض کنید.',
+  'records.payrollRule':
+    'معاش از حاضری همان ماه ساخته می‌شود: هر روز «حاضر» یا «مرخصی» یک روز قابل پرداخت است و «غایب» و «رخصتی» نیست. روزهایی که در حاضری ثبت نشده‌اند قابل پرداخت نیستند، پس پیش از تولید معاش حاضری ماه را کامل کنید.',
   'records.edit': 'ویرایش',
   'records.new': 'ثبت',
   'records.allProjects': 'همهٔ پروژه‌ها (مدغم)',
@@ -382,8 +384,15 @@ export const fa = {
   'ops.daily': 'ثبت روزانه',
   'ops.monthly': 'راپور ماهانه',
   'ops.attendanceDate': 'تاریخ حاضری',
-  'ops.allPresent': 'همهٔ این صفحه: حاضر',
+  'ops.allPresent': 'همه حاضر',
   'ops.attendanceMonth': 'ماه حاضری',
+  'ops.attendanceMode': 'نوع نمایش حاضری',
+  'ops.fridayHoliday': 'رخصت جمعه',
+  'ops.fridayHint':
+    'جمعه‌ها روز رخصتی دفتر است؛ با این دکمه همان روزها برای همهٔ ردیف‌های این ماه رخصتی ثبت می‌شود.',
+  'ops.fridayDefault': 'رخصت جمعه (ثبت‌نشده)',
+  'ops.notePlaceholder': 'یادداشت این روز',
+  'ops.presentHint': 'روزهایی که در این ماه «حاضر» ثبت شده‌اند — همان شمارشی که معاش از آن ساخته می‌شود.',
   'ops.noEmployee': 'کارمندی یافت نشد',
   'ops.noEmployeeHint': 'ابتدا در پروژهٔ جاری کارمند ثبت کنید.',
   'ops.employee': 'کارمند',
@@ -998,6 +1007,8 @@ export const ps: Dict = {
   'records.payrollEmpty': 'د دې میاشتې لپاره معاش نه دی ثبت شوی',
   'records.payrollEmptyHint':
     'د همدې مخ په سر کې د «میاشتنی معاش جوړول» تڼۍ سره دې میاشتې معاش جوړېږي؛ میاشت هم له همدې ځایه بدله کړئ.',
+  'records.payrollRule':
+    'معاش د همدې میاشتې له حاضرۍ جوړېږي: هره «حاضر» یا «رخصتي» ورځ د تادیې وړ ده، او «غایب» او «رخصتي/تعطیل» نه. هغه ورځې چې حاضرۍ کې نه دي ثبت شوې د تادیې وړ نه دي؛ نو د معاش له جوړولو مخکې میاشت بشپړه کړئ.',
   'records.edit': 'سمون',
   'records.new': 'ثبت',
   'records.allProjects': 'ټولې پروژې (یوځای)',
@@ -1162,8 +1173,15 @@ export const ps: Dict = {
   'ops.daily': 'ورځنی ثبت',
   'ops.monthly': 'میاشتنی راپور',
   'ops.attendanceDate': 'د حاضرۍ نېټه',
-  'ops.allPresent': 'ټول دا پاڼه: حاضر',
+  'ops.allPresent': 'ټول حاضر',
   'ops.attendanceMonth': 'د حاضرۍ میاشت',
+  'ops.attendanceMode': 'د حاضرۍ د ښودلو ډول',
+  'ops.fridayHoliday': 'د جمعې رخصتي',
+  'ops.fridayHint':
+    'جمعې د دفتر د رخصتۍ ورځې دي؛ په دې تڼۍ هماغه ورځې د دې میاشتې ټولو کرښو ته رخصتي ثبت شي.',
+  'ops.fridayDefault': 'د جمعې رخصتي (ناسماتل شوې)',
+  'ops.notePlaceholder': 'د دې ورځې یادښت',
+  'ops.presentHint': 'هغه ورځې چې په دې میاشت کې «حاضر» ثبت شوې دي — هماغه شمېر چې معاش ترې جوړېږي.',
   'ops.noEmployee': 'کارکوونکی ونه موندل شو',
   'ops.noEmployeeHint': 'لومړی په اوسنۍ پروژه کې کارکوونکی ثبت کړئ.',
   'ops.employee': 'کارکوونکی',
@@ -1751,6 +1769,8 @@ export const en: Dict = {
   'records.payrollEmpty': 'No payroll for this month yet',
   'records.payrollEmptyHint':
     'Use the button above to generate this month’s payroll; you can change the month on this page.',
+  'records.payrollRule':
+    'Payroll is built from the attendance of the same month: a day marked present or on paid leave is a paid day, an absence or a holiday is not. Days nobody recorded are not paid, so complete the month before generating the payroll.',
   'records.edit': 'Edit',
   'records.new': 'New',
   'records.allProjects': 'All projects (merged)',
@@ -1917,8 +1937,15 @@ export const en: Dict = {
   'ops.daily': 'Daily entry',
   'ops.monthly': 'Monthly report',
   'ops.attendanceDate': 'Attendance date',
-  'ops.allPresent': 'Whole page: present',
+  'ops.allPresent': 'All present',
   'ops.attendanceMonth': 'Attendance month',
+  'ops.attendanceMode': 'How attendance is shown',
+  'ops.fridayHoliday': 'Friday leave',
+  'ops.fridayHint':
+    'Friday is the office rest day; this writes it as a holiday for every row of the month.',
+  'ops.fridayDefault': 'Friday leave (not recorded)',
+  'ops.notePlaceholder': 'Note for this day',
+  'ops.presentHint': 'The days recorded as present this month — the same count the payroll is built from.',
   'ops.noEmployee': 'No employee found',
   'ops.noEmployeeHint': 'Add an employee to the current project first.',
   'ops.employee': 'Employee',

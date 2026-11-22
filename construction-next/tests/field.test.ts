@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { modules } from '../shared/catalog';
 
 // The asterisk that marks a required field broke every form at once, and neither the type check nor
 // the API tests could see it: the bug was a selector list in a stylesheet. A caption that is laid out
@@ -15,6 +16,7 @@ const css = readFileSync(fileURLToPath(new URL('../src/style.css', import.meta.u
 const ui = readFileSync(fileURLToPath(new URL('../src/ui.tsx', import.meta.url)), 'utf8');
 const records = readFileSync(fileURLToPath(new URL('../src/records.tsx', import.meta.url)), 'utf8');
 const datepicker = readFileSync(fileURLToPath(new URL('../src/datepicker.tsx', import.meta.url)), 'utf8');
+const operations = readFileSync(fileURLToPath(new URL('../src/operations.tsx', import.meta.url)), 'utf8');
 
 type Rule = { selectors: string[]; body: string };
 
@@ -159,4 +161,95 @@ test('the attendance grid is laid out to its card, not to its own content', () =
   const size = decl(grid!.body, 'inline-size');
   assert.match(size, /100%/, `the attendance grid does not take its card's width (inline-size: ${size})`);
   assert.doesNotMatch(size, /max-content/, 'the attendance grid is back to max-content');
+});
+
+test('the attendance toolbar keeps every control on one line', () => {
+  // The office's words: «ابزار فیلتر و تاریخ … در یک خط افقی کنار هم منظم دقیق نیستند». The row was the
+  // shared `.tool-row` with `space-between`, and the date field inside it was a caption stacked over a
+  // box (67px) beside a 39px segment control: the row grew to 92px and its controls stood at three
+  // heights. These are the properties that keep it one line.
+  const tools = all.find((r) => r.selectors.includes('.att-tools'));
+  assert.ok(tools, '.att-tools no longer exists');
+  assert.equal(decl(tools!.body, 'align-items'), 'center', 'the toolbar is back to aligned to nothing');
+  assert.match(decl(tools!.body, 'gap'), /\d/, 'the toolbar has no gap between its controls');
+  // The field's caption is drawn as a word in the row, not stacked above the field.
+  const caption = all.find(
+    (r) => r.selectors.includes('.att-tools .date-caption') && decl(r.body, 'display'),
+  );
+  assert.ok(caption, '.att-tools no longer hides the stacked date caption');
+  assert.equal(decl(caption!.body, 'display'), 'none', 'the date caption is stacked above the field again');
+  assert.match(
+    operations,
+    /className="tool-row att-tools"/,
+    'the attendance toolbar left the .att-tools line',
+  );
+});
+
+test('a Friday nobody has marked is drawn as a default, never as a recorded holiday', () => {
+  // «رخصت جمعه» is a default: it is drawn hollow so it cannot be read as a saved mark, and the class
+  // that carries it is separate from the one a saved holiday gets.
+  const hollow = all.find(
+    (r) => r.selectors.includes('.att-grid .att-cell.att-friday i') && decl(r.body, 'box-shadow'),
+  );
+  assert.ok(hollow, 'the Friday default is no longer drawn as an outline');
+  assert.match(decl(hollow!.body, 'box-shadow'), /inset/, 'the Friday default is a solid mark again');
+  assert.equal(
+    decl(hollow!.body, 'display'),
+    'block',
+    'the Friday default is a mark on an empty cell, so it must be shown again after .att-blank hides it',
+  );
+  assert.match(
+    operations,
+    /const fridayDefault = !mark && d\.weekday === 5/,
+    'the Friday default is no longer keyed on an *unmarked* Friday — it would overwrite a recorded mark',
+  );
+  // A default that is pushed into the edits map would make one month save write thirty phantom rows.
+  const fridayFill = /fill\(everyone, fridays, 'holiday'\)/;
+  assert.match(operations, fridayFill, 'the deliberate «رخصت جمعه» button is gone');
+  assert.doesNotMatch(
+    operations,
+    /useEffect\([^)]*fridays/,
+    'the Friday default is written into the edits by an effect instead of by the office',
+  );
+});
+
+test('one explanation box per form, and the retired column is never written blind', () => {
+  // «در تمام فورم‌ها … فقط یکی شان را بگذار». Every module offers «شرح / تفصیل» at most once, and the
+  // box that replaced «ملاحظات» writes both columns — so a search or a printed sheet that reads
+  // `notes` still finds what the office typed, and nothing already written is lost.
+  const mirrored = Object.values(modules).filter((m) => m.fields.some((f) => f.mirror));
+  assert.ok(mirrored.length >= 4, 'the mirrored sections lost their one box');
+  for (const m of Object.values(modules)) {
+    const kept = m.fields.filter((f) => !f.retired && f.label === 'شرح / تفصیل');
+    assert.ok(kept.length <= 1, `${m.table} asks for the explanation twice again`);
+    const shown = m.fields.filter((f) => !f.retired).map((f) => f.label);
+    assert.equal(new Set(shown).size, shown.length, `${m.table} shows two fields with one label`);
+    // A retired field has a live field that mirrors it: a column written by nobody would freeze.
+    for (const f of m.fields.filter((f) => f.retired))
+      assert.ok(
+        m.fields.some((x) => !x.retired && x.mirror === f.key),
+        `${m.table}.${f.key} is retired but no field writes it`,
+      );
+  }
+  // The save must not carry a retired field's old value into the row it is no longer shown on.
+  assert.match(
+    readFileSync(fileURLToPath(new URL('../server/records.ts', import.meta.url)), 'utf8'),
+    /if \(f\.retired\) continue;/,
+    'a retired field is written from a save it was not shown on',
+  );
+});
+
+test('the attendance total column keeps its width, in either direction', () => {
+  // The last column is a figure, not a row of buttons, but it inherited the 1% shrink that gives the
+  // ledgers their action column: in English it was 10px, and its heading «Present» was clipped to
+  // «P». Both directions give it a floor, and the header clips rather than widening the table.
+  const floor = all.find(
+    (r) =>
+      r.selectors.includes(":root[dir='ltr'] .att-grid th:last-child") && decl(r.body, 'min-inline-size'),
+  );
+  assert.ok(floor, 'the total column has no floor in a left-to-right document again');
+  assert.match(decl(floor!.body, 'min-inline-size'), /px/, 'the total column floor is a percentage');
+  const head = all.find((r) => r.selectors.includes('.att-grid thead th') && decl(r.body, 'overflow'));
+  assert.ok(head, '.att-grid thead th no longer clips its heading');
+  assert.equal(decl(head!.body, 'overflow'), 'hidden', 'a long heading can widen the table again');
 });
