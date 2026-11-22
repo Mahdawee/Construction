@@ -869,6 +869,86 @@ export function Lookup({
   );
 }
 /**
+ * One field of a form: a caption, the control, and whatever the field has to say about itself.
+ *
+ * Every form had built this by hand, and the hand-built versions disagreed. The record form drew its
+ * caption as a `<span class="field-caption">`; the login form and the review dialog drew it as a
+ * `<label>` wrapping the control; the date field brought a third arrangement of its own. The required
+ * mark is where the disagreement became visible: `.field-caption` sat in the same rule as those
+ * labels, which sets `display: grid` with a 3px gap — so «نام گیرنده *» was laid out as **two rows**,
+ * the name on one line and the asterisk under it, and that field grew taller than its neighbour. The
+ * grid then aligned each control against an unequal box and the form read as if three people had
+ * assembled it.
+ *
+ * One structure fixes it for every form at once: the caption is a single line of flow (the mark can
+ * never drop to a second row), the caption band has a reserved height so a field with a mark and one
+ * without it start their control at the same y, and the control sits in its own box so a caption that
+ * wraps to two lines in a narrow column cannot push only that one field down.
+ */
+export function FormField({
+  label,
+  required = false,
+  hint,
+  error,
+  wide = false,
+  labelFor,
+  children,
+}: {
+  label?: string;
+  required?: boolean;
+  /** A quiet line under the control: a suggestion, the reason a field is disabled. */
+  hint?: ReactNode;
+  /** A refusal from the server, drawn in place of the hint. */
+  error?: string;
+  /** Span the whole form: a description, a password, a note. */
+  wide?: boolean;
+  /**
+   * The id of the control, when the control is a bare `<input>`. The caption then *is* the control's
+   * label. Controls that carry their own `aria-label` (the picker, the select, the date field) pass
+   * nothing: they are already labelled, and a second label would make a screen reader say the name
+   * twice.
+   */
+  labelFor?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={'field' + (wide ? ' field-wide' : '') + (required ? ' field-required' : '')}>
+      {label && (
+        <span className="field-head">
+          {labelFor ? (
+            <label className="field-caption" htmlFor={labelFor}>
+              {label}
+              {required && (
+                <b className="field-mark" aria-hidden="true">
+                  *
+                </b>
+              )}
+            </label>
+          ) : (
+            <span className="field-caption">
+              {label}
+              {required && (
+                <b className="field-mark" aria-hidden="true">
+                  *
+                </b>
+              )}
+            </span>
+          )}
+        </span>
+      )}
+      <div className="field-control">{children}</div>
+      {error ? (
+        <small className="field-error" role="alert">
+          {error}
+        </small>
+      ) : hint ? (
+        <small className="field-hint">{hint}</small>
+      ) : null}
+    </div>
+  );
+}
+
+/**
  * A choice from a short, fixed list — a scope, a period, a page size, a status.
  *
  * This replaces the browser's own `<select>`. Its popup cannot be styled at all: it opens as a bare

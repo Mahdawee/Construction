@@ -38,7 +38,7 @@ import {
 } from 'lucide-react';
 import { roles } from '../shared/catalog';
 import { api, message, query, scopeValue, useRemote, type Scope, type Session } from './api';
-import { Brand, ErrorBox, PasswordField, Select } from './ui';
+import { Brand, ErrorBox, FormField, PasswordField, Select } from './ui';
 import { useI18n } from './i18n';
 import type { Key } from './i18n/messages';
 import { useLicenseStatus } from './activation';
@@ -585,9 +585,9 @@ export function Login({ demo, reload }: { demo: boolean; reload: () => Promise<v
               void sign(false);
             }}
           >
-            <label>
-              {t('login.username')}
+            <FormField label={t('login.username')} required labelFor="login-user">
               <input
+                id="login-user"
                 dir="ltr"
                 autoComplete="username"
                 required
@@ -595,9 +595,10 @@ export function Login({ demo, reload }: { demo: boolean; reload: () => Promise<v
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="username"
               />
-            </label>
-            <label>
-              {t('login.password')}
+            </FormField>
+            <FormField label={t('login.password')} required>
+              {/* The field carries its own `aria-label` and its own reveal button, so the caption
+                  names it on screen and the control names itself to a screen reader. */}
               <PasswordField
                 value={password}
                 onChange={setPassword}
@@ -605,7 +606,7 @@ export function Login({ demo, reload }: { demo: boolean; reload: () => Promise<v
                 required
                 onCaps={setCaps}
               />
-            </label>
+            </FormField>
             {caps && <small className="password-caps">{t('common.capsLock')}</small>}
             <button className="btn primary" disabled={busy}>
               {busy ? t('login.busy') : t('login.submit')} <ArrowLeft size={17} />

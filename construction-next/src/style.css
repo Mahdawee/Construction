@@ -2215,47 +2215,237 @@ body:has(.dialog[open]) {
 .span2 {
   grid-column: 1/-1;
 }
-.form-grid label,
-.form-grid .field-caption,
-.form-grid .field-wrap,
+/* ---- the field system ------------------------------------------------------------------------
+   Every form is built from `.field`: a caption band, the control, and an optional note. The rules
+   below are the whole of it, so a date field, a picker, a select and a plain input line up in one
+   row without any per-field keeping.
+
+   Why the band has a reserved height: the required mark used to be a second grid row inside the
+   caption, which made every required field taller than the field beside it, and the form's rows then
+   rose and fell at random. A fixed caption height means «مبلغ *» and «ولایت» put their controls on
+   the same line, whether or not a mark is present. */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-inline-size: 0;
+  font-size: 12px;
+  font-weight: 700;
+}
+.field-wide {
+  grid-column: 1/-1;
+}
+/* The caption is one line of flow. A mark is text appended to it, never a box of its own, so it
+   cannot be pushed onto a second row by a gap or by a direction change. */
+.field-head {
+  display: block;
+  min-block-size: 17px;
+  line-height: 17px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted);
+  transition: color 0.15s ease;
+}
+/* The caption answers the caret: while the reader is in a field, its caption steps up to full ink.
+   It is the cheapest way to tell a form of twelve identical boxes where you are, and it costs no
+   layout — only a colour transition on a line that was already there. */
+.field:focus-within > .field-head {
+  color: var(--ink);
+}
+.field-caption {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  font-size: inherit;
+  font-weight: inherit;
+  color: inherit;
+  letter-spacing: 0.01em;
+}
+.field-mark {
+  display: inline;
+  margin-inline-start: 3px;
+  font-weight: 700;
+  color: var(--danger);
+  vertical-align: baseline;
+  /* A mark is decoration: it must not change the line's height or its baseline. */
+  font-size: 11px;
+  line-height: 1;
+}
+/* A mark inside the flow would be read as part of the label ("مبلغ ستاره"); the form marks the
+   field as required for the browser instead, and the control carries `required`. */
+.field-error,
+.field-hint {
+  display: block;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.field-error {
+  color: var(--danger);
+}
+.field-hint {
+  color: var(--muted);
+}
+.field-control {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+.field-control > * {
+  min-inline-size: 0;
+}
+/* A control that fills its field rather than shrinking to its content. */
+.field-control > input,
+.field-control > textarea,
+.field-control > .select,
+.field-control > .lookup,
+.field-control > .password-field {
+  inline-size: 100%;
+}
+.field-control > .select {
+  display: flex;
+}
+/* A dropdown is a field like any other: it takes the column's full width and the same 40px height as
+   the input beside it, so the two boxes in one row end on the same line. The shared `.select-button`
+   is 36px tall because it is also used in toolbars and table cells, where a row must stay short. */
+.field-control .select,
+.field-control .select-button {
+  inline-size: 100%;
+}
+.field-control .select-button {
+  min-block-size: 40px;
+  border-radius: 8px;
+}
+/* A checkbox reads on one line with its own words, so it is not a caption over a control. In a form
+   grid it lines up with the *controls* of the fields beside it, because it has no caption band of
+   its own — sitting at the top of the row it would float above every input next to it. */
+.check-line,
+.form-grid .check-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-block-size: 40px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.form-grid > .check-line {
+  align-self: end;
+}
+/* ---- forms assembled from hand-written labels ------------------------------------------------
+   A few forms are short enough that a caption element would be noise: the login card, the review
+   dialog, the setup screens. They keep a `<label>` around the control, and these rules give that
+   arrangement the same rhythm as `.field` — a fixed caption height, no grid gap turning the mark
+   into a second row. */
 .stack > label,
 .machine-line > label,
-.login-form label {
-  display: grid;
-  align-content: start;
-  gap: 3px;
+.login-form label,
+.form-grid > label {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  min-block-size: 0;
   font-size: 12px;
   font-weight: 700;
   min-width: 0;
 }
-/* A caption above a field, in and out of the form grid, whether or not the field is one of the
-   grid's own children (a date picker brings its caption with it). */
-.field-caption,
-.form-grid > .field-caption,
-.form-grid .field-wrap > .field-caption {
-  margin-bottom: -1px;
+.stack > label,
+.machine-line > label,
+.login-form label,
+.form-grid > label {
+  /* The bare text of such a label is its caption: give it the band's own size and colour. */
+  line-height: 17px;
 }
-/* The date picker's own caption. Inside a form grid the rules above already style it, but a picker
-   also sits outside one — above a report, beside a search box, in the attendance toolbar — and there
-   the caption was a bare inline `<label>`: same size and weight as the field's own text, glued to
-   the top of the box. It now reads as a caption wherever it is. */
+/* A control is not a caption. The old rule made the label bold, and every control that inherited
+   from it typed in bold as well — a form of bold labels over bold values has no hierarchy at all, and
+   a number set in 700 is harder to read than the same number in 500. Controls now say their own
+   weight, and the caption keeps the weight. */
+.stack > label > input,
+.stack > label > select,
+.stack > label > textarea,
+.machine-line > label > input,
+.login-form label > input,
+.form-grid > label > input,
+.form-grid > label > textarea,
+.form-grid > label > .select,
+.field-control input,
+.field-control textarea,
+.field-control select,
+.field-control .select-button,
+.field-control .picker input,
+.field-control .password-field input {
+  font-size: 13px;
+  font-weight: 500;
+}
+/* A value the reader is checking rather than writing — a date, a document number — reads as data:
+   tabular figures and a slightly darker ink than the caption. */
+.field-control input,
+.field-control textarea {
+  color: var(--ink);
+  letter-spacing: 0;
+}
+/* The date picker's own caption. A picker sits outside a form too — above a report, beside a search
+   box, in the attendance toolbar — and there the caption was a bare inline `<label>`: same size and
+   weight as the field's own text, glued to the top of the box. */
 .date-caption {
   display: block;
-  font-size: 11px;
+  transition: color 0.15s ease;
+  min-block-size: 17px;
+  line-height: 17px;
+  font-size: 11.5px;
   font-weight: 700;
   color: var(--muted);
-  margin-bottom: 3px;
+  margin-bottom: 5px;
 }
 .form-grid .date-caption,
 .stack .date-caption,
 .machine-line .date-caption {
-  font-size: 12px;
-  color: var(--ink);
   margin-bottom: 0;
 }
+/* The caption keeps step with the shared field's, including the answer to focus. */
+.date-field-wrap:focus-within > .date-caption {
+  color: var(--ink);
+}
+/* A date field is its own `.field`: its caption and its box are two blocks, and the box takes the
+   rest of the column so it meets the input beside it. */
+.date-field-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-inline-size: 0;
+  font-size: 12px;
+  font-weight: 700;
+}
+/* An old caption drawn as a plain span (a form that predates `.field`) keeps the band's look. */
+.form-grid .field-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-inline-size: 0;
+  font-size: 12px;
+  font-weight: 700;
+}
+.form-grid > .field-caption {
+  display: block;
+  min-block-size: 17px;
+  line-height: 17px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted);
+  margin-bottom: 0;
+}
+/* The old class name is kept for any markup that still writes it, but a mark is `.field-mark` now:
+   it is a piece of the caption's text, not a grid row of its own. */
 .required,
 .field-error {
   color: var(--danger);
+}
+.required {
+  display: inline;
+  margin-inline-start: 3px;
+  font-size: 11px;
+  line-height: 1;
+  vertical-align: baseline;
 }
 .lookup {
   display: grid;
@@ -2562,13 +2752,6 @@ dd {
 }
 .embedded-panel .form-grid {
   margin-top: 8px;
-}
-.check-line,
-.form-grid .check-line {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 32px;
 }
 .check-list {
   display: grid;
@@ -3310,12 +3493,16 @@ pre {
 }
 .license-info {
   display: grid;
-  gap: 5px;
+  gap: 7px;
   min-width: 0;
 }
 .license-info label,
 .license-import label {
   font-weight: 700;
+}
+/* The fingerprint is a footnote to the key, not a second field beside it. */
+.license-fingerprint {
+  color: var(--muted);
 }
 .license-copy {
   display: flex;
@@ -3338,10 +3525,17 @@ pre {
   font-weight: 650;
 }
 .license-import,
-.license-setup,
-.license-setup label {
+.license-setup {
   display: grid;
-  gap: 8px;
+  gap: 12px;
+  min-width: 0;
+}
+/* The setup form builds its fields with `.field` like every other form; this only keeps the old
+   hand-written label (if one returns) on the same rhythm instead of an 8px grid gap. */
+.license-setup > label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
   min-width: 0;
 }
 .license-import button {
@@ -3689,18 +3883,15 @@ td .date-stack {
 }
 
 /* ── Date picker ─────────────────────────────────────────────────────────── */
-.field,
+/* The picker's wrapper is the same two-band box as `.field` (caption, then control). It used to be
+   defined twice, here and in the form section, and this later copy won: `display: grid` on `.field`
+   as well as on the picker, which meant any change to the field system had to be made in two places
+   and one of them was always stale — the exact shape of the uneven-label bug. There is now one
+   definition, above, and this block only says what is specific to the picker. */
 .date-field-wrap {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 5px;
-  min-width: 0;
-}
-/* Inside a form grid the caption is one row and the field the next; the grid gap already handles
-   the spacing, so the picker does not add its own. */
-.form-grid > .field-wrap > .date-field-wrap,
-.stack > .date-field-wrap,
-.machine-line > .date-field-wrap {
-  gap: 4px;
 }
 .date-field {
   position: relative;

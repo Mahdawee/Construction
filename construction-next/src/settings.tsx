@@ -32,7 +32,7 @@ import { usePrefs } from './prefs';
 import { toJalali } from './i18n/jalali';
 import { useI18n, type Key } from './i18n';
 import { ACCENTS, LANGS, THEMES, TIMEZONES, type Lang, type Preferences } from './i18n/preferences';
-import { Dialog, Empty, ErrorBox, Loading, PageTitle, PasswordField, Select } from './ui';
+import { Dialog, Empty, ErrorBox, FormField, Loading, PageTitle, PasswordField, Select } from './ui';
 import { api, message, useRemote, type Row, type Session } from './api';
 
 function Segmented<T extends string | number>({
@@ -136,16 +136,16 @@ function DataLab({ session }: { session: Session }) {
               void act();
             }}
           >
-            <label>
-              {t('dataLab.password')}
+            <FormField label={t('dataLab.password')} required>
               <PasswordField
                 autoComplete="current-password"
+                label={t('dataLab.password')}
                 required
                 placeholder={t('dataLab.confirmHint')}
                 value={password}
                 onChange={setPassword}
               />
-            </label>
+            </FormField>
             {error && <small className="field-error">{error}</small>}
             <div className="dialog-foot">
               <button
@@ -397,15 +397,15 @@ function Backups({ session }: { session: Session }) {
             <p className="muted">{t('backup.restoreWarn')}</p>
             {/* The dialog is the confirmation, so the word is shown rather than typed; the password
                 is what actually authorises the restore. */}
-            <label>
-              {t('dataLab.password')}
+            <FormField label={t('dataLab.password')} required>
               <PasswordField
                 autoComplete="current-password"
+                label={t('dataLab.password')}
                 required
                 value={password}
                 onChange={setPassword}
               />
-            </label>
+            </FormField>
             <div className="dialog-foot">
               <span className="muted">{t('backup.confirmWord').replace('{word}', 'RESTORE')}</span>
               <button className="btn danger" disabled={busy || !password}>

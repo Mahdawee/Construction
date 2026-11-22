@@ -27,7 +27,7 @@ import { Link, useLocation } from 'react-router-dom';
 import type { LicenseStatus } from '../shared/licensing';
 import { passwordMaxLength, passwordMinLength } from '../shared/values';
 import { api, message } from './api';
-import { Brand, ErrorBox, Loading, PasswordField } from './ui';
+import { Brand, ErrorBox, FormField, Loading, PasswordField } from './ui';
 import { useI18n } from './i18n';
 import type { Key } from './i18n/messages';
 
@@ -272,21 +272,25 @@ function Activation({ status, refresh }: { status: LicenseStatus; refresh: () =>
         )}
 
         <div className="license-info">
-          <label htmlFor="machine-key">{t('license.machineKey')}</label>
-          <div className="license-copy">
-            <input id="machine-key" ref={keyInput} dir="ltr" readOnly value={status.machineKey ?? ''} />
-            <button
-              type="button"
-              className="btn"
-              onClick={() => void copy()}
-              aria-label={t('license.copyKey')}
-            >
-              <ClipboardCopy size={17} /> {t('common.copy')}
-            </button>
-          </div>
-          <small>{status.desktop ? t('license.keyHint.desktop') : t('license.keyHint.server')}</small>
+          <FormField
+            label={t('license.machineKey')}
+            labelFor="machine-key"
+            hint={status.desktop ? t('license.keyHint.desktop') : t('license.keyHint.server')}
+          >
+            <div className="license-copy">
+              <input id="machine-key" ref={keyInput} dir="ltr" readOnly value={status.machineKey ?? ''} />
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void copy()}
+                aria-label={t('license.copyKey')}
+              >
+                <ClipboardCopy size={17} /> {t('common.copy')}
+              </button>
+            </div>
+          </FormField>
           {status.fingerprint && (
-            <small>
+            <small className="license-fingerprint">
               {t('license.fingerprint')}: <code dir="ltr">{status.fingerprint}</code>
             </small>
           )}
@@ -360,17 +364,21 @@ function Activation({ status, refresh }: { status: LicenseStatus; refresh: () =>
                   }, true);
                 }}
               >
-                <label htmlFor="activation-text">{t('license.paste')}</label>
-                <textarea
-                  id="activation-text"
-                  dir="ltr"
-                  rows={5}
-                  value={text}
-                  onChange={(e) => setText(e.target.value)}
-                  placeholder={t('license.pastePlaceholder')}
-                  disabled={busy}
-                />
-                <small>{t('license.pasteHint', { format: 'bonyaad-activation-v1' })}</small>
+                <FormField
+                  label={t('license.paste')}
+                  labelFor="activation-text"
+                  hint={t('license.pasteHint', { format: 'bonyaad-activation-v1' })}
+                >
+                  <textarea
+                    id="activation-text"
+                    dir="ltr"
+                    rows={5}
+                    value={text}
+                    onChange={(e) => setText(e.target.value)}
+                    placeholder={t('license.pastePlaceholder')}
+                    disabled={busy}
+                  />
+                </FormField>
                 <button className="btn primary" disabled={!text.trim() || busy}>
                   <FileCheck2 size={17} /> {t('license.pasteSubmit')}
                 </button>
@@ -511,22 +519,20 @@ export function FirstAdmin({ reload }: { reload: () => Promise<void> }) {
         <h2>{t('firstAdmin.title')}</h2>
         <p>{t('firstAdmin.hint')}</p>
         <form className="license-setup" onSubmit={(e) => void submit(e)}>
-          <label>
-            {t('firstAdmin.name')}
-            <input name="name" autoComplete="name" maxLength={180} required />
-          </label>
-          <label>
-            {t('firstAdmin.username')}
+          <FormField label={t('firstAdmin.name')} required labelFor="first-name">
+            <input id="first-name" name="name" autoComplete="name" maxLength={180} required />
+          </FormField>
+          <FormField label={t('firstAdmin.username')} required labelFor="first-username">
             <input
+              id="first-username"
               name="username"
               dir="ltr"
               autoComplete="username"
               pattern="[a-zA-Z0-9_.\-]{3,60}"
               required
             />
-          </label>
-          <label>
-            {t('firstAdmin.password')}
+          </FormField>
+          <FormField label={t('firstAdmin.password')} required>
             <PasswordField
               name="password"
               label={t('firstAdmin.password')}
@@ -535,9 +541,8 @@ export function FirstAdmin({ reload }: { reload: () => Promise<void> }) {
               maxLength={passwordMaxLength}
               required
             />
-          </label>
-          <label>
-            {t('firstAdmin.repeat')}
+          </FormField>
+          <FormField label={t('firstAdmin.repeat')} required>
             <PasswordField
               name="repeat"
               label={t('firstAdmin.repeat')}
@@ -546,7 +551,7 @@ export function FirstAdmin({ reload }: { reload: () => Promise<void> }) {
               maxLength={passwordMaxLength}
               required
             />
-          </label>
+          </FormField>
           {error && <ErrorBox text={error} />}
           <button className="btn primary" disabled={busy}>
             {t('firstAdmin.submit')}

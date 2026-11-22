@@ -167,7 +167,11 @@ export function DatePicker({
     <div className="date-field-wrap" ref={wrap}>
       <label className="date-caption" htmlFor={fieldId}>
         {label}
-        {required && <b className="required"> *</b>}
+        {required && (
+          <b className="field-mark" aria-hidden="true">
+            *
+          </b>
+        )}
       </label>
       <div className={'date-field' + (open ? ' open' : '')}>
         <input

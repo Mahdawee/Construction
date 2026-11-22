@@ -55,6 +55,7 @@ import {
   Money,
   NoProject,
   PageTitle,
+  FormField,
   Pager,
   SearchBox,
   Select,
@@ -153,17 +154,20 @@ function FieldInput({
         ]}
       />
     );
+  // A checkbox is its own caption: the words sit beside the box and belong to it, so this field
+  // asks the form for no caption band above it. It used to get one, and the name was printed twice —
+  // once in bold above the box and once again beside it.
   if (f.type === 'bool')
     return (
-      <div className="check-line">
-        <input
-          aria-label={tt(f.label)}
-          type="checkbox"
-          checked={Boolean(v)}
-          onChange={(e) => change(e.target.checked)}
-        />{' '}
+      <label className="check-line">
+        <input type="checkbox" checked={Boolean(v)} onChange={(e) => change(e.target.checked)} />
         {tt(f.label)}
-      </div>
+        {f.required && (
+          <b className="field-mark" aria-hidden="true">
+            *
+          </b>
+        )}
+      </label>
     );
   if (f.type === 'area')
     return (
@@ -325,18 +329,52 @@ function RecordEditor({
             {m.fields
               .filter((f) => show(f.key))
               .map((f) => {
-                // A date picker is a labelled field of its own, so a wrapping <label> would nest two
-                // labels and the caption would be read (and drawn) twice. Everything else keeps the
-                // one caption above its control.
-                const own = f.type === 'date' || f.type === 'month';
+                // A date picker is a labelled field of its own, so a wrapping caption would nest two
+                // labels and the caption would be read (and drawn) twice; a checkbox carries its own
+                // words beside the box and needs no band above it. Everything else takes the shared
+                // caption.
+                const own = f.type === 'date' || f.type === 'month' || f.type === 'bool';
+                const showSuggestion =
+                  suggested &&
+                  ((kind === 'receipts' && f.key === 'equivalent_amount') ||
+                    (kind === 'settlements' && f.key === 'amount'));
+                // A checkbox is placed as itself: a caption band above a checkbox would print the
+                // field's name twice, once in bold and once beside the box.
+                if (f.type === 'bool')
+                  return (
+                    <FieldInput
+                      key={f.key}
+                      f={f}
+                      v={data[f.key]}
+                      row={row}
+                      project={project}
+                      change={(v) => valueChange(f.key, v)}
+                      auto={m.counter === f.key && !row}
+                    />
+                  );
                 return (
-                  <div className={f.wide ? 'span2 field-wrap' : 'field-wrap'} key={f.key}>
-                    {!own && (
-                      <span className="field-caption">
-                        {tt(f.label)}
-                        {f.required && <b className="required"> *</b>}
-                      </span>
-                    )}
+                  <FormField
+                    key={f.key}
+                    // A date field draws its own caption over its own box; every other field takes
+                    // the shared one, so a row of mixed controls has one caption band.
+                    label={own ? undefined : tt(f.label)}
+                    required={f.required}
+                    wide={f.wide}
+                    hint={
+                      showSuggestion ? (
+                        <>
+                          {t('records.suggestion')} <bdi>{suggested}</bdi> · {t('records.suggestionHint')}{' '}
+                          <button
+                            type="button"
+                            className="text-btn"
+                            onClick={() => valueChange(f.key, suggested)}
+                          >
+                            {t('records.useAmount')}
+                          </button>
+                        </>
+                      ) : undefined
+                    }
+                  >
                     <FieldInput
                       f={f}
                       v={data[f.key]}
@@ -350,32 +388,18 @@ function RecordEditor({
                           : undefined
                       }
                     />
-                    {suggested &&
-                      ((kind === 'receipts' && f.key === 'equivalent_amount') ||
-                        (kind === 'settlements' && f.key === 'amount')) && (
-                        <small className="help">
-                          {t('records.suggestion')} <bdi>{suggested}</bdi> · {t('records.suggestionHint')}{' '}
-                          <button
-                            type="button"
-                            className="text-btn"
-                            onClick={() => valueChange(f.key, suggested)}
-                          >
-                            {t('records.useAmount')}
-                          </button>
-                        </small>
-                      )}
-                  </div>
+                  </FormField>
                 );
               })}
             {kind === 'contracts' && data.party_type === 'kahta' && !data.account_id && (
-              <label className="span2">
-                {t('records.orNewParty')}
+              <FormField label={t('records.orNewParty')} labelFor="record-new-party" wide>
                 <input
+                  id="record-new-party"
                   value={String(data.new_party ?? '')}
                   onChange={(e) => valueChange('new_party', e.target.value)}
                   placeholder={t('records.newKahtaHint')}
                 />
-              </label>
+              </FormField>
             )}
           </div>
           {kind === 'contracts' && (
@@ -713,8 +737,7 @@ function ReviewDialog({
         <div className="dialog-body stack">
           {error && <ErrorBox text={error} />}
           <Money value={row.amount} currency={row.currency} />
-          <label>
-            {t('records.reviewResult')}
+          <FormField label={t('records.reviewResult')} required>
             <Select
               label={t('records.reviewResult')}
               value={state}
@@ -725,11 +748,10 @@ function ReviewDialog({
                 ['recheck', t('records.recheck')],
               ]}
             />
-          </label>
-          <label>
-            {t('records.note')}
+          </FormField>
+          <FormField label={t('records.note')}>
             <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} />
-          </label>
+          </FormField>
         </div>
         <div className="dialog-foot">
           <button className="btn primary" disabled={busy}>

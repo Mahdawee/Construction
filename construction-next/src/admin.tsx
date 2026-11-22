@@ -18,6 +18,7 @@ import {
   Dialog,
   Empty,
   ErrorBox,
+  FormField,
   PageTitle,
   Pager,
   PasswordField,
@@ -85,15 +86,19 @@ function UserForm({
         <div className="dialog-body stack">
           {error && <ErrorBox text={error} />}
           <div className="form-grid">
-            <label>
-              {t('admin.fullName')}
-              <input required value={data.name ?? ''} onChange={(e) => value('name', e.target.value)} />
-            </label>
-            <label>
-              {t('admin.username')}
+            <FormField label={t('admin.fullName')} required labelFor="user-name">
+              <input
+                id="user-name"
+                required
+                value={data.name ?? ''}
+                onChange={(e) => value('name', e.target.value)}
+              />
+            </FormField>
+            <FormField label={t('admin.username')} required labelFor="user-username">
               {/* The rule the server keeps, said while typing: three Latin letters, digits, dot,
                   dash or underscore. Without it a name with a space was only refused after a save. */}
               <input
+                id="user-username"
                 required
                 minLength={3}
                 maxLength={60}
@@ -104,22 +109,25 @@ function UserForm({
                 onChange={(e) => value('username', e.target.value)}
                 disabled={Boolean(self && session.demo)}
               />
-            </label>
-            <label>
-              {t('admin.email')}
+            </FormField>
+            <FormField label={t('admin.email')} labelFor="user-email">
               <input
+                id="user-email"
                 dir="ltr"
                 type="email"
                 value={data.email ?? ''}
                 onChange={(e) => value('email', e.target.value)}
               />
-            </label>
-            <label>
-              {t('admin.phone')}
-              <input dir="ltr" value={data.phone ?? ''} onChange={(e) => value('phone', e.target.value)} />
-            </label>
-            <label>
-              {t('admin.role')}
+            </FormField>
+            <FormField label={t('admin.phone')} labelFor="user-phone">
+              <input
+                id="user-phone"
+                dir="ltr"
+                value={data.phone ?? ''}
+                onChange={(e) => value('phone', e.target.value)}
+              />
+            </FormField>
+            <FormField label={t('admin.role')}>
               <Select
                 label={t('admin.role')}
                 value={data.role}
@@ -127,11 +135,17 @@ function UserForm({
                 disabled={self}
                 options={roles.map(([r, l]): [string, string] => [r, l])}
               />
-            </label>
-            <label>
-              {t('admin.password')} {row ? t('admin.passwordKeep') : ''}
+            </FormField>
+            {/* The password is the only required field in a new user, and the only optional one when
+                editing — so the mark belongs on the caption and the hint, not inside the words. */}
+            <FormField
+              label={row ? `${t('admin.password')} ${t('admin.passwordKeep')}` : t('admin.password')}
+              required={!row}
+              hint={t('admin.passwordRule')}
+            >
               <PasswordField
                 autoComplete="new-password"
+                label={t('admin.password')}
                 minLength={passwordMinLength}
                 maxLength={passwordMaxLength}
                 required={!row}
@@ -139,7 +153,7 @@ function UserForm({
                 value={data.password ?? ''}
                 onChange={(next) => value('password', next)}
               />
-            </label>
+            </FormField>
             <label className="check-line">
               <input
                 type="checkbox"
@@ -843,50 +857,62 @@ export function Profile({ session, onReload }: { session: Session; onReload: () 
           }}
         >
           <div className="form-grid">
-            <label>
-              {t('admin.fullName')}
-              <input required value={d.name ?? ''} onChange={(e) => update('name', e.target.value)} />
-            </label>
-            <label>
-              {t('admin.email')}
+            <FormField label={t('admin.fullName')} required labelFor="profile-name">
               <input
+                id="profile-name"
+                required
+                value={d.name ?? ''}
+                onChange={(e) => update('name', e.target.value)}
+              />
+            </FormField>
+            <FormField label={t('admin.email')} labelFor="profile-email">
+              <input
+                id="profile-email"
                 type="email"
                 dir="ltr"
                 value={d.email ?? ''}
                 onChange={(e) => update('email', e.target.value)}
               />
-            </label>
-            <label>
-              {t('admin.phone')}
-              <input dir="ltr" value={d.phone ?? ''} onChange={(e) => update('phone', e.target.value)} />
-            </label>
+            </FormField>
+            <FormField label={t('admin.phone')} labelFor="profile-phone">
+              <input
+                id="profile-phone"
+                dir="ltr"
+                value={d.phone ?? ''}
+                onChange={(e) => update('phone', e.target.value)}
+              />
+            </FormField>
           </div>
           <div className="embedded-panel">
             <div className="panel-title">
               <LockKeyhole size={18} /> {t('admin.changePassword')}
             </div>
             <div className="form-grid">
-              <label>
-                {t('admin.currentPassword')}
+              <FormField label={t('admin.currentPassword')} required={!!d.password}>
                 <PasswordField
                   autoComplete="current-password"
+                  label={t('admin.currentPassword')}
                   maxLength={passwordMaxLength}
                   required={!!d.password}
                   value={d.currentPassword ?? ''}
                   onChange={(next) => update('currentPassword', next)}
                 />
-              </label>
-              <label>
-                {t('admin.newPassword')}
+              </FormField>
+              <FormField
+                label={t('admin.newPassword')}
+                required={!!d.currentPassword}
+                hint={t('admin.passwordRule')}
+              >
                 <PasswordField
                   autoComplete="new-password"
+                  label={t('admin.newPassword')}
                   minLength={passwordMinLength}
                   maxLength={passwordMaxLength}
                   title={t('admin.passwordRule')}
                   value={d.password ?? ''}
                   onChange={(next) => update('password', next)}
                 />
-              </label>
+              </FormField>
             </div>
           </div>
           <div className="row-actions">
