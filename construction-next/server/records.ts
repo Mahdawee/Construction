@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { canWrite, modules, type Field, type Module } from '../shared/catalog';
 import { digits, inclusiveDays, parseFixed, roundDiv } from '../shared/values';
+import { hireTotals, type HireMark } from '../shared/hire';
 import { bind, audit, type Sql, type Database, type Row } from './db';
 import {
   admin,
@@ -472,27 +473,73 @@ async function saveMachines(sql: Sql, pid: number, cid: number, raw: unknown) {
       )
     ).map((m) => [m.id as number, m]),
   );
-  const values: unknown[] = [];
-  const tuples = lines.map(({ row, mid }) => {
+  const windows = lines.map(({ row, mid }) => {
     const old = saved.get(mid),
       machine = machines.get(mid);
     if (!machine && !old) fail(400, 'ماشین به این پروژه تعلق ندارد.');
     const start = row.start_date ? checkedDate(row.start_date) : null,
       end = row.end_date ? checkedDate(row.end_date) : null;
-    const rental = old?.rental_type ?? machine!.rental_type;
+    if (start && end && end < start) fail(400, 'تاریخ ختم کرایه نمی‌تواند پیش از آغازش باشد.');
+    const rental = (old?.rental_type ?? machine!.rental_type) as 'daily' | 'monthly';
     const rate = old ? old.rate : rental === 'monthly' ? machine!.monthly_rate : machine!.daily_rate;
-    const units =
-      start && end ? (rental === 'monthly' ? Math.ceil(span(start, end) / 30) : span(start, end)) : null;
-    const total = units !== null && rate != null ? maxAmount(BigInt(rate) * BigInt(units)) : null;
+    return { mid, start, end, rental, rate: rate == null ? null : String(rate) };
+  });
+  // The attendance of every machine on this contract, in one read. A daily hire is billed on the days
+  // the machine was marked *working* (see `shared/hire.ts`), so the grid the office fills each morning
+  // is the number the contract carries — it used to bill every calendar day of the window while the
+  // grid had no say at all.
+  const marksByMachine = new Map<number, HireMark[]>();
+  const open = windows.filter((w) => w.start && w.end);
+  const from = open.map((w) => w.start!).sort()[0],
+    to = open
+      .map((w) => w.end!)
+      .sort()
+      .at(-1);
+  if (open.length && from && to) {
+    const rows = await sql.query<Row>(
+      `SELECT machine_id,to_char(entry_date,'YYYY-MM-DD') AS date,status FROM machine_attendance
+        WHERE project_id=$1 AND machine_id=ANY($2::integer[])
+          AND entry_date BETWEEN $3::date AND $4::date`,
+      [pid, [...new Set(open.map((w) => w.mid))], from, to],
+    );
+    for (const r of rows) {
+      const list = marksByMachine.get(r.machine_id) ?? [];
+      list.push({ date: String(r.date), status: String(r.status) });
+      marksByMachine.set(r.machine_id, list);
+    }
+  }
+  const values: unknown[] = [];
+  const tuples = windows.map((w) => {
+    // A mark outside a line's own window is another line's business: two contracts can hire the same
+    // machine in different months.
+    const mine = (marksByMachine.get(w.mid) ?? []).filter(
+      (m) => w.start && w.end && m.date >= w.start && m.date <= w.end,
+    );
+    const hire = hireTotals(w, mine);
+    if (hire.total !== null) maxAmount(BigInt(hire.total));
     const base = values.length;
-    values.push(pid, cid, mid, start, end, units, rental, rate, total, old?.currency ?? machine!.currency);
-    return `(${Array.from({ length: 10 }, (_, i) => `$${base + i + 1}`).join(',')})`;
+    values.push(
+      pid,
+      cid,
+      w.mid,
+      w.start,
+      w.end,
+      hire.units,
+      w.rental,
+      w.rate,
+      hire.total,
+      saved.get(w.mid)?.currency ?? machines.get(w.mid)!.currency,
+      hire.workDays,
+      hire.idleDays,
+      hire.basis,
+    );
+    return `(${Array.from({ length: 13 }, (_, i) => `$${base + i + 1}`).join(',')})`;
   });
   if (tuples.length)
     await sql.query(
-      `INSERT INTO contract_machines(project_id,contract_id,machine_id,start_date,end_date,units,rental_type,rate,total,currency)
+      `INSERT INTO contract_machines(project_id,contract_id,machine_id,start_date,end_date,units,rental_type,rate,total,currency,work_days,idle_days,basis)
       VALUES ${tuples.join(',')}
-      ON CONFLICT (contract_id,machine_id) DO UPDATE SET start_date=excluded.start_date,end_date=excluded.end_date,units=excluded.units,total=excluded.total`,
+      ON CONFLICT (contract_id,machine_id) DO UPDATE SET start_date=excluded.start_date,end_date=excluded.end_date,units=excluded.units,total=excluded.total,work_days=excluded.work_days,idle_days=excluded.idle_days,basis=excluded.basis`,
       values,
     );
   await sql.query(

@@ -1,6 +1,6 @@
 import { marks } from '../shared/catalog';
 import { type FlowTotal } from '../shared/finance';
-import { maxPageSize } from '../shared/values';
+import { maxPageSize, roundDiv } from '../shared/values';
 import { today, inclusiveDays } from '../shared/values';
 import { audit, bind, type Database, type Row, type Sql } from './db';
 import {
@@ -607,7 +607,7 @@ export async function fuelReport(sql: Sql, user: Actor, q: Row, max = 500) {
   if (!detail) fail(404, 'ماشین یافت نشد.');
   const where = 'project_id=$1 AND machine_id=$2 AND entry_date BETWEEN $3 AND $4 AND archived_at IS NULL';
   const params = [p, mid, start, end];
-  const [totals] = await sql.query(
+  const [totals] = await sql.query<Row>(
     `SELECT COUNT(*)::integer AS trips,COALESCE(SUM(fuel_added),0) AS added,COALESCE(SUM(fuel_used),0) AS used,COALESCE(SUM(hours),0) AS hours,COALESCE(SUM(km_in-km_out),0) AS distance FROM machine_logs WHERE ${where}`,
     params,
   );
@@ -615,7 +615,45 @@ export async function fuelReport(sql: Sql, user: Actor, q: Row, max = 500) {
     `SELECT * FROM machine_logs WHERE ${where} ORDER BY entry_date,id LIMIT $5`,
     [...params, max + 1],
   );
-  return { detail, totals, rows: rows.slice(0, max), truncated: rows.length > max, start, end };
+  // Whether the machine worked on a day is the attendance grid's answer, not the logbook's: the
+  // logbook holds the trips somebody remembered to write, the grid is filled every morning. The same
+  // marks decide the machine's hire on a contract, so the fuel report and the contract finally agree
+  // about a machine's month — the report used to show whatever trips had been written and nothing
+  // said how many days of that month the machine had actually stood on site.
+  const [attendance] = await sql.query<Row & { worked: number; idle: number; marked: number }>(
+    `SELECT COUNT(*) FILTER (WHERE status='present')::integer AS worked,
+            COUNT(*) FILTER (WHERE status<>'present')::integer AS idle,
+            COUNT(*)::integer AS marked
+       FROM machine_attendance
+      WHERE project_id=$1 AND machine_id=$2 AND entry_date BETWEEN $3 AND $4`,
+    params,
+  );
+  // Litres per worked day is the figure a workshop actually compares across machines; it is null
+  // while nothing is marked rather than a division by zero dressed up as a number.
+  //
+  // The figure is returned in the same integer hundredths the litres are stored in, because that is
+  // what the screen's money formatter reads: rounding it into a decimal string here made the panel
+  // throw `Cannot convert 0.00 to a BigInt` and the whole fuel report render blank.
+  const worked = Number(attendance?.worked ?? 0);
+  const perDay = (v: unknown) =>
+    worked > 0 ? roundDiv(BigInt(String(v ?? 0)), BigInt(worked)).toString() : null;
+  return {
+    detail,
+    totals: {
+      ...totals,
+      worked_days: worked,
+      idle_days: Number(attendance?.idle ?? 0),
+      marked_days: Number(attendance?.marked ?? 0),
+      used_per_day: perDay(totals.used),
+      added_per_day: perDay(totals.added),
+      // The logbook totals beside the grid's own counts. Cast to `Row` on purpose: the export reads
+      // the figures by column name, so this object must keep the row's index signature.
+    } as Row,
+    rows: rows.slice(0, max),
+    truncated: rows.length > max,
+    start,
+    end,
+  };
 }
 /**
  * How many bills are waiting for a review in the header's scope.

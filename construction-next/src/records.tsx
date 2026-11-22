@@ -433,7 +433,7 @@ function RecordEditor({
                   <Plus size={16} /> {t('records.addMachine')}
                 </button>
               </div>
-              {!machines.length && <p className="help">{t('records.machinesHint')}</p>}
+              <p className="help">{t('records.machinesHint')}</p>
               {machines.map((line, i) => (
                 <div className="machine-line" key={i}>
                   <Lookup
@@ -472,6 +472,12 @@ function RecordEditor({
                   {line.total != null && (
                     <small>
                       {t('records.computed')} <Money value={line.total} currency={line.currency} />
+                      {line.basis === 'attendance' && (
+                        <>
+                          {' · '}
+                          {t('records.hireWorkedDays').replace('{n}', String(line.work_days ?? 0))}
+                        </>
+                      )}
                     </small>
                   )}
                 </div>
@@ -630,6 +636,7 @@ function RecordView({
                     <th>{tt('شروع')}</th>
                     <th>{tt('ختم')}</th>
                     <th>{tt('واحدهای کرایه')}</th>
+                    <th>{t('records.hireBasis')}</th>
                     <th>{tt('جمع کرایه')}</th>
                   </tr>
                 </thead>
@@ -644,6 +651,14 @@ function RecordView({
                         <DateNode date={r.end_date} />
                       </td>
                       <td>{r.units ?? '—'}</td>
+                      {/* A hire billed on the attendance grid says so, and how many days it counted.
+                          The reader of a printed contract must never have to guess whether «۶» is six
+                          days worked or six days of calendar. */}
+                      <td>
+                        {r.basis === 'attendance'
+                          ? t('records.hireAttendance').replace('{n}', String(r.work_days ?? 0))
+                          : t('records.hireCalendar')}
+                      </td>
                       <td>
                         <Money value={r.total} currency={r.currency} />
                       </td>

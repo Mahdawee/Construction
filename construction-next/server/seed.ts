@@ -758,6 +758,7 @@ async function fillMoreSamples(
     ['کمپرسی سه‌چرخ', 'کمپرسی', 'KBL-4831', 'owned', 'daily', 870000, 'maintenance'],
   ];
   let loader: { id: number } | undefined;
+  const machines: { id: number }[] = [];
   for (const [i, [name, type, serial, ownership, rental, rate, status]] of fleet.entries()) {
     const [row] = await sql.query<{ id: number }>(
       `WITH a AS (INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'M',$2,$3) RETURNING id)
@@ -767,7 +768,31 @@ async function fillMoreSamples(
     );
     if (!row) throw new Error('ماشین نمونه ساخته نشد.');
     if (i === 1) loader = row;
+    machines.push(row);
   }
+  // ---- The same month for the machines, so the attendance grid, the fuel report and a contract's
+  //      hire all have a machine that worked some days and stood idle on others. A grid with only
+  //      people in it made the machine rows look like a feature nobody used.
+  for (const machine of machines)
+    for (let d = 1; d <= 24; d++) {
+      const date = offset(-d);
+      const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
+      // Fridays, every seventh day, and one machine in three resting: the pattern a site really has.
+      const status =
+        weekday === 5
+          ? 'holiday'
+          : d % 7 === 0
+            ? 'absent'
+            : machine.id % 3 === 0 && d % 4 === 0
+              ? 'leave'
+              : 'present';
+      await sql.query(
+        `INSERT INTO machine_attendance(project_id,machine_id,entry_date,status,updated_by) VALUES($1,$2,$3,$4,$5)
+         ON CONFLICT DO NOTHING`,
+        [ctx.pid, machine.id, date, status, user.id],
+      );
+    }
+
   loader ??= { id: 0 };
   for (let i = 0; i < 34; i++) {
     const km = 100000 + i * 210;

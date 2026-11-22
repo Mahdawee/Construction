@@ -469,13 +469,52 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         machines: [{ machine_id: machine.id, start_date: '2026-11-01', end_date: '2026-12-01' }],
       });
       assert.equal(ct.doc_no, '1');
+      // Nothing is marked for the machine yet, so the monthly hire is the calendar hire: two months
+      // of 31 days, and the line says its money came from the calendar.
       assert.equal(ct.machines[0].units, 2);
       assert.equal(ct.machines[0].total, '7500');
       assert.equal(ct.machines[0].currency, 'USD');
-      await patch('machinery', machine, { monthly_rate: '99' });
-      const amended = await patch('contracts', ct, { title: 'کارکرد نمونه اصلاح' }, admin, p1, {
+      assert.equal(ct.machines[0].basis, 'calendar');
+      // Mark the machine working on six days of the month. A *daily* hire now bills those six days;
+      // the monthly hire beside it keeps its calendar figure and records the six days as information.
+      await json('POST', `/api/attendance?project=${p1}`, 200, admin, {
+        mode: 'month',
+        month: '2026-11',
+        cells: ['02', '03', '04', '05', '06', '09'].map((d) => ({
+          kind: 'machine',
+          id: machine.id,
+          date: `2026-11-${d}`,
+          status: 'present',
+          version: null,
+        })),
+      });
+      const monthlyMarked = await patch('contracts', ct, { title: 'کارکرد نمونه اصلاح' }, admin, p1, {
         machines: [{ machine_id: machine.id, start_date: '2026-11-01', end_date: '2026-11-30' }],
       });
+      assert.equal(monthlyMarked.machines[0].units, 1, 'a monthly hire is a month');
+      assert.equal(monthlyMarked.machines[0].work_days, 6, 'the days worked are recorded beside it');
+      assert.equal(monthlyMarked.machines[0].basis, 'calendar');
+      // The same machine hired by the day is then billed on those six days, not on thirty.
+      const dailyMachine = await patch('machinery', machine, {
+        rental_type: 'daily',
+        daily_rate: '10',
+      });
+      const daily = await post('contracts', { ...draft, title: 'کرایهٔ روزمزد' }, admin, p1, {
+        machines: [{ machine_id: machine.id, start_date: '2026-11-01', end_date: '2026-11-30' }],
+      });
+      assert.equal(daily.machines[0].units, 6, 'six days worked, not thirty days of calendar');
+      assert.equal(daily.machines[0].total, '6000');
+      assert.equal(daily.machines[0].basis, 'attendance');
+      // The version moved with the patch above, so the next save names the row it now holds.
+      await patch('machinery', dailyMachine, {
+        rental_type: 'monthly',
+        monthly_rate: '99',
+      });
+      const amended = await patch('contracts', monthlyMarked, { title: 'کارکرد نمونه دوم' }, admin, p1, {
+        machines: [{ machine_id: machine.id, start_date: '2026-11-01', end_date: '2026-11-30' }],
+      });
+      // The rate is read from the machine until a line has its own, so the hire is still priced at
+      // the rate it was agreed at — a machine's later price never silently re-prices a contract.
       assert.equal(amended.machines[0].units, 1);
       assert.equal(amended.machines[0].total, '3750');
       const work = await post('settlements', {
@@ -531,12 +570,21 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         200,
         viewer,
       );
+      // The logbook's own totals, plus what the attendance grid says about the month. Six days were
+      // marked working above, so the fuel is also read per worked day — the figure a workshop compares
+      // between machines, and the one nothing could show while the grid and the report were strangers.
       assert.deepEqual(fuel.totals, {
         trips: 1,
         added: '4000',
         used: '1700',
         hours: '400',
         distance: '1028',
+        worked_days: 6,
+        idle_days: 0,
+        marked_days: 6,
+        // Hundredths, like every other litre figure on that sheet: 1700/6 and 4000/6.
+        used_per_day: '283',
+        added_per_day: '667',
       });
       await json('POST', `/api/data/logbook?project=${p1}`, 400, admin, {
         data: { entry_date: date, machine_id: machine.id, km_in: '100', km_out: '120' },

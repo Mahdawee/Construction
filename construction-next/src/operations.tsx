@@ -1043,9 +1043,19 @@ function Fuel({ data }: { data: Row }) {
       <div className="ministats">
         {[
           ['trips', t('ops.trips'), row.trips],
+          // Whether the machine worked is the attendance grid's answer — the same marks that bill a
+          // daily hire on a contract. Reading it only from the logbook showed the trips somebody had
+          // written down and said nothing about the days the machine stood idle.
+          ['worked', t('ops.workedDays'), row.worked_days ?? 0],
+          ['idle', t('ops.idleDays'), row.idle_days ?? 0],
           ['added', t('ops.fuelAdded'), formatFixed(row.added, 2, true)],
           ['used', t('ops.fuelUsed'), formatFixed(row.used, 2, true)],
           ['balance', t('ops.fuelBalance'), formatFixed(BigInt(row.added) - BigInt(row.used), 2, true)],
+          [
+            'per-day',
+            t('ops.usedPerDay'),
+            row.used_per_day == null ? '—' : formatFixed(row.used_per_day, 2, true),
+          ],
           ['hours', t('ops.workHours'), formatFixed(row.hours, 2, true)],
           ['distance', t('ops.km'), formatFixed(row.distance, 2, true)],
         ].map(([key, t, v]) => (

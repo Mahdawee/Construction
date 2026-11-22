@@ -1612,22 +1612,28 @@ export async function buildApp(db: Database, opts: AppOptions) {
         const summary = workbookSheet(book, 'خلاصه', [
           'ماشین',
           'سفر',
+          'روزهای کارکرد',
+          'روزهای بی‌کار',
           'تیل افزوده',
           'تیل مصرف',
           'خالص تیل',
           'ساعت کار',
           'مسافت',
+          'تیل مصرف در روز کارکرد',
         ]);
         const r = model.totals;
         summary
           .addRow([
             model.detail.name,
             r.trips,
+            r.worked_days,
+            r.idle_days,
             asNumber(r.added),
             asNumber(r.used),
             asNumber(String(BigInt(r.added) - BigInt(r.used))),
             asNumber(r.hours),
             asNumber(r.distance),
+            r.used_per_day == null ? null : asNumber(r.used_per_day),
           ])
           .commit();
         summary.commit();
