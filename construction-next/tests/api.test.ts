@@ -973,6 +973,111 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       },
     );
 
+    await t.test('an office month is the days its calendar says, and the hire follows them', async () => {
+      // The whole chain in one test: the company's calendar decides which days a stored month key
+      // covers, the attendance grid refuses a day outside them, and a daily hire bills the days the
+      // machine was marked working. Before this, «قوس» was 1–30 November on every screen while the
+      // office was living 22 November – 21 December, so three weeks of one month were marked and
+      // billed as another.
+      // A machine of this project, hired by the day: the test above leaves one, but it is another
+      // person's fixture, so this one makes its own and reads the rate it was given.
+      const machine = await post('machinery', {
+        name: 'لودر آزمون ماه',
+        machine_type: 'لودر',
+        serial_no: 'TST-JAL-1',
+        ownership: 'owned',
+        rental_type: 'daily',
+        daily_rate: '1200',
+        status: 'active',
+      });
+      const contract = await post('contracts', {
+        title: 'کرایهٔ آزمون ماه',
+        party_type: 'kahta',
+        new_party: 'کرایه‌دهندهٔ آزمون ماه',
+        currency: 'AFN',
+        entry_date: '2026-11-01',
+        start_date: '2026-11-01',
+        amount: '1000',
+      });
+      const company = await json('GET', `/api/data/company`, 200, admin);
+      const row = company.rows[0];
+      const switched = await json('PATCH', `/api/data/company/${row.id}`, 200, admin, {
+        version: row.version,
+        data: { name: row.name, calendar: 'jalali' },
+      });
+      assert.equal(switched.calendar, 'jalali');
+      try {
+        const grid = await json(
+          'GET',
+          `/api/attendance?project=${p1}&mode=month&month=2026-11`,
+          200,
+          admin,
+        );
+        assert.equal(grid.days.length, 30);
+        assert.equal(grid.days[0].date, '2026-11-22', '«قوس» begins on 22 November');
+        assert.equal(grid.days.at(-1).date, '2026-12-21', 'and ends on 21 December');
+        // A day of November that belongs to the *previous* office month is refused with a sentence.
+        await json('POST', `/api/attendance?project=${p1}`, 400, admin, {
+          mode: 'month',
+          month: '2026-11',
+          cells: [
+            {
+              kind: 'machine',
+              id: machine.id,
+              date: '2026-11-05',
+              status: 'present',
+              version: null,
+            },
+          ],
+        });
+        // Six days inside «قوس» are marked working, and the machine is hired by the day over exactly
+        // those months: six days of work, six days of hire, at the machine's own rate.
+        const worked = ['23', '25', '27', '29'].map((d) => `2026-11-${d}`);
+        worked.push('2026-12-02', '2026-12-05');
+        const saved = await json('POST', `/api/attendance?project=${p1}`, 200, admin, {
+          mode: 'month',
+          month: '2026-11',
+          cells: worked.map((d) => ({
+            kind: 'machine',
+            id: machine.id,
+            date: d,
+            status: 'present',
+            version: null,
+          })),
+        });
+        assert.equal(saved.saved, 6);
+        const hired = await json('GET', '/api/data/machinery?project=' + p1 + '&limit=100', 200, admin);
+        const unit = hired.rows.find((r: Row) => r.id === machine.id);
+        assert.equal(unit.rental_type, 'daily');
+        const before = await json('GET', `/api/data/contracts/${contract.id}?project=${p1}`, 200, admin);
+        const billed = await json('PATCH', `/api/data/contracts/${contract.id}?project=${p1}`, 200, admin, {
+          version: before.version,
+          data: { title: before.title },
+          machines: [{ machine_id: machine.id, start_date: '2026-11-22', end_date: '2026-12-21' }],
+        });
+        const line = billed.machines[0];
+        assert.equal(line.units, 6, 'six days worked in «قوس»');
+        assert.equal(line.work_days, 6);
+        assert.equal(line.basis, 'attendance');
+        assert.equal(line.total, (BigInt(unit.daily_rate) * 6n).toString());
+        // A payslip made now says which calendar priced it, so an old slip is never reread as a month
+        // whose days it never counted.
+        const pay = await json('POST', `/api/payroll/generate?project=${p1}`, 200, admin, {
+          month: '2026-11',
+        });
+        assert.ok(pay.saved > 0);
+        const slips = await json('GET', `/api/data/payroll?project=${p1}&month=2026-11`, 200, admin);
+        assert.equal(slips.rows[0].priced_calendar, 'jalali');
+      } finally {
+        // The rest of the suite reads Gregorian months; put the office back the way it was.
+        const after = await json('GET', `/api/data/company`, 200, admin);
+        await json('PATCH', `/api/data/company/${after.rows[0].id}`, 200, admin, {
+          version: after.rows[0].version,
+          data: { name: after.rows[0].name, calendar: 'gregorian' },
+        });
+      }
+    });
+
     await t.test('the one explanation box writes both columns, and a Friday mark is a mark', async () => {
       // «در تمام فورم‌ها … فقط یکی شان را بگذار». The form now offers «شرح / تفصیل» only, and the box
       // writes `notes` as well: the searches and the printed settlement line read `notes`, so the
