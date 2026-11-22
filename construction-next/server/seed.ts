@@ -417,12 +417,49 @@ async function fillMoreSamples(
     [ctx.pid],
   );
   const [, , v2, v3, c2, c3] = others;
-  await sql.query(
-    `INSERT INTO customers(project_id,kind,name,contact,created_by) VALUES
-      ($1,'company','شرکت انکشافی نور','دفتر مرکزی',$2),
-      ($1,'individual','موسسهٔ خیریهٔ امید','کابل',$2)`,
-    [ctx.pid, user.id],
-  );
+  // A section of three names cannot page, and a reader who is shown a pager on a list of three
+  // concludes the pager is broken. These are ordinary offices and shops this kind of project deals
+  // with; each gets the same account the first pass gives its own customer, so the row is complete
+  // rather than a name with nowhere for the money to live.
+  const buyers: [string, string, string][] = [
+    ['company', 'شرکت لوجستیک پامیر', 'کرایهٔ لاری'],
+    ['company', 'تصدی ساختمانی هندوکش', 'قرارداد فرعی'],
+    ['individual', 'حاجی نصیر احمد', 'خرید شن و ماسه'],
+    ['company', 'شرکت مواد ساختمانی کابل', 'سمنت و میلگرد'],
+    ['individual', 'ملک عبدالرحمان', 'کرایهٔ زمین'],
+    ['company', 'شرکت ترمیم سرک‌ها', 'قیر و قیرپاشی'],
+    ['individual', 'سیدال خان', 'کارگر روزمزد'],
+    ['company', 'شرکت برش سنگ هرات', 'سنگ تراش'],
+    ['individual', 'محمد یوسف نظری', 'حمل و نقل'],
+    ['company', 'شرکت تجهیزات برقی سهار', 'کابل و تابلو'],
+    ['individual', 'استاد رحیم نجار', 'در و پنجره'],
+    ['company', 'شرکت آهن‌فروشی بلخ', 'میلگرد و تیرآهن'],
+    ['individual', 'حاجی گل احمد', 'کرایهٔ ماشین'],
+    ['company', 'شرکت نقاشی و ترمیم زرمینه', 'رنگ و تینر'],
+    ['individual', 'عبدالقدیر شیشه‌بر', 'شیشهٔ پنجره'],
+    ['company', 'شرکت لوله‌فروشی کابل', 'لوله و اتصالات'],
+    ['individual', 'ملا شیر احمد', 'کارگر بنایی'],
+    ['company', 'شرکت سرامیک هرات', 'کاشی و سرامیک'],
+    ['individual', 'نجیب‌الله برقی', 'تأسیسات برقی'],
+    ['company', 'شرکت شن و ماسهٔ لوگر', 'شن و ماسه'],
+    ['individual', 'سید داود', 'حمل مصالح'],
+    ['company', 'شرکت چوب‌فروشی پکتیا', 'تخته و تیر'],
+    ['individual', 'استاد کریم جوشکار', 'کارهای فلزی'],
+    ['company', 'شرکت پلاستیک‌سازی جلال‌آباد', 'لولهٔ پلاستیک'],
+    ['individual', 'حاجی محمد اکبر', 'خرید سنگ'],
+    ['company', 'شرکت ترانسپورت سالنگ', 'کرایهٔ موتر'],
+    ['individual', 'عبدالواحد', 'مصالح متفرقه'],
+    ['company', 'شرکت سمنت غوری', 'سمنت'],
+  ];
+  for (const [i, [kind, name, contact]] of buyers.entries()) {
+    const [row] = await sql.query<{ id: number }>(
+      `WITH a AS (INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'U',$2,$3) RETURNING id)
+       INSERT INTO customers(project_id,kind,name,contact,account_id,created_by)
+       SELECT $4,$5,$3,$6,id,$7 FROM a RETURNING id`,
+      [ctx.pid, `U${20 + i}`, name, ctx.pid, kind, contact, user.id],
+    );
+    if (!row) throw new Error('مشتری نمونه ساخته نشد.');
+  }
   await sql.query(
     `INSERT INTO contracts(project_id,title,doc_no,party_type,account_id,entry_date,amount,status,created_by) VALUES
       ($1,'تأمین سمنت — فاز دوم','CT-003','kahta',$2,$3,42000000,'active',$4),
@@ -431,6 +468,49 @@ async function fillMoreSamples(
       ($1,'تأمین تیل ماشینآلات','CT-006','kahta',$8,$7,12300000,'active',$4)`,
     [ctx.pid, v2.id, offset(-120), user.id, c2.id, c3.id, offset(-200), v3.id],
   );
+
+  // ---- More contracts: a section of six is a list nobody can page, and a contract list is one of
+  //      the two things this office opens first. Each names an account that already exists.
+  for (const [i, [title, amount, status, account]] of (
+    [
+      ['تأمین میلگرد — فاز اول', 52000000, 'active', v2],
+      ['کرایهٔ بیل مکانیکی', 14300000, 'completed', c2],
+      ['اعمار کانال آبیاری', 74500000, 'active', c3],
+      ['تأمین تیل دیزل', 9800000, 'completed', v3],
+      ['نقاشی و ترمیم دفتر', 6700000, 'active', v2],
+      ['حمل مصالح به ساحه', 21500000, 'active', c3],
+      ['تأمین سمنت — فاز سوم', 39400000, 'active', v3],
+      ['کرایهٔ لاری زنجیری', 11200000, 'completed', c2],
+      ['اعمار اتاق نگهبانی', 8600000, 'active', v2],
+      ['تأمین آب و برق ساحه', 15900000, 'active', c3],
+      ['خاک‌برداری ساحهٔ شرقی', 47600000, 'completed', c2],
+      ['تأمین تیر و تخته', 7300000, 'active', v3],
+      ['کارهای فلزی دروازه', 12400000, 'active', c3],
+      ['تأمین رنگ و تینر', 5400000, 'completed', v2],
+      ['اعمار حوض آب', 10100000, 'active', v3],
+      ['تأمین لولهٔ پی‌وی‌سی', 6900000, 'active', v2],
+      ['کرایهٔ پمپ کانکریت', 18700000, 'completed', c3],
+      ['اعمار دیوار سنگی', 44300000, 'active', c2],
+      ['تأمین آهن‌آلات دروازه', 12800000, 'active', v3],
+      ['کارهای سفیدکاری', 9100000, 'completed', c3],
+      ['تأمین کاشی و سرامیک', 16400000, 'active', v2],
+      ['اعمار تصفیهٔ آب', 33200000, 'active', c2],
+    ] as const
+  ).entries())
+    await sql.query(
+      `INSERT INTO contracts(project_id,title,doc_no,party_type,account_id,entry_date,amount,status,created_by)
+       VALUES($1,$2,$3,'kahta',$4,$5,$6,$7,$8)`,
+      [
+        ctx.pid,
+        title,
+        `CT-${String(101 + i)}`,
+        account.id,
+        offset(-(150 + i * 9)),
+        String(amount),
+        status,
+        user.id,
+      ],
+    );
 
   // ---- Exchange: the one section that had no rows at all. A sarafi buying dollars is the ordinary
   //      transaction in this office, and without a sample nobody could see what the screen is for.
@@ -487,6 +567,77 @@ async function fillMoreSamples(
         [ctx.pid, worker, date, status, user.id],
       );
     }
+
+  // ---- Advances and revenue, enough of each to page. Both go through `postMovements`, so the money
+  //      lands in the ledger exactly as a typed voucher would; a hand-written row here would leave the
+  //      account cards and the reports disagreeing with the list.
+  for (const [i, [amount, source, note, account]] of (
+    [
+      [480000, 'site', 'پیش‌پرداخت معاش کارگران', ctx.staff],
+      [1250000, 'site', 'خرید ابزار دستی', ctx.k2],
+      [3400000, 'center', 'تخصیص بودجهٔ سمنت', ctx.k2],
+      [760000, 'site', 'کرایهٔ پیک', ctx.k1],
+      [5200000, 'center', 'بودجهٔ تیل ماشین‌آلات', ctx.k2],
+      [910000, 'site', 'پیش‌پرداخت مزد روزمزد', ctx.staff],
+      [6400000, 'center', 'خرید میلگرد', ctx.k2],
+      [1850000, 'site', 'مصارف متفرقهٔ ساحه', ctx.k1],
+      [2750000, 'center', 'بودجهٔ کرایهٔ ماشین', ctx.k2],
+      [1100000, 'site', 'پیش‌پرداخت نگهبان', ctx.staff],
+      [8300000, 'center', 'تخصیص بودجهٔ قرارداد', ctx.k2],
+      [640000, 'site', 'کرایهٔ وسایل دفتر', ctx.k1],
+      [3900000, 'center', 'خرید تیر و تخته', ctx.k2],
+      [1450000, 'site', 'پیش‌پرداخت راننده', ctx.staff],
+      [4700000, 'center', 'بودجهٔ لوله و پمپ', ctx.k2],
+      [980000, 'site', 'مصارف روشنایی ساحه', ctx.k1],
+      [2950000, 'center', 'بودجهٔ پترول', ctx.k2],
+      [560000, 'site', 'پیش‌پرداخت کارگر', ctx.staff],
+      [3100000, 'center', 'بودجهٔ خرید سمنت', ctx.k2],
+      [720000, 'site', 'کرایهٔ موتر باربری', ctx.k1],
+      [2400000, 'center', 'تخصیص بودجهٔ دیوار حفاظتی', ctx.k2],
+      [1350000, 'site', 'پیش‌پرداخت معاش ماه آینده', ctx.staff],
+      [4900000, 'center', 'بودجهٔ تجهیزات ساحه', ctx.k2],
+      [880000, 'site', 'مصارف پذیرایی جلسه', ctx.k1],
+      [5200000, 'center', 'تخصیص بودجهٔ فاز دوم', ctx.k2],
+    ] as const
+  ).entries()) {
+    const [advanceRow] = await sql.query(
+      `INSERT INTO advances(project_id,account_id,entry_date,source,amount,currency,created_by,notes)
+       VALUES($1,$2,$3,$4,$5,'AFN',$6,$7) RETURNING *`,
+      [ctx.pid, account, offset(-(i * 6 + 8)), source, String(amount), user.id, note],
+    );
+    await postMovements(sql, user, 'advances', advanceRow, ctx.pid);
+  }
+  const deliveries: [number, string, string][] = [
+    [7100000, 'دفتر ساحه', 'تسلیمی عواید پروژه'],
+    [4300000, 'دفتر مرکزی', 'عواید کرایهٔ ماشین'],
+    [9800000, 'دفتر ساحه', 'تسلیمی مرحلهٔ اول'],
+    [2650000, 'دفتر ساحه', 'عواید فروش مصالح'],
+    [5400000, 'دفتر مرکزی', 'عواید قرارداد فرعی'],
+    [1200000, 'دفتر ساحه', 'عواید خدمات مشوره‌ای'],
+    [7800000, 'دفتر مرکزی', 'تسلیمی مرحلهٔ دوم'],
+    [3300000, 'دفتر ساحه', 'عواید حمل و نقل'],
+    [6100000, 'دفتر ساحه', 'عواید اجارهٔ وسایل'],
+    [4500000, 'دفتر مرکزی', 'تسلیمی نهایی'],
+    [1900000, 'دفتر ساحه', 'عواید سنگ تراشی'],
+    [8700000, 'دفتر مرکزی', 'عواید قرارداد جدید'],
+    [2500000, 'دفتر ساحه', 'عواید خاکبرداری'],
+    [5100000, 'دفتر ساحه', 'تسلیمی مرحلهٔ سوم'],
+    [3700000, 'دفتر مرکزی', 'عواید مشوره‌دهی'],
+    [6900000, 'دفتر ساحه', 'عواید تأمین مصالح'],
+    [2100000, 'دفتر ساحه', 'عواید کرایهٔ لاری'],
+    [9400000, 'دفتر مرکزی', 'تسلیمی پروژهٔ مکتب'],
+    [1500000, 'دفتر ساحه', 'عواید کارهای متفرقه'],
+    [5800000, 'دفتر مرکزی', 'عواید قرارداد سرک'],
+  ];
+  for (const [i, [amount, submitter, description]] of deliveries.entries()) {
+    const [row] = await sql.query(
+      `INSERT INTO revenue(project_id,doc_no,entry_date,amount,currency,submitter,receiver,description,created_by,sarafi_id)
+       VALUES($1,$2,$3,$4,'AFN',$5,'صرافی اعتبار',$6,$7,
+         (SELECT s.id FROM sarafi s WHERE s.name='صرافی اعتبار' LIMIT 1)) RETURNING *`,
+      [ctx.pid, String(20 + i), offset(-(i * 5 + 3)), String(amount), submitter, description, user.id],
+    );
+    await postMovements(sql, user, 'revenue', row, ctx.pid);
+  }
 
   // ---- Payroll for the last three months. It is built by the same routine the «تولید معاش» button
   //      calls, so the slips agree with the attendance above rather than being invented numbers.
@@ -575,13 +726,49 @@ async function fillMoreSamples(
       [ctx.pid, namespace, value],
     );
 
-  // ---- A second machine with its own logbook, so that list is not a single row either.
-  const [loader] = await sql.query<{ id: number }>(
-    `WITH a AS (INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'M','M2','لودر کوماتسو WA320') RETURNING id)
-     INSERT INTO machinery(project_id,name,machine_type,serial_no,ownership,owner,rental_type,daily_rate,status,account_id,created_by)
-     SELECT $1,'لودر کوماتسو WA320','لودر','KBL-3311','owned','دفتر مرکزی','daily',2100000,'active',id,$2 FROM a RETURNING id`,
-    [ctx.pid, user.id],
-  );
+  // ---- A fleet, not a single machine. The list offers a status and an ownership filter beside its
+  //      pager; with two rows neither could be tried, and «در حال تعمیر» never appeared at all.
+  const fleet: [string, string, string, string, string, number, string][] = [
+    ['لودر کوماتسو WA320', 'لودر', 'KBL-3311', 'owned', 'daily', 2100000, 'active'],
+    ['بیل مکانیکی CAT 320', 'بیل مکانیکی', 'KBL-4480', 'owned', 'daily', 3400000, 'active'],
+    ['دامپتر بنز 2624', 'دامپتر', 'KBL-1902', 'owned', 'daily', 2800000, 'active'],
+    ['میکسر بتون چینی', 'میکسر', 'KBL-7751', 'rented', 'monthly', 4600000, 'active'],
+    ['غلتک راهسازی بمگ', 'غلتک', 'KBL-2288', 'rented', 'daily', 3100000, 'active'],
+    ['جنسراتور کاتربیلر', 'جنسراتور', 'KBL-9903', 'owned', 'daily', 1450000, 'maintenance'],
+    ['تیرکمپرسی هوو', 'تیرکمپرسی', 'KBL-5512', 'owned', 'daily', 2600000, 'active'],
+    ['کمپریسر هوایی', 'کمپریسر', 'KBL-3345', 'rented', 'monthly', 1900000, 'active'],
+    ['پمپ آب دیزل', 'پمپ آب', 'KBL-6611', 'owned', 'daily', 700000, 'maintenance'],
+    ['فورکلیفت تویوتا', 'فورکلیفت', 'KBL-8820', 'rented', 'daily', 1750000, 'inactive'],
+    ['بولدوزر کوماتسو D65', 'بولدوزر', 'KBL-1177', 'owned', 'daily', 5200000, 'active'],
+    ['تریلی حمل ماشین', 'تریلی', 'KBL-2043', 'owned', 'daily', 1600000, 'active'],
+    ['بتون‌ریز ساحه', 'بتون‌ریز', 'KBL-3388', 'rented', 'monthly', 3900000, 'active'],
+    ['کمپرسی ده‌چرخ', 'کمپرسی', 'KBL-4419', 'owned', 'daily', 2950000, 'active'],
+    ['ماشین جوشکاری', 'جوشکاری', 'KBL-5527', 'owned', 'daily', 850000, 'active'],
+    ['پیکان باربری دفتر', 'موتر باربری', 'KBL-7723', 'rented', 'daily', 1100000, 'active'],
+    ['دریل هوایی ساحه', 'دریل', 'KBL-8134', 'owned', 'daily', 640000, 'maintenance'],
+    ['سنگ‌شکن کوچک', 'سنگ‌شکن', 'KBL-9910', 'owned', 'daily', 4100000, 'active'],
+    ['میکسر دستی سمنت', 'میکسر دستی', 'KBL-1206', 'rented', 'daily', 520000, 'active'],
+    ['تریلی تانکر آب', 'تانکر آب', 'KBL-3154', 'owned', 'daily', 1850000, 'active'],
+    ['جرثقیل سیار', 'جرثقیل', 'KBL-6602', 'rented', 'monthly', 6800000, 'active'],
+    ['موتر پیکاپ ساحه', 'پیکاپ', 'KBL-7833', 'owned', 'daily', 950000, 'inactive'],
+    ['پمپ کانکریت', 'پمپ کانکریت', 'KBL-8471', 'rented', 'daily', 3300000, 'active'],
+    ['رولر کوچک پیاده‌رو', 'رولر', 'KBL-9028', 'owned', 'daily', 1250000, 'active'],
+    ['موتر آتش‌نشانی ساحه', 'موتر خدمات', 'KBL-2260', 'owned', 'daily', 2100000, 'active'],
+    ['ژنراتور کوچک کارگاه', 'ژنراتور', 'KBL-3727', 'rented', 'daily', 480000, 'active'],
+    ['کمپرسی سه‌چرخ', 'کمپرسی', 'KBL-4831', 'owned', 'daily', 870000, 'maintenance'],
+  ];
+  let loader: { id: number } | undefined;
+  for (const [i, [name, type, serial, ownership, rental, rate, status]] of fleet.entries()) {
+    const [row] = await sql.query<{ id: number }>(
+      `WITH a AS (INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'M',$2,$3) RETURNING id)
+       INSERT INTO machinery(project_id,name,machine_type,serial_no,ownership,owner,rental_type,daily_rate,status,account_id,created_by)
+       SELECT $1,$3,$4,$5,$6,'دفتر مرکزی',$7,$8,$9,id,$10 FROM a RETURNING id`,
+      [ctx.pid, `M${20 + i}`, name, type, serial, ownership, rental, String(rate), status, user.id],
+    );
+    if (!row) throw new Error('ماشین نمونه ساخته نشد.');
+    if (i === 1) loader = row;
+  }
+  loader ??= { id: 0 };
   for (let i = 0; i < 34; i++) {
     const km = 100000 + i * 210;
     await sql.query(
@@ -665,6 +852,10 @@ function lastMonths(count: number): string[] {
  * middle of a reset would look like a crash.
  */
 const SAMPLE_TABLES = [
+  // A row here points at the activity entry that recorded it, so it goes first. It was listed after
+  // `activity`, and clearing the demo wrote no undo rows until it did — the order only matters when
+  // the table is not empty, which is exactly when a reset is run.
+  'deleted_records',
   'activity',
   // The ledger points at the accounts, so it is emptied before them.
   'exchange',
@@ -673,7 +864,6 @@ const SAMPLE_TABLES = [
   'create_requests',
   'attendance',
   'machine_attendance',
-  'deleted_records',
   'leaves',
   'payroll',
   'machine_logs',

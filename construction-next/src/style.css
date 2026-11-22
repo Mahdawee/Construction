@@ -1706,10 +1706,27 @@ td .money small {
   font-size: 11px;
   color: var(--muted);
 }
-.page-size select {
-  padding: 3px 6px;
+/* The size control in the pager is the app's own `Select`, not a native `<select>`: the rule that
+   used to live here styled an element that no longer exists, so the button kept its toolbar height
+   (36px) and its toolbar weight beside 34px buttons and 11px text — the pager looked assembled from
+   two different screens. It takes the pager's own scale instead: one line, one weight, one height. */
+.page-size .select-button {
+  min-block-size: 32px;
+  padding: 5px 9px;
   font-size: 11px;
-  border-radius: 7px;
+  font-weight: 600;
+  border-radius: 8px;
+  color: var(--ink);
+}
+.page-size .select-value {
+  min-inline-size: 1.4em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+/* The numbers in the pager never dance as the page changes: the range, the page number and the box
+   are all tabular, so «۹–۱۶» and «۱۰–۱۶» keep the same width and the row does not shift. */
+.pagination {
+  font-variant-numeric: tabular-nums;
 }
 /* The jump box sits with the page-size choice: both are small corrections to the page in front of
    the reader, and both are narrow enough not to crowd the buttons. */
@@ -2110,6 +2127,15 @@ td .money small {
     transform: translateY(8px) scale(0.985);
   }
 }
+/* The rise is a `transform`, and a transformed element becomes the containing block for every
+   `position: fixed` descendant — so while the keyframes applied, a dropdown or a calendar opened
+   inside a dialog was placed against the dialog's box, not the window, and `overflow: hidden` cut it
+   off. `backwards` runs the animation into the dialog and then stops applying the property
+   altogether, so the panel keeps its transform for the 160ms of the animation and is a plain box
+   afterwards — which is all the dropdowns need. */
+.dialog[open] {
+  animation-fill-mode: backwards;
+}
 @keyframes backdrop-in {
   from {
     opacity: 0;
@@ -2346,14 +2372,16 @@ body:has(.dialog[open]) {
   font-size: 12px;
   font-weight: 600;
 }
+/* The list is painted at a box the component measures from its own button (see `Select`): fixed to
+   the viewport, flipped above the button when the room below is short, and pulled inside the window
+   edge. Absolute positioning inside the control was the earlier attempt, and it failed in exactly
+   the places a dropdown is most needed: a dialog clips it, `.table-scroll` clips it, and near the
+   end of a row it was wide enough to widen the document and shove the page sideways. `inset: auto`
+   first, so the inline `top`/`left` are the only geometry in play. */
 .select-list {
-  position: absolute;
-  z-index: 60;
-  inset-inline-start: 0;
-  inset-block-start: calc(100% + 5px);
-  min-inline-size: max(100%, 168px);
-  max-inline-size: min(320px, 86vw);
-  max-block-size: 264px;
+  position: fixed;
+  inset: auto;
+  z-index: 1200;
   overflow-y: auto;
   overscroll-behavior: contain;
   margin: 0;
@@ -2363,11 +2391,8 @@ body:has(.dialog[open]) {
   border: 1px solid var(--line);
   border-radius: 11px;
   box-shadow: var(--shadow-pop);
-}
-/* Near the end of a row the list opens inward, so it cannot hang off the screen edge. */
-.select-list.end {
-  inset-inline-start: auto;
-  inset-inline-end: 0;
+  /* A list must never be the reason the page can be scrolled sideways. */
+  max-inline-size: calc(100vw - 16px);
 }
 .select-list li {
   margin: 0;

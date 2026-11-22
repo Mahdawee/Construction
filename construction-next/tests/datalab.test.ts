@@ -98,7 +98,27 @@ test('the sample office covers every section, and the lists are long enough to p
 
   // The smallest page the app offers is 25. A list of six never shows a second page, so the counter,
   // the jump box and the cursor were never exercised by the samples at all.
-  for (const table of ['receipts', 'expenses', 'machine_logs', 'attendance', 'payroll', 'employees'])
+  //
+  // Fourteen more sections used to sit between one and seven rows — advances, revenue, machinery,
+  // contracts, customers, projects, exchange — so the pager appeared with a single page and the
+  // status and ownership filters beside it had nothing to choose between. A reader who is shown a
+  // pager on a list of three concludes the pager is broken, which is exactly what happened: the
+  // report was «pagination does not work». Every section that offers a pager now has enough rows to
+  // reach a second page.
+  for (const table of [
+    'receipts',
+    'expenses',
+    'machine_logs',
+    'attendance',
+    'payroll',
+    'employees',
+    'advances',
+    'revenue',
+    'machinery',
+    'contracts',
+    'customers',
+    'kahta',
+  ])
     assert.ok(
       (await count(db, table)) > 25,
       `${table} is long enough to show a second page (has ${await count(db, table)})`,

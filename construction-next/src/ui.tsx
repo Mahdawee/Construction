@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -916,6 +916,21 @@ export function Select({
   const wrap = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
+  // Where the list is painted, measured from the button rather than from the control's box.
+  //
+  // The list used to be `position: absolute` inside the control. That is only correct while nothing
+  // above it clips: inside a dialog, a card with `overflow: hidden`, or the horizontally scrolling
+  // `.table-scroll`, the list was cut off — and because nothing kept it on screen it could be wider
+  // than the space beside its button and push the page sideways. The same defect was fixed in the
+  // date field by pinning its calendar to the viewport, and this is that arrangement, adapted: the
+  // list is `position: fixed` at the measured box, flips above the button when there is no room
+  // below, and pulls itself inside the window edge instead of hanging off it.
+  const [placement, setPlacement] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    maxHeight: number;
+  } | null>(null);
   const base = useId();
   const listId = `${base}-list`;
   const optionId = (i: number) => `${base}-opt-${i}`;
@@ -964,6 +979,61 @@ export function Select({
   useEffect(() => {
     if (disabled && open) setOpen(false);
   }, [disabled, open]);
+
+  // Keep the list beside its button: on first paint, while the page scrolls (a toolbar sits under a
+  // sticky header that moves), when the window is resized, and when the list itself is taller than
+  // the room below and has to open upwards. The width is taken from the button so the list lines up
+  // with it, but it is then clamped to the window: a 320px list beside a button near the edge is what
+  // used to widen the document and shove the whole page sideways.
+  useLayoutEffect(() => {
+    if (!open) {
+      setPlacement(null);
+      return;
+    }
+    const place = () => {
+      const box = button.current?.getBoundingClientRect();
+      if (!box) return;
+      const margin = 8;
+      const gap = 5;
+      const viewportWidth = window.innerWidth;
+      const viewportHeight = window.innerHeight;
+      // A short list (three page sizes) keeps its natural height; a long one is capped, which is what
+      // makes the flip decision below meaningful.
+      const wanted = listRef.current?.offsetHeight ?? 0;
+      const width = Math.min(Math.max(box.width, 168), Math.min(320, viewportWidth - margin * 2));
+      const roomBelow = viewportHeight - box.bottom - gap - margin;
+      const roomAbove = box.top - gap - margin;
+      const flip = wanted > roomBelow && roomAbove > roomBelow;
+      const maxHeight = Math.max(120, Math.min(264, flip ? roomAbove : roomBelow));
+      const height = Math.min(wanted || 264, maxHeight);
+      // `align="end"` lines the list up with the button's end edge; either way the result is pulled
+      // back inside the window so no part of it can lie off-screen.
+      const preferred = align === 'end' ? box.right - width : box.left;
+      const left = Math.min(Math.max(margin, preferred), viewportWidth - width - margin);
+      const top = flip ? box.top - gap - height : box.bottom + gap;
+      setPlacement({ top: Math.max(margin, top), left, width, maxHeight });
+    };
+    place();
+    // Scrolling raises one event per frame and each one re-measures the button; the work is folded
+    // into the next paint so a fast scroll cannot turn into a queue of layouts.
+    let queued = 0;
+    const schedule = () => {
+      if (queued) return;
+      queued = requestAnimationFrame(() => {
+        queued = 0;
+        place();
+      });
+    };
+    window.addEventListener('resize', schedule);
+    // `true`: listen in the capture phase so a scroll inside any ancestor (the dialog body, a table's
+    // own scroller) moves the list with its button instead of leaving it behind.
+    window.addEventListener('scroll', schedule, true);
+    return () => {
+      if (queued) cancelAnimationFrame(queued);
+      window.removeEventListener('resize', schedule);
+      window.removeEventListener('scroll', schedule, true);
+    };
+  }, [open, align, options.length]);
 
   return (
     <div className={`select${className ? ' ' + className : ''}${open ? ' open' : ''}`} ref={wrap}>
@@ -1020,11 +1090,21 @@ export function Select({
       </button>
       {open && (
         <ul
-          className={`select-list${align === 'end' ? ' end' : ''}`}
+          className="select-list"
           id={listId}
           role="listbox"
           aria-label={label}
           ref={listRef}
+          // Painted at the measured box rather than inside the control, so no ancestor's `overflow`
+          // can clip it and nothing can push the page sideways. `visibility` keeps the first frame
+          // invisible: the list has to be in the document once to be measured.
+          style={{
+            top: placement?.top ?? 0,
+            left: placement?.left ?? 0,
+            inlineSize: placement?.width,
+            maxBlockSize: placement?.maxHeight,
+            visibility: placement ? 'visible' : 'hidden',
+          }}
         >
           {options.map(([optionValue, optionLabel], i) => (
             <li key={optionValue}>
