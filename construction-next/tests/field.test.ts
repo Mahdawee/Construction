@@ -135,3 +135,28 @@ test('the caption layout of a wrapping label excludes the field caption', () => 
       `«${sel}» would also catch a FormField caption and break the star's line`,
     );
 });
+
+test('a table heading is allowed to wrap, so a column is not as wide as its phrase', () => {
+  // The horizontal scroll the office reported had one cause: `th { white-space: nowrap }` made every
+  // column as wide as its heading, and a Dari heading is a whole phrase («حساب کهاته (محل ثبت پول)»
+  // is 162px on one line). Eight of them pushed the table 140px past its card at 1280px and 383px at
+  // 768px. The heading wraps now; a desk must never regain that strip of empty table.
+  const th = all.find((r) => r.selectors.includes('th') && decl(r.body, 'white-space'));
+  assert.ok(th, 'no rule sets white-space on th any more');
+  assert.equal(
+    decl(th!.body, 'white-space'),
+    'normal',
+    'a table heading is back to nowrap, so every column is as wide as its longest phrase',
+  );
+});
+
+test('the attendance grid is laid out to its card, not to its own content', () => {
+  // 31 day columns at a fixed 27px made the grid 1024px wide whatever room it had: 274px past its
+  // card at 1024px. It takes the card's width now and shares it between the days.
+  const grid = all.find((r) => r.selectors.includes('.att-grid') && decl(r.body, 'table-layout'));
+  assert.ok(grid, '.att-grid no longer sets table-layout');
+  assert.equal(decl(grid!.body, 'table-layout'), 'fixed', 'the attendance grid is back to content width');
+  const size = decl(grid!.body, 'inline-size');
+  assert.match(size, /100%/, `the attendance grid does not take its card's width (inline-size: ${size})`);
+  assert.doesNotMatch(size, /max-content/, 'the attendance grid is back to max-content');
+});

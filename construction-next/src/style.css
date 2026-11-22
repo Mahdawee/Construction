@@ -1637,7 +1637,7 @@ table {
 th,
 td {
   text-align: start;
-  padding: 10px 9px;
+  padding: 10px 8px;
   border-bottom: 1px solid var(--line);
   vertical-align: middle;
 }
@@ -1653,6 +1653,10 @@ th {
   font-weight: 750;
   white-space: normal;
   text-wrap: balance;
+  /* The heading is the only cell that carries a whole phrase, so it sets its own size: 11px against
+     the figures' 12px. It buys the width the English headings need — «Approved (AFN)» at 12px is
+     77px, at 11px it is 71 — and a heading is read once, where a figure is read down the column. */
+  font-size: 11px;
 }
 /* Figures in a column are compared by eye, down the column: a total, the row above it, the row below.
    Left to the text alignment they came out ragged — `1,200` and `12,000.5` start at the same edge and
@@ -5457,4 +5461,51 @@ td .date-stack {
   .table-scroll tbody tr:hover td:last-child {
     background: color-mix(in srgb, var(--accent) 5%, var(--surface));
   }
+}
+
+/* English headings are longer than Dari ones, and a table's columns are only as narrow as their
+   headings allow. At 1024px with the rail open, «Approved expenses (AFN)» in one word keeps its column
+   at 77px and the eleven-column ledger stayed 117px wider than its card — the same pointless sideways
+   scroll, in the other language. A bracket is a break the reader already expects, so it becomes a
+   place the line may break: `normal` allows a break at the space and at a hyphen, `break-word` allows
+   the long word itself to be split only when there is no other way. Dari and Pashto headings, which
+   are phrases, take the same two lines they took before. Measured in English at 1024px: the ledger
+   and the expenses list both fit. */
+thead th {
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+/* The actions column is as wide as its three buttons in one line — 154px of every table on a 1024px
+   desk, for three 32px icons. In English that alone pushed «مصارف» and «قراردادها» past their cards,
+   because English headings are longer than Dari ones. So only under an left-to-right document do the
+   buttons wrap to a second line: there the column costs 76px and no cell loses a control. In the
+   office's own right-to-left layout the column stays one line, where it reads as three buttons beside
+   the row rather than a stack. */
+:root[dir='ltr'] .table-scroll table {
+  min-inline-size: 0;
+}
+:root[dir='ltr'] .table-scroll td:last-child,
+:root[dir='ltr'] .table-scroll th:last-child {
+  inline-size: 1%;
+  white-space: nowrap;
+}
+/* English headings are longer than Dari ones and the desk gets narrower as the window does. At 768px
+   in English the ledger was 20px past its card — the last strip, after everything else had been
+   given back. Six pixels between cells instead of eight covers it; below 640px an eleven-column
+   ledger genuinely cannot fit, and scrolling there is the honest answer rather than a fault. */
+@media (max-width: 940px) {
+  :root[dir='ltr'] th,
+  :root[dir='ltr'] td {
+    padding-inline: 6px;
+  }
+}
+:root[dir='ltr'] td:last-child .row-actions {
+  /* Two per line, never three: the column is only as wide as its content needs, and below 72px it
+     went to one button per line, which stood the row up 125px tall. The floor is also what the
+     narrowest desk needs — the table fits at 768px with 68px here and does not at 72. */
+  flex-wrap: wrap;
+  flex: 0 0 auto;
+  inline-size: 68px;
+  min-inline-size: 68px;
+  justify-content: flex-end;
 }
