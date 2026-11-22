@@ -350,6 +350,10 @@ export function Shell({
                       end={url === '/'}
                       to={url}
                       title={t(labelKey)}
+                      // The drawer is the page list on a phone. Tapping the page already open changes
+                      // nothing in the address, so nothing else closed it and the reader was left
+                      // staring at the menu they had finished with.
+                      onClick={() => setOpen(false)}
                       className={({ isActive }) =>
                         isActive
                           ? 'nav-link selected'
@@ -369,6 +373,7 @@ export function Shell({
                       key={url}
                       to={url}
                       title={t(labelKey)}
+                      onClick={() => setOpen(false)}
                       className={({ isActive }) => (isActive ? 'nav-link sub selected' : 'nav-link sub')}
                     >
                       <Icon size={16} />

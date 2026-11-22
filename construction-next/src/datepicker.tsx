@@ -169,7 +169,7 @@ export function DatePicker({
         {label}
         {required && (
           <b className="field-mark" aria-hidden="true">
-            *
+            {' *'}
           </b>
         )}
       </label>

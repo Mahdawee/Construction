@@ -191,14 +191,18 @@ test(
       await client.locator('#activation-file').setInputFiles(activation);
       await client.getByRole('button', { name: 'وارد کردن فایل' }).click();
       await client.getByRole('heading', { name: 'ایجاد مدیر نخست' }).waitFor();
-      await client.getByLabel('نام مدیر', { exact: true }).fill('کاربر آزمون');
-      await client.getByLabel('نام کاربری', { exact: true }).fill('scratch-admin');
+      // By the accessible name, not by the label's text. Every required caption ends with an
+      // `aria-hidden` star, and `getByLabel` reads the label's raw text — star included — so
+      // «نام مدیر» matched nothing and this whole file (the only one that drives the licence desk,
+      // the first-admin form and a real install) had been red since the mark was introduced.
+      await client.getByRole('textbox', { name: 'نام مدیر', exact: true }).fill('کاربر آزمون');
+      await client.getByRole('textbox', { name: 'نام کاربری', exact: true }).fill('scratch-admin');
       const password = 'not-a-real-office-password';
       await client.getByLabel('رمز عبور', { exact: true }).fill(password);
       await client.getByLabel('تکرار رمز عبور', { exact: true }).fill(password);
       await client.getByRole('button', { name: 'ساخت حساب مدیر' }).click();
       await client.getByRole('heading', { name: 'ورود به بنیاد' }).waitFor({ timeout: 20_000 });
-      await client.getByLabel('نام کاربری', { exact: true }).fill('scratch-admin');
+      await client.getByRole('textbox', { name: 'نام کاربری', exact: true }).fill('scratch-admin');
       await client.getByLabel('رمز عبور', { exact: true }).fill(password);
       await client.getByRole('button', { name: 'ورود به فضای کاری' }).click();
       await client.getByRole('heading', { name: 'داشبورد مالی' }).waitFor();
@@ -237,7 +241,7 @@ test(
         ),
       );
       if (await client.getByRole('heading', { name: 'ورود به بنیاد' }).count()) {
-        await client.getByLabel('نام کاربری', { exact: true }).fill('scratch-admin');
+        await client.getByRole('textbox', { name: 'نام کاربری', exact: true }).fill('scratch-admin');
         await client.getByLabel('رمز عبور', { exact: true }).fill(password);
         await client.getByRole('button', { name: 'ورود به فضای کاری' }).click();
       }

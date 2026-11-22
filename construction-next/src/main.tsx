@@ -60,13 +60,20 @@ function RecordRoute({
  * answers opened wherever the browser happened to be. Only a page of the workspace is remembered
  * (never the licence screen, the sign-in or a setup form), so restoring the last page cannot drop a
  * reader into a screen that no longer applies to them.
+ *
+ * The dashboard is the one page that is erased rather than written. It is where every visit starts,
+ * so it used to be skipped — and a skipped page left the previous one behind: opening attendance,
+ * returning to the dashboard and reloading the site reopened attendance, a screen the reader had
+ * already left. Erasing the note on the dashboard means «آخرین صفحه» is the page the visit really
+ * closed in.
  */
 const LAST_PAGE = 'bonyaad_last_page';
 const SKIP_PAGES = ['/license', '/login', '/setup'];
 function rememberPage(path: string) {
-  if (!path || path === '/' || SKIP_PAGES.some((p) => path.startsWith(p))) return;
+  if (!path || SKIP_PAGES.some((p) => path.startsWith(p))) return;
   try {
-    sessionStorage.setItem(LAST_PAGE, path);
+    if (path === '/') sessionStorage.removeItem(LAST_PAGE);
+    else sessionStorage.setItem(LAST_PAGE, path);
   } catch {
     /* A private window may refuse storage; the dashboard is still one click away. */
   }

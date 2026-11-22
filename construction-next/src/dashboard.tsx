@@ -536,11 +536,13 @@ export function Dashboard({
           <div className="row-actions">
             {/* The same answer the header holds, and changing it here changes it there: two
                 independent scope switches used to let the top bar say «یک پروژه» while the tiles
-                below summed the whole company. */}
+                below summed the whole company — so it is one value with two views of it. The second
+                view keeps its own name for a screen reader, which otherwise announced two controls
+                called «محدودهٔ پروژه» on one page with no way to tell which was which. */}
             <div className="period">
               <Building2 size={16} />
               <Select
-                label={t('dashboard.projectScope')}
+                label={t('dashboard.projectScopePanel')}
                 value={project === null ? '' : String(project)}
                 onChange={(v) => setProject(v === 'all' ? 'all' : v ? Number(v) : null)}
                 options={[

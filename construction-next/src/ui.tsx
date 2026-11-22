@@ -966,7 +966,7 @@ export function FormField({
               {label}
               {required && (
                 <b className="field-mark" aria-hidden="true">
-                  *
+                  {' *'}
                 </b>
               )}
             </label>
@@ -975,7 +975,7 @@ export function FormField({
               {label}
               {required && (
                 <b className="field-mark" aria-hidden="true">
-                  *
+                  {' *'}
                 </b>
               )}
             </span>

@@ -32,8 +32,16 @@ test('RTL browser flows, XLSX/print, and no cached accounting data', { timeout: 
     await page.getByRole('heading', { name: 'داشبورد مالی' }).waitFor();
     await page.locator('.donut').waitFor();
     assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
-    assert.equal(await page.getByLabel('پروژهٔ جاری').inputValue(), '1');
-    await page.getByRole('button', { name: 'پروژهٔ جاری', exact: true }).click();
+    // The project scope is the app's own combobox, not a native <select>: the assertion here looked
+    // for a `select` with that label and a `value` property, and it had been failing since the day the
+    // native control was replaced — so this whole file, the only test that drives the real screens,
+    // was red and guarding nothing. The button carries the label and the chosen project is the words
+    // on it.
+    const scope = page.getByRole('combobox', { name: 'محدودهٔ پروژه', exact: true });
+    await scope.waitFor();
+    assert.match(await scope.innerText(), /مجتمع مسکونی آفتاب|سرک حلقوی|بازسازی/);
+    await scope.click();
+    await page.getByRole('option').last().click();
     await page.locator('.project-section tbody tr').first().waitFor();
     assert.equal(await page.locator('.project-section tbody tr').count(), 1);
 
@@ -57,7 +65,10 @@ test('RTL browser flows, XLSX/print, and no cached accounting data', { timeout: 
     await receipt.locator('.picker-list button').first().click();
     await receipt.getByLabel('مبلغ', { exact: true }).fill('۱۲٬۰۰۰');
     await receipt.getByLabel('نرخ تبدیل', { exact: true }).fill('۰٫۰۱');
-    await receipt.getByLabel('واحد پولی معادل', { exact: true }).selectOption('USD');
+    // A combobox, not a native <select>: the app draws its own list, so the option is chosen by
+    // opening the control and clicking the row.
+    await receipt.getByRole('combobox', { name: 'واحد پولی معادل', exact: true }).click();
+    await page.getByRole('option', { name: 'دالر' }).click();
     // Two readings of every date, and each caption exactly once: the picker used to render its own
     // caption inside the form's label, so the date fields said their name twice.
     const field = receipt.locator('.date-field-wrap').first();
@@ -228,9 +239,21 @@ test('RTL browser flows, XLSX/print, and no cached accounting data', { timeout: 
     const m = await mobile.newPage();
     m.setDefaultTimeout(7000);
     await m.goto(origin);
+    // «صفحهٔ شروع» defaults to «آخرین صفحه», so the root of the site now honestly reopens the page
+    // the reader closed in — and the licence check paints a loading card before any screen exists.
+    // Both are waited for instead of sampled, and the dashboard is opened the way a reader opens it:
+    // through the sidebar's own link.
+    const openDashboard = async () => {
+      await m.getByRole('button', { name: 'منوی حساب' }).waitFor();
+      if (await m.locator('.donut').count()) return;
+      const narrow = (await m.viewportSize()).width <= 940;
+      if (narrow) await m.getByRole('button', { name: 'باز کردن منو' }).click();
+      await m.locator('.side-nav').getByRole('link', { name: 'داشبورد', exact: true }).click();
+      await m.locator('.donut').waitFor();
+    };
     for (const width of [390, 820, 1024]) {
       await m.setViewportSize({ width, height: 844 });
-      await m.locator('.donut').waitFor();
+      await openDashboard();
       const [client, content] = await m.evaluate(() => [
         document.documentElement.clientWidth,
         document.documentElement.scrollWidth,
@@ -246,10 +269,11 @@ test('RTL browser flows, XLSX/print, and no cached accounting data', { timeout: 
         await row.locator('.att-cell').first().click();
         await expectMutation(m, 'POST', '/api/attendance', m.getByRole('button', { name: 'ذخیرهٔ حاضری' }));
         await m.getByRole('status').filter({ hasText: 'حاضری ثبت شد' }).first().waitFor();
-
-        await m.goto(origin);
       }
     }
+    await openDashboard();
+    // The notice is cached; the accounting figures never are. A reload with the notice in place must
+    // still paint the dashboard, and the cache must hold nothing but the two files listed below.
     await m.evaluate(() => navigator.serviceWorker.ready.then(() => true));
     await m.reload();
     await m.getByRole('heading', { name: 'داشبورد مالی' }).waitFor();
@@ -262,7 +286,16 @@ test('RTL browser flows, XLSX/print, and no cached accounting data', { timeout: 
       );
       return files.flat().sort();
     });
-    assert.deepEqual(cached, ['/app.svg', '/offline.html']);
+    // The cache holds the offline notice and its marks — and nothing else. The list is compared
+    // exactly, so a file added to the notice's `cache.addAll` must be added here too, and a document
+    // or a figure can never slip in: those would be accounting data served from the browser.
+    assert.deepEqual(cached, [
+      '/apple-touch-icon.png',
+      '/favicon.ico',
+      '/favicon.svg',
+      '/icon-192.png',
+      '/offline.html',
+    ]);
     await mobile.setOffline(true);
     await m.goto(origin + '/reports');
     await m.getByRole('heading', { name: 'ارتباط با سرور قطع است' }).waitFor();

@@ -165,7 +165,7 @@ function FieldInput({
         {tt(f.label)}
         {f.required && (
           <b className="field-mark" aria-hidden="true">
-            *
+            {' *'}
           </b>
         )}
       </label>

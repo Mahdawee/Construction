@@ -67,6 +67,28 @@ test('the required mark is an inline piece of the caption, not a box', () => {
   }
 });
 
+test('the required mark is separated by a space, not by a margin', () => {
+  // The gap between «تاریخ حصول» and its star used to be `margin-inline-start`, which draws the same
+  // distance on screen and leaves the caption as «تاریخ حصول*» in the text: a screen reader reads the
+  // star against the last letter of the word, and a copied caption arrives without its space. What is
+  // read has to be what is meant, so the space lives in the text and the margin is gone. Every place
+  // that draws the mark is checked, not just the one the browser test happened to open.
+  for (const [name, source] of [
+    ['ui.tsx', ui],
+    ['records.tsx', records],
+    ['datepicker.tsx', datepicker],
+  ]) {
+    const marks = source.match(/<b className="field-mark"[\s\S]*?<\/b>/g) ?? [];
+    assert.ok(marks.length, `${name} draws no required mark at all`);
+    for (const mark of marks) {
+      assert.match(mark, /'\s\*'|>\s\*/, `${name}: the mark has no space in front of it`);
+    }
+  }
+  const rule = all.find((r) => r.selectors.includes('.field-mark'));
+  const margin = rule ? decl(rule.body, 'margin-inline-start') : '';
+  assert.ok(!margin || /^0(px|rem|em)?$/.test(margin), `the mark is spaced with a margin: ${margin}`);
+});
+
 test('the caption band reserves its line whether or not a field is required', () => {
   // Equal caption heights are what put a marked field's input on the same y as an unmarked one's.
   const head = all.find((r) => r.selectors.includes('.field-head') && decl(r.body, 'min-block-size'));

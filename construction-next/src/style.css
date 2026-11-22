@@ -2345,9 +2345,13 @@ body:has(.dialog[open]) {
   color: inherit;
   letter-spacing: 0.01em;
 }
+/* The space between a caption and its star is a text space, not a margin.
+   `innerText` is what a screen reader and a copy-paste read, and a margin is not part of it: the
+   caption came out as «تاریخ حصول*» — the star stuck to the last letter of a word — however wide it
+   looked on screen. The space lives in the text (see FormField), so the margin is gone. */
 .field-mark {
   display: inline;
-  margin-inline-start: 3px;
+  margin-inline-start: 0;
   font-weight: 700;
   color: var(--danger);
   vertical-align: baseline;
@@ -2533,7 +2537,7 @@ body:has(.dialog[open]) {
 }
 .required {
   display: inline;
-  margin-inline-start: 3px;
+  margin-inline-start: 0;
   font-size: 11px;
   line-height: 1;
   vertical-align: baseline;
@@ -3192,10 +3196,18 @@ pre {
     white-space: normal;
     line-height: 1.2;
   }
+  /* The project name is the one elastic thing in the topbar: the breadcrumb is a page title and the
+     bell and the avatar are fixed. In Pashto the longest page title («د صرافي سره د اسعارو تبادله»)
+     plus a 42vw picker came to 401px in a 390px window, and the last few pixels of the avatar were
+     off the screen — the whole page scrolled sideways by 5px. The picker gives up the 16px instead. */
   .project-picker {
-    max-width: min(42vw, 220px);
+    max-width: min(34vw, 220px);
     gap: 4px;
     padding-inline: 5px;
+  }
+  .project-picker .select,
+  .project-picker small {
+    min-width: 0;
   }
   .project-picker select {
     font-size: 11px;
