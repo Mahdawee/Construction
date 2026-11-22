@@ -468,7 +468,11 @@ export function Attendance({ project, session }: { project: Scope; session: Sess
                           className={'att-day' + (d.weekday === 5 ? ' friday' : '')}
                           title={d.date}
                         >
-                          <span>{i18n.n(Number(d.date.slice(8, 10)))}</span>
+                          <span className="att-day-num">{i18n.n(Number(d.date.slice(8, 10)))}</span>
+                          {/* The weekday is three letters — «یک» — and at 1024px a day column is
+                              18px wide. Without this the short form was cut to one character («ی»),
+                              so every column's weekday read as a fragment. It may ellipsis, but it
+                              may no longer be clipped by the cell. */}
                           <small>{weekdayShort(t(`ops.weekday.${d.weekday}` as Key))}</small>
                         </th>
                       ))}

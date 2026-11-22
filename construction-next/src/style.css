@@ -1017,8 +1017,13 @@ input[type='search']::-webkit-search-cancel-button {
   border-radius: 9px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 16px;
+  /* Two initials now sit here (`initials()` in ui.tsx), so the type is set for two glyphs rather than
+     one. A single 16px letter was the old rule, and a single alef inside a pale tile read as a stray
+     `|` in the top bar — the office could not tell it was a person. */
+  font-size: 13px;
   font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 1;
   flex: none;
 }
 .user-meta {
@@ -1625,18 +1630,29 @@ table {
   text-align: start;
   font-size: 12px;
 }
+/* 13px of padding either side was sized for a heading on one line. With headings wrapping, that
+   padding alone is what made the eleven-column ledger («کهاته‌ها») 63px too wide at 1024px; at 9px
+   every list fits at every width, and nothing reads as cramped because the rule between cells and the
+   row height do the separating. */
 th,
 td {
   text-align: start;
-  padding: 10px 13px;
+  padding: 10px 9px;
   border-bottom: 1px solid var(--line);
   vertical-align: middle;
 }
+/* A heading is what decides a column's width, so every column is as wide as its longest heading.
+   Headings in Dari are full phrases — «حساب کهاته (محل ثبت پول)» is 162px on a single line — and with
+   `white-space: nowrap` eight of them pushed the table 140px past the card at 1280px, 383px past it at
+   768px, and the page gained a sideways scroll with a nearly empty strip of table to reach. The data
+   under them is short; only the heading was long. Headings now wrap to two lines, and the columns get
+   their width from the data. Measured on every list at 768, 1024 and 1280: no table scrolls. */
 th {
   background: var(--canvas);
   color: var(--muted);
   font-weight: 750;
-  white-space: nowrap;
+  white-space: normal;
+  text-wrap: balance;
 }
 /* Figures in a column are compared by eye, down the column: a total, the row above it, the row below.
    Left to the text alignment they came out ragged — `1,200` and `12,000.5` start at the same edge and
@@ -2383,10 +2399,17 @@ body:has(.dialog[open]) {
    dialog, the setup screens. They keep a `<label>` around the control, and these rules give that
    arrangement the same rhythm as `.field` — a fixed caption height, no grid gap turning the mark
    into a second row. */
-.stack > label,
-.machine-line > label,
-.login-form label,
-.form-grid > label {
+/* `:not(.field-caption)` is load-bearing. This rule exists for a hand-built `<label>` that wraps its
+   control, and `FormField` may write its caption as `<label class="field-caption" htmlFor=…>` — a
+   label that wraps *nothing*. Without the exclusion that caption became a flex column with a 5px gap,
+   so the required star dropped onto a second row under the words, the caption band grew to 33px, and
+   the second field sat 16px lower than it should. It was the login card that showed it first (its
+   selector list was explicit), but any `labelFor` caption inside `.form-grid` had the same fault
+   waiting. Dialogs looked right only because none of their captions use `labelFor`. */
+.stack > label:not(.field-caption),
+.machine-line > label:not(.field-caption),
+.login-form label:not(.field-caption),
+.form-grid > label:not(.field-caption) {
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -4602,9 +4625,16 @@ td .date-stack {
   border-collapse: separate;
   border-spacing: 0;
   font-size: 11.5px;
-  /* The 31 day columns are 30px each; the remaining width goes to the name column, and the empty
-     space is never stretched inside a cell. */
-  inline-size: max-content;
+  /* A month is 31 day columns and a name. Drawn as `max-content` with fixed 27px days, the grid was
+     1024px wide whatever room it had: 274px past its card at 1024px, 58px past it at 1280px, so the
+     office scrolled sideways to see columns that had nothing in them on that day. It is laid out to
+     the card instead — the days share whatever width is left, so a whole month is on screen at every
+     desk, and only a phone has to scroll. `table-layout: fixed` is what lets the day columns be equal
+     rather than sized by their widest cell. */
+  table-layout: fixed;
+  inline-size: 100%;
+  max-inline-size: 1500px;
+  min-inline-size: min(100%, 700px);
 }
 .att-grid th,
 .att-grid td {
@@ -4616,25 +4646,41 @@ td .date-stack {
   top: 0;
   z-index: 2;
   background: var(--surface);
-  padding: 4px 2px;
+  /* A day column is 18px wide on a 1024px desk; 4px of padding either side left 14px for the number
+     and the weekday, and the number was cut («۳٩» drawn as «۳»). One pixel of padding gives the
+     glyphs the cell. */
+  padding: 4px 1px;
   font-size: 10.5px;
   font-weight: 800;
   color: var(--muted);
   text-align: center;
   border-bottom: 1px solid var(--line);
 }
+.att-grid thead th .att-day-num {
+  display: block;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .att-grid thead th small {
   display: block;
+  line-height: 1.25;
   font-size: 8.5px;
   font-weight: 600;
   opacity: 0.7;
+  /* A day column narrows to 18px on a 1024px desk; «یک» needs the cell's width, not a fixed one. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .att-grid .att-name {
   position: sticky;
   inset-inline-start: 0;
   z-index: 3;
-  min-width: 172px;
-  max-width: 200px;
+  width: 150px;
+  min-width: 0;
+  max-width: none;
   padding: 4px 9px;
   text-align: start;
   background: var(--surface);
@@ -4692,10 +4738,13 @@ td .date-stack {
   color: var(--muted);
   font-size: 10.5px;
 }
+/* The day columns take an equal share of the leftover width, within limits that keep the mark in the
+   cell legible and a wide desk from stretching one day into a block. */
 .att-grid .att-day,
-.att-grid .att-cell {
-  width: 27px;
-  min-width: 27px;
+.att-grid .att-cell,
+.att-grid thead .att-day {
+  width: auto;
+  min-width: 0;
   text-align: center;
 }
 .att-grid .att-cell button,
@@ -4754,7 +4803,7 @@ td .date-stack {
   background: color-mix(in srgb, var(--accent) 4%, transparent);
 }
 .att-grid .att-total {
-  width: 42px;
+  width: 44px;
   text-align: center;
   font-weight: 800;
   font-size: 11.5px;
@@ -5380,4 +5429,32 @@ td .date-stack {
 .hero-date .date-alt {
   color: #b9d2df;
   opacity: 1;
+}
+
+/* A row's actions are the one column that must never be hunted for.
+   On a phone a record table is three times its card's width, and «عملیات» — view, edit, archive —
+   sat at the *far* end of that strip: off-screen, with nothing on screen saying it was there. The
+   office saw rows it could not touch. Pinned to the leading edge it stays in view while the figures
+   scroll under it. Only where a table actually overflows, and only under 941px, so a desk keeps the
+   ordinary layout it has always had. */
+@media (max-width: 940px) {
+  .table-scroll th:last-child,
+  .table-scroll td:last-child {
+    position: sticky;
+    inset-inline-end: 0;
+    z-index: 3;
+    background: var(--surface);
+    box-shadow: -1px 0 0 var(--line);
+  }
+  /* In RTL the separators above must sit on the other edge. */
+  :root[dir='rtl'] .table-scroll th:last-child,
+  :root[dir='rtl'] .table-scroll td:last-child {
+    box-shadow: 1px 0 0 var(--line);
+  }
+  .table-scroll thead th:last-child {
+    background: var(--canvas);
+  }
+  .table-scroll tbody tr:hover td:last-child {
+    background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+  }
 }

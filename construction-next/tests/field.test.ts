@@ -40,7 +40,10 @@ const decl = (body: string, prop: string) => {
 test('a field caption is never laid out as a grid or a flex row of its own', () => {
   // The mark has to follow the label's words in the same line box. Any layout on the caption that
   // makes its children separate boxes (`grid`, `flex`) puts the star on its own line again.
-  for (const rule of all.filter((r) => r.selectors.some((s) => s.includes('.field-caption')))) {
+  // `:not(.field-caption)` is not a caption layout: strip the negations before asking whether the
+  // rule is about a caption at all, or a correct exclusion reads as a violation.
+  const aboutCaption = (s: string) => /(^|[^.\w-])\.field-caption/.test(s.replace(/:not\([^)]*\)/g, ''));
+  for (const rule of all.filter((r) => r.selectors.some(aboutCaption))) {
     const display = decl(rule.body, 'display');
     assert.ok(
       !/grid|flex/.test(display),
@@ -94,4 +97,41 @@ test('the date field marks a required date with the shared mark', () => {
     /className="required"/,
     'the date picker is back on the old .required class',
   );
+});
+
+test('no legacy label rule can turn a field caption into a column', () => {
+  // The bug that came back through the login card: `<label class="field-caption">` is a label, so the
+  // rules written for a hand-built `<label>` that *wraps* its control also caught it — and its
+  // `display: flex; gap: 5px` put the required star on a second row, grew the caption band from 17px
+  // to 33px and dropped every field below it by 16px. The caption is not that kind of label.
+  const LEGACY = ['.stack > label', '.machine-line > label', '.login-form label', '.form-grid > label'];
+  for (const rule of all) {
+    const laysOut = /grid|flex/.test(decl(rule.body, 'display'));
+    if (!laysOut) continue;
+    for (const sel of rule.selectors) {
+      const norm = sel.replace(/\s+/g, ' ');
+      if (!LEGACY.includes(norm)) continue;
+      assert.fail(
+        `«${norm}» lays a label out as ${decl(rule.body, 'display')} without excluding .field-caption, ` +
+          'so a FormField caption using labelFor becomes a column and the star falls to a second row',
+      );
+    }
+  }
+});
+
+test('the caption layout of a wrapping label excludes the field caption', () => {
+  // The positive half of the previous test: the rule must still exist (wrapping labels need it), and
+  // every one of its selectors must carry the exclusion.
+  const layout = all.filter(
+    (r) =>
+      r.selectors.some((s) => [' .stack > label:not(.field-caption)'.trim()].includes(s)) &&
+      /flex/.test(decl(r.body, 'display')),
+  );
+  assert.ok(layout.length, 'the caption layout for wrapping labels disappeared entirely');
+  for (const sel of layout[0].selectors)
+    assert.match(
+      sel,
+      /:not\(\.field-caption\)/,
+      `«${sel}» would also catch a FormField caption and break the star's line`,
+    );
 });

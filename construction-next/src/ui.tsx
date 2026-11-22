@@ -41,6 +41,24 @@ export function OnwardArrow({ size = 17 }: { size?: number }) {
 export function BackArrow({ size = 17 }: { size?: number }) {
   return <ArrowRight className="back-arrow" size={size} aria-hidden="true" />;
 }
+/**
+ * The letters a person is known by in the rail and the top bar.
+ *
+ * One letter was the old rule and it failed the moment the letters were not Latin: «احمد رحیمی» gave
+ * a single alef, an alef is one vertical stroke, and a 35px pale tile holding one stroke read as a
+ * stray `|` — a rendering fault rather than a person. Dari and Pashto initials are also drawn
+ * joined, so a first letter alone can change shape. Two letters answer all of it: they are
+ * unmistakably initials, and no name of the office loses its second one.
+ */
+export function initials(name: string) {
+  const parts = String(name ?? '')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (!parts.length) return '';
+  if (parts.length === 1) return [...parts[0]].slice(0, 2).join('');
+  return [...parts[0]].slice(0, 1).join('') + [...parts[parts.length - 1]].slice(0, 1).join('');
+}
 export function Brand({ tiny = false }: { tiny?: boolean }) {
   const { t } = useI18n();
   return (
@@ -176,9 +194,20 @@ export function Empty({
     </div>
   );
 }
+/**
+ * A figure and its currency.
+ *
+ * A negative amount is the one number the office must not miss — an overdrawn sarafi, a project that
+ * spent more than it took in — and it was printed in the same ink as every other figure. The
+ * stylesheet has had `.negative` for that purpose all along (the account cards use it by hand); this
+ * is the component that draws most of the app's money, so the mark belongs here, where every figure
+ * gets it. The test is on the sign of the stored integer, not on a formatted string, so the Persian
+ * minus sign and the locale's digits cannot hide it.
+ */
 export function Money({ value, currency }: { value: unknown; currency?: string }) {
+  const negative = value != null && BigInt(String(value)) < 0n;
   return (
-    <span className="number money" dir="ltr">
+    <span className={'number money' + (negative ? ' negative' : '')} dir="ltr">
       <span>{value == null ? '—' : formatFixed(value, 2, true)}</span>
       {currency && value != null && <small>{currency}</small>}
     </span>

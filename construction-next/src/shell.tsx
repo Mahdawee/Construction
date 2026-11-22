@@ -37,7 +37,7 @@ import {
 } from 'lucide-react';
 import { roles } from '../shared/catalog';
 import { api, message, query, scopeValue, useRemote, type Scope, type Session } from './api';
-import { Brand, ErrorBox, FormField, OnwardArrow, PasswordField, Select } from './ui';
+import { Brand, ErrorBox, FormField, initials, OnwardArrow, PasswordField, Select } from './ui';
 import { useI18n } from './i18n';
 import type { Key } from './i18n/messages';
 import { useLicenseStatus } from './activation';
@@ -475,7 +475,7 @@ export function Shell({
               aria-expanded={menu === 'user'}
               onClick={() => setMenu((v) => (v === 'user' ? '' : 'user'))}
             >
-              <span className="avatar">{user.name.trim().slice(0, 1)}</span>
+              <span className="avatar">{initials(user.name)}</span>
               <span className="user-meta">
                 <strong>{user.name}</strong>
                 <small>{tt(roles.find(([r]) => r === user.role)?.[1] ?? user.role)}</small>
