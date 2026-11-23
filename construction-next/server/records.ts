@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { canWrite, modules, type Field, type Module } from '../shared/catalog';
-import { cleanAppName } from '../shared/brand';
+import { MAX_APP_NAME, appNameProblem, cleanAppName } from '../shared/brand';
 import { digits, inclusiveDays, parseFixed, roundDiv } from '../shared/values';
 import { hireTotals, type HireMark } from '../shared/hire';
 import type { Calendar } from '../shared/months';
@@ -877,7 +877,16 @@ export async function recordSave(
     // so a name typed with a stray line break or trailing spaces is stored exactly as the header,
     // the tab and the printed head will show it — and an emptied box is stored as «no name», which
     // is what puts the built-in name back.
-    if (key === 'company') data.app_name = cleanAppName(data.app_name);
+    if (key === 'company') {
+      // Refused, not quietly repaired: a name carrying markup or a quote would land verbatim in the
+      // tab, the printed head and the home-screen label, and a name longer than the header has room
+      // for would be silently cut. Both are the office's own words, so they get a sentence back.
+      const problem = appNameProblem(data.app_name);
+      if (problem === 'markup') fail(400, 'نام برنامه نمی‌تواند دارای < > " \' ` باشد.');
+      if (problem === 'length') fail(400, `نام برنامه نباید بیش از ${MAX_APP_NAME} کاراکتر باشد.`);
+      if (problem === 'type') fail(400, 'نام برنامه معتبر نیست.');
+      data.app_name = cleanAppName(data.app_name);
+    }
     if (data.start_date && data.end_date) span(data.start_date, data.end_date);
     if (key === 'employees' && data.hire_date && data.termination_date)
       span(data.hire_date, data.termination_date);

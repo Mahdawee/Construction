@@ -732,7 +732,7 @@ export const modules: Record<string, Module> = {
       // The office's own name for the product. Separate from «نام شرکت», which is the office's legal
       // name on a receipt: this one only fills the places that name the *programme* — the tab, the
       // sign-in screen, the licence face, the printed document head, the home-screen label.
-      text('app_name', 'نام برنامه (اختیاری · پیش‌فرض: بنیاد)'),
+      text('app_name', 'نام برنامه (اختیاری · حداکثر ۶۰ حرف · پیش‌فرض: بنیاد)'),
     ],
     columns: ['name', 'phone', 'address'],
     search: ['name'],

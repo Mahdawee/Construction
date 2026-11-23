@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test from 'node:test';
 import { buildApp } from '../server/app';
 import { openDb, migrate } from '../server/db';
 import { initialize } from '../server/seed';
-import { BRAND, MAX_APP_NAME, appName, cleanAppName } from '../shared/brand';
+import { BRAND, MAX_APP_NAME, appName, appNameProblem, cleanAppName } from '../shared/brand';
 import { createI18n, translate } from '../src/i18n';
 import { DEFAULTS } from '../src/i18n/preferences';
 import { en, fa, ps } from '../src/i18n/messages';
@@ -68,6 +70,29 @@ test('a name typed by the office is stored, shown and removed cleanly', async (t
   const session = (await send('GET', '/api/session', cookie)).json();
   assert.equal(session.company.app_name, 'آریا ساختمانی');
 
+  // A name that carries markup is refused with a sentence, not stored and not silently repaired:
+  // it would land verbatim in a tab and a printed head. So is one too long for the header.
+  for (const [label, value] of [
+    ['markup', '<script>x</script>'],
+    ['quote', 'آریا "ساختمانی"'],
+    ['length', 'ب'.repeat(MAX_APP_NAME + 1)],
+  ] as const) {
+    const [row] = await db.query<{ version: number; name: string }>(
+      'SELECT version,name FROM company WHERE id=1',
+    );
+    const refused = await send('PATCH', '/api/data/company/1', cookie, {
+      version: row.version,
+      data: { name: row.name, app_name: value },
+    });
+    assert.equal(refused.statusCode, 400, `${label} was accepted`);
+    assert.match(refused.json().error, /نام برنامه/, `${label} did not name the field`);
+    assert.equal(
+      (await send('GET', '/api/brand')).json().name,
+      'آریا ساختمانی',
+      `${label} changed the stored name`,
+    );
+  }
+
   // The catalogue itself never holds the name: every sentence asks the same `{app}`.
   const i18n = createI18n(DEFAULTS, 'آریا ساختمانی');
   assert.equal(i18n.t('app.name'), 'آریا ساختمانی');
@@ -98,8 +123,16 @@ test('the name is one tidy line, whatever is pasted into it', () => {
   assert.equal(cleanAppName(''), null);
   assert.equal(cleanAppName(null), null);
   assert.equal(cleanAppName(42), null);
+  // Cleaning does not shorten a name: an over-long one is *refused*, so `appNameProblem` is what
+  // guards the header, and a name the office typed is never silently cut.
   const long = 'ب'.repeat(MAX_APP_NAME + 20);
-  assert.equal([...(cleanAppName(long) ?? '')].length, MAX_APP_NAME);
+  assert.equal([...(cleanAppName(long) ?? '')].length, MAX_APP_NAME + 20);
+  assert.equal(appNameProblem(long), 'length');
+  assert.equal(appNameProblem('ب'.repeat(MAX_APP_NAME)), null);
+  assert.equal(appNameProblem('<b>x</b>'), 'markup');
+  assert.equal(appNameProblem('آریا «ساختمانی»'), null);
+  assert.equal(appNameProblem('  آریا\n  ساختمانی '), null);
+  assert.equal(appNameProblem(42), 'type');
   assert.equal(appName('fa', 'آریا'), 'آریا');
   assert.equal(appName('en', null), BRAND.name.en);
 });
@@ -116,5 +149,33 @@ test('no catalogue sentence is left with a placeholder in it', () => {
       const text = t(key, { app: 'آریا' });
       assert.ok(!text.includes('{app}'), `${lang}: ${key} still holds the app placeholder`);
     }
+  }
+});
+
+test('the operator tools still translate when the page is renamed', async () => {
+  // The tools translate whole sentences, so a renamed word would make every sentence carrying it
+  // miss the table — the English reader was left with «Bonyaad licence desk» under another name. The
+  // page's own wordmark is read and mapped back to the built-in word before the lookup.
+  const source = readFileSync(join(import.meta.dirname, '..', 'tools', 'ui', 'i18n.js'), 'utf8').replace(
+    /export (function|const)/g,
+    '$1',
+  );
+  const fake = (mark: string) => ({
+    documentElement: { lang: 'fa' },
+    querySelector: (selector: string) => (selector === '.brand b' ? { textContent: mark } : null),
+  });
+  const load = (mark: string) => {
+    const fn = new Function('document', `${source}; return lookup;`);
+    return fn(fake(mark)) as (text: string) => [string, string] | undefined;
+  };
+  for (const mark of ['بنیاد', 'آریا']) {
+    const lookup = load(mark);
+    const heading = lookup(`دفتر مجوز ${mark}`);
+    assert.ok(heading, `the licence desk heading did not translate under «${mark}»`);
+    assert.equal(heading[1], 'Bonyaad licence desk');
+    assert.ok(lookup(mark), `the wordmark itself did not translate under «${mark}»`);
+    const sentence = lookup(`عملیات موفق شد. حالا می‌توانید ${mark} را روی همان مسیر باز کنید.`);
+    assert.ok(sentence, `a sentence carrying the name did not translate under «${mark}»`);
+    assert.match(sentence[1], /You can now open/);
   }
 });

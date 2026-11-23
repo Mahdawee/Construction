@@ -344,6 +344,16 @@ const framePatterns: [RegExp, [string, string]][] = [
     ['$1 له اجازه‌ورې حد څخه بهر دی.', '$1 is outside the allowed range.'],
   ],
   [/^(.+) بیش‌ازحد طولانی یا نامعتبر است\.$/, ['$1 ډېر اوږد یا ناسم دی.', '$1 is too long or not valid.']],
+  // A name is refused for two different reasons and the office is told which: a name holding markup
+  // and a name too long for the header are different mistakes with different cures.
+  [
+    /^(.+) نمی‌تواند دارای < > " ' ` باشد\.$/,
+    ['$1 نه شي کولی < > " \' ` ولري.', '$1 must not contain < > " \' ` .'],
+  ],
+  [
+    /^(.+) نباید بیش از (\d+) کاراکتر باشد\.$/,
+    ['$1 باید له $2 تورو ډېر نه وي.', '$1 must be at most $2 characters.'],
+  ],
   [
     /^(.+) در این پروژه معتبر نیست\.$/,
     ['$1 په دې پروژه کې معتبر نه دی.', '$1 is not valid in this project.'],

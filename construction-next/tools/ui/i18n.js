@@ -288,12 +288,16 @@ const TABLE = {
 const norm = (text) => text.replace(/\s+/g, ' ').trim();
 
 /**
- * The product's name, as the files of this tool spell it.
+ * The product's name, as the page spells it.
  *
  * The table is keyed by whole sentences, so a renamed product would lose every sentence that carries
- * its name — the page would fall back to Dari for a name that only changed in one word. The name is
- * therefore read from the page's own wordmark and swapped back to «بنیاد» before a lookup, then put
- * back in the answer. `scripts/brand.ts` rewrites both this file and the wordmark together.
+ * its name — the page would fall back to Dari because one word in a sentence changed. The page's own
+ * name is therefore read from its wordmark and swapped back to the built-in word *before* the lookup,
+ * and the answer is shown as the table has it: the header is the one place the product has to name
+ * itself, and «آریا licence desk» would read like a sentence whose noun changed shape.
+ *
+ * `scripts/brand.ts` rewrites this file and the wordmark together, so a *permanent* rename changes
+ * the constant below as well.
  */
 const BUILT_IN = 'بنیاد';
 const shownName = () => {
@@ -301,12 +305,10 @@ const shownName = () => {
   const name = mark ? norm(mark.textContent) : BUILT_IN;
   return name && name !== BUILT_IN ? name : BUILT_IN;
 };
-const generic = (text) => (shownName() === BUILT_IN ? text : text.split(shownName()).join(BUILT_IN));
-const named = (text) => (shownName() === BUILT_IN ? text : text.split(BUILT_IN).join(shownName()));
-
 const lookup = (text) => {
-  const hit = TABLE[generic(norm(text))];
-  return hit && hit.map(named);
+  const shown = shownName();
+  const plain = norm(text);
+  return TABLE[shown === BUILT_IN ? plain : plain.split(shown).join(BUILT_IN)];
 };
 
 export function ts(text) {

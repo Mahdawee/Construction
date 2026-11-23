@@ -30,6 +30,10 @@ export const MAX_APP_NAME = 60;
 /**
  * A name as the office typed it: trimmed, inner whitespace collapsed, control characters and
  * line breaks dropped. `null` means «use the built-in name», which is what an empty field is.
+ *
+ * Markup is *not* cleaned here on purpose. A name reaches a tab, a printed head and the home-screen
+ * label, so a name that carries `<` or a quote is a mistake to be reported, not to be quietly half-
+ * erased — `appNameProblem` names it, and a save refuses it.
  */
 export function cleanAppName(value: unknown): string | null {
   if (typeof value !== 'string') return null;
@@ -38,8 +42,28 @@ export function cleanAppName(value: unknown): string | null {
     .replace(/[\u0000-\u001f\u007f]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  if (!text) return null;
-  return [...text].slice(0, MAX_APP_NAME).join('');
+  return text || null;
+}
+
+/**
+ * What is wrong with a name the office typed, or `null` when it is usable.
+ *
+ * The same rules the permanent-rename script applies, so a name the form accepts can never be one the
+ * build tool refuses: a name is a name and not markup (`< > " ' \``), it is one line, and it fits
+ * the header, the tab and the printed head that were shaped around the built-in word. An over-long
+ * name is refused rather than silently shortened — a name the office did not type is worse than a save
+ * that says no.
+ */
+export function appNameProblem(value: unknown): 'type' | 'markup' | 'length' | null {
+  if (value == null || value === '') return null;
+  if (typeof value !== 'string') return 'type';
+  // A pasted line break or a stray tab is whitespace, and `cleanAppName` collapses it: the office is
+  // not asked to re-type a name because it came from a document. The five characters below are markup,
+  // not whitespace, and those are refused.
+  if (/[<>"'`]/.test(value)) return 'markup';
+  const cleaned = cleanAppName(value);
+  if (!cleaned) return null;
+  return [...cleaned].length > MAX_APP_NAME ? 'length' : null;
 }
 
 /** The name to show: the office's own choice when it has one, otherwise the built-in name. */
