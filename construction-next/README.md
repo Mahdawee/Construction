@@ -40,6 +40,7 @@ npm run preview:demo
 
 ## راهنماها
 
+- [راهنمای کاربر (کتاب کامل: هر صفحه، هر کار، هر پیام)](docs/manual.md)
 - [راه‌اندازی PostgreSQL، امنیت و پشتیبان‌گیری](docs/deploy.md)
 - [مجوز، فعال‌سازی و تمدید](docs/license.md)
 - [آماده‌سازی داده، تحویل و نگهداری](docs/maintenance.md)
