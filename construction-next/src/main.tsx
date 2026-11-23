@@ -111,6 +111,13 @@ function App() {
     // The header's one project control: a project, every project the reader can see, or nothing yet.
     // It is remembered between visits, so the office opens on the site it was working in yesterday.
     [project, setCurrent] = useState<Scope>(null);
+  // The tab of the screens that come before the workspace — the licence face, the sign-in screen,
+  // the first-admin form, the start-up screen — names the product and nothing else. The shell gives
+  // every page of the workspace its own title; without this, signing out left the tab saying
+  // «داشبورد — …» over a sign-in form.
+  useEffect(() => {
+    if (!session?.user) document.title = t('app.name');
+  }, [session, t]);
   const setProject = useCallback((p: Scope) => {
     setCurrent(p);
     if (p === null) localStorage.removeItem('bonyaad_project');
