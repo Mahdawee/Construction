@@ -1452,6 +1452,9 @@ export function Records({
     setRev((v) => v + 1);
     setFlash(t('common.saved'));
     if (['company', 'projects'].includes(kind)) void onReload().catch((e) => setError(message(e)));
+    // The company card carries the office's own name for the product, so the tab, the header and the
+    // printed head must follow a save at once instead of on the next hard refresh.
+    if (kind === 'company') window.dispatchEvent(new Event('bonyaad:brand-changed'));
   };
 
   // Which project a dialog is about. A row read from the merged list belongs to its own project, so

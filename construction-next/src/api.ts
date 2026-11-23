@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Role } from '../shared/catalog';
 import { defaultPageSize, pageSizeOf } from '../shared/values';
 import { translate, type Key, type Lang } from './i18n';
+import { cachedBrand } from './brand';
 
 export type Row = Record<string, any>;
 export interface User {
@@ -145,7 +146,9 @@ const FALLBACKS: Record<string, Key> = {
 export const message = (e: unknown) => {
   const text = e instanceof Error ? e.message : 'failed';
   const key = FALLBACKS[text];
-  return key ? translate(preferredLang())(key) : text;
+  // A fallback sentence is filled with the office's own name for the product, exactly as the screens
+  // fill it: this translator runs outside React, so it reads the cached name.
+  return key ? translate(preferredLang())(key, { app: cachedBrand(preferredLang()) }) : text;
 };
 export function useRemote<T>(url: string | null, refresh = 0) {
   const [state, set] = useState<{ url: string | null; refresh: number; data: T | null; error: string }>({

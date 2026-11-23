@@ -284,10 +284,30 @@ const TABLE = {
   ],
 };
 
-/** Translates one Dari sentence for the active language. */
 /** Collapses the whitespace that HTML formatting leaves between words. */
 const norm = (text) => text.replace(/\s+/g, ' ').trim();
-const lookup = (text) => TABLE[norm(text)];
+
+/**
+ * The product's name, as the files of this tool spell it.
+ *
+ * The table is keyed by whole sentences, so a renamed product would lose every sentence that carries
+ * its name — the page would fall back to Dari for a name that only changed in one word. The name is
+ * therefore read from the page's own wordmark and swapped back to «بنیاد» before a lookup, then put
+ * back in the answer. `scripts/brand.ts` rewrites both this file and the wordmark together.
+ */
+const BUILT_IN = 'بنیاد';
+const shownName = () => {
+  const mark = document.querySelector('.brand b');
+  const name = mark ? norm(mark.textContent) : BUILT_IN;
+  return name && name !== BUILT_IN ? name : BUILT_IN;
+};
+const generic = (text) => (shownName() === BUILT_IN ? text : text.split(shownName()).join(BUILT_IN));
+const named = (text) => (shownName() === BUILT_IN ? text : text.split(BUILT_IN).join(shownName()));
+
+const lookup = (text) => {
+  const hit = TABLE[generic(norm(text))];
+  return hit && hit.map(named);
+};
 
 export function ts(text) {
   const pick = pickIndex();
@@ -320,7 +340,7 @@ export function translatePage(root = document.body) {
     if (el.querySelector('[id], [class]')) continue;
     if (!sources.has(el)) sources.set(el, { text: el.innerHTML });
     const saved = sources.get(el);
-    const hit = TABLE[norm(el.textContent)];
+    const hit = lookup(el.textContent);
     if (!hit) continue;
     if (pick === 0) el.innerHTML = saved.text;
     else el.textContent = hit[pick - 1];
@@ -349,6 +369,6 @@ export function translatePage(root = document.body) {
       el.setAttribute(attr, pick === 0 ? source : hit[pick - 1]);
     }
   }
-  const title = TABLE[document.title.trim()];
+  const title = lookup(document.title);
   if (title) document.title = pick === 0 ? document.title : title[pick - 1];
 }

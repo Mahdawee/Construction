@@ -254,6 +254,12 @@ export function Shell({
     merged = project === 'all' || project === null;
   const active = groups.flatMap((g) => g.entries).find((x) => x[0] === pathname);
   const page = active ? t(active[2]) : subPages[pathname] ? t(subPages[pathname]) : t('nav.workspace');
+  // One tab, one name: «رسیدات پول — بنیاد» rather than a tab that keeps saying whatever the page
+  // was called when the window opened. It follows the office's own name as well, so a renamed
+  // installation says its name here before anything else on screen is read.
+  useEffect(() => {
+    document.title = `${page} — ${t('app.name')}`;
+  }, [page, t]);
   const logout = async () => {
     setErr('');
     try {

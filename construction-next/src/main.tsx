@@ -19,6 +19,7 @@ import { Shell, Login } from './shell';
 import { Dashboard } from './dashboard';
 import { LicenseBoundary, FirstAdmin } from './activation';
 import { PreferencesProvider, usePrefs } from './prefs';
+import { BrandProvider } from './brand';
 import { useI18n } from './i18n';
 
 // The dashboard is the first screen almost every visit needs, so it ships with the shell. The
@@ -264,11 +265,13 @@ function App() {
   );
 }
 createRoot(document.getElementById('root')!).render(
-  <PreferencesProvider>
-    <BrowserRouter>
-      <LicenseBoundary>
-        <App />
-      </LicenseBoundary>
-    </BrowserRouter>
-  </PreferencesProvider>,
+  <BrandProvider>
+    <PreferencesProvider>
+      <BrowserRouter>
+        <LicenseBoundary>
+          <App />
+        </LicenseBoundary>
+      </BrowserRouter>
+    </PreferencesProvider>
+  </BrandProvider>,
 );

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { canWrite, modules, type Field, type Module } from '../shared/catalog';
+import { cleanAppName } from '../shared/brand';
 import { digits, inclusiveDays, parseFixed, roundDiv } from '../shared/values';
 import { hireTotals, type HireMark } from '../shared/hire';
 import type { Calendar } from '../shared/months';
@@ -872,6 +873,11 @@ export async function recordSave(
         fail(409, 'قرارداد دارای تسویه است و نوع طرف آن قابل تغییر نیست.');
     }
     await checkReferences(sql, m, data, before, pid);
+    // The office's own name for the product is one short line, not free text: it is normalised here
+    // so a name typed with a stray line break or trailing spaces is stored exactly as the header,
+    // the tab and the printed head will show it — and an emptied box is stored as «no name», which
+    // is what puts the built-in name back.
+    if (key === 'company') data.app_name = cleanAppName(data.app_name);
     if (data.start_date && data.end_date) span(data.start_date, data.end_date);
     if (key === 'employees' && data.hire_date && data.termination_date)
       span(data.hire_date, data.termination_date);

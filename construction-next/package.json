@@ -27,7 +27,8 @@
     "preview:license": "tsx server/main.ts --demo --license",
     "smoke:office": "tsx scripts/smoke-office.ts",
     "publisher:check": "tsx scripts/publisher-check.ts",
-    "bundle:check": "tsx scripts/bundle-check.ts"
+    "bundle:check": "tsx scripts/bundle-check.ts",
+    "brand": "tsx scripts/brand.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.5.16",

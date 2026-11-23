@@ -8,6 +8,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { useBrand } from './brand';
 import { I18nContext, createI18n, type I18n } from './i18n';
 import {
   DEFAULTS,
@@ -172,7 +173,11 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
     stored.current = null;
     setPrefs({ ...DEFAULTS });
   }, []);
-  const i18n = useMemo(() => createI18n(prefs), [prefs]);
+  // The office's own name for the product belongs to the sentences too: everything `{app}` stands
+  // for comes from the brand provider, so renaming the app changes the tab, the sign-in screen and
+  // the printed head in one move instead of in a dozen strings.
+  const brand = useBrand().name;
+  const i18n = useMemo(() => createI18n(prefs, brand), [prefs, brand]);
   return (
     <PrefsContext.Provider value={{ prefs, restored, i18n, update, reset, saveError, restore, onSession }}>
       <I18nContext.Provider value={i18n}>{children}</I18nContext.Provider>

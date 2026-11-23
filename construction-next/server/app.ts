@@ -7,7 +7,7 @@ import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import { basename, join, relative, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { openAsBlob } from 'node:fs';
 import { PassThrough } from 'node:stream';
 import ExcelJS from 'exceljs';
@@ -39,6 +39,8 @@ import { undoApply, undoList } from './undo';
 import { LicenseError } from './license/crypto';
 import type { LicenseGate } from './license/gate';
 import { say, serverLang } from './messages';
+import { cleanAppName } from '../shared/brand';
+import { renameManifest, renameOfflineNotice } from './brand-assets';
 import type { LicenseStatus } from '../shared/licensing';
 import {
   AppError,
@@ -455,6 +457,7 @@ const demoLicense: LicenseStatus = {
 };
 const publicRoutes = new Set([
   '/api/health',
+  '/api/brand', // the office's name for the product: the tab and the sign-in screen need it first
   '/api/session', // tells the UI whether the first local admin still has to be created
   '/api/license/status',
   '/api/license/import',
@@ -581,6 +584,14 @@ export async function buildApp(db: Database, opts: AppOptions) {
     return { ok: true };
   });
   app.get('/api/license/status', async () => status());
+  // The name this installation goes by — the office's own, or the built-in one. It is public on
+  // purpose and carries nothing else: the sign-in screen, the licence face and the browser tab all
+  // have to say it before anyone has signed in, and a name is not a secret.
+  const officeName = async (): Promise<string | null> => {
+    const [row] = await db.query<{ app_name?: string | null }>('SELECT app_name FROM company WHERE id=1');
+    return cleanAppName(row?.app_name);
+  };
+  app.get('/api/brand', async () => ({ name: await officeName() }));
   app.post(
     // A local installation may try the product for 7 days before a lease is bought. The start
     // second is sealed into the same tamper-evident checkpoint, and only the desktop build may
@@ -780,7 +791,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
     // screen that draws a month — attendance, payroll, a hire — has to know it before its first request.
     const [[company], projects] = await Promise.all([
       db.query(
-        'SELECT name,address,phone,version,calendar,file_id IS NOT NULL AS logo FROM company WHERE id=1',
+        'SELECT name,address,phone,version,calendar,app_name,file_id IS NOT NULL AS logo FROM company WHERE id=1',
       ),
       visibleProjects(db, user),
     ]);
@@ -1712,7 +1723,36 @@ export async function buildApp(db: Database, opts: AppOptions) {
       : res.sendFile('index.html');
   });
   const dist = resolve(opts.dist ?? './dist');
+  // The home-screen label and the offline notice name the product, and both are read before any
+  // script of ours runs. An office that chose its own name gets it here; every other file of the
+  // build is served by `@fastify/static` untouched.
+  const NAMED_FILES: Record<string, (text: string, name: string | null) => string> = {
+    'manifest.webmanifest': renameManifest,
+    'offline.html': renameOfflineNotice,
+  };
   if (existsSync(resolve(dist, 'index.html'))) {
+    for (const [file, rewrite] of Object.entries(NAMED_FILES))
+      app.get(
+        `/${file}`,
+        { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } },
+        async (_req, res) => {
+          const path = join(dist, file);
+          res
+            .header('Cache-Control', 'no-cache')
+            .header('X-Content-Type-Options', 'nosniff')
+            .type(
+              file.endsWith('.webmanifest')
+                ? 'application/manifest+json; charset=utf-8'
+                : 'text/html; charset=utf-8',
+            );
+          try {
+            return res.send(rewrite(await readFile(path, 'utf8'), await officeName()));
+          } catch {
+            // A build without the file answers like any other missing path rather than claiming to have it.
+            return res.code(404).send({ error: 'صفحه پیدا نشد.' });
+          }
+        },
+      );
     await app.register(staticFiles, {
       root: dist,
       maxAge: '0',

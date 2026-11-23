@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react';
+import { appName } from '../../shared/brand';
 import { DEFAULTS, langMeta, type Lang, type Preferences } from './preferences';
 import { addDays, fromIso, iso, jalaliMonthLength, toJalali, type DateParts } from './jalali';
 import { en as enDict, fa, ps as psDict, type Dict, type Key } from './messages';
@@ -78,8 +79,15 @@ function zoned(date: Date, prefs: Preferences) {
   };
 }
 
-export function createI18n(prefs: Preferences): I18n {
-  const t = translate(prefs.lang);
+export function createI18n(prefs: Preferences, app?: string | null): I18n {
+  // The product's name is the one thing a sentence can carry that comes from outside the catalogue:
+  // an office that renamed the app must see its own name in the tab, the sign-in screen and the
+  // printed head. Every `{app}` in the catalogue is filled here, so a sentence can never be shown
+  // with the placeholder still in it.
+  const named: Lang = prefs.lang;
+  const brand = appName(named, app);
+  const base = translate(named);
+  const t: Translate = (key, values) => base(key, { app: brand, ...values });
   const meta = langMeta(prefs.lang);
   const dayNames = ['days.sun', 'days.mon', 'days.tue', 'days.wed', 'days.thu', 'days.fri', 'days.sat'].map(
     (k) => t(k as Key),
