@@ -75,12 +75,13 @@ test('the project manager has the seven things he asked for, first, in his own o
     ['home', 'register', 'receipts', 'expenses', 'cashbook', 'reports', 'settlements', 'revenue'],
   );
   // The register folder holds the sections that have a page today, and «حساب‌ها» leads them: it is
-  // where every party those sections make becomes a balance, and «معاشات» closes them because a wage
-  // is paid to one of those parties. «کرایه» is a section the office deliberately does not have, so
-  // it is absent rather than pointed at a guess.
+  // where every party those sections make becomes a balance; «کارمندان» sits beside it because the
+  // people are the same parties, described; and «معاشات» closes them because a wage is paid to one of
+  // those parties. «کرایه» is a section the office deliberately does not have, so it is absent rather
+  // than pointed at a guess. «صرافی» left the folder: the currency houses are the head office's.
   assert.deepEqual(
     rail[1]!.entries.map(([url]) => url),
-    ['/m/accounts', '/m/machinery', '/m/advances', '/m/contracts', '/m/sarafi', '/m/payroll'],
+    ['/m/accounts', '/m/employees', '/m/machinery', '/m/advances', '/m/contracts', '/m/payroll'],
   );
   // A rail that opens quiet: only «ثبت» and the four areas below the seven are folders, and a
   // single page is never a folder of one. What is left is a menu that reads at a glance instead of
@@ -89,7 +90,11 @@ test('the project manager has the seven things he asked for, first, in his own o
     rail.slice(2, 8).every((g) => g.entries.length === 1),
     'each of the six daily pages is a line of its own',
   );
-  assert.equal(rail.filter((g) => g.entries.length > 1).length, 4, 'one folder and three areas');
+  assert.equal(
+    rail.filter((g) => g.entries.length > 1).length,
+    2,
+    'the register folder and the one quiet area',
+  );
 });
 
 test('a project manager runs the whole project, and only the installation is not his', () => {
@@ -101,22 +106,39 @@ test('a project manager runs the whole project, and only the installation is not
     '/m/advances',
     '/m/settlements',
     '/m/revenue',
-    '/m/exchange',
     '/m/contracts',
     '/m/machinery',
-    '/m/logbook',
     '/m/accounts',
+    // The people are the project's, and their file is the page the wage is recorded from.
+    '/m/employees',
     '/m/payroll',
-    '/m/company',
-    '/m/projects',
     '/m/categories',
-    '/m/sarafi',
     '/cashbook',
   ])
     assert.ok(canOpen(url, 'project_manager'), `${url} is part of running the project`);
-  // What is not his: the users of the installation, and the log that rewinds it.
-  for (const url of ['/users', '/audit'])
-    assert.equal(canOpen(url, 'project_manager'), false, `${url} is the installation's, not a site's`);
+  // What is not his: the users of the installation, the log that rewinds it, and the head office's
+  // own desks. «مشخصات شرکت» is the letterhead the office prints, «پروژه‌ها» is the list of the
+  // office's sites, «صرافی» is the house the office deals through and «تبدیل ارز» and «لاگ‌بوک» are
+  // the currency desk and the machines' own day book — the office asked for a manager who is not
+  // shown them, and what he has instead is his own book: «حساب‌ها» and «کارمندان».
+  for (const url of [
+    '/users',
+    '/audit',
+    '/m/company',
+    '/m/projects',
+    '/m/sarafi',
+    '/m/exchange',
+    '/m/logbook',
+  ])
+    assert.equal(canOpen(url, 'project_manager'), false, `${url} is the office's, not a site's`);
+  // And the rail agrees: no line he may not open, and no folder left empty by the four that went.
+  for (const group of railFor('project_manager'))
+    for (const [url] of group.entries)
+      assert.equal(
+        ['/m/company', '/m/projects', '/m/sarafi', '/m/exchange', '/m/logbook'].includes(url),
+        false,
+        `${url} is not the manager's line`,
+      );
 });
 
 test('«ناظر» reads the money and the lists, and gets no page that writes', () => {
@@ -129,13 +151,14 @@ test('«ناظر» reads the money and the lists, and gets no page that writes',
     '/m/advances',
     '/m/settlements',
     '/m/revenue',
-    '/m/exchange',
     '/m/contracts',
     '/m/machinery',
-    '/m/logbook',
     // The accounts book is money: the chairman reads a party's balance, its movements and its
-    // transactions, and prints or downloads the statement. He writes nothing in it.
+    // transactions, and prints or downloads the statement. He writes nothing in it — and the same
+    // goes for the statement on its own page (/m/accounts/7) and for the people's file.
     '/m/accounts',
+    '/m/accounts/7',
+    '/m/employees',
     '/cashbook',
     '/profile',
     '/settings',
@@ -148,8 +171,14 @@ test('«ناظر» reads the money and the lists, and gets no page that writes',
     '/m/projects',
     '/m/categories',
     '/m/sarafi',
+    '/m/exchange',
+    '/m/logbook',
     '/users',
     '/audit',
+    // An address under a page he *may* read is still only what that page says: a statement of one
+    // account is his, a made-up sub-address is nobody's.
+    '/m/accounts/7/extra',
+    '/m/payroll/7',
   ])
     assert.equal(canOpen(url, 'viewer'), false, `${url} is not the supervisor's page`);
   // The rail agrees: the accounts book is in it, the wage documents and the office's desks are not.
@@ -184,7 +213,9 @@ test('the super admin keeps every page, including the installation', () => {
 test('an address no page claims opens for nobody, and writing stays with the roles that write', () => {
   for (const role of roles) assert.equal(canOpen('/m/unknown', role), false);
   assert.equal(canOpen('/m/kahta', 'super_admin'), false, 'the parties page is gone');
-  assert.equal(canOpen('/m/employees', 'super_admin'), false, 'the personnel file is gone');
+  // «کارمندان» is back as the *form* of a worker, not as the attendance ledger it used to feed.
+  assert.equal(canOpen('/m/employees', 'super_admin'), true, 'the personnel form is a page');
+  assert.equal(canOpen('/m/attendance', 'super_admin'), false, 'no attendance grid');
   assert.equal(canOpen('/attendance', 'super_admin'), false, 'the attendance grid is gone');
   assert.equal(canOpen('/m/leaves', 'super_admin'), false, 'the leaves are gone');
   assert.equal(canOpen('/m/customers', 'super_admin'), false, 'the buyers page is gone');

@@ -132,6 +132,32 @@ export interface Module {
   counter?: 'doc_no' | 'code';
   attach?: boolean;
   print?: boolean;
+  /**
+   * A page that only *reads* its rows.
+   *
+   * «حساب‌ها» is the book of every party the project deals with, and not one of those rows is written
+   * by hand any more: the document that names a party makes its account (a contract, an advance, a
+   * wage), and the account page is where the balance that resulted is read. Offering «ثبت جدید» on
+   * that page invited a second, hand-typed party beside the one the documents already use — two
+   * accounts for one worker, each with half a balance. So the section is read-only: no new, no edit,
+   * no import, no archive; the statements, the search, the balances and the exports stay.
+   */
+  readOnly?: boolean;
+  /**
+   * A page whose rows are *people*, and whose account is made for them: «کارمندان».
+   *
+   * The form asks for the personnel details the office actually keeps — the name, the father's name,
+   * the identity paper, the post, the department, the employment, the hire date, the monthly wage and
+   * how to reach them — and saving it opens (or adopts) the `S…` account of that person in «حساب‌ها»,
+   * so the wage and the advance land in one place. The account itself is never typed by hand.
+   */
+  party?: boolean;
+  /**
+   * A book of parties is narrowed by *kind*, not by status: the office asks for the staff, or the
+   * currency houses, and the kind is a column of the row. The listing draws a kind control when this
+   * is set, and the filter is the module's own column.
+   */
+  listKinds?: boolean;
 }
 const text = (key: string, label: string, required = false): Field => ({
   key,
@@ -253,6 +279,21 @@ export const modules: Record<string, Module> = {
       doc,
       entry,
       text('payer', 'مصرف‌کننده / پرداخت‌کننده', true),
+      // Who is paid decides the series of the account the bill leaves from when the payer is a party
+      // of the project — a supplier's bill is not the site's own drawer. When the payer is the site
+      // itself, «پرداخت از» below names the drawer and this is ignored.
+      pick(
+        'payee_kind',
+        'نوعیت پرداخت‌گیرنده',
+        [
+          ['V', 'فروشنده'],
+          ['C', 'قراردادی'],
+          ['H', 'واسطهٔ کرایه'],
+          ['S', 'کارمند'],
+          ['U', 'مشتری'],
+        ],
+        'V',
+      ),
       house,
       ref('category_id', 'کتگوری مصرف', 'categories', true),
       text('bill_no', 'نمبر بل'),
@@ -293,12 +334,27 @@ export const modules: Record<string, Module> = {
     fields: [
       entry,
       text('payee', 'دریافت‌کننده (شخص یا بخش)', true),
+      // Who is being paid decides which book the money lands in: a worker's advance is the wage paid
+      // early (personnel), a hire broker's is a hire (the broker's own `H…` series), a supplier's is a
+      // purchase. It was one series for everybody, so a broker and a worker could not be told apart.
+      pick(
+        'party_kind',
+        'نوعیت دریافت‌کننده',
+        [
+          ['S', 'کارمند'],
+          ['H', 'واسطهٔ کرایه'],
+          ['V', 'فروشنده'],
+          ['U', 'مشتری'],
+          ['C', 'قراردادی'],
+        ],
+        'S',
+      ),
       pick('source', 'منبع', sources, 'site'),
       amount,
       cash,
       notes,
     ],
-    columns: ['entry_date', 'payee', 'source', 'amount', 'notes'],
+    columns: ['entry_date', 'payee', 'party_kind', 'source', 'amount', 'notes'],
     search: ['payee', 'notes'],
   },
   revenue: {
@@ -508,13 +564,16 @@ export const modules: Record<string, Module> = {
     title: 'حساب‌ها',
     singular: 'حساب',
     hint: 'حساب هر طرف پروژه — کارمند، ماشین‌ری، قراردادی، صرافی، واسطه — با بیلانس و همهٔ رفت‌وآمدها.',
-    // An account is read by everyone who may read the books, and written by the same two roles that
-    // write everything else. Its money comes from the documents; the card is where it is explained.
+    // The book is read, never typed: a party's account is opened by the document that names it (see
+    // `accounts` in the catalogue's `readOnly`), and this page is where its balance is explained.
     print: true,
     status: 'active',
+    readOnly: true,
+    // What the book can be narrowed by is the party's own kind: the office reads «کارمندان» of the
+    // project or «صرافی»‌ها of it, not the whole book of sixty-eight. It is a filter of the rows, the
+    // same one every listing has, so nothing about the page is special.
+    listKinds: true,
     fields: [
-      // A code is offered, not demanded: the book numbers a new party itself in its own series, and a
-      // code the office does type is checked against the series.
       { key: 'code', label: 'کد حساب', type: 'text' },
       text('name', 'نام حساب', true),
       pick('kind', 'نوعیت حساب', accountKinds, 'P'),
@@ -523,6 +582,53 @@ export const modules: Record<string, Module> = {
     ],
     columns: ['code', 'name', 'kind', 'phone'],
     search: ['code', 'name', 'phone', 'notes'],
+  },
+  // کارمندان: the people the project pays. A worker is not a separate book from the accounts — the
+  // account is the worker — so this page is the *personnel details* of a party whose account is `S…`.
+  // Saving it makes or adopts that account, and the wage, the advance and the statement all read it.
+  employees: {
+    table: 'employees',
+    title: 'کارمندان',
+    singular: 'کارمند',
+    hint: 'معلومات کارمند — سمت، بخش، نوع استخدام، تاریخ استخدام و معاش ماهانه؛ حساب پرسونل او خودکار ساخته می‌شود.',
+    date: 'hire_date',
+    party: true,
+    status: 'status',
+    print: true,
+    fields: [
+      text('name', 'نام کامل', true),
+      text('father_name', 'نام پدر'),
+      text('position', 'سمت'),
+      text('department', 'بخش'),
+      text('identity_no', 'نمبر تذکره'),
+      pick(
+        'employment',
+        'نوع استخدام',
+        [
+          ['permanent', 'دایمی'],
+          ['contract', 'قراردادی'],
+          ['daily_wage', 'روزمزد'],
+        ],
+        'permanent',
+      ),
+      date('hire_date', 'تاریخ استخدام', true),
+      num('salary', 'معاش ماهانه'),
+      text('phone', 'شماره تماس'),
+      text('address', 'آدرس'),
+      pick(
+        'status',
+        'وضعیت',
+        [
+          ['active', 'فعال'],
+          ['inactive', 'غیرفعال'],
+          ['terminated', 'خاتمه‌یافته'],
+        ],
+        'active',
+      ),
+      notes,
+    ],
+    columns: ['name', 'position', 'department', 'employment', 'hire_date', 'salary', 'status'],
+    search: ['name', 'father_name', 'position', 'department', 'identity_no', 'phone'],
   },
   // معاش: a wage paid to a party of the project. It is a document of the accounts book, not a
   // separate personnel page: the party is the account, the month is the period, and the slip posts

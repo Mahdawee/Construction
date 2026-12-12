@@ -453,6 +453,15 @@ async function fillMoreSamples(
   // Every worker is an account of the project: `S…`, kind «پرسونل», and the wage paid to them posts
   // into it. The list is long enough that the accounts book has to page and search.
   const workers: { id: number; name: string }[] = [{ id: ctx.emp, name: 'فرید احمدی' }];
+  // The first worker's account is made above, before the wage pass; their personnel details are made
+  // here with the others so «کارمندان» reads as one file rather than as an exception.
+  const [first] = await sql.query<{ id: number }>(
+    `INSERT INTO employees(project_id,account_id,name,father_name,position,department,identity_no,
+       employment,hire_date,salary,phone,status,notes)
+     VALUES($1,$2,'فرید احمدی','محمد احمدی','مهندس ساحه','اجرایی','1401-0012-3456','permanent',$3,6200000,'0700111222','active','نمونهٔ آغاز داده') RETURNING id`,
+    [ctx.pid, ctx.emp, offset(-420)],
+  );
+  await sql.query("UPDATE kahta SET owner_type='employee',owner_id=$1 WHERE id=$2", [first.id, ctx.emp]);
   for (const [i, [name, position, department, type, ago]] of people.entries()) {
     const [row] = await sql.query<{ id: number }>(
       `INSERT INTO kahta(project_id,kind,code,name,phone,notes)
@@ -466,6 +475,29 @@ async function fillMoreSamples(
       ],
     );
     workers.push({ id: row.id, name });
+    // The account is the worker; this is the file the office keeps about them. The monthly wage is
+    // the figure the office signed the contract at, and the payslip of the month decides the money.
+    const [person] = await sql.query<{ id: number }>(
+      `INSERT INTO employees(project_id,account_id,name,father_name,position,department,identity_no,
+         employment,hire_date,salary,phone,status)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'active') RETURNING id`,
+      [
+        ctx.pid,
+        row.id,
+        name,
+        '—',
+        position,
+        department,
+        `1400-${String(1000 + i).slice(-4)}-${String(2000 + i * 7).slice(-4)}`,
+        type,
+        offset(-ago),
+        String(people[i]![5]),
+        `07${String(700000000 + i * 12345).slice(0, 8)}`,
+      ],
+    );
+    // The account now belongs to this file, which is what lets the accounts page send a reader back
+    // here to edit the party instead of opening a generic box.
+    await sql.query("UPDATE kahta SET owner_type='employee',owner_id=$1 WHERE id=$2", [person.id, row.id]);
   }
   // A worker who has left: the account stays, archived, and the wage of the month they left is
   // still there to read.
@@ -911,6 +943,8 @@ const SAMPLE_TABLES = [
   // the table is not empty, which is exactly when a reset is run.
   'deleted_records',
   'activity',
+  // «کارمندان» points at a project and at the party's account, so it is emptied before both.
+  'employees',
   // The ledger points at the accounts, so it is emptied before them.
   'exchange',
   'ledger',

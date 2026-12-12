@@ -18,7 +18,7 @@ import { roles } from '../shared/catalog';
 import { api, message, query, scopeValue, useRemote, type Scope, type Session } from './api';
 import { Brand, ErrorBox, FormField, initials, OnwardArrow, PasswordField, Select } from './ui';
 import { useI18n } from './i18n';
-import { adminExtra, railFor, subPageUrls, titles } from './nav';
+import { adminExtra, railFor, sectionOf, subPageUrls, titles } from './nav';
 import { useLicenseStatus } from './activation';
 import { usePrefs } from './prefs';
 import { LicenseBanner } from './license-banner';
@@ -99,6 +99,10 @@ export function Shell({
   const { pathname, search } = useLocation(),
     nav = useNavigate(),
     menus = useRef<HTMLDivElement>(null);
+  // The section a page belongs to, and — when the page is more than its address — the address of
+  // that section. A statement (`/m/accounts/4`) is read inside the accounts book: it lights that line
+  // and wears its name, instead of landing on «فضای کاری» with nothing highlighted.
+  const section = sectionOf(pathname);
   // Moving to a page from somewhere else opens the group that holds it, so a link never lands on a
   // page whose section is shut. The first render is skipped: a reload must not undo a fold the
   // reader made, and a folded group still marks its caption when the page inside it is the one in
@@ -107,7 +111,7 @@ export function Shell({
   useEffect(() => {
     if (arrived.current === pathname && storedFold.current) return;
     arrived.current = pathname;
-    const group = rail.find((g) => g.entries.some(([u]) => u === pathname));
+    const group = rail.find((g) => g.entries.some(([u]) => u === section));
     if (!group) return;
     setFolded((old) => {
       if (old[group.id] !== true) return old;
@@ -176,8 +180,8 @@ export function Shell({
     // `all` (or no project at all) is the merged view: the reader is looking at the whole company,
     // and the picker says so instead of naming a site whose figures are not the ones on screen.
     merged = project === 'all' || project === null;
-  const active = rail.flatMap((g) => g.entries).find((x) => x[0] === pathname);
-  const page = t(active ? active[2] : (titles[pathname] ?? 'nav.workspace'));
+  const active = rail.flatMap((g) => g.entries).find((x) => x[0] === section);
+  const page = t(active ? active[2] : (titles[section] ?? 'nav.workspace'));
   // One tab, one name: «رسیدات پول — بنیاد» rather than a tab that keeps saying whatever the page
   // was called when the window opened. It follows the office's own name as well, so a renamed
   // installation says its name here before anything else on screen is read.
@@ -278,8 +282,8 @@ export function Shell({
             // the reader is. It no longer pins the group open: folding used to be ignored for
             // exactly that group, so the one section you wanted out of the way could not be shut.
             const holdsPage =
-              entries.some(([u]) => u === pathname) ||
-              (g.id === 'admin' && extra.some(([u]) => u === pathname));
+              entries.some(([u]) => u === section) ||
+              (g.id === 'admin' && extra.some(([u]) => u === section));
             const isFolded = folded[g.id] === true;
             const GroupIcon = g.icon;
             const count = entries.length + extra.length;
@@ -302,6 +306,8 @@ export function Shell({
                   {entries.map(([url, , labelKey, Icon]) => (
                     <NavLink
                       key={url}
+                      // A statement under `/m/accounts` keeps that line marked as the section it
+                      // is read in; exact matching would leave the rail with nothing highlighted.
                       end={url === '/'}
                       to={url}
                       title={t(labelKey)}

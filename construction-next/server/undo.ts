@@ -57,6 +57,9 @@ function specTable() {
       'revenue',
       'exchange',
       'kahta',
+      // The personnel form is a record like any other: a post typed wrongly, a wage written in the wrong
+      // place, and the super admin can walk it back from the log instead of retyping the file.
+      'employees',
       'contracts',
       'settlements',
       'machinery',

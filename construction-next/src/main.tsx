@@ -28,6 +28,7 @@ import { canOpen } from './nav';
 // so each one arrives as its own chunk the first time a page asks for it: a cold start no longer
 // downloads code for screens the office is not looking at.
 const Records = lazy(() => import('./records').then((m) => ({ default: m.Records })));
+const AccountStatement = lazy(() => import('./records').then((m) => ({ default: m.AccountStatement })));
 const Reports = lazy(() => import('./operations').then((m) => ({ default: m.Reports })));
 const CashBookPage = lazy(() => import('./operations').then((m) => ({ default: m.CashBookPage })));
 const Users = lazy(() => import('./admin').then((m) => ({ default: m.Users })));
@@ -275,6 +276,13 @@ function App() {
             <Route
               path="/m/:kind"
               element={<RecordRoute project={project} session={session} reload={() => reload()} />}
+            />
+            {/* The statement of one account: read at the size of a page, printed, and sent on. It
+                is a page of the accounts book, so it sits under that address and under its
+                audience (see `pages` in `nav.ts`). */}
+            <Route
+              path="/m/accounts/:id"
+              element={<AccountStatement key={String(project)} project={project} />}
             />
             <Route
               path="/reports"

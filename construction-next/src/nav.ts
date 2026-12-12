@@ -105,26 +105,47 @@ export const pages: Page[] = [
   page('/m/advances', 'books', 'money', 'advances'),
   page('/m/settlements', 'books', 'money', 'settlements'),
   page('/m/revenue', 'books', 'money', 'revenue'),
-  page('/m/exchange', 'books', 'money', 'exchange'),
+  // «تبدیل ارز با صرافی» and the machine logbook are the head office's two desks in this group: the
+  // office converts the money it holds and keeps the machines' own day book. A project manager was
+  // shown both, and the office asked for a rail that stops there — his book is «حساب‌ها», not the
+  // currency desk. They are the super admin's pages, in the same rail, unmoved for him.
+  page('/m/exchange', 'admin', 'money', 'exchange'),
   page('/m/machinery', 'books', 'site', 'machinery'),
-  page('/m/logbook', 'books', 'site', 'logbook'),
+  page('/m/logbook', 'admin', 'site', 'logbook'),
   page('/m/contracts', 'books', 'site', 'contracts'),
   // The accounts book is a reading of the money the office holds with each party, so it belongs to
   // the books: a chairman who may read a receipt may read the balance it landed in, and print it.
   page('/m/accounts', 'books', 'people', 'accounts'),
+  // «کارمندان» is the personnel file of the same parties the accounts book balances: a worker's
+  // details are typed once, and the wage, the advance and the statement all read the account that
+  // saving them opens. A supervisor may read it — a name, a post and a wage are the file a chairman
+  // asks for — and writes nothing.
+  page('/m/employees', 'books', 'people', 'employees'),
+  /**
+   * The statement of one account, read on its own page.
+   *
+   * A party's statement is a reading of the book, so it belongs to the same audience as the book
+   * itself: whoever may read «حساب‌ها» may read one account's movements, at the size of a page. The
+   * id is in the address so a statement can be bookmarked and printed; the server still answers only
+   * for a project the reader may open.
+   */
+  page('/m/accounts/:id', 'books', 'people', 'accounts'),
   page('/m/payroll', 'people', 'people', 'payroll'),
   page('/profile', 'everyone', 'admin'),
   page('/settings', 'everyone', 'admin'),
   // A licence is a fact about the installation every role may read: it says when the office must
   // renew, which is not a secret from the person doing the work.
   page('/license', 'everyone', 'admin'),
-  // The office's own two desks: the company card, the projects and the categories. A manager needs
-  // all three — he opens a project to work in it and picks a category on a bill — so they are not
-  // the super admin's alone. The users and the activity log are.
-  page('/m/company', 'desk', 'admin', 'company'),
-  page('/m/projects', 'desk', 'admin', 'projects'),
+  // The office's own desks — the company card, the project list, the currency houses — are the super
+  // admin's. A project manager runs one site, and these three are the installation's: the letterhead
+  // is printed for the office, a project is opened for the office, and a sarafi is a house the office
+  // deals with, not a desk of the site. He lost them when the office asked for the split, and what he
+  // has in their place is his own book: «حساب‌ها» and «کارمندان».
+  page('/m/company', 'admin', 'admin', 'company'),
+  page('/m/projects', 'admin', 'admin', 'projects'),
+  // The categories stay his: a bill is filed under one, and he picks it while writing the bill.
   page('/m/categories', 'desk', 'admin', 'categories'),
-  page('/m/sarafi', 'desk', 'admin', 'sarafi'),
+  page('/m/sarafi', 'admin', 'admin', 'sarafi'),
   page('/users', 'admin', 'admin'),
   page('/audit', 'admin', 'admin'),
 ];
@@ -139,9 +160,42 @@ export const pages: Page[] = [
  */
 export const subPageUrls = ['/profile', '/users', '/audit'];
 
+/**
+ * Does a page's address cover the address the reader is on?
+ *
+ * An address in `pages` is a pattern: `:id` stands for one whole path segment, and nothing else in
+ * it is a wildcard. So `/m/accounts/:id` answers for `/m/accounts/7` and not for `/m/accounts/7/x`,
+ * and every page without a `:id` keeps matching exactly as it always has.
+ */
+function covers(pattern: string, url: string): boolean {
+  if (!pattern.includes(':')) return pattern === url;
+  const a = pattern.split('/'),
+    b = url.split('/');
+  if (a.length !== b.length) return false;
+  return a.every((part, i) => (part.startsWith(':') ? (b[i] ?? '') !== '' : part === b[i]));
+}
+
+/**
+ * The page a long address belongs to: the section whose line the rail should mark, and whose name
+ * the header should wear.
+ *
+ * A statement (`/m/accounts/7`) is read *inside* «حساب‌ها»; without this the rail highlighted
+ * nothing and the header fell back to «فضای کاری», so a reader was told they were nowhere.
+ */
+export function sectionOf(url: string): string {
+  const exact = pages.find((p) => p.url === url);
+  if (exact) return exact.url;
+  const pattern = pages.find((p) => covers(p.url, url));
+  if (!pattern) return url;
+  // A pattern resolves to its own prefix (`/m/accounts/:id` → `/m/accounts`), because that is the
+  // line the rail draws; the statement page itself is not a line of its own.
+  const at = pattern.url.indexOf('/:');
+  return at < 0 ? pattern.url : pattern.url.slice(0, at);
+}
+
 /** Every audience the pages at this address ask for; empty when the address is not a page at all. */
 export function audiencesOf(url: string): Audience[] {
-  return pages.filter((p) => p.url === url).map((p) => p.audience);
+  return pages.filter((p) => covers(p.url, url)).map((p) => p.audience);
 }
 
 /** May this role open this page? A page is open when the role is in *one* of its audiences. An
@@ -191,6 +245,7 @@ const icons: Record<string, LucideIcon> = {
   '/m/logbook': Construction,
   '/m/contracts': ClipboardCheck,
   '/m/accounts': Wallet,
+  '/m/employees': UserRound,
   '/m/payroll': FileText,
   '/settings': Settings,
   '/license': ShieldCheck,
@@ -219,6 +274,7 @@ export const titles: Record<string, Key> = {
   '/m/contracts': 'nav.contracts',
 
   '/m/accounts': 'nav.accounts',
+  '/m/employees': 'nav.employees',
   '/m/payroll': 'nav.payroll',
   '/m/sarafi': 'nav.sarafi',
   '/m/company': 'nav.company',
@@ -257,10 +313,12 @@ export const groupNames: Record<string, Key> = {
  */
 export const registerPages: NavItem[] = [
   ['/m/accounts', 'nav.accounts', 'nav.accounts', Wallet],
+  // «کارمندان» sits beside the accounts book because that is what it is: the same people, with the
+  // details the office keeps about them, and the wage typed where the person is.
+  ['/m/employees', 'nav.employees', 'nav.employees', UserRound],
   ['/m/machinery', 'nav.machinery', 'nav.machinery', Truck],
   ['/m/advances', 'nav.advances', 'nav.advances', Coins],
   ['/m/contracts', 'nav.contracts', 'nav.contracts', ClipboardCheck],
-  ['/m/sarafi', 'nav.sarafi', 'nav.sarafi', Landmark],
   ['/m/payroll', 'nav.payroll', 'nav.payroll', FileText],
 ];
 
@@ -334,32 +392,23 @@ function managerRail(): NavGroup[] {
   // His own daily seven stay exactly as they are; what sits below them is the rest of one project in
   // four quiet folders, in the same order the rest of the office reads them.
   const named = new Set(daily.flatMap((g) => g.entries.map(([url]) => url)));
+  // One quiet area below the seven: the categories his bills are filed under, and the app's own
+  // settings — which is also where the reader finds their profile, so the rail stops saying
+  // «شناسنامه» three lines above a page that opens onto it.
+  //
+  // Two folders that used to sit here are gone with the pages they held. The company card, the project
+  // list, the currency desk and the machine logbook are the head office's (`pages` says so), and a
+  // folder whose every line the role cannot open is dropped by `railFor` anyway — better not to build
+  // it than to build it and have it vanish.
   const extra: NavGroup[] = [
-    {
-      id: 'site',
-      label: 'nav.group.site',
-      icon: Truck,
-      entries: [
-        _entry('/m/company', 'company', Building2),
-        _entry('/m/projects', 'projects', FolderKanban),
-      ],
-    },
     {
       id: 'admin',
       label: 'nav.group.admin',
       icon: Settings,
-      // Settings is where the reader also finds their profile and the app's own preferences, so the
-      // rail stops saying «شناسنامه» three lines above a page that opens onto it.
       entries: [
         _entry('/m/categories', 'categories', SlidersHorizontal),
         _entry('/settings', 'appSettings', Settings),
       ],
-    },
-    {
-      id: 'reach',
-      label: 'nav.group.other',
-      icon: LayoutGrid,
-      entries: [_entry('/m/exchange', 'exchange', Repeat), _entry('/m/logbook', 'logbook', Construction)],
     },
   ];
   // A line the role cannot open is dropped here rather than drawn and refused; the fold itself
@@ -387,6 +436,9 @@ function generalRail(role: Role): NavGroup[] {
     // The day book is the reports page's tab; it is a rail line only for the manager, whose seven
     // lines name it directly.
     if (p.url === '/cashbook' || subPageUrls.includes(p.url)) return false;
+    // A page addressed *under* another — a statement at `/m/accounts/:id` — is read inside the line
+    // that holds it (`sectionOf`), not as a line of its own.
+    if (p.url.includes('/:')) return false;
     if (!canOpen(p.url, role)) return false;
     if (seen.has(p.url)) return false;
     seen.add(p.url);

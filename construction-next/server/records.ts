@@ -47,22 +47,13 @@ export function specFor(_user: Actor, key: string): Module {
 /**
  * The table a form's picker points at.
  *
- * Most pickers name a catalogue section; «حساب» names the accounts themselves, which are not a
- * section any more (they were rows of the parties page) but are still where a document's money
- * lands. So a reference resolves through this, and only the *listing* routes go through `spec` —
- * `/api/data/accounts` stays a 404 while a form can still point at an account.
+ * Most pickers name a catalogue section; «حساب» names the accounts themselves, whose page is a
+ * *reading* of the book (`readOnly` in the catalogue) but which are still where a document's money
+ * lands. A picker therefore resolves to the same module the page lists — one description of the book,
+ * not a second one kept in step by hand.
  */
-const accountsSpec: Module = {
-  table: 'kahta',
-  title: 'حساب',
-  singular: 'حساب',
-  hint: 'حساب‌های خود پروژه: دخل مرکزی، ساحوی و مصارف اداری.',
-  fields: [],
-  columns: [],
-  search: [],
-};
 export function refSpec(key: string): Module {
-  return key === 'accounts' ? accountsSpec : spec(key);
+  return spec(key);
 }
 const ints = (n: unknown, title: string) => id(n, title);
 const validVersion = (body: Row) => id(body.version, 'نسخهٔ رکورد');
@@ -168,6 +159,18 @@ function aliases(m: Module) {
     );
   if (m.table === 'expenses')
     parts.push('(SELECT name FROM users u WHERE u.id=t.reviewed_by) AS reviewer_label');
+  // The book of parties is read for one figure before any other: what each of them stands at. It is
+  // summed here rather than joined, so the listing keeps one row per account and its page cursor and
+  // count are unaffected by how many movements the account holds.
+  if (m.table === 'kahta')
+    parts.push(
+      `(SELECT COALESCE(SUM(l.debit-l.credit),0) FROM ledger l WHERE l.project_id=t.project_id AND l.account_id=t.id AND l.currency='AFN' AND l.approval_status='approved')::text AS afn`,
+      `(SELECT COALESCE(SUM(l.debit-l.credit),0) FROM ledger l WHERE l.project_id=t.project_id AND l.account_id=t.id AND l.currency='USD' AND l.approval_status='approved')::text AS usd`,
+      // Which form edits this account: the employee file when the party is a person on the staff, the
+      // account form itself when it is a party the office added by hand. The page does not guess —
+      // the row says where it is edited.
+      `(SELECT e.id FROM employees e WHERE e.project_id=t.project_id AND e.account_id=t.id AND e.archived_at IS NULL ORDER BY e.id LIMIT 1) AS employee_id`,
+    );
   if (m.attach) parts.push('(SELECT name FROM files f WHERE f.id=t.file_id) AS attachment_name');
   return ['t.*', ...parts].join(', ');
 }
@@ -224,6 +227,16 @@ export function filter(
   }
   if (q.account && ['expenses', 'advances'].includes(m.table))
     conditions.push(`t.account_id=${bind(p, id(q.account))}`);
+  // The book of parties is read by kind: «کارمندان» of the project is one list, the machines'
+  // accounts another. It narrows the rows only, so the balance each row carries is still the
+  // whole account's.
+  if (q.kind && m.listKinds) {
+    const kind = text(q.kind, 2);
+    if (kind) {
+      if (!accountKinds.some(([k]) => k === kind)) fail(400, 'نوعیت حساب معتبر نیست.');
+      conditions.push(`t.kind=${bind(p, kind)}`);
+    }
+  }
   if (q.contract && m.table === 'settlements') conditions.push(`t.contract_id=${bind(p, id(q.contract))}`);
   if (q.machine && m.table === 'machine_logs') conditions.push(`t.machine_id=${bind(p, id(q.machine))}`);
   return { conditions, p };
@@ -943,6 +956,12 @@ export async function recordSave(
         .digest('hex')
     : null;
   if (key === 'company' && !recordId) fail(405, 'ثبت مستقیم در این بخش مجاز نیست.');
+  // «حساب‌ها» is written by the documents, never by hand: the party is made by the contract, the
+  // advance or the wage that names it, and the account page only explains what those wrote. A typed
+  // account would stand beside the real one with half the balance in each. Editing is the one thing
+  // this page still allows — a phone number, a note — because that is the party's own information
+  // and not its money.
+  if (m.readOnly && !recordId) fail(405, 'حساب‌ها از خود سند ساخته می‌شوند؛ حساب دستی ثبت نمی‌شود.');
   const save = async (sql: Sql) => {
     // A save is always inside one project; `all` is a reading scope, not a place to write.
     const pid = oneProject(await scope(sql, user, m, project), 'برای ثبت، یک پروژه انتخاب کنید.');
@@ -1007,7 +1026,7 @@ export async function recordSave(
       // The schema keeps one rule about a contract's side: a contractor's contract names its account,
       // a buyer's names the buyer. `party_name` is the word the office reads, and both kinds reach the
       // ledger through an account the project keeps for that name.
-      const named = await ensureParty(sql, pid!, user.id, String(data.party_name));
+      const named = await ensureParty(sql, pid!, user.id, String(data.party_name), 'C');
       if (data.party_type === 'customer') data.customer_id = data.customer_id ?? named;
       data.account_id = data.account_id ?? named;
       if (data.party_type !== 'customer') data.customer_id = null;
@@ -1068,8 +1087,19 @@ export async function recordSave(
       });
       // The paper form asks «پرداخت از»: the side that paid is an account of its own, and a bill with
       // no named receiver is charged to that side.
+      // A bill is paid *to* somebody. When the office names the payer as a party of the project — a
+      // supplier, a contractor, the hire broker — the money leaves from that party's own account, in
+      // that party's series; otherwise it leaves from the drawer «پرداخت از» names.
+      const payee = text(data.payer, 180, 'پرداخت‌کننده');
+      const payeeKind = String(data.payee_kind ?? 'V');
+      if (!['S', 'M', 'P', 'C', 'V', 'U', 'X', 'H'].includes(payeeKind))
+        fail(400, 'نوعیت پرداخت‌گیرنده معتبر نیست.');
       const side = (data.pay_side ?? 'site') as 'center' | 'site' | 'internal';
-      data.account_id = data.account_id ?? (await houseAccount(sql, pid!, side));
+      data.account_id =
+        data.account_id ??
+        (data.payee_kind
+          ? await partyAccount(sql, pid!, user.id, String(payee ?? ''), payeeKind)
+          : await houseAccount(sql, pid!, side));
     }
     // A machine and a worker each own exactly one account; the first save makes it. A new record has
     // no id yet, so its insert runs first and the account is linked right after it.
@@ -1081,7 +1111,28 @@ export async function recordSave(
       // is adopted, and a name nobody has an account for yet gets one, in the personnel series.
       data.payee = text(data.payee, 180, 'دریافت‌کننده');
       if (!data.payee) fail(400, 'دریافت‌کننده را وارد کنید.');
-      data.account_id = data.account_id ?? (await partyAccount(sql, pid!, user.id, String(data.payee)));
+      // The receiver's kind picks the series: a worker in the personnel series, the hire broker in
+      // the broker's, a supplier in the vendors'. An account that already exists under the name is
+      // adopted whatever its series, so the office never ends up with two of the same party.
+      const partyKind = String(data.party_kind ?? 'S');
+      if (!['S', 'H', 'V', 'U', 'C', 'M'].includes(partyKind)) fail(400, 'نوعیت دریافت‌کننده معتبر نیست.');
+      data.account_id =
+        data.account_id ?? (await partyAccount(sql, pid!, user.id, String(data.payee), partyKind));
+    }
+    if (key === 'employees') {
+      // The person's name is the account's name, and the account is what the money lands in. A wage
+      // or an advance may already have opened an `S…` account under this name — the one the office
+      // has been paying — so that account is *adopted*, not duplicated: the worker saved here is the
+      // same party the money already moves for. Only a name nobody has an account for gets a new one.
+      data.name = text(data.name, 180, 'نام کارمند');
+      if (!data.name) fail(400, 'نام کارمند را وارد کنید.');
+      data.employment ??= 'permanent';
+      data.status ??= 'active';
+      data.salary ??= '0';
+      data.identity_no = text(data.identity_no, 60, 'نمبر تذکره');
+      data.father_name = text(data.father_name, 180, 'نام پدر');
+      if (data.hire_date) data.hire_date = checkedDate(data.hire_date, 'تاریخ استخدام');
+      data.account_id ??= await partyAccount(sql, pid!, user.id, String(data.name), 'S');
     }
     if (key === 'accounts') {
       // The account book is written by hand only when the office adds a party of its own — the broker,
@@ -1251,6 +1302,20 @@ export async function recordSave(
     }
     // The movement this document makes in the account it belongs to.
     if (POSTS.has(key)) await postMovements(sql, user, key, current, pid, calendar);
+    // The worker now owns the account the form adopted: `owner_type`/`owner_id` are what makes a
+    // second save find *that* account instead of looking the name up again, and what lets a rename
+    // carry the account's name with it.
+    if (key === 'employees' && pid !== null && current.account_id) {
+      const [owned] = await sql.query('SELECT id,name FROM kahta WHERE id=$1 AND project_id=$2', [
+        current.account_id,
+        pid,
+      ]);
+      if (owned)
+        await sql.query(
+          'UPDATE kahta SET name=$1,owner_type=$2,owner_id=$3,version=version+1,updated_at=now() WHERE id=$4',
+          [String(current.name), 'employee', current.id, current.account_id],
+        );
+    }
     const assignments =
       key === 'contracts' && (envelope.machines != null || !before)
         ? await saveMachines(sql, pid!, current.id, envelope.machines ?? [], calendar)

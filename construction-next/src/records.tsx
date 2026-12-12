@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent } from 'react';
-import { Link, useLocation, useSearchParams } from 'react-router-dom';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Archive,
   Check,
   ClipboardCheck,
+  Coins,
   Copy,
   Download,
   Eye,
@@ -22,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  accountKinds,
   canArchive,
   canWrite,
   fieldFor,
@@ -1053,6 +1055,11 @@ function AccountDialog({
           <Download size={17} />{' '}
           {download.busy === 'account' ? t('common.preparing') : t('records.downloadSheet')}
         </button>
+        {/* The card is the sheet; the statement page is the screen it is read on — a whole width, with
+            the currency, the kind of document, a date window, a search and the order of the rows. */}
+        <Link className="btn" to={`/m/accounts/${row.id}`} onClick={onClose}>
+          <FileText size={16} /> {t('records.statementPage')}
+        </Link>
         <Link className="btn" to={`/m/expenses?account=${row.id}`} onClick={onClose}>
           {tt('مصارف')}
         </Link>
@@ -1080,6 +1087,31 @@ function AccountDialog({
       </div>
     </Dialog>
   );
+}
+
+/**
+ * Where an account's own kind is edited.
+ *
+ * A party's details live on the document that made it — a worker on the employee file, a machine on
+ * the machine, a contract on the contract, a currency house on its own record — so the account page
+ * sends the reader *there* instead of opening a generic box that would carry none of those columns.
+ * `null` means the party was added by hand in the book itself and has no other file: the account
+ * form is then its own form.
+ */
+const editorPages: Record<string, string> = {
+  employee: '/m/employees',
+  machine: '/m/machinery',
+  contract: '/m/contracts',
+  sarafi: '/m/sarafi',
+};
+function whereEdited(row: Row) {
+  // The employee file is found by the account itself (`employee_id` on the row), because an account
+  // adopted from an earlier advance may not have been stamped yet; every other kind is found by the
+  // record that owns the account.
+  if (row.employee_id) return `${editorPages.employee}?edit=${row.employee_id}`;
+  const page = editorPages[String(row.owner_type)];
+  if (!page || !row.owner_id) return null;
+  return `${page}?edit=${row.owner_id}`;
 }
 
 /**
@@ -1236,7 +1268,11 @@ export function Records({
     officeCalendar = session.company?.calendar ?? 'gregorian';
   const [params, setParams] = useSearchParams();
   const url = useLocation();
+  const go = useNavigate();
   const [filter, setFilter] = useState(params.get('status') ?? ''),
+    // The book of parties is narrowed by kind («کارمندان»، «ماشین‌ری»، «صرافی»), which is a column of
+    // the row rather than a status. Kept beside the status so the two clear together.
+    [kindFilter, setKindFilter] = useState(params.get('kind') ?? ''),
     [find, setFind] = useState(''),
     [dates, setDates] = useState({ from: '', to: '' }),
     [dateFilter, setDateFilter] = useState(false),
@@ -1261,6 +1297,12 @@ export function Records({
     account = params.get('account'),
     contract = params.get('contract'),
     machine = params.get('machine'),
+    // A link from another page names the row it wants open — the account a receipt was paid into, the
+    // employee a wage is being recorded for. It is read here once, so every entry point opens the same
+    // form instead of each writing its own copy of it.
+    editId = params.get('edit'),
+    party = params.get('party'),
+    partyName = params.get('partyName') ?? '',
     // The list reads exactly what the header's picker says — one project, or every project the
     // reader may open. There is no second scope switch on the page that could disagree with it.
     everyone = !m?.scope && project === 'all',
@@ -1279,7 +1321,16 @@ export function Records({
     // link that opened this list for one account, contract or machine. Used only to tell «the office
     // has no such documents» from «nothing here matches what you asked for» — two different screens.
     filtered = Boolean(
-      q || filter || dates.from || dates.to || month || category || account || contract || machine,
+      q ||
+      filter ||
+      kindFilter ||
+      dates.from ||
+      dates.to ||
+      month ||
+      category ||
+      account ||
+      contract ||
+      machine,
     ),
     needsProject = !m?.scope && picked === null,
     // A row opened from the merged list carries its own project; an action on it belongs there.
@@ -1297,6 +1348,7 @@ export function Records({
   // clicks «مصارف» and lands on the previous page's filtered list of a different section.
   useEffect(() => {
     setFilter(params.get('status') ?? '');
+    setKindFilter(params.get('kind') ?? '');
     setFind('');
     setDates({ from: '', to: '' });
     setDateFilter(false);
@@ -1305,12 +1357,14 @@ export function Records({
   }, [kind]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     setFilter(params.get('status') ?? '');
+    setKindFilter(params.get('kind') ?? '');
   }, [url.search]);
   useEffect(() => {
     setCursor([null]);
   }, [
     q,
     filter,
+    kindFilter,
     dates.from,
     dates.to,
     month,
@@ -1334,14 +1388,34 @@ export function Records({
   const clearFilters = () => {
     setFind('');
     setFilter('');
+    setKindFilter('');
     setDates({ from: '', to: '' });
     setCategory('');
     setMonth(kind === 'payroll' ? currentMonthKey(officeCalendar) : '');
     const next = new URLSearchParams(params);
-    for (const key of ['status', 'account', 'contract', 'machine', 'from', 'to', 'category'])
+    for (const key of ['status', 'kind', 'account', 'contract', 'machine', 'from', 'to', 'category'])
       next.delete(key);
     setParams(next, { replace: true });
   };
+  // `?edit=<id>` opens that row's form. It is how «کارمندان» is reached from the accounts book —
+  // the account says which employee file it belongs to — and how an account of any other kind is
+  // edited in the form of that kind rather than in a generic box.
+  const handledEdit = useRef<string | null>(null);
+  useEffect(() => {
+    if (!editId || !m || !allowed || !canWrite(role) || m.readOnly) return;
+    if (handledEdit.current === `${kind}:${editId}`) return;
+    handledEdit.current = `${kind}:${editId}`;
+    let live = true;
+    const owner = typeof picked === 'number' ? picked : null;
+    api<Row>(`/api/data/${kind}/${editId}` + query({ project: owner ?? scopeValue(project) }))
+      .then((row) => {
+        if (live) setModal({ action: 'edit', row, project: owner });
+      })
+      .catch((e) => live && setError(message(e)));
+    return () => {
+      live = false;
+    };
+  }, [editId, kind, allowed, role, picked, project, m]);
   useEffect(() => {
     if (
       params.get('new') === '1' &&
@@ -1349,10 +1423,13 @@ export function Records({
       allowed &&
       picked !== null &&
       canWrite(role) &&
-      !['payroll', 'company'].includes(kind)
+      // A wage opens on «new» only when a party sent the reader there — otherwise the month's wage
+      // list is a list, and a form standing open over it on every visit is a form saved by accident.
+      (party ? true : !['payroll', 'company'].includes(kind)) &&
+      !m.readOnly
     )
       setModal({ action: 'edit', row: null, project: picked });
-  }, [url.search, allowed, kind, role, picked]);
+  }, [url.search, allowed, kind, role, picked, m, party]);
   useEffect(() => {
     if (flash) {
       const t = setTimeout(() => setFlash(''), 5000);
@@ -1363,6 +1440,7 @@ export function Records({
     project: m?.scope ? null : scopeValue(project),
     q,
     status: filter,
+    kind: m?.listKinds ? kindFilter : null,
     ...dates,
     month: ['payroll', 'logbook'].includes(kind) ? month : null,
     account,
@@ -1445,9 +1523,12 @@ export function Records({
     );
   const close = () => {
     setModal(null);
-    if (params.has('new')) {
+    if (params.has('new') || params.has('edit') || params.has('party')) {
       const updated = new URLSearchParams(params);
       updated.delete('new');
+      updated.delete('edit');
+      updated.delete('party');
+      updated.delete('partyName');
       setParams(updated, { replace: true });
     }
   };
@@ -1525,7 +1606,9 @@ export function Records({
   }
   // Filing a document needs a project: in the merged view the button is disabled and says why,
   // instead of opening a form that would have to guess where the document belongs.
-  const add = canWrite(role) && kind !== 'company' && !needsProject;
+  // «حساب‌ها» takes no hand-written row: the party is made by the document that names it, and the
+  // page is where the balance is read (see `readOnly` in the catalogue).
+  const add = canWrite(role) && !m.readOnly && kind !== 'company' && !needsProject;
   const statuses = m.status ? fieldFor(m, m.status).options : null;
   return (
     <main className="page">
@@ -1549,7 +1632,7 @@ export function Records({
             >
               <FileSpreadsheet size={17} /> {t('records.csv')}
             </button>
-            {importable(kind) && (
+            {importable(kind) && !m.readOnly && (
               <button
                 className="btn"
                 title={t('records.templateHint')}
@@ -1559,7 +1642,7 @@ export function Records({
                 <FileSpreadsheet size={17} /> {t('records.template')}
               </button>
             )}
-            {canWrite(role) && importable(kind) && (
+            {canWrite(role) && !m.readOnly && importable(kind) && (
               // A file picker dressed as a button. It carried a `disabled` class that no rule ever
               // drew, so with no project chosen it looked exactly like a live button, opened the
               // system dialog and then refused the file. `aria-disabled` and the pointer are what make
@@ -1583,7 +1666,7 @@ export function Records({
                 />
               </label>
             )}
-            {canWrite(role) && kind !== 'company' && (
+            {add && (
               <button
                 className="btn primary"
                 disabled={needsProject}
@@ -1640,6 +1723,23 @@ export function Records({
                 options={[
                   ['', t('records.allStatuses')],
                   ...statuses.map(([s, label]): [string, string] => [s, tt(label)]),
+                ]}
+              />
+            )}
+            {m.listKinds && (
+              <Select
+                label={t('records.kindFilter')}
+                value={kindFilter}
+                onChange={(next) => {
+                  setKindFilter(next);
+                  const p = new URLSearchParams(params);
+                  if (next) p.set('kind', next);
+                  else p.delete('kind');
+                  setParams(p, { replace: true });
+                }}
+                options={[
+                  ['', t('records.allKinds')],
+                  ...accountKinds.map(([k, label]): [string, string] => [k, tt(label)]),
                 ]}
               />
             )}
@@ -1786,6 +1886,11 @@ export function Records({
                     {m.columns.map((k) => (
                       <th key={k}>{tt(fieldFor(m, k).label)}</th>
                     ))}
+                    {/* A book of parties is read for one thing before any other: what each of them
+                        stands at, in each currency. The list carried the code, the name and the kind
+                        and left the balance to the card, so a bookkeeper had to open every row to
+                        find the one they were looking for. */}
+                    {m.readOnly && <th>{tt('بیلانس')}</th>}
                     <th>{tt('عملیات')}</th>
                   </tr>
                 </thead>
@@ -1802,6 +1907,14 @@ export function Records({
                           <Cell module={m} name={k} row={row} />
                         </td>
                       ))}
+                      {m.readOnly && (
+                        <td>
+                          <div className="balance-pair">
+                            <Money value={row.afn} currency="AFN" />
+                            <Money value={row.usd} currency="USD" />
+                          </div>
+                        </td>
+                      )}
                       <td>
                         <div className="row-actions small-actions">
                           <button
@@ -1810,17 +1923,44 @@ export function Records({
                             title={m.print ? t('records.viewPrint') : t('records.view')}
                             disabled={busy}
                             onClick={() =>
-                              // A kahta and a sarafi both open their own card: the account and every
-                              // figure the office would otherwise have to look up in another screen.
-                              void rowAction(
-                                kind === 'kahta' ? 'account' : kind === 'sarafi' ? 'sarafi' : 'view',
-                                row,
-                              )
+                              // The accounts page opens a full statement (`/m/accounts/:id`); a
+                              // sarafi opens its own card, and every other section its document.
+                              kind === 'accounts' || kind === 'kahta'
+                                ? void rowAction('account', row)
+                                : void rowAction(kind === 'sarafi' ? 'sarafi' : 'view', row)
                             }
                           >
                             {m.print ? <Printer size={16} /> : <Eye size={16} />}
                           </button>
-                          {canWrite(role) && (
+                          {/* The statement has a page of its own, so the row links to it instead of
+                              squeezing a paged, filtered history into a dialog. */}
+                          {kind === 'accounts' && (
+                            <button
+                              className="icon-btn"
+                              aria-label={t('records.statement')}
+                              title={t('records.statement')}
+                              onClick={() => go(`/m/accounts/${row.id}`)}
+                            >
+                              <FileText size={16} />
+                            </button>
+                          )}
+                          {/* A worker's file opens the same statement, because the person and the
+                              account are one party: the balance, the advances and the months paid. */}
+                          {m.party && row.account_id != null && (
+                            <button
+                              className="icon-btn"
+                              aria-label={t('records.statement')}
+                              title={t('records.statement')}
+                              onClick={() => go(`/m/accounts/${row.account_id}`)}
+                            >
+                              <FileText size={16} />
+                            </button>
+                          )}
+                          {/* An account is edited through the form of its own kind — a worker in
+                              «کارمندان», a machine on the machine, a party in the account form —
+                              never through a generic edit box: each carries the details of its own
+                              kind, and a second generic form would be a place they are not. */}
+                          {canWrite(role) && !m.readOnly && (
                             <button
                               className="icon-btn"
                               aria-label={t('records.edit')}
@@ -1830,6 +1970,44 @@ export function Records({
                             >
                               <Pencil size={16} />
                             </button>
+                          )}
+                          {canWrite(role) && m.readOnly && (
+                            <button
+                              className="icon-btn"
+                              aria-label={t('records.editKind')}
+                              title={t('records.editKind')}
+                              disabled={busy}
+                              onClick={() => {
+                                const own = whereEdited(row);
+                                if (own) go(own);
+                                // A party the office added by hand has no other file, so its own
+                                // account form *is* its form.
+                                else void rowAction('edit', row);
+                              }}
+                            >
+                              <Pencil size={16} />
+                            </button>
+                          )}
+                          {/* «ثبت معاش» is on the person's own row: the wage is what the office does
+                              with a worker every month, and it used to mean leaving the file, finding
+                              the wage section and retyping the name that was already on screen. The
+                              form arrives with the party named (`prefill` in `RecordEditor`). */}
+                          {kind === 'employees' && canWrite(role) && (
+                            <Link
+                              className="btn compact"
+                              // A worker who has just been saved already has their `S…` account; the
+                              // picker finds it by name even before this page is reloaded, so the link
+                              // does not depend on the column being back yet.
+                              title={tt('ثبت معاش این ماه')}
+                              to={
+                                `/m/payroll?new=1` +
+                                (row.account_id
+                                  ? `&party=${row.account_id}&partyName=${encodeURIComponent(String(row.name ?? ''))}`
+                                  : `&partyName=${encodeURIComponent(String(row.name ?? ''))}`)
+                              }
+                            >
+                              <Coins size={16} /> {tt('ثبت معاش')}
+                            </Link>
                           )}
                           {kind === 'expenses' && role === 'super_admin' && (
                             <button
@@ -1841,7 +2019,7 @@ export function Records({
                               <ClipboardCheck size={16} />
                             </button>
                           )}
-                          {canArchive(role) && kind !== 'company' && (
+                          {canArchive(role) && !m.readOnly && kind !== 'company' && (
                             <button
                               className="icon-btn"
                               aria-label={t('records.archive')}
@@ -1882,7 +2060,15 @@ export function Records({
           projectName={
             m.scope ? undefined : session.projects.find((p) => p.id === (modal.project ?? picked))?.name
           }
-          prefill={{ account_id: account, contract_id: contract, machine_id: machine }}
+          prefill={{
+            account_id: account,
+            contract_id: contract,
+            machine_id: machine,
+            // «معاش برای این کارمند»: the wage form arrives with the party already named, so recording
+            // a month's wage from the employee file is one save and no retyping of a name the page
+            // already knows.
+            ...(party ? { party_account: party, party_name: partyName } : {}),
+          }}
           onClose={close}
           onSaved={saved}
         />
@@ -1925,6 +2111,288 @@ export function Records({
           onClose={close}
           onEdit={() => setModal({ action: 'edit', row: modal.row, project: modal.project })}
         />
+      )}
+    </main>
+  );
+}
+
+/**
+ * The statement of one account, on its own page.
+ *
+ * The card (`AccountDialog`) is the sheet the office prints and hands over; this is the screen it
+ * *reads*: one account, a whole width, with the four things a bookkeeper actually narrows by — the
+ * currency, the kind of document, a date window and a search over the description and the document
+ * number — and the order of the rows. Both read the same request (`/api/accounts/ledger`), so the
+ * figures on the screen and the figures on the paper cannot disagree.
+ *
+ * Its own address (`/m/accounts/:id`) is deliberate: a statement is the thing an office is asked for
+ * a month later, and a page that can only be reached by opening a card inside a list cannot be sent
+ * to anybody.
+ */
+export function AccountStatement({ project }: { project: Scope }) {
+  const { t, tt } = useI18n();
+  const { id: rawId } = useParams();
+  const accountId = Number(rawId);
+  const [params, setParams] = useSearchParams();
+  const nav = useNavigate();
+  const download = useDownload();
+  const picked = typeof project === 'number' ? project : null;
+  // The filters live in the address, so a narrowed statement is a link the office can keep: the
+  // question «which dollars came in last month» has one page, not one page per reader.
+  const read = (key: string, fallback = '') => params.get(key) ?? fallback;
+  const set = (key: string, next: string) => {
+    const copy = new URLSearchParams(params);
+    if (next) copy.set(key, next);
+    else copy.delete(key);
+    setParams(copy, { replace: true });
+  };
+  const currency = read('currency'),
+    source = read('source'),
+    from = read('from'),
+    to = read('to'),
+    sort = read('sort', 'date_desc'),
+    [find, setFind] = useState(read('q'));
+  const q = useDebounce(find);
+  useEffect(() => {
+    if (q === read('q')) return;
+    set('q', q);
+  }, [q]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [cursor, setCursor] = useState<(string | number | null)[]>([null]),
+    [size, setSize] = useState<number>(readPageSize);
+  // Every narrowing starts the walk again: a cursor from the unfiltered list would page into rows the
+  // new filter never chose.
+  useEffect(() => setCursor([null]), [currency, source, from, to, sort, q, size, accountId]);
+  const r = useRemote<Row & { next?: string | null; total?: number }>(
+    picked === null
+      ? null
+      : `/api/accounts/ledger` +
+          query({
+            project: picked,
+            account: accountId,
+            before: cursor.at(-1),
+            limit: size,
+            currency,
+            source,
+            from,
+            to,
+            sort,
+            q,
+          }),
+    0,
+  );
+  const detail = (r.data?.detail ?? {}) as Row;
+  const sourceLabel: Record<string, string> = {
+    receipt: tt('رسید پول'),
+    expense: tt('مصرف'),
+    advance: tt('پیش‌پرداخت'),
+    revenue: tt('عاید تسلیم‌شده'),
+    exchange: tt('تبدیل ارز در صرافی'),
+    payroll: tt('معاش'),
+  };
+  const kindsOf = (row: Row) => {
+    const own = accountKinds.find(([k]) => k === row.kind);
+    return own ? tt(own[1]) : String(row.kind ?? '');
+  };
+  if (picked === null)
+    return (
+      <main className="page">
+        <PageTitle title={tt('استتمنت حساب')} detail={tt('حساب‌ها')} />
+        <NoProject />
+      </main>
+    );
+  if (!Number.isInteger(accountId) || accountId <= 0)
+    return (
+      <main className="page">
+        <Empty title={t('common.notFound')} description={t('common.notFoundHint')} />
+      </main>
+    );
+  return (
+    <main className="page">
+      <PageTitle
+        overline={tt('حساب‌ها')}
+        title={detail.code ? `${detail.code} · ${detail.name}` : tt('استتمنت حساب')}
+        detail={
+          detail.kind
+            ? `${kindsOf(detail)}${detail.phone ? ' · ' + detail.phone : ''}`
+            : t('records.kahtaHint')
+        }
+        actions={
+          <>
+            <button className="btn" onClick={() => nav('/m/accounts')}>
+              {tt('بازگشت به حساب‌ها')}
+            </button>
+            <button
+              className="btn"
+              disabled={download.busy === 'account'}
+              onClick={() =>
+                void download.run(
+                  'account',
+                  '/api/report-export/account' + query({ project: picked, account: accountId }),
+                )
+              }
+            >
+              <Download size={17} />{' '}
+              {download.busy === 'account' ? t('common.preparing') : t('records.downloadSheet')}
+            </button>
+          </>
+        }
+      />
+      {/* The balance sheet: one row per currency, so an office holding both afghanis and dollars
+          reads each of them on its own line rather than as one added-up figure that means nothing. */}
+      {r.loading ? (
+        <Loading />
+      ) : r.error ? (
+        <ErrorBox text={r.error} onRetry={() => setCursor([null])} />
+      ) : (
+        <>
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>{tt('واحد پولی')}</th>
+                  <th>{tt('آمد (بدهکار)')}</th>
+                  <th>{tt('رفت (بستانکار)')}</th>
+                  <th>{tt('بیلانس')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(r.data?.totals ?? []).map((x: Row) => (
+                  <tr key={x.currency}>
+                    <td>{x.currency}</td>
+                    <td>
+                      <Money value={x.debit} currency={x.currency} />
+                    </td>
+                    <td>
+                      <Money value={x.credit} currency={x.currency} />
+                    </td>
+                    <td>
+                      <strong className={BigInt(x.balance) < 0n ? 'negative' : ''}>
+                        <Money value={x.balance} currency={x.currency} />
+                      </strong>
+                    </td>
+                  </tr>
+                ))}
+                {!r.data?.totals.length && (
+                  <tr>
+                    <td colSpan={4}>
+                      <span className="muted">{t('records.noMovement')}</span>
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          <div className="tool-row">
+            <SearchBox value={find} onChange={setFind} label={t('records.statementSearch')} />
+            <div className="row-actions">
+              <Select
+                label={t('records.currency')}
+                value={currency}
+                onChange={(next) => set('currency', next)}
+                options={[
+                  ['', t('records.allCurrencies')],
+                  ['AFN', tt('افغانی')],
+                  ['USD', tt('دالری')],
+                ]}
+              />
+              <Select
+                label={t('records.source')}
+                value={source}
+                onChange={(next) => set('source', next)}
+                options={[
+                  ['', t('records.allSources')],
+                  ...Object.entries(sourceLabel).map(([k, v]): [string, string] => [k, v]),
+                ]}
+              />
+              <Select
+                label={t('records.sort')}
+                value={sort}
+                onChange={(next) => set('sort', next)}
+                options={[
+                  ['date_desc', t('records.sortDateDesc')],
+                  ['date_asc', t('records.sortDateAsc')],
+                  ['amount_desc', t('records.sortAmountDesc')],
+                  ['amount_asc', t('records.sortAmountAsc')],
+                ]}
+              />
+              <DatePicker label={tt('از تاریخ')} value={from} onChange={(v) => set('from', v)} />
+              <DatePicker label={tt('تا تاریخ')} value={to} onChange={(v) => set('to', v)} />
+              {(currency || source || from || to || q || sort !== 'date_desc') && (
+                <button
+                  className="btn"
+                  onClick={() => {
+                    setFind('');
+                    setParams(new URLSearchParams(), { replace: true });
+                  }}
+                >
+                  <X size={16} /> {t('records.clearFilters')}
+                </button>
+              )}
+            </div>
+          </div>
+          <section className="panel listing">
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>{tt('تاریخ')}</th>
+                    <th>{tt('گردش')}</th>
+                    <th>{tt('سند')}</th>
+                    <th>{tt('تفصیل')}</th>
+                    <th>{tt('واحد پولی')}</th>
+                    <th>{tt('آمد')}</th>
+                    <th>{tt('رفت')}</th>
+                    <th>{tt('بیلانس تا این تاریخ')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(r.data?.rows ?? []).map((m: Row) => (
+                    <tr key={m.id}>
+                      <td>
+                        <DateNode date={m.entry_date} />
+                      </td>
+                      <td>{sourceLabel[m.source] ?? m.source}</td>
+                      <td dir="ltr">{m.doc_no ?? '—'}</td>
+                      <td>{m.description ?? '—'}</td>
+                      <td>{m.currency}</td>
+                      <td>{BigInt(m.debit) > 0n && <Money value={m.debit} currency={m.currency} />}</td>
+                      <td>{BigInt(m.credit) > 0n && <Money value={m.credit} currency={m.currency} />}</td>
+                      <td>
+                        <strong className={BigInt(m.running) < 0n ? 'negative' : ''}>
+                          <Money value={m.running} currency={m.currency} />
+                        </strong>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {!r.data?.rows.length && (
+              <Empty
+                description={
+                  currency || source || from || to || q ? t('records.noMatchHint') : t('records.noMovement')
+                }
+              />
+            )}
+            {!!r.data?.rows.length && (
+              <Pager
+                page={cursor.length - 1}
+                count={r.data.rows.length}
+                total={r.data.total}
+                size={size}
+                onSize={(next) => {
+                  setSize(next);
+                  writePageSize(next);
+                }}
+                busy={r.loading}
+                onFirst={() => setCursor([null])}
+                hasMore={!!r.data.next}
+                previous={() => setCursor((a) => a.slice(0, -1))}
+                next={() => setCursor((a) => [...a, r.data!.next ?? null])}
+              />
+            )}
+          </section>
+        </>
       )}
     </main>
   );

@@ -7,6 +7,8 @@ import { EN_VOCAB, PS_VOCAB } from '../src/i18n/vocab';
 export type ServerLang = 'fa' | 'ps' | 'en';
 
 const psMessages: Record<string, string> = {
+  'حساب‌ها از خود سند ساخته می‌شوند؛ حساب دستی ثبت نمی‌شود.':
+    'حسابونه د هغه سند له مخې جوړېږي چې اړخ نوموي؛ په کتاب کې لاسي کرښه نه ثبتېږي.',
   'اجازهٔ بایگانی این رکورد را ندارید.': 'دې ریکارډ د ارشیف کولو اجازه نلرئ.',
   'این بخش وجود ندارد.': 'دا برخه نشته.',
   'این راپور وجود ندارد.': 'دا راپور نشته.',
@@ -159,6 +161,8 @@ const psMessages: Record<string, string> = {
 };
 
 const enMessages: Record<string, string> = {
+  'حساب‌ها از خود سند ساخته می‌شوند؛ حساب دستی ثبت نمی‌شود.':
+    'Accounts are made by the document that names the party; the book takes no typed row.',
   'اجازهٔ بایگانی این رکورد را ندارید.': 'You may not archive this record.',
   'این بخش وجود ندارد.': 'This section does not exist.',
   'این راپور وجود ندارد.': 'That report does not exist.',

@@ -863,17 +863,24 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
     await t.test('a lookup names the chosen row in the same reply as the search', async () => {
       // The account picker is the one every form uses, and it searches the book the office reads:
       // a party typed by name is an account, and a worker is found there like anyone else.
-      const worker = await post('accounts', {
+      // A party arrives with the document that names it: a worker is hired in «کارمندان», and the
+      // `S…` account the picker searches is the one that save opens. The book itself takes no typed
+      // row (405), which the accounts test below pins.
+      const worker = await post('employees', {
         name: 'کارمند جستجوی آزمایشی',
-        kind: 'S',
+        hire_date: date,
         phone: '0700000000',
       });
+      assert.match(worker.account_id ? String(worker.account_id) : '', /^\d+$/);
+      // The picker answers with the *account*, which is what a form holds — the employee row is the
+      // file the account is described in, not the thing the money lands in.
+      const account = worker.account_id as number;
       const term = encodeURIComponent('کارمند جستجوی آزمایشی');
       // «ناظر» may read the book, so the picker answers him as well.
       const found = await json('GET', `/api/lookup/accounts?project=${p1}&q=${term}`, 200, viewer);
       assert.deepEqual(
         found.map((r: Row) => r.id),
-        [worker.id],
+        [account],
       );
       // A record the search hides — archived, or narrowed by a kind — still comes back as the
       // selected row, so the edit form can show its label without a second request.
@@ -886,13 +893,13 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.deepEqual(machinesOnly, []);
       const chosen = await json(
         'GET',
-        `/api/lookup/accounts?project=${p1}&q=${term}&kind=M&selected=${worker.id}`,
+        `/api/lookup/accounts?project=${p1}&q=${term}&kind=M&selected=${account}`,
         200,
         clerk,
       );
       assert.deepEqual(
         chosen.map((r: Row) => r.id),
-        [worker.id],
+        [account],
       );
       // Selection never crosses the project boundary, even when the id is guessed.
       const foreign = await json(
@@ -1034,6 +1041,54 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           400,
           admin,
         );
+
+        // The statement is read through the four filters the office narrows by, and each of them
+        // narrows the *rows* while the totals above keep describing the whole account.
+        const statement = (query: string) =>
+          json('GET', `/api/accounts/ledger?project=${p1}&account=${holder.id}${query}`, 200, admin);
+        const afnOnly = await statement('&currency=AFN');
+        assert.equal(afnOnly.rows.length, 6);
+        assert.ok(afnOnly.rows.every((r: Row) => r.currency === 'AFN'));
+        // «دالری» and «افغانی» are read apart: the account holds no dollar at all.
+        const usdOnly = await statement('&currency=USD');
+        assert.equal(usdOnly.rows.length, 0);
+        assert.equal(usdOnly.total, 0);
+        // A kind of document: six receipts, no wage.
+        assert.equal((await statement('&source=receipt')).rows.length, 6);
+        assert.equal((await statement('&source=payroll')).rows.length, 0);
+        await json(
+          'GET',
+          `/api/accounts/ledger?project=${p1}&account=${holder.id}&source=nonsense`,
+          400,
+          admin,
+        );
+        // A date window, and one that runs backwards is refused with a sentence rather than no rows.
+        assert.equal((await statement('&from=2026-10-02&to=2026-10-04')).rows.length, 3);
+        await json(
+          'GET',
+          `/api/accounts/ledger?project=${p1}&account=${holder.id}&from=2026-10-05&to=2026-10-01`,
+          400,
+          admin,
+        );
+        // The order the reader asked for, and the cursor walking that same order — a second page of an
+        // oldest-first statement is the rows *after* the first, not the page it came from.
+        const oldest = await statement('&sort=date_asc&limit=2');
+        assert.deepEqual(
+          oldest.rows.map((r: Row) => r.entry_date),
+          ['2026-10-01', '2026-10-02'],
+        );
+        const secondAsc = await statement(
+          `&sort=date_asc&limit=2&before=${encodeURIComponent(oldest.next)}`,
+        );
+        assert.deepEqual(
+          secondAsc.rows.map((r: Row) => r.entry_date),
+          ['2026-10-03', '2026-10-04'],
+        );
+        // The largest movement first: every receipt here is 10.00, so the order falls back to the
+        // date, and the page is still a page of the whole statement.
+        const biggest = await statement('&sort=amount_desc&limit=3');
+        assert.equal(biggest.rows.length, 3);
+        assert.equal(biggest.total, 6, 'the count is the whole filter, not the page');
       },
     );
 
@@ -1041,8 +1096,21 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       // «حساب‌ها» is one searchable book: a party is found by code, by name or by kind, and its card
       // carries the balance in both currencies, the movements and the transactions that made them.
       // Nothing here is a personnel file: the account *is* the worker.
+      //
+      // The book is read, never typed. A contract is the document that names a contractor, and the
+      // party's account comes with it — so the three names below arrive as three contracts.
       const names = ['حساب آزمون یکم', 'حساب آزمون دوم', 'حساب آزمون سوم'];
-      for (const name of names) await post('accounts', { name, kind: 'C', phone: '0700111222' });
+      for (const [i, party_name] of names.entries())
+        await post('contracts', {
+          doc_no: `9${i}`,
+          title: `قرارداد آزمون ${i + 1}`,
+          party_type: 'kahta',
+          party_name,
+          entry_date: date,
+          start_date: date,
+          amount: '1000',
+          currency: 'AFN',
+        });
       const search = async (term: string) =>
         (
           await json('GET', `/api/lookup/accounts?project=${p1}&q=${encodeURIComponent(term)}`, 200, viewer)
@@ -1059,15 +1127,28 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         admin,
       );
       assert.equal(byCode[0].id, contractors[0].id);
-      // A new account is written by hand, gets the next code of its own series, and owns no record
-      // behind it — the office added a party, it did not file a document.
-      const hand = await post('accounts', { name: 'واسطهٔ آزمون', kind: 'H' });
-      assert.match(hand.code, /^H\d+$/);
-      assert.equal(hand.owner_type ?? null, null);
-      // A kind that is not one of the eight is refused with a sentence.
-      await json('POST', `/api/data/accounts?project=${p1}`, 400, admin, {
-        data: { name: 'حساب بی‌نوع', kind: 'Z' },
+      // A row typed straight into the book is refused: the account is opened by the document that
+      // names the party, so there is nothing to add here by hand.
+      const typed = await send('POST', `/api/data/accounts?project=${p1}`, admin, {
+        data: { name: 'واسطهٔ آزمون', kind: 'H' },
       });
+      assert.equal(typed.statusCode, 405, typed.body);
+      // The hire broker's account, though, is made by the advance that hires them — in the broker's
+      // own series, with the code the series hands out.
+      const hired = await post('advances', {
+        entry_date: date,
+        payee: 'واسطهٔ آزمون',
+        party_kind: 'H',
+        source: 'site',
+        amount: '500',
+      });
+      assert.ok(hired.account_id, "the advance opens the broker's account");
+      const brokers = await json('GET', `/api/data/accounts?project=${p1}&kind=H&limit=10`, 200, admin);
+      assert.ok(
+        brokers.rows.some((r: Row) => r.id === hired.account_id && /^H\d+$/.test(String(r.code))),
+        'the broker has an account in the H series',
+      );
+      const invested = brokers.rows.find((r: Row) => r.id === hired.account_id);
       // The supervisor reads the book but never writes it.
       await json('POST', `/api/data/accounts?project=${p1}`, 403, viewer, {
         data: { name: 'حساب ناظر', kind: 'P' },
@@ -1075,7 +1156,11 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
 
       // A party's statement: money in from a receipt, out through an approved bill, and the balance
       // is the difference. Both currencies are kept apart, which is what the card shows.
-      const party = hand.id;
+      const party = invested.id;
+      // The broker's account already holds the advance it was opened by, so the figures below are read
+      // against what it stood at rather than against zero.
+      const opening = await json('GET', `/api/accounts/ledger?project=${p1}&account=${party}`, 200, admin);
+      const openingAfn = BigInt(opening.totals.find((t: Row) => t.currency === 'AFN')?.balance ?? '0');
       const receipt = await post(
         'receipts',
         {
@@ -1112,7 +1197,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       );
       const afn = statement.totals.find((t: Row) => t.currency === 'AFN');
       const dollars = statement.totals.find((t: Row) => t.currency === 'USD');
-      assert.equal(afn.balance, '500000');
+      assert.equal(BigInt(afn.balance), openingAfn + 500000n);
       assert.equal(dollars.balance, '4000');
       // The running balance on the newest row of a currency is that currency's own balance: the two
       // are counted apart, never added together.
@@ -1533,8 +1618,26 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       // A statement of an account that belongs to another project is not found, not leaked.
       const other = await json('GET', `/api/data/accounts?project=${p2}&limit=1`, 200, admin);
       await json('GET', `/api/accounts/ledger?project=${p1}&account=${other.rows[0].id}`, 404, admin);
-      // A hand-made account can be archived, and the book leaves it out — its movements are kept.
-      const spare = await post('accounts', { name: 'حساب بایگانی آزمون', kind: 'V' });
+      // An account can be archived, and the book leaves it out — its movements are kept. The spare
+      // one is a vendor's, opened by the expense that pays it.
+      const spareDoc = await post(
+        'expenses',
+        {
+          entry_date: date,
+          payer: 'حساب بایگانی آزمون',
+          category_id: (await list('categories')).rows[0].id,
+          amount: '10',
+          currency: 'AFN',
+        },
+        admin,
+        p1,
+      );
+      assert.ok(spareDoc);
+      const spare = (
+        await json('GET', `/api/data/accounts?project=${p1}&kind=V&limit=10`, 200, admin)
+      ).rows.find((r: Row) => r.name === 'حساب بایگانی آزمون');
+      assert.ok(spare, 'the vendor has an account');
+      assert.ok(spareDoc.id);
       const before = (await json('GET', `/api/data/accounts?project=${p1}&limit=100`, 200, admin)).rows
         .length;
       await json('DELETE', `/api/data/accounts/${spare.id}?project=${p1}`, 200, admin, {
@@ -1547,6 +1650,80 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         false,
       );
     });
+
+    await t.test(
+      'a worker is a file beside an account, and the wage is recorded from that file',
+      async () => {
+        // «کارمندان» is the personnel form of the same parties the accounts book balances: the post,
+        // the kind of employment, the hire date and the monthly wage. Saving it opens — or adopts — the
+        // person's `S…` account, and the same page records the month's wage without a second trip.
+        const worker = await post('employees', {
+          name: 'کارمند آزمون پرونده',
+          father_name: 'محمد',
+          position: 'بنا',
+          department: 'ساحه',
+          identity_no: '1400-1234-5678',
+          employment: 'daily_wage',
+          hire_date: '2026-03-01',
+          salary: '18500',
+          phone: '0777000111',
+        });
+        assert.equal(worker.name, 'کارمند آزمون پرونده');
+        assert.equal(worker.employment, 'daily_wage');
+        assert.equal(worker.status, 'active');
+        // A money column is stored in the hundredths every amount uses: 18,500.00 is `1850000`.
+        assert.equal(worker.salary, '1850000');
+        // The account was made with the save, in the personnel series, and the file owns it.
+        const accounts = await json('GET', `/api/data/accounts?project=${p1}&kind=S&limit=100`, 200, admin);
+        const own = accounts.rows.find((r: Row) => r.id === worker.account_id);
+        assert.ok(own, 'the worker has an account in the book');
+        assert.match(String(own.code), /^S\d+$/);
+        assert.equal(own.name, 'کارمند آزمون پرونده');
+        assert.equal(own.employee_id, worker.id, 'the account names the file that edits it');
+        // A second save of the same name does not open a second account.
+        const again = await patch('employees', worker, { position: 'استاد کار' }, admin, p1);
+        assert.equal(again.account_id, worker.account_id);
+        assert.equal(again.position, 'استاد کار');
+        const stillOne = (
+          await json('GET', `/api/data/accounts?project=${p1}&kind=S&limit=100`, 200, admin)
+        ).rows.filter((r: Row) => r.name === 'کارمند آزمون پرونده');
+        assert.equal(stillOne.length, 1);
+        // The name is required, and a hire date is a real date.
+        await json('POST', `/api/data/employees?project=${p1}`, 400, admin, { data: { hire_date: date } });
+        await json('POST', `/api/data/employees?project=${p1}`, 400, admin, {
+          data: { name: 'بی‌تاریخ', hire_date: '2026-02-30' },
+        });
+        // The wage recorded from the person's own page lands in that same account: the form arrives with
+        // the party named, and the slip posts to it — one party, one balance.
+        const wage = await post('payroll', {
+          party_type: 'employee',
+          party_account: worker.account_id,
+          party_name: 'کارمند آزمون پرونده',
+          pay_month: '2026-10',
+          basis: 'daily',
+          rate: '18500',
+          days: '20',
+        });
+        assert.equal(wage.party_account, worker.account_id);
+        assert.equal(wage.net, '37000000');
+        const card = await json(
+          'GET',
+          `/api/accounts/ledger?project=${p1}&account=${worker.account_id}`,
+          200,
+          admin,
+        );
+        assert.ok(
+          card.rows.some((r: Row) => r.source === 'payroll' && r.debit === '37000000'),
+          "the wage is a movement of the worker's own account",
+        );
+        // The supervisor reads the file and writes nothing in it.
+        await json('GET', `/api/data/employees?project=${p1}`, 200, viewer);
+        await json('PATCH', `/api/data/employees/${worker.id}?project=${p1}`, 403, viewer, {
+          version: again.version,
+          data: { name: 'کارمند آزمون پرونده' },
+        });
+      },
+    );
 
     await t.test('a merged export says which project each row belongs to', async () => {
       // The merged list on screen has a project column; the file it handed out had none, so a

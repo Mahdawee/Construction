@@ -32,6 +32,7 @@ const tables = [
   'create_requests',
   'customers',
   'deleted_records',
+  'employees',
   'exchange',
   'expenses',
   'files',

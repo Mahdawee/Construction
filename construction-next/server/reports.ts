@@ -12,6 +12,8 @@ import {
   limit,
   id,
   projectAccess,
+  searchTerm,
+  text,
   visibleProjects,
   type Actor,
 } from './guard';
@@ -393,20 +395,65 @@ export async function accountLedger(
   // route caps at the same 50,000 rows the other sheets do).
   const where = ['l.project_id=$1', 'l.account_id=$2', "l.approval_status='approved'"];
   const args: unknown[] = [p, account];
+  // What a statement is read through: a currency, a kind of document, a search, and a date window.
+  // They are filters of the *rows*, so the totals above them keep describing the whole account — the
+  // same rule every listing follows.
+  if (q.currency === 'AFN' || q.currency === 'USD') where.push(`l.currency=${bind(args, q.currency)}`);
+  if (q.source) {
+    const source = text(q.source, 20);
+    if (!['receipt', 'expense', 'advance', 'revenue', 'exchange', 'payroll'].includes(String(source)))
+      fail(400, 'نوع گردش معتبر نیست.');
+    where.push(`l.source=${bind(args, source)}`);
+  }
+  const from = q.from ? checkedDate(String(q.from), 'از تاریخ') : null;
+  const to = q.to ? checkedDate(String(q.to), 'تا تاریخ') : null;
+  if (from && to && from > to) fail(400, 'بازهٔ تاریخ درست نیست.');
+  if (from) where.push(`l.entry_date>=${bind(args, from)}::date`);
+  if (to) where.push(`l.entry_date<=${bind(args, to)}::date`);
+  const term = searchTerm(q.q);
+  if (term)
+    where.push(
+      `(coalesce(l.description,'') || chr(31) || coalesce(l.doc_no,'')) ILIKE ${bind(args, term)}`,
+    );
+  // The statement reads either way round. Newest first is the page the office checks against its
+  // cash box; oldest first is the page it reads like a ledger book, and a reader who sorts by amount
+  // is looking for the largest payment of the month. The running balance always follows the date, so
+  // a sorted list still says what the account stood at on each day.
+  const sort = String(q.sort ?? 'date_desc');
+  const order =
+    sort === 'date_asc'
+      ? 'l.entry_date ASC,l.id ASC'
+      : sort === 'amount_desc'
+        ? 'GREATEST(l.debit,l.credit) DESC,l.entry_date DESC,l.id DESC'
+        : sort === 'amount_asc'
+          ? 'GREATEST(l.debit,l.credit) ASC,l.entry_date DESC,l.id DESC'
+          : 'l.entry_date DESC,l.id DESC';
+  // The page count describes the whole filter, not the rows left after the cursor — the same rule the
+  // listings follow, so page two still says how long the statement is. The filter is read here, before
+  // the cursor joins it.
+  const countedWhere = where.join(' AND '),
+    countedArgs = args.slice();
   if (q.before) {
     const token = cursorToken(q.before);
     const [date, rawId] = String(token).includes(':') ? String(token).split(':') : [null, String(token)];
     if (date) {
-      const pair = `(l.entry_date,l.id)<(${bind(args, checkedDate(date))}::date,${bind(args, Number(rawId))}::bigint)`;
+      // The cursor walks the order that was asked for: an oldest-first statement pages forward with
+      // `>` and a newest-first one with `<`, or page two would be the page it came from.
+      const pair = `(l.entry_date,l.id)${sort === 'date_asc' ? '>' : '<'}(${bind(args, checkedDate(date))}::date,${bind(args, Number(rawId))}::bigint)`;
       where.push(pair);
-    } else where.push(`l.id<${bind(args, Number(rawId))}`);
+    } else where.push(`l.id${sort === 'date_asc' ? '>' : '<'}${bind(args, Number(rawId))}`);
   }
+  // The page size is bound into a copy of the arguments: the count below is the same filter without a
+  // limit, and a binding pushed into the shared array made it carry one parameter more than it had
+  // placeholders for — a 500 on every statement.
+  const pageArgs = args.slice(),
+    pageSize = bind(pageArgs, size + 1);
   const rows = await sql.query(
     `SELECT l.id,l.entry_date,l.source,l.source_id,l.doc_no,l.description,l.debit,l.credit,l.currency,l.approval_status,
        SUM(l.debit-l.credit) OVER (PARTITION BY l.currency ORDER BY l.entry_date,l.id) AS running
      FROM ledger l WHERE ${where.join(' AND ')}
-     ORDER BY l.entry_date DESC,l.id DESC LIMIT ${bind(args, size + 1)}`,
-    args,
+     ORDER BY ${order} LIMIT ${pageSize}`,
+    pageArgs,
   );
   const [totals] = await Promise.all([
     sql.query(
@@ -421,9 +468,8 @@ export async function accountLedger(
   // totals it already shows. The statement had a next-cursor but no end, so a reader could not tell
   // «one more page» from «a year more pages».
   const [counted] = await sql.query<{ total: number }>(
-    `SELECT COUNT(*)::integer AS total FROM ledger l
-      WHERE l.project_id=$1 AND l.account_id=$2 AND l.approval_status='approved'`,
-    [p, account],
+    `SELECT COUNT(*)::integer AS total FROM ledger l WHERE ${countedWhere}`,
+    countedArgs,
   );
   return {
     detail,
