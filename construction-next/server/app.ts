@@ -56,6 +56,7 @@ import {
   logoutSession,
   obj,
   officeCalendar,
+  personnel,
   projectAccess,
   requireActor,
   searchTerm,
@@ -81,6 +82,7 @@ import {
   scope,
   refSpec,
   spec,
+  specFor,
 } from './records';
 import {
   accountLedger,
@@ -1131,7 +1133,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
   // that is cancelled never skips a number.
   app.get('/api/next/:key', async (req) => {
     const u = await actor(req),
-      m = spec(params(req).key),
+      m = specFor(u, params(req).key),
       q = query(req);
     const field = oneProject(await scope(db, u, m, q.project), 'برای ثبت، یک پروژه انتخاب کنید.');
     const data: Row = {};
@@ -1145,7 +1147,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
   const readable = async (u: Actor) => (await visibleProjects(db, u)).map((p: Row) => p.id);
   app.get('/api/data/:key', async (req) => {
     const u = await actor(req),
-      m = spec(params(req).key),
+      m = specFor(u, params(req).key),
       q = query(req),
       pid = await scope(db, u, m, q.project);
     return recordList(
@@ -1161,25 +1163,26 @@ export async function buildApp(db: Database, opts: AppOptions) {
   });
   app.get('/api/totals/:key', async (req) => {
     const u = await actor(req),
-      m = spec(params(req).key),
+      m = specFor(u, params(req).key),
       q = query(req),
       pid = await scope(db, u, m, q.project);
     return recordTotals(db, m, pid, q, pid === 'all' ? await readable(u) : []);
   });
   app.get('/api/data/:key/:id', async (req) => {
     const u = await actor(req),
-      m = spec(params(req).key),
+      m = specFor(u, params(req).key),
       q = query(req);
     const pid = oneProject(await scope(db, u, m, q.project), 'برای دیدن یک سند، یک پروژه انتخاب کنید.');
     return fullRecord(db, m, id(params(req).id), pid);
   });
   app.post('/api/data/:key', { bodyLimit: UPLOAD_LIMIT }, async (req, res) => {
-    const key = params(req).key;
+    const key = params(req).key,
+      u = await actor(req);
     const row = await recordSave(
       db,
-      await actor(req),
+      u,
       key,
-      spec(key),
+      specFor(u, key),
       query(req).project,
       null,
       req.body,
@@ -1189,12 +1192,13 @@ export async function buildApp(db: Database, opts: AppOptions) {
     return res.code(201).send(row);
   });
   app.patch('/api/data/:key/:id', { bodyLimit: UPLOAD_LIMIT }, async (req) => {
-    const key = params(req).key;
+    const key = params(req).key,
+      u = await actor(req);
     return recordSave(
       db,
-      await actor(req),
+      u,
       key,
-      spec(key),
+      specFor(u, key),
       query(req).project,
       id(params(req).id),
       req.body,
@@ -1203,16 +1207,9 @@ export async function buildApp(db: Database, opts: AppOptions) {
     );
   });
   app.delete('/api/data/:key/:id', async (req) => {
-    const key = params(req).key;
-    return recordArchive(
-      db,
-      await actor(req),
-      key,
-      spec(key),
-      query(req).project,
-      id(params(req).id),
-      req.body,
-    );
+    const key = params(req).key,
+      u = await actor(req);
+    return recordArchive(db, u, key, specFor(u, key), query(req).project, id(params(req).id), req.body);
   });
   app.post('/api/expenses/:id/review', async (req) =>
     reviewExpense(db, await actor(req), query(req).project, id(params(req).id), req.body),
@@ -1246,9 +1243,13 @@ export async function buildApp(db: Database, opts: AppOptions) {
   // Every month-scoped endpoint reads the office's calendar first: it decides which *days* a stored
   // month key covers, and it is an office fact rather than the reader's display setting (see
   // `officeCalendar`). The key itself is unchanged, so nothing that filters by `pay_month` moves.
-  app.get('/api/attendance', async (req) =>
-    attendanceList(db, await actor(req), query(req), await officeCalendar(db, req)),
-  );
+  app.get('/api/attendance', async (req) => {
+    const u = await actor(req);
+    // The attendance grid is the payroll's first page: it is the manager's and the administrator's,
+    // the supervisor reads the wage in the reports instead.
+    personnel(u);
+    return attendanceList(db, u, query(req), await officeCalendar(db, req));
+  });
   app.post('/api/attendance', async (req) =>
     saveAttendance(db, await actor(req), query(req), req.body, await officeCalendar(db, req)),
   );
@@ -1304,7 +1305,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
     const u = await actor(req),
       key = params(req).key,
       q = query(req),
-      m = spec(key),
+      m = specFor(u, key),
       p = await scope(db, u, m, q.project),
       allowed = p === 'all' ? await readable(u) : [];
     // The names of those projects, read once, so a merged row can say which one it belongs to.
@@ -1375,7 +1376,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
     const u = await actor(req),
       key = params(req).key,
       q = query(req),
-      m = spec(key),
+      m = specFor(u, key),
       p = await scope(db, u, m, q.project),
       allowed = p === 'all' ? await readable(u) : [];
     filter(m, p, q, allowed);
@@ -1402,8 +1403,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
   app.get('/api/import-template/:key', exportLimit, async (req, res) => {
     const u = await actor(req),
       key = params(req).key,
-      m = spec(key);
-    await actor(req);
+      m = specFor(u, key);
     if (!importable(key)) fail(400, 'برای این بخش ورودی اکسل در دسترس نیست.');
     const columns = fieldsForExport(key, m);
     return xlsx(res, `${key}-template`, async (book) => {
@@ -1486,7 +1486,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
     async (req) => {
       const u = await actor(req),
         key = params(req).key,
-        m = spec(key);
+        m = specFor(u, key);
       writer(u);
       if (!importable(key)) fail(400, 'برای این بخش ورودی اکسل در دسترس نیست؛ رکوردها را دستی ثبت کنید.');
       const body = obj(req.body),

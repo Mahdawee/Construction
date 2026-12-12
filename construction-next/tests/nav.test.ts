@@ -13,7 +13,7 @@ import { canOpen, pages, railFor, subPageUrls } from '../src/nav';
  * addresses together, role by role.
  */
 
-const roles: Role[] = ['super_admin', 'project_manager', 'accountant', 'viewer'];
+const roles: Role[] = ['super_admin', 'project_manager', 'viewer'];
 
 test('the rail offers only pages the role can open, for every role', () => {
   for (const role of roles)
@@ -36,12 +36,12 @@ test('a page no role may open is not in the rail, and a page in the rail is a re
   }
 });
 
-test('the project manager has exactly the seven things he asked for', () => {
+test('the project manager has the seven things he asked for, first, in his own order', () => {
   const rail = railFor('project_manager');
-  // «ثبت» is a folder holding the sections he records in; the other six are single pages. Seven
-  // lines, in his own order.
+  // «ثبت» is a folder holding the sections he records in; the other six are single pages. Those
+  // seven come first, in his own order; the rest of his project follows them.
   assert.deepEqual(
-    rail.map((g) => g.id),
+    rail.slice(0, 7).map((g) => g.id),
     ['register', 'receipts', 'expenses', 'cashbook', 'reports', 'settlements', 'revenue'],
   );
   // The register folder holds the five sections that have a page today. «کرایه» is a section the
@@ -52,15 +52,80 @@ test('the project manager has exactly the seven things he asked for', () => {
   );
 });
 
-test('the pages a project manager must not have do not exist for him', () => {
-  for (const url of ['/m/company', '/m/projects', '/m/categories', '/users', '/audit'])
-    assert.equal(canOpen(url, 'project_manager'), false, `${url} must not open for a manager`);
-  // And the books he is not the keeper of: attendance, leaves, payroll, the logbook, exchange.
-  for (const url of ['/attendance', '/m/leaves', '/m/payroll', '/m/logbook', '/m/exchange'])
-    assert.equal(canOpen(url, 'project_manager'), false, `${url} is not a manager's page`);
-  // The housekeeping pages belong to the administrator alone.
-  for (const url of ['/m/company', '/m/projects', '/m/categories', '/m/sarafi', '/users', '/audit'])
-    assert.equal(canOpen(url, 'accountant'), false, `${url} must not open for an accountant`);
+test('a project manager runs the whole project, and only the installation is not his', () => {
+  // Everything that belongs to a project: the documents, the people, the machines, the currency desk,
+  // and the two desks of the site — the company card he prints and the project list he works in.
+  for (const url of [
+    '/m/receipts',
+    '/m/expenses',
+    '/m/advances',
+    '/m/settlements',
+    '/m/revenue',
+    '/m/exchange',
+    '/m/contracts',
+    '/m/machinery',
+    '/m/logbook',
+    '/m/employees',
+    '/attendance',
+    '/m/leaves',
+    '/m/payroll',
+    '/m/company',
+    '/m/projects',
+    '/m/categories',
+    '/m/sarafi',
+    '/cashbook',
+  ])
+    assert.ok(canOpen(url, 'project_manager'), `${url} is part of running the project`);
+  // What is not his: the users of the installation, and the log that rewinds it.
+  for (const url of ['/users', '/audit'])
+    assert.equal(canOpen(url, 'project_manager'), false, `${url} is the installation's, not a site's`);
+});
+
+test('«ناظر» reads the money and the lists, and gets no personnel file', () => {
+  // What a chairman opens: the dashboard, the reports, the documents, the contracts and machines.
+  for (const url of [
+    '/',
+    '/reports',
+    '/m/receipts',
+    '/m/expenses',
+    '/m/advances',
+    '/m/settlements',
+    '/m/revenue',
+    '/m/exchange',
+    '/m/contracts',
+    '/m/machinery',
+    '/m/logbook',
+    '/cashbook',
+    '/profile',
+    '/settings',
+  ])
+    assert.ok(canOpen(url, 'viewer'), `${url} is a reading page`);
+  // And what he does not: the workers' files and the site's own settings.
+  for (const url of [
+    '/m/employees',
+    '/attendance',
+    '/m/leaves',
+    '/m/payroll',
+    '/m/company',
+    '/m/projects',
+    '/m/categories',
+    '/m/sarafi',
+    '/users',
+    '/audit',
+  ])
+    assert.equal(canOpen(url, 'viewer'), false, `${url} is not the supervisor's page`);
+  // The rail agrees: no «پرسونل» and no office desk in it.
+  const rail = railFor('viewer');
+  assert.equal(
+    rail.some((g) => g.id === 'people'),
+    false,
+  );
+  for (const group of rail)
+    for (const [url] of group.entries)
+      assert.equal(
+        ['/m/employees', '/attendance', '/m/leaves', '/m/payroll', '/m/company'].includes(url),
+        false,
+      );
 });
 
 test('every role keeps the pages it shares: the dashboard, the reports and the day book', () => {
@@ -73,12 +138,16 @@ test('every role keeps the pages it shares: the dashboard, the reports and the d
   for (const role of roles) assert.ok(canOpen('/cashbook', role), `${role} may read the day book`);
 });
 
+test('the super admin keeps every page, including the installation', () => {
+  for (const p of pages) assert.ok(canOpen(p.url, 'super_admin'), `${p.url} is the admin's`);
+});
+
 test('an address no page claims opens for nobody, and writing stays with the roles that write', () => {
   for (const role of roles) assert.equal(canOpen('/m/unknown', role), false);
   assert.equal(canOpen('/m/kahta', 'super_admin'), false, 'the parties page is gone');
   assert.equal(canOpen('/m/customers', 'super_admin'), false, 'the buyers page is gone');
   // The rail decides what is shown; the server decides who writes. They must agree on these.
   assert.equal(canWrite('project_manager'), true);
-  assert.equal(canWrite('accountant'), true);
+  assert.equal(canWrite('super_admin'), true);
   assert.equal(canWrite('viewer'), false);
 });

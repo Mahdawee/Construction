@@ -27,7 +27,7 @@ import { LicenseBanner } from './license-banner';
 // it sits, and both this file and the router read that one list. A page a role may not open is never
 // drawn, and typing its address does not render it either — before this, the rail hid the
 // housekeeping pages from a project manager while `/m/company` still opened a card that said
-// «دسترسی ندارید», and an accountant was shown money pages whose every button refused them.
+// «دسترسی ندارید», and the supervisor of the site was shown money pages nobody had opened for him.
 const groups = railFor;
 
 export function Shell({

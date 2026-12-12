@@ -644,12 +644,12 @@ export async function fillSmokeOffice(
         [pid, key, Number(value)],
       );
 
-  // The office's own people: an administrator, an accountant and a viewer, so the scenario can be
-  // walked through every role without making a user by hand first.
+  // The office's own people: an administrator, a project manager and a supervisor, so the scenario
+  // can be walked through each of the three roles without making a user by hand first.
   const hash = await hashPassword(SMOKE_PASSWORD);
   for (const [username, name, role] of [
     [SMOKE_USER, 'مدیر ساحه (نمونه)', 'super_admin'],
-    ['smoke-accountant', 'محاسب نمونه', 'accountant'],
+    ['smoke-manager', 'مدیر پروژهٔ نمونه', 'project_manager'],
     ['smoke-viewer', 'مشاهده‌گر نمونه', 'viewer'],
   ] as const) {
     const [row] = await sql.query<{ id: number }>(

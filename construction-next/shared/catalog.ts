@@ -18,14 +18,22 @@ export const PREF_KEYS = [
   'navHints',
 ] as const;
 
-export type Role = 'super_admin' | 'project_manager' | 'accountant' | 'viewer';
+/**
+ * The three levels of access this programme has: the super admin, the project manager, and «ناظر» —
+ * the owner or the chairman, who reads everything and signs nothing.
+ *
+ * «محاسب» was a fourth role and has been removed from the office's own list: no user held it, and a
+ * role nobody is in is a fourth answer to every question — a column in the user form, a line in the
+ * manual, a branch in every check — with no one to serve. The books are the project manager's, and
+ * the reading is the supervisor's.
+ */
+export type Role = 'super_admin' | 'project_manager' | 'viewer';
 export const roles: [Role, string][] = [
   ['super_admin', 'سوپر ادمین'],
   ['project_manager', 'مدیر پروژه'],
-  ['accountant', 'محاسب'],
   ['viewer', 'ناظر'],
 ];
-/** Who may file a document. A viewer reads only; every other role posts. */
+/** Who may file a document. The supervisor reads only; the two managers post. */
 export const canWrite = (r: Role) => r !== 'viewer';
 export const canArchive = (r: Role) => r === 'super_admin' || r === 'project_manager';
 export const currencies: [Currency, string][] = [
@@ -110,11 +118,14 @@ export interface Module {
   columns: string[];
   search: string[];
   /**
-   * `admin` — the administrator's alone (company, projects, categories, users).
-   * `admin+manager` — the administrator and the project manager: the register of the houses the
-   * money goes through, which the manager records and the accountant only reads.
+   * `admin` — the super admin's alone: the users and the activity log, which are not sections but
+   * routes.
+   * `desk` — the office's own two desks: the company card, the project list, the expense categories
+   * and the exchange houses. Not scoped to one project, because they *are* the list of projects or
+   * a workspace-wide card; a project manager needs them to run a site, so both managing roles get
+   * them and «ناظر» does not.
    */
-  scope?: 'admin' | 'admin+manager';
+  scope?: 'admin' | 'desk';
   date?: string;
   status?: string;
   counter?: 'doc_no' | 'code';
@@ -596,8 +607,10 @@ export const modules: Record<string, Module> = {
     table: 'projects',
     title: 'پروژه‌ها',
     singular: 'پروژه',
-    hint: 'مدیریت پروژه‌های شرکت و تعیین صرافی، موقعیت و وضعیت آن‌ها.',
-    scope: 'admin',
+    hint: 'پروژه‌های شرکت و صرافی، موقعیت و وضعیت آن‌ها.',
+    // A manager opens the project he works in and names new ones; the list is the workspace's, not
+    // one project's, so it is a desk page rather than a project page.
+    scope: 'desk',
     status: 'status',
     fields: [
       text('name', 'نام پروژه', true),
@@ -626,7 +639,8 @@ export const modules: Record<string, Module> = {
     title: 'کتگوری‌های مصرف',
     singular: 'کتگوری مصرف',
     hint: 'گروه‌بندی مصارف برای راپورگیری.',
-    scope: 'admin',
+    // A bill cannot be filed without a category, so the manager who files bills keeps the list.
+    scope: 'desk',
     fields: [text('name', 'نام کتگوری', true)],
     columns: ['name'],
     search: ['name'],
@@ -638,7 +652,7 @@ export const modules: Record<string, Module> = {
     hint: 'نام، مشخصات و حساب هر صرافی یا فروشنده؛ بیلانس حساب نشان می‌دهد چقدر پول نزد او است.',
     // «تأمین‌کننده» is a line of the project manager's register: whoever signs with a house records
     // it, and the manager does sign. A page he is shown and then refused for would be the menu lying.
-    scope: 'admin+manager',
+    scope: 'desk',
     counter: 'code',
     // A sarafi is a party the office keeps money with, so the record carries everything the office
     // needs to reach it and the account it posts to — nothing is hidden behind another screen.
@@ -670,7 +684,9 @@ export const modules: Record<string, Module> = {
     title: 'مشخصات شرکت',
     singular: 'شرکت',
     hint: 'نام، آدرس، لوگو و تقویمِ ماه — مشترک در راپورها، کرایه‌ها و اسناد چاپی.',
-    scope: 'admin',
+    // The card is printed on every document the manager hands out, so he may correct it. The users
+    // and the activity log are what remain the super admin's own.
+    scope: 'desk',
     attach: file,
     fields: [
       text('name', 'نام شرکت', true),

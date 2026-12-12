@@ -44,27 +44,34 @@ import type { Key } from './i18n/messages';
 export type NavItem = [string, string, Key, LucideIcon];
 
 /**
- * - `everyone` — every signed-in role. A viewer opens the same lists and prints the same sheets; the
- *   forms simply are not offered, and the server refuses a write from that role.
- * - `admin` — the housekeeping pages: company, projects, categories, sarafi, users, the activity log.
- *   These are the administrator's alone, and a project manager is not shown them at all.
- * - `office` — the books of the project: receipts, expenses, revenue, exchange, the people and the
- *   machines. This is the supervisor's day.
- * - `manager` — the project manager's own seven. He is not an administrator: the company card, the
- *   project list, the categories, the users and the activity log are not his pages, and he is not
- *   shown a page he would then be refused. Nor is he the accountant, who keeps the books.
+ * - `everyone` — every signed-in role: the dashboard, the reports, the profile, the settings and the
+ *   licence. What a page *does* there depends on the role — a supervisor reads, a manager writes.
+ * - `admin` — the super admin's own page: the users, the activity log and the last-resort repair of
+ *   the ledger. The company card, the projects and the categories are **not** here any more: a
+ *   project manager needs them (he names a project, he picks a category), so they are `books`.
+ * - `books` — the documents of the project: the receipts, the bills, the advances, the settlements,
+ *   the revenue, the currency desk, the machines and their logbook, the contracts. The manager
+ *   writes them; «ناظر» — the owner or the chairman — reads the same lists and prints the same
+ *   sheets, which is exactly what a supervisor is for.
+ * - `desk` — the pages that belong to the *project*, not to a person: the company card, the project
+ *   list, the expense categories, the exchange houses. A manager needs all four to run a site, and
+ *   a supervisor who does not sit in the office is not given them.
+ * - `people` — the workers: their files, the attendance grid, the leaves, the payslips. A manager's
+ *   own; the chairman reads the money, not the personnel file.
  *
- * There is deliberately no middle case of «can open but every action is refused»: that is the shape
- * of the bug this file was written to fix.
+ * There is deliberately no case of «can open but every action is refused»: that is the shape of the
+ * bug this file was written to fix. A «ناظر» opens a page and reads it; the buttons are not drawn,
+ * and the server refuses the write — the page itself is real, which is what a chairman wants.
  */
-export type Audience = 'everyone' | 'admin' | 'office' | 'manager';
+export type Audience = 'everyone' | 'admin' | 'books' | 'desk' | 'people';
 
 /** Which audiences each role belongs to. A role may be in several. */
 const roleAudiences: Record<Role, Audience[]> = {
-  super_admin: ['everyone', 'admin'],
-  project_manager: ['everyone', 'manager'],
-  accountant: ['everyone', 'office'],
-  viewer: ['everyone', 'office'],
+  super_admin: ['everyone', 'admin', 'books', 'desk', 'people'],
+  project_manager: ['everyone', 'books', 'desk', 'people'],
+  // The supervisor reads the money and the lists; the personnel file and the office's own settings
+  // are not theirs, and neither is a page that rewinds the ledger.
+  viewer: ['everyone', 'books'],
 };
 
 export interface Page {
@@ -91,56 +98,47 @@ const page = (url: string, audience: Audience, group: string, kind?: string): Pa
 export const pages: Page[] = [
   page('/', 'everyone', 'work'),
   page('/reports', 'everyone', 'work'),
-  // The day book is a reading of the ledger, open to every role that may read the books; it is a
-  // line of the manager's rail and a tab of the reports for everyone else.
+  // The day book is a reading of the ledger: a line of the manager's rail, a tab of the reports for
+  // everyone else. It is open to any role that may read the books — the rail decides who gets a line.
   page('/cashbook', 'everyone', 'work'),
-  page('/m/receipts', 'office', 'money', 'receipts'),
-  page('/m/receipts', 'manager', 'work', 'receipts'),
-  page('/m/expenses', 'office', 'money', 'expenses'),
-  page('/m/expenses', 'manager', 'work', 'expenses'),
-  page('/m/advances', 'office', 'money', 'advances'),
-  page('/m/advances', 'manager', 'register', 'advances'),
-  page('/m/settlements', 'office', 'money', 'settlements'),
-  page('/m/revenue', 'office', 'money', 'revenue'),
-  page('/m/revenue', 'manager', 'work', 'revenue'),
-  page('/m/exchange', 'office', 'money', 'exchange'),
-  page('/m/machinery', 'office', 'site', 'machinery'),
-  page('/m/machinery', 'manager', 'register', 'machinery'),
-  page('/m/logbook', 'office', 'site', 'logbook'),
-  page('/m/employees', 'office', 'people', 'employees'),
-  page('/m/employees', 'manager', 'register', 'employees'),
-  page('/attendance', 'office', 'people'),
-  page('/m/leaves', 'office', 'people', 'leaves'),
-  page('/m/payroll', 'office', 'people', 'payroll'),
-  // The settlement page is where a manager pays the people on his project, so it is his page as
-  // well as the office's.
-  page('/m/settlements', 'manager', 'work', 'settlements'),
-  // The manager records the contract parties and the houses the money goes through, so both pages
-  // are his as well — and a page he may open but is not shown would be the same lie in reverse.
-  page('/m/contracts', 'office', 'site', 'contracts'),
-  page('/m/contracts', 'manager', 'register', 'contracts'),
+  page('/m/receipts', 'books', 'money', 'receipts'),
+  page('/m/expenses', 'books', 'money', 'expenses'),
+  page('/m/advances', 'books', 'money', 'advances'),
+  page('/m/settlements', 'books', 'money', 'settlements'),
+  page('/m/revenue', 'books', 'money', 'revenue'),
+  page('/m/exchange', 'books', 'money', 'exchange'),
+  page('/m/machinery', 'books', 'site', 'machinery'),
+  page('/m/logbook', 'books', 'site', 'logbook'),
+  page('/m/contracts', 'books', 'site', 'contracts'),
+  page('/m/employees', 'people', 'people', 'employees'),
+  page('/attendance', 'people', 'people'),
+  page('/m/leaves', 'people', 'people', 'leaves'),
+  page('/m/payroll', 'people', 'people', 'payroll'),
   page('/profile', 'everyone', 'admin'),
   page('/settings', 'everyone', 'admin'),
   // A licence is a fact about the installation every role may read: it says when the office must
   // renew, which is not a secret from the person doing the work.
   page('/license', 'everyone', 'admin'),
-  page('/m/company', 'admin', 'admin', 'company'),
-  page('/m/projects', 'admin', 'admin', 'projects'),
-  page('/m/categories', 'admin', 'admin', 'categories'),
-  page('/m/sarafi', 'admin', 'admin', 'sarafi'),
-  page('/m/sarafi', 'manager', 'register', 'sarafi'),
+  // The office's own two desks: the company card, the projects and the categories. A manager needs
+  // all three — he opens a project to work in it and picks a category on a bill — so they are not
+  // the super admin's alone. The users and the activity log are.
+  page('/m/company', 'desk', 'admin', 'company'),
+  page('/m/projects', 'desk', 'admin', 'projects'),
+  page('/m/categories', 'desk', 'admin', 'categories'),
+  page('/m/sarafi', 'desk', 'admin', 'sarafi'),
   page('/users', 'admin', 'admin'),
   page('/audit', 'admin', 'admin'),
 ];
 
-/** Pages that live *inside* Settings rather than as their own line in the rail. */
-export const subPageUrls = ['/profile', '/m/company', '/m/projects', '/m/categories', '/users', '/audit'];
 /**
- * Pages that are a line of their own in one role's rail but folded into Settings for another. The
- * sarafi list is the administrator's housekeeping and the project manager's register at once, so it
- * cannot simply be «always folded».
+ * Which settings pages sit *inside* Settings rather than as their own line in the rail.
+ *
+ * Only the two the super admin owns are folded away for him. The company card, the projects and the
+ * categories are a manager's pages in the ordinary rail — hiding them under Settings would be the
+ * same lie in the other direction: he may open them, and a menu with no line for them would leave
+ * him guessing the address.
  */
-const foldedFor = (url: string, role: Role) => url === '/m/sarafi' && role !== 'project_manager';
+export const subPageUrls = ['/profile', '/users', '/audit'];
 
 /** Every audience the pages at this address ask for; empty when the address is not a page at all. */
 export function audiencesOf(url: string): Audience[] {
@@ -267,53 +265,6 @@ export const registerPages: NavItem[] = [
   ['/m/sarafi', 'nav.sarafi', 'nav.sarafi', Landmark],
 ];
 
-/** The manager's rail, in his own order: ثبت, رسیدات, مصارف, روزنامچه, راپورها, تسویه, عواید. */
-function managerRail(): NavGroup[] {
-  return [
-    { id: 'register', label: 'nav.group.register', icon: ClipboardList, entries: registerPages },
-    ...['receipts', 'expenses', 'cashbook', 'reports', 'settlements', 'revenue'].map((id) => {
-      const one: Record<string, NavGroup> = {
-        receipts: {
-          id: 'receipts',
-          label: 'nav.receipts',
-          icon: Wallet,
-          entries: [_entry('/m/receipts', 'receipts', Wallet)],
-        },
-        expenses: {
-          id: 'expenses',
-          label: 'nav.expenses',
-          icon: Receipt,
-          entries: [_entry('/m/expenses', 'expenses', Receipt)],
-        },
-        cashbook: {
-          id: 'cashbook',
-          label: 'nav.cashbook',
-          icon: BookOpen,
-          entries: [['/cashbook', 'nav.cashbook', 'nav.cashbook', BookOpen]],
-        },
-        reports: {
-          id: 'reports',
-          label: 'nav.reports',
-          icon: ChartNoAxesCombined,
-          entries: [_entry('/reports', 'reports', ChartNoAxesCombined)],
-        },
-        settlements: {
-          id: 'settlements',
-          label: 'nav.settlements',
-          icon: ClipboardCheck,
-          entries: [_entry('/m/settlements', 'settlements', ClipboardCheck)],
-        },
-        revenue: {
-          id: 'revenue',
-          label: 'nav.revenue',
-          icon: Coins,
-          entries: [_entry('/m/revenue', 'revenue', Coins)],
-        },
-      };
-      return one[id]!;
-    }),
-  ];
-}
 const _entry = (url: string, key: string, Icon: LucideIcon): NavItem => [
   url,
   url,
@@ -321,6 +272,64 @@ const _entry = (url: string, key: string, Icon: LucideIcon): NavItem => [
   Icon,
 ];
 
+/**
+ * The manager's rail, in his own order: his seven lines first, then the pages he is responsible for.
+ *
+ * The seven are what the office asked for — ثبت, رسیدات, مصارف, روزنامچه, راپورها, تسویه, عواید —
+ * and they come first because they are his day. Everything below them is the rest of his project,
+ * which he may open and does open: the contracts and the machines, the workers and their attendance,
+ * the leaves and the payslips, the currency desk, and the two settings he owns as the person running
+ * the site — the company card he prints on his documents, the project list he works in, and the
+ * categories his bills are filed under.
+ *
+ * What is *not* here is the super admin's own page: the users and the activity log. He is not the
+ * administrator of the installation, and a page that resets passwords or rewinds the ledger is not a
+ * page a site manager should be able to reach.
+ */
+function managerRail(): NavGroup[] {
+  const rail: NavGroup[] = [
+    { id: 'register', label: 'nav.group.register', icon: ClipboardList, entries: registerPages },
+    {
+      id: 'receipts',
+      label: 'nav.receipts',
+      icon: Wallet,
+      entries: [_entry('/m/receipts', 'receipts', Wallet)],
+    },
+    {
+      id: 'expenses',
+      label: 'nav.expenses',
+      icon: Receipt,
+      entries: [_entry('/m/expenses', 'expenses', Receipt)],
+    },
+    {
+      id: 'cashbook',
+      label: 'nav.cashbook',
+      icon: BookOpen,
+      entries: [['/cashbook', 'nav.cashbook', 'nav.cashbook', BookOpen]],
+    },
+    {
+      id: 'reports',
+      label: 'nav.reports',
+      icon: ChartNoAxesCombined,
+      entries: [_entry('/reports', 'reports', ChartNoAxesCombined)],
+    },
+    {
+      id: 'settlements',
+      label: 'nav.settlements',
+      icon: ClipboardCheck,
+      entries: [_entry('/m/settlements', 'settlements', ClipboardCheck)],
+    },
+    { id: 'revenue', label: 'nav.revenue', icon: Coins, entries: [_entry('/m/revenue', 'revenue', Coins)] },
+  ];
+  // The rest of the project, in the rail's own groups, skipping whatever the seven above already
+  // said — a page is offered once, and a second line for the same address is noise.
+  const named = new Set(rail.flatMap((g) => g.entries.map(([url]) => url)));
+  const rest: NavGroup[] = generalRail('project_manager').map((g) => ({
+    ...g,
+    entries: g.entries.filter(([url]) => !named.has(url)),
+  }));
+  return [...rail, ...rest].filter((g) => g.entries.length > 0);
+}
 /**
  * The rail, built from `pages` and filtered by role.
  *
@@ -346,7 +355,7 @@ function generalRail(role: Role): NavGroup[] {
   const open = pages.filter((p) => {
     // The day book is the reports page's tab; it is a rail line only for the manager, whose seven
     // lines name it directly.
-    if (p.url === '/cashbook' || subPageUrls.includes(p.url) || foldedFor(p.url, role)) return false;
+    if (p.url === '/cashbook' || subPageUrls.includes(p.url)) return false;
     if (!canOpen(p.url, role)) return false;
     if (seen.has(p.url)) return false;
     seen.add(p.url);

@@ -106,10 +106,19 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       projects,
       password,
     });
-    const accountantUser = await json('POST', '/api/users', 200, admin, buildUser('accountant', [p1]));
+    // Three levels of access, and only three: the super admin, the project manager who keeps the
+    // books, and «ناظر», the owner who reads. The accountant role was removed from the programme, so
+    // the writer these cases exercise is a second project manager — a user who is not the admin and
+    // therefore has to pass the same checks a real one would.
     const managerUser = await json('POST', '/api/users', 200, admin, buildUser('project_manager', [p1]));
     const viewerUser = await json('POST', '/api/users', 200, admin, buildUser('viewer', [p1]));
-    const accountant = await login('qa-accountant'),
+    // `clerk` is «a non-admin who may write»: a second project manager with its own username, so it
+    // is not the same session as `manager` below.
+    const writerUser = await json('POST', '/api/users', 200, admin, {
+      ...buildUser('project_manager', [p1]),
+      username: 'qa-clerk',
+    });
+    const clerk = await login('qa-clerk'),
       manager = await login('qa-project_manager'),
       viewer = await login('qa-viewer');
     // The parties page is gone; a document names its party and the project keeps the accounts. The
@@ -193,7 +202,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal((await send('GET', '/api/license/status')).statusCode, 200);
       await json('GET', '/api/users', 403, manager);
       // Reading an account's statement is a reading right; only the repair writes it. The card a
-      // viewer opens from the list must show the same statement the accountant sees.
+      // viewer opens from the list must show the same statement the writer sees.
       const statement = await json(
         'GET',
         `/api/accounts/ledger?project=${p1}&account=${site.id}`,
@@ -202,13 +211,16 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       );
       assert.ok(Array.isArray(statement.rows));
       await json('POST', `/api/accounts/rebuild?project=${p1}&account=${site.id}`, 403, viewer, {});
-      await json('POST', `/api/accounts/rebuild?project=${p1}&account=${site.id}`, 403, accountant, {});
-      // Settings that belong to the administrator are closed to every other role, not only the
-      // user list: projects, categories and the company record carry the office's own setup.
-      await json('GET', `/api/data/projects?project=${p1}`, 403, accountant);
-      await json('GET', `/api/data/categories?project=${p1}`, 403, accountant);
-      await json('GET', `/api/data/company?project=${p1}`, 403, manager);
-      await json('POST', `/api/data/expenses?project=${p1}`, 400, accountant, {
+      // A project manager may repair the ledger of his own project: the role that writes the
+      // documents is the role that may rebuild their shadow.
+      await json('POST', `/api/accounts/rebuild?project=${p1}&account=${site.id}`, 200, clerk, {});
+      // The site's own two desks are the manager's: the company card he prints, the project list he
+      // works in and the categories his bills are filed under. The installation's — the users and
+      // the activity log — are not.
+      await json('GET', `/api/data/categories?project=${p1}`, 200, clerk);
+      await json('GET', `/api/data/company?project=${p1}`, 200, manager);
+      await json('GET', '/api/users', 403, manager);
+      await json('POST', `/api/data/expenses?project=${p1}`, 400, clerk, {
         data: { entry_date: date, amount: '10', account_id: otherAccount.id },
       });
       await assert.rejects(
@@ -232,7 +244,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         receiver: 'دفتر مرکزی',
         description: 'رسید 50% قرارداد',
       },
-      accountant,
+      clerk,
     );
     const advance = await post('advances', {
       entry_date: date,
@@ -280,7 +292,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         payer: 'دفتر ساحه',
         description: 'مصرف تاییدی نمونه',
       },
-      accountant,
+      clerk,
     );
     let approved = exp;
     await t.test('FX, approved-only amounts, kahta balance, archiving, and stale updates', async () => {
@@ -295,11 +307,12 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(sums('balance', 'AFN'), 1200000n);
       // No document here names a sarafi, so that account has not moved yet.
       assert.equal(sums('sarafi', 'USD'), 0n);
-      await json('POST', `/api/expenses/${exp.id}/review?project=${p1}`, 403, accountant, {
+      await json('POST', `/api/expenses/${exp.id}/review?project=${p1}`, 403, clerk, {
         version: exp.version,
         status: 'approved',
       });
-      await json('DELETE', `/api/data/advances/${advance.id}?project=${p1}`, 403, accountant, {
+      // Archiving is the manager's as well — the supervisor's is a reading seat.
+      await json('DELETE', `/api/data/advances/${advance.id}?project=${p1}`, 403, viewer, {
         version: advance.version,
       });
       const review = (status: string, version: number) =>
@@ -340,11 +353,11 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         viewer,
       );
       assert.equal(reviewedTotals[0].total, '30050');
-      await json('PATCH', `/api/data/expenses/${exp.id}?project=${p1}`, 409, accountant, {
+      await json('PATCH', `/api/data/expenses/${exp.id}?project=${p1}`, 409, clerk, {
         version: exp.version,
         data: { amount: '310' },
       });
-      const edit = await patch('expenses', approved, { amount: '301.09' }, accountant);
+      const edit = await patch('expenses', approved, { amount: '301.09' }, clerk);
       assert.equal(edit.approval_status, 'pending');
       assert.equal(edit.reviewed_by, null);
       assert.equal(edit.approval_note, null);
@@ -357,9 +370,9 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       await post(
         'receipts',
         { entry_date: '2026-11-07', amount: '12', doc_no: '900', sender: 'کابل', receiver: 'دفتر مرکزی' },
-        accountant,
+        clerk,
       );
-      await json('POST', `/api/data/receipts?project=${p1}`, 409, accountant, {
+      await json('POST', `/api/data/receipts?project=${p1}`, 409, clerk, {
         data: { entry_date: date, amount: '1', doc_no: '900', sender: 'کابل', receiver: 'دفتر مرکزی' },
       });
       const generated = await Promise.all(
@@ -367,7 +380,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           post(
             'receipts',
             { entry_date: date, amount: `${i + 1}`, sender: 'دفتر کابل', receiver: 'دفتر مرکزی' },
-            accountant,
+            clerk,
           ),
         ),
       );
@@ -428,12 +441,12 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         data: { entry_date: date, amount: '23.01', sender: 'فقط یک ثبت', receiver: 'دفتر مرکزی' },
       };
       const replies = await Promise.all([
-        json('POST', path, 201, accountant, payload),
-        json('POST', path, 201, accountant, payload),
+        json('POST', path, 201, clerk, payload),
+        json('POST', path, 201, clerk, payload),
       ]);
       assert.equal(replies[0].id, replies[1].id);
       assert.equal(replies[0].doc_no, '907');
-      await json('POST', path, 409, accountant, { ...payload, data: { ...payload.data, amount: '24' } });
+      await json('POST', path, 409, clerk, { ...payload, data: { ...payload.data, amount: '24' } });
       assert.equal(
         (await list('receipts', viewer, p1, `&q=${encodeURIComponent(payload.data.sender)}`)).rows.length,
         1,
@@ -699,22 +712,24 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         date: day,
         cells: [{ kind: 'employee', id: emp.id, status, date: day, version }],
       });
-      await json('POST', a, 400, accountant, {
+      await json('POST', a, 400, clerk, {
         mode: 'day',
         date,
         cells: [{ kind: 'employee', id: ext.id, status: 'present', date }],
       });
-      await json('POST', a, 200, accountant, att(date, 'present'));
+      await json('POST', a, 200, clerk, att(date, 'present'));
       const nextDay = '2026-11-09';
-      await json('POST', a, 200, accountant, att(nextDay, 'absent'));
-      await json('POST', a, 409, accountant, att(nextDay, 'present'));
-      await json('POST', a, 200, accountant, att(nextDay, 'present', 1));
-      await json('POST', a, 409, accountant, att(nextDay, 'absent', 1));
-      const monthly = await json('GET', a + '&mode=month&month=2026-11', 200, viewer);
+      await json('POST', a, 200, clerk, att(nextDay, 'absent'));
+      await json('POST', a, 409, clerk, att(nextDay, 'present'));
+      await json('POST', a, 200, clerk, att(nextDay, 'present', 1));
+      await json('POST', a, 409, clerk, att(nextDay, 'absent', 1));
+      // The grid is the manager's: the supervisor's seat is closed here on purpose.
+      await json('GET', a + '&mode=month&month=2026-11', 403, viewer);
+      const monthly = await json('GET', a + '&mode=month&month=2026-11', 200, clerk);
       assert.equal(monthly.rows.find((r: Row) => r.id === emp.id).marks['2026-11-09'], 'present');
       assert.equal(monthly.days.length, 30, 'November has a day grid of its own');
       // A month is saved in one call, and a cleared cell really clears the day.
-      await json('POST', a, 200, accountant, {
+      await json('POST', a, 200, clerk, {
         mode: 'month',
         month: '2026-11',
         cells: [
@@ -722,16 +737,16 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           { kind: 'employee', id: emp.id, status: 'holiday', date: '2026-11-13' },
         ],
       });
-      let marks = (await json('GET', a + '&mode=month&month=2026-11', 200, viewer)).rows.find(
+      let marks = (await json('GET', a + '&mode=month&month=2026-11', 200, clerk)).rows.find(
         (r: Row) => r.id === emp.id,
       ).marks;
       assert.equal(marks['2026-11-13'], 'holiday');
-      await json('POST', a, 200, accountant, {
+      await json('POST', a, 200, clerk, {
         mode: 'month',
         month: '2026-11',
         cells: [{ kind: 'employee', id: emp.id, status: null, date: '2026-11-13', version: 1 }],
       });
-      marks = (await json('GET', a + '&mode=month&month=2026-11', 200, viewer)).rows.find(
+      marks = (await json('GET', a + '&mode=month&month=2026-11', 200, clerk)).rows.find(
         (r: Row) => r.id === emp.id,
       ).marks;
       assert.equal(marks['2026-11-13'], undefined);
@@ -745,7 +760,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       });
       assert.equal(leave.days, 3);
       const generate = (status = 200) =>
-        json('POST', `/api/payroll/generate?project=${p1}`, status, accountant, { month: '2026-11' });
+        json('POST', `/api/payroll/generate?project=${p1}`, status, clerk, { month: '2026-11' });
       assert.equal((await generate()).saved, 1);
       console.log(
         'DBG1 adv',
@@ -761,7 +776,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           await db.query('SELECT id,name,account_id,currency FROM employees WHERE project_id=$1', [p1]),
         ),
       );
-      let pay = (await list('payroll', viewer, p1, '&month=2026-11')).rows[0];
+      let pay = (await list('payroll', clerk, p1, '&month=2026-11')).rows[0];
       assert.equal(pay.gross, '200000');
       assert.equal(pay.advance, '100000');
       assert.equal(pay.net, '100000');
@@ -769,10 +784,10 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         'payroll',
         pay,
         { paid_days: '3', deductions: '100', tax: '50', additions: '29.01', topup: '10' },
-        accountant,
+        clerk,
       );
       assert.equal(pay.net, '188901');
-      await json('PATCH', `/api/data/payroll/${pay.id}?project=${p1}`, 400, accountant, {
+      await json('PATCH', `/api/data/payroll/${pay.id}?project=${p1}`, 400, clerk, {
         version: pay.version,
         data: { paid_days: '31' },
       });
@@ -793,17 +808,17 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal((await list('payroll')).rows[0].version, pay.version);
       await patch('employees', changed, { currency: 'AFN' });
       const file = `/api/file/employees/${emp.id}?project=${p1}`;
-      const download = await send('GET', file, viewer);
+      const download = await send('GET', file, clerk);
       assert.equal(download.statusCode, 200);
       assert.deepEqual(download.rawPayload, png);
       assert.match(String(download.headers['content-disposition']), /^attachment/);
       assert.equal((await send('GET', file)).statusCode, 401);
       assert.equal(
-        (await send('GET', `/api/file/employees/${ext.id}?project=${p1}`, viewer)).statusCode,
+        (await send('GET', `/api/file/employees/${ext.id}?project=${p1}`, clerk)).statusCode,
         404,
       );
       // The party page is gone, so its attachment rule is checked on a section that still has one.
-      await json('POST', `/api/data/contracts?project=${p1}`, 400, accountant, {
+      await json('POST', `/api/data/contracts?project=${p1}`, 400, clerk, {
         data: {
           title: 'قرارداد نامعتبر',
           party_type: 'kahta',
@@ -838,7 +853,9 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         salary: '0',
       });
       const term = encodeURIComponent('کارمند جستجوی آزمایشی');
-      const found = await json('GET', `/api/lookup/employees?project=${p1}&q=${term}`, 200, viewer);
+      // «ناظر» never reaches a payroll form, so the worker picker is closed to it as well.
+      await json('GET', `/api/lookup/employees?project=${p1}&q=${term}`, 403, viewer);
+      const found = await json('GET', `/api/lookup/employees?project=${p1}&q=${term}`, 200, clerk);
       assert.deepEqual(
         found.map((r: Row) => r.id),
         [staff.id],
@@ -850,7 +867,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         data: { status: 'terminated' },
       });
       assert.deepEqual(
-        (await json('GET', `/api/lookup/employees?project=${p1}&q=${term}`, 200, viewer)).map(
+        (await json('GET', `/api/lookup/employees?project=${p1}&q=${term}`, 200, clerk)).map(
           (r: Row) => r.id,
         ),
         [],
@@ -859,7 +876,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         'GET',
         `/api/lookup/employees?project=${p1}&q=${term}&selected=${staff.id}`,
         200,
-        viewer,
+        clerk,
       );
       assert.deepEqual(
         chosen.map((r: Row) => r.id),
@@ -870,7 +887,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         'GET',
         `/api/lookup/employees?project=${p1}&q=${term}&selected=999999`,
         200,
-        viewer,
+        clerk,
       );
       assert.deepEqual(foreign, []);
     });
@@ -1264,13 +1281,12 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
     });
 
     await t.test('the sarafi picker is readable by writers and closed to viewers', async () => {
-      // A receipt or an exchange names the sarafi it went through, so the accountant filling that
+      // A receipt or an exchange names the sarafi it went through, so the manager filling that
       // form must be able to see the list. A viewer only reads, and the record itself stays admin.
       const list = await json('GET', `/api/lookup/sarafi?project=${p1}`, 200, manager);
       assert.ok(Array.isArray(list));
-      await json('GET', `/api/lookup/sarafi?project=${p1}`, 200, accountant);
+      await json('GET', `/api/lookup/sarafi?project=${p1}`, 200, clerk);
       await json('GET', `/api/lookup/sarafi?project=${p1}`, 403, viewer);
-      await json('POST', '/api/data/sarafi', 403, accountant, { data: { name: 'صرافی بدون اجازه' } });
       // The project manager keeps the register of the houses his money goes through, so «تأمین‌کننده»
       // is a page he writes on — not a page he is shown and then refused for.
       const vendor = await json('POST', '/api/data/sarafi', 201, manager, {
@@ -1280,8 +1296,21 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         version: vendor.version,
         data: { phone: '0700000000' },
       });
-      // The housekeeping pages stay closed to him: the register is a list, not the company's books.
-      await json('POST', '/api/data/projects', 403, manager, { data: { name: 'پروژهٔ بی‌اجازه' } });
+      // A manager opens the project he works in and the category a bill is filed under, because a
+      // form he cannot complete is a page he cannot use.
+      const project = await json('POST', '/api/data/projects', 201, manager, {
+        data: { name: 'پروژهٔ آزمون مدیر' },
+      });
+      await json('POST', '/api/data/categories', 201, manager, { data: { name: 'کتگوری آزمون مدیر' } });
+      // Archiving a project is not a site task: it is the installation's, so it stays the admin's.
+      await json('DELETE', `/api/data/projects/${project.id}?project=all`, 403, manager, {
+        version: project.version,
+      });
+      // What stays the super admin's alone: the users and the activity log.
+      await json('GET', '/api/users', 403, manager);
+      await json('GET', '/api/audit', 403, manager);
+      // The supervisor reads the same list and never writes it.
+      await json('POST', '/api/data/sarafi', 403, viewer, { data: { name: 'صرافی بدون اجازه' } });
     });
 
     await t.test('first-run guide reads real progress and never borrows another project', async () => {
@@ -1911,16 +1940,16 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       async () => {
         // The pager names the size of the filter, the range the reader is inside and the page count, so
         // it has to come from the server: a cursor page cannot know how many pages follow it.
-        const all = await json('GET', `/api/data/receipts?project=${p1}&limit=100`, 200, accountant);
+        const all = await json('GET', `/api/data/receipts?project=${p1}&limit=100`, 200, clerk);
         const total = all.rows.length;
         assert.equal(all.total, total, 'a single page reports the size of the filter');
-        const first = await json('GET', `/api/data/receipts?project=${p1}&limit=2`, 200, accountant);
+        const first = await json('GET', `/api/data/receipts?project=${p1}&limit=2`, 200, clerk);
         assert.equal(first.total, total);
         const second = await json(
           'GET',
           `/api/data/receipts?project=${p1}&limit=2&before=${first.next}`,
           200,
-          accountant,
+          clerk,
         );
         // The count describes the filter, not what is left after the cursor: a page three deep must not
         // claim the office has fewer documents than it has.
@@ -2035,11 +2064,11 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       await json('GET', `/api/data/expenses?project=${p1}`, 403, viewer);
       await json('DELETE', `/api/users/${managerUser.id}`, 200, admin, { version: managerUser.version });
       await json('GET', `/api/data/expenses?project=${p1}`, 401, manager);
-      await json('POST', '/api/logout', 200, accountant);
-      await json('GET', `/api/data/expenses?project=${p1}`, 401, accountant);
+      await json('POST', '/api/logout', 200, clerk);
+      await json('GET', `/api/data/expenses?project=${p1}`, 401, clerk);
       const mine = (await json('GET', '/api/session', 200, admin)).user.id;
       await json('DELETE', `/api/users/${mine}`, 409, admin, { version: 1 });
-      assert.equal(accountantUser.role, 'accountant');
+      assert.equal(writerUser.role, 'project_manager');
     });
 
     // The office keeps one account per party and one ledger behind it. These cases pin the rules

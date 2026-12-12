@@ -8,6 +8,7 @@ import { bind, audit, type Sql, type Database, type Row } from './db';
 import {
   admin,
   managerOrAdmin,
+  personnel,
   archiver,
   checkedDate,
   checkedMonth,
@@ -36,6 +37,17 @@ import {
 
 export function spec(key: string): Module {
   return Object.hasOwn(modules, key) ? modules[key] : fail(404, 'این بخش وجود ندارد.');
+}
+/**
+ * The four sections that are one person's file: the worker, the day they worked, the day they were
+ * away, and the payslip their month earned. They are the manager's and the administrator's; «ناظر»
+ * reads the money in the reports and the day book and is not shown a payroll page at all.
+ */
+const PERSONNEL = new Set(['employees', 'leaves', 'payroll']);
+export function specFor(user: Actor, key: string): Module {
+  const m = spec(key);
+  if (PERSONNEL.has(key)) personnel(user);
+  return m;
 }
 /**
  * The table a form's picker points at.
@@ -73,7 +85,10 @@ export async function scope(
   m: Module,
   project: unknown,
 ): Promise<number | 'all' | null> {
-  if (m.scope === 'admin' || m.scope === 'admin+manager') {
+  // A `scope` names the *right* to the section, not one project inside it: these lists are the
+  // workspace's own — the projects it has, the categories it files under — so there is no project id
+  // to narrow them by and `null` is the scope the listing already understands.
+  if (m.scope) {
     if (m.scope === 'admin') admin(user);
     else managerOrAdmin(user);
     return null;
@@ -374,6 +389,8 @@ export async function lookup(sql: Sql, user: Actor, key: string, q: Row) {
   if (key === 'accounts') return houseAccounts(sql, user, q);
   if (!['employees', 'contracts', 'machinery', 'categories', 'sarafi'].includes(key))
     fail(404, 'فهرست در دسترس نیست.');
+  // The worker picker on an attendance or payslip form is a personnel page in a smaller shape.
+  if (key === 'employees') personnel(user);
   const m = spec(key);
   // Reading the sarafi list is how a receipt, an exchange or a revenue names the house it was paid
   // through, so anyone allowed to write those forms has to be able to pick from it. Managing the
@@ -1160,6 +1177,10 @@ export async function recordArchive(
 ) {
   archiver(user);
   if (key === 'company') fail(405, 'شرکت قابل بایگانی نیست.');
+  // A project is not one of the site's documents: closing it takes the whole office out of view for
+  // everybody working in it, so it stays the super admin's decision even though the manager keeps
+  // the list it is drawn from.
+  if (key === 'projects') admin(user);
   return db.transaction(async (sql) => {
     const pid = oneProject(
       await scope(sql, user, m, project),
