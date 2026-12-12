@@ -30,6 +30,7 @@ import { canOpen } from './nav';
 const Records = lazy(() => import('./records').then((m) => ({ default: m.Records })));
 const Attendance = lazy(() => import('./operations').then((m) => ({ default: m.Attendance })));
 const Reports = lazy(() => import('./operations').then((m) => ({ default: m.Reports })));
+const CashBookPage = lazy(() => import('./operations').then((m) => ({ default: m.CashBookPage })));
 const Users = lazy(() => import('./admin').then((m) => ({ default: m.Users })));
 const Audit = lazy(() => import('./admin').then((m) => ({ default: m.Audit })));
 const Profile = lazy(() => import('./admin').then((m) => ({ default: m.Profile })));
@@ -280,6 +281,12 @@ function App() {
             <Route
               path="/reports"
               element={<Reports key={String(project)} project={project} session={session} />}
+            />
+            {/* The day book as its own page: the manager's rail lists it beside the reports, and a
+                line in a menu has to land on a page, not on a tab behind another one. */}
+            <Route
+              path="/cashbook"
+              element={<CashBookPage key={String(project)} project={project} session={session} />}
             />
             <Route path="/users" element={<Users session={session} onReload={() => reload()} />} />
             <Route path="/audit" element={<Audit session={session} />} />

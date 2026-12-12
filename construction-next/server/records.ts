@@ -7,6 +7,7 @@ import type { Calendar } from '../shared/months';
 import { bind, audit, type Sql, type Database, type Row } from './db';
 import {
   admin,
+  managerOrAdmin,
   archiver,
   checkedDate,
   checkedMonth,
@@ -72,8 +73,9 @@ export async function scope(
   m: Module,
   project: unknown,
 ): Promise<number | 'all' | null> {
-  if (m.scope === 'admin') {
-    admin(user);
+  if (m.scope === 'admin' || m.scope === 'admin+manager') {
+    if (m.scope === 'admin') admin(user);
+    else managerOrAdmin(user);
     return null;
   }
   if (project === 'all') return 'all';

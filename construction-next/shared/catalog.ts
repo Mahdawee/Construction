@@ -109,7 +109,12 @@ export interface Module {
   fields: Field[];
   columns: string[];
   search: string[];
-  scope?: 'admin';
+  /**
+   * `admin` — the administrator's alone (company, projects, categories, users).
+   * `admin+manager` — the administrator and the project manager: the register of the houses the
+   * money goes through, which the manager records and the accountant only reads.
+   */
+  scope?: 'admin' | 'admin+manager';
   date?: string;
   status?: string;
   counter?: 'doc_no' | 'code';
@@ -630,8 +635,10 @@ export const modules: Record<string, Module> = {
     table: 'sarafi',
     title: 'شرکت‌های صرافی',
     singular: 'شرکت صرافی',
-    hint: 'نام، مشخصات و حساب کهاتهٔ هر صرافی یا فروشنده؛ بیلانس حساب نشان می‌دهد چقدر پول نزد او است.',
-    scope: 'admin',
+    hint: 'نام، مشخصات و حساب هر صرافی یا فروشنده؛ بیلانس حساب نشان می‌دهد چقدر پول نزد او است.',
+    // «تأمین‌کننده» is a line of the project manager's register: whoever signs with a house records
+    // it, and the manager does sign. A page he is shown and then refused for would be the menu lying.
+    scope: 'admin+manager',
     counter: 'code',
     // A sarafi is a party the office keeps money with, so the record carries everything the office
     // needs to reach it and the account it posts to — nothing is hidden behind another screen.

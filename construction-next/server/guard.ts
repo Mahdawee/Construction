@@ -173,6 +173,18 @@ export async function officeCalendar(sql: Sql, req?: FastifyRequest): Promise<Ca
 export function admin(u: Actor) {
   if (u.role !== 'super_admin') fail(403, 'این عملیات فقط برای سوپر ادمین مجاز است.');
 }
+/**
+ * The administrator *and* the project manager.
+ *
+ * The few registers the office keeps as a list rather than as documents — the exchange houses and
+ * vendors it pays through — belong to both: the manager opens the account with the house, and the
+ * administrator still owns the company card, the projects and the users. It is deliberately narrow:
+ * nothing that carries money or changes the shape of the office is in this group.
+ */
+export function managerOrAdmin(u: Actor) {
+  if (u.role !== 'super_admin' && u.role !== 'project_manager')
+    fail(403, 'این عملیات فقط برای مدیر پروژه و سوپر ادمین مجاز است.');
+}
 export function writer(u: Actor) {
   if (!canWrite(u.role)) fail(403, 'دسترسی شما فقط برای مشاهده است.');
 }

@@ -1271,6 +1271,17 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       await json('GET', `/api/lookup/sarafi?project=${p1}`, 200, accountant);
       await json('GET', `/api/lookup/sarafi?project=${p1}`, 403, viewer);
       await json('POST', '/api/data/sarafi', 403, accountant, { data: { name: 'صرافی بدون اجازه' } });
+      // The project manager keeps the register of the houses his money goes through, so «تأمین‌کننده»
+      // is a page he writes on — not a page he is shown and then refused for.
+      const vendor = await json('POST', '/api/data/sarafi', 201, manager, {
+        data: { name: 'فروشندهٔ آزمون مدیر', kind: 'vendor' },
+      });
+      await json('PATCH', `/api/data/sarafi/${vendor.id}`, 200, manager, {
+        version: vendor.version,
+        data: { phone: '0700000000' },
+      });
+      // The housekeeping pages stay closed to him: the register is a list, not the company's books.
+      await json('POST', '/api/data/projects', 403, manager, { data: { name: 'پروژهٔ بی‌اجازه' } });
     });
 
     await t.test('first-run guide reads real progress and never borrows another project', async () => {

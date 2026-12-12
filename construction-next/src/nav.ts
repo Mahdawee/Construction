@@ -1,4 +1,5 @@
 import {
+  BookOpen,
   Building2,
   CalendarCheck,
   ChartNoAxesCombined,
@@ -47,11 +48,24 @@ export type NavItem = [string, string, Key, LucideIcon];
  *   forms simply are not offered, and the server refuses a write from that role.
  * - `admin` — the housekeeping pages: company, projects, categories, sarafi, users, the activity log.
  *   These are the administrator's alone, and a project manager is not shown them at all.
+ * - `office` — the books of the project: receipts, expenses, revenue, exchange, the people and the
+ *   machines. This is the supervisor's day.
+ * - `manager` — the project manager's own seven. He is not an administrator: the company card, the
+ *   project list, the categories, the users and the activity log are not his pages, and he is not
+ *   shown a page he would then be refused. Nor is he the accountant, who keeps the books.
  *
- * There is deliberately no third middle case: «can open but every action is refused» is the shape of
- * the bug this file was written to fix.
+ * There is deliberately no middle case of «can open but every action is refused»: that is the shape
+ * of the bug this file was written to fix.
  */
-export type Audience = 'everyone' | 'admin';
+export type Audience = 'everyone' | 'admin' | 'office' | 'manager';
+
+/** Which audiences each role belongs to. A role may be in several. */
+const roleAudiences: Record<Role, Audience[]> = {
+  super_admin: ['everyone', 'admin'],
+  project_manager: ['everyone', 'manager'],
+  accountant: ['everyone', 'office'],
+  viewer: ['everyone', 'office'],
+};
 
 export interface Page {
   /** The route, exactly as the rail links it and the router matches it. */
@@ -77,18 +91,34 @@ const page = (url: string, audience: Audience, group: string, kind?: string): Pa
 export const pages: Page[] = [
   page('/', 'everyone', 'work'),
   page('/reports', 'everyone', 'work'),
-  page('/m/receipts', 'everyone', 'work', 'receipts'),
-  page('/m/expenses', 'everyone', 'work', 'expenses'),
-  page('/m/advances', 'everyone', 'work', 'advances'),
-  page('/m/settlements', 'everyone', 'work', 'settlements'),
-  page('/m/revenue', 'everyone', 'work', 'revenue'),
-  page('/m/exchange', 'everyone', 'work', 'exchange'),
-  page('/m/machinery', 'everyone', 'site', 'machinery'),
-  page('/m/logbook', 'everyone', 'site', 'logbook'),
-  page('/m/employees', 'everyone', 'people', 'employees'),
-  page('/attendance', 'everyone', 'people'),
-  page('/m/leaves', 'everyone', 'people', 'leaves'),
-  page('/m/payroll', 'everyone', 'people', 'payroll'),
+  // The day book is a reading of the ledger, open to every role that may read the books; it is a
+  // line of the manager's rail and a tab of the reports for everyone else.
+  page('/cashbook', 'everyone', 'work'),
+  page('/m/receipts', 'office', 'money', 'receipts'),
+  page('/m/receipts', 'manager', 'work', 'receipts'),
+  page('/m/expenses', 'office', 'money', 'expenses'),
+  page('/m/expenses', 'manager', 'work', 'expenses'),
+  page('/m/advances', 'office', 'money', 'advances'),
+  page('/m/advances', 'manager', 'register', 'advances'),
+  page('/m/settlements', 'office', 'money', 'settlements'),
+  page('/m/revenue', 'office', 'money', 'revenue'),
+  page('/m/revenue', 'manager', 'work', 'revenue'),
+  page('/m/exchange', 'office', 'money', 'exchange'),
+  page('/m/machinery', 'office', 'site', 'machinery'),
+  page('/m/machinery', 'manager', 'register', 'machinery'),
+  page('/m/logbook', 'office', 'site', 'logbook'),
+  page('/m/employees', 'office', 'people', 'employees'),
+  page('/m/employees', 'manager', 'register', 'employees'),
+  page('/attendance', 'office', 'people'),
+  page('/m/leaves', 'office', 'people', 'leaves'),
+  page('/m/payroll', 'office', 'people', 'payroll'),
+  // The settlement page is where a manager pays the people on his project, so it is his page as
+  // well as the office's.
+  page('/m/settlements', 'manager', 'work', 'settlements'),
+  // The manager records the contract parties and the houses the money goes through, so both pages
+  // are his as well — and a page he may open but is not shown would be the same lie in reverse.
+  page('/m/contracts', 'office', 'site', 'contracts'),
+  page('/m/contracts', 'manager', 'register', 'contracts'),
   page('/profile', 'everyone', 'admin'),
   page('/settings', 'everyone', 'admin'),
   // A licence is a fact about the installation every role may read: it says when the office must
@@ -98,32 +128,32 @@ export const pages: Page[] = [
   page('/m/projects', 'admin', 'admin', 'projects'),
   page('/m/categories', 'admin', 'admin', 'categories'),
   page('/m/sarafi', 'admin', 'admin', 'sarafi'),
+  page('/m/sarafi', 'manager', 'register', 'sarafi'),
   page('/users', 'admin', 'admin'),
   page('/audit', 'admin', 'admin'),
 ];
 
 /** Pages that live *inside* Settings rather than as their own line in the rail. */
-export const subPageUrls = [
-  '/profile',
-  '/m/company',
-  '/m/projects',
-  '/m/categories',
-  '/m/sarafi',
-  '/users',
-  '/audit',
-];
+export const subPageUrls = ['/profile', '/m/company', '/m/projects', '/m/categories', '/users', '/audit'];
+/**
+ * Pages that are a line of their own in one role's rail but folded into Settings for another. The
+ * sarafi list is the administrator's housekeeping and the project manager's register at once, so it
+ * cannot simply be «always folded».
+ */
+const foldedFor = (url: string, role: Role) => url === '/m/sarafi' && role !== 'project_manager';
 
-/** The audience a page needs, or `null` when the address is not a page at all. */
-export function audienceOf(url: string): Audience | null {
-  const found = pages.find((p) => p.url === url);
-  return found ? found.audience : null;
+/** Every audience the pages at this address ask for; empty when the address is not a page at all. */
+export function audiencesOf(url: string): Audience[] {
+  return pages.filter((p) => p.url === url).map((p) => p.audience);
 }
 
-/** May this role open this page? An address no page claims is «no». */
+/** May this role open this page? A page is open when the role is in *one* of its audiences. An
+ *  address no page claims is «no»: an unknown route is not a page this role may see. */
 export function canOpen(url: string, role: Role): boolean {
-  const audience = audienceOf(url);
-  if (audience === null) return false;
-  return audience === 'admin' ? role === 'super_admin' : true;
+  const wanted = audiencesOf(url);
+  if (!wanted.length) return false;
+  const mine = roleAudiences[role] ?? [];
+  return wanted.some((a) => mine.includes(a));
 }
 
 /**
@@ -153,6 +183,7 @@ export const adminExtra: NavItem[] = [
 const icons: Record<string, LucideIcon> = {
   '/': LayoutGrid,
   '/reports': ChartNoAxesCombined,
+  '/cashbook': BookOpen,
   '/m/receipts': Wallet,
   '/m/expenses': Receipt,
   '/m/advances': Coins,
@@ -180,6 +211,7 @@ const icons: Record<string, LucideIcon> = {
 export const titles: Record<string, Key> = {
   '/': 'nav.dashboard',
   '/reports': 'nav.reports',
+  '/cashbook': 'nav.cashbook',
   '/m/receipts': 'nav.receipts',
   '/m/expenses': 'nav.expenses',
   '/m/advances': 'nav.advances',
@@ -205,6 +237,7 @@ export const titles: Record<string, Key> = {
 
 export const groupNames: Record<string, Key> = {
   work: 'nav.group.work',
+  register: 'nav.group.register',
   money: 'nav.group.money',
   site: 'nav.group.site',
   people: 'nav.group.people',
@@ -217,8 +250,108 @@ export const groupNames: Record<string, Key> = {
  * A group with nothing the reader may open is dropped, so a project manager never sees an empty
  * «مدیریت و تنظیمات» heading that unfolds onto nothing — the same promise as the pages themselves.
  */
+/**
+ * The project manager's six «ثبت» pages, in the order the office lists them.
+ *
+ * «کرایه» is deliberately absent from the mapping. The office is still deciding what that page is —
+ * it is new, and it is not the machine logbook, the contract list or the machinery register under
+ * another name — so it is not wired to an address here and does not appear. Pointing it at a page
+ * now would be a guess printed in the menu, and a wrong guess is worse than a missing line: the
+ * reader would record a hire in the wrong book and only notice at the end of the month.
+ */
+export const registerPages: NavItem[] = [
+  ['/m/employees', 'nav.employees', 'nav.employees', Users],
+  ['/m/machinery', 'nav.machinery', 'nav.machinery', Truck],
+  ['/m/advances', 'nav.advances', 'nav.advances', Coins],
+  ['/m/contracts', 'nav.contracts', 'nav.contracts', ClipboardCheck],
+  ['/m/sarafi', 'nav.sarafi', 'nav.sarafi', Landmark],
+];
+
+/** The manager's rail, in his own order: ثبت, رسیدات, مصارف, روزنامچه, راپورها, تسویه, عواید. */
+function managerRail(): NavGroup[] {
+  return [
+    { id: 'register', label: 'nav.group.register', icon: ClipboardList, entries: registerPages },
+    ...['receipts', 'expenses', 'cashbook', 'reports', 'settlements', 'revenue'].map((id) => {
+      const one: Record<string, NavGroup> = {
+        receipts: {
+          id: 'receipts',
+          label: 'nav.receipts',
+          icon: Wallet,
+          entries: [_entry('/m/receipts', 'receipts', Wallet)],
+        },
+        expenses: {
+          id: 'expenses',
+          label: 'nav.expenses',
+          icon: Receipt,
+          entries: [_entry('/m/expenses', 'expenses', Receipt)],
+        },
+        cashbook: {
+          id: 'cashbook',
+          label: 'nav.cashbook',
+          icon: BookOpen,
+          entries: [['/cashbook', 'nav.cashbook', 'nav.cashbook', BookOpen]],
+        },
+        reports: {
+          id: 'reports',
+          label: 'nav.reports',
+          icon: ChartNoAxesCombined,
+          entries: [_entry('/reports', 'reports', ChartNoAxesCombined)],
+        },
+        settlements: {
+          id: 'settlements',
+          label: 'nav.settlements',
+          icon: ClipboardCheck,
+          entries: [_entry('/m/settlements', 'settlements', ClipboardCheck)],
+        },
+        revenue: {
+          id: 'revenue',
+          label: 'nav.revenue',
+          icon: Coins,
+          entries: [_entry('/m/revenue', 'revenue', Coins)],
+        },
+      };
+      return one[id]!;
+    }),
+  ];
+}
+const _entry = (url: string, key: string, Icon: LucideIcon): NavItem => [
+  url,
+  url,
+  `nav.${key}` as Key,
+  Icon,
+];
+
+/**
+ * The rail, built from `pages` and filtered by role.
+ *
+ * A group with nothing the reader may open is dropped, so a project manager never sees an empty
+ * «مدیریت و تنظیمات» heading that unfolds onto nothing — the same promise as the pages themselves.
+ *
+ * The project manager's rail is not the general one with lines taken out: it is his own list, in his
+ * own order, because «which seven things does a site manager open in a day» is a different question
+ * from «what exists». He still passes through `canOpen` for every address, so the menu and the
+ * router cannot disagree about what he may open.
+ */
 export function railFor(role: Role): NavGroup[] {
-  const open = pages.filter((p) => canOpen(p.url, role) && !subPageUrls.includes(p.url));
+  const rail = role === 'project_manager' ? managerRail() : generalRail(role);
+  // A role may not be offered an address it cannot open, whichever rail it came from.
+  return rail
+    .map((g) => ({ ...g, entries: g.entries.filter(([url]) => canOpen(url, role)) }))
+    .filter((g) => g.entries.length > 0);
+}
+
+function generalRail(role: Role): NavGroup[] {
+  // One line per address this role may open, in the order the page list reads them.
+  const seen = new Set<string>();
+  const open = pages.filter((p) => {
+    // The day book is the reports page's tab; it is a rail line only for the manager, whose seven
+    // lines name it directly.
+    if (p.url === '/cashbook' || subPageUrls.includes(p.url) || foldedFor(p.url, role)) return false;
+    if (!canOpen(p.url, role)) return false;
+    if (seen.has(p.url)) return false;
+    seen.add(p.url);
+    return true;
+  });
   const groupIcon: Record<string, LucideIcon> = {
     work: LayoutGrid,
     money: Wallet,
@@ -233,5 +366,5 @@ export function railFor(role: Role): NavGroup[] {
         .map((p) => [p.url, p.url, titles[p.url], icons[p.url] ?? LayoutGrid]);
       return { id, label: groupNames[id], icon: groupIcon[id], entries };
     })
-    .filter((g) => g.entries.length > 0 || (g.id === 'admin' && role === 'super_admin'));
+    .filter((g) => g.entries.length > 0 || g.id === 'admin');
 }

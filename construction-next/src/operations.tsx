@@ -4,6 +4,7 @@ import {
   AlertCircle,
   BookOpenCheck,
   CalendarDays,
+  ChartNoAxesCombined,
   Check,
   Download,
   FileText,
@@ -1217,6 +1218,111 @@ function Fuel({ data }: { data: Row }) {
     </div>
   );
 }
+/**
+ * The day book on its own address, for the rail line that promises one.
+ *
+ * It is the same report the Reports page shows in its «روزنامچه» tab, and deliberately so: one
+ * question — «what did the drawer hold, day by day» — with one answer, reachable from two places.
+ * The page keeps its own period, account and currency so a reader who came here to close the cash
+ * box does not have to reopen a report and find the tab first.
+ */
+export function CashBookPage({ project, session }: { project: Scope; session: Session }) {
+  const { t, tt } = useI18n();
+  const [from, setFrom] = useState(''),
+    [to, setTo] = useState(''),
+    [account, setAccount] = useState(''),
+    [currency, setCurrency] = useState('AFN');
+  const merged = project === 'all' || project === null;
+  const r = useRemote<Row>(
+    !merged && project
+      ? '/api/reports/cashbook' +
+          query({
+            project: scopeValue(project),
+            from: from || null,
+            to: to || null,
+            account: account || null,
+            currency,
+          })
+      : null,
+  );
+  const current = session.projects.find((p) => p.id === project);
+  return (
+    <main className="page">
+      <div className="no-print">
+        <PageTitle
+          overline={t('ops.reporting')}
+          title={t('ops.reportCashbook')}
+          detail={t('ops.cashbookHint')}
+          actions={
+            r.data ? (
+              <>
+                <Link
+                  className="btn"
+                  to={`/reports?tab=cashbook${from || to ? `&from=${from}&to=${to}` : ''}`}
+                >
+                  <ChartNoAxesCombined size={17} /> {t('nav.reports')}
+                </Link>
+                <button className="btn primary" onClick={() => window.print()}>
+                  <Printer size={17} /> {t('ops.printPdf')}
+                </button>
+              </>
+            ) : null
+          }
+        />
+      </div>
+      <div className="panel report-tools no-print">
+        <div className="report-controls">
+          <Dates
+            from={from}
+            to={to}
+            onChange={(a, b) => {
+              setFrom(a);
+              setTo(b);
+            }}
+          />
+          <Lookup
+            target="accounts"
+            project={typeof project === 'number' ? project : null}
+            label={t('ops.account')}
+            value={account}
+            onChange={setAccount}
+          />
+          <Select
+            label={t('ops.currency')}
+            value={currency}
+            onChange={setCurrency}
+            options={currencies.map(([code, name]) => [code, tt(name)] as [string, string])}
+          />
+        </div>
+      </div>
+      {merged ? (
+        <NoProject merged />
+      ) : r.loading ? (
+        <Loading />
+      ) : r.error ? (
+        <ErrorBox text={r.error} />
+      ) : (
+        r.data && (
+          <article className="panel document print-sheet report-sheet">
+            <DocumentHeading
+              title={t('ops.reportCashbook')}
+              company={session.company}
+              project={current?.name}
+            />
+            {(from || to) && (
+              <p className="help">
+                <CalendarDays size={15} /> {t('ops.range')} {dateNode(from)} — {dateNode(to)}
+              </p>
+            )}
+            {r.data.truncated && <p className="help">{t('ops.rowsLimit')}</p>}
+            <CashBook data={r.data} />
+          </article>
+        )
+      )}
+    </main>
+  );
+}
+
 export function Reports({ project, session }: { project: Scope; session: Session }) {
   const { t, tt } = useI18n();
   const [params, setParams] = useSearchParams();
