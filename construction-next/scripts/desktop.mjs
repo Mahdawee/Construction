@@ -5,7 +5,12 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { prepareBundle, verifyBundle } from './bundle-build.ts';
 import { publicPem } from './bundle-flags.ts';
-import { toolsetStatus } from './bundler-cache.ts';
+import {
+  defaultCacheRoot,
+  fixedRuntimeDirectory,
+  fixedRuntimeStatus,
+  toolsetStatus,
+} from './bundler-cache.ts';
 
 const cwd = fileURLToPath(new URL('../', import.meta.url));
 const require = createRequire(import.meta.url);
@@ -56,7 +61,7 @@ function call(executable, args, directory) {
   if (r.error) throw r.error;
   if (r.status !== 0) throw new Error(`Build step failed (${r.status ?? r.signal}).`);
 }
-function configuration({ local, stage, remoteUrl, offlineWebview }) {
+function configuration({ local, stage, remoteUrl, webview }) {
   return {
     ...base,
     ...(local
@@ -71,9 +76,7 @@ function configuration({ local, stage, remoteUrl, offlineWebview }) {
       ...(local ? { resources: { [`./${stage}/`]: 'standalone/' } } : {}),
       windows: {
         ...base.bundle.windows,
-        webviewInstallMode: offlineWebview
-          ? { type: 'offlineInstaller', silent: true }
-          : base.bundle.windows.webviewInstallMode,
+        webviewInstallMode: webview,
       },
     },
   };
@@ -92,14 +95,17 @@ try {
           '--arm64',
           '--offline-webview',
           '--online-webview',
+          '--fixed-runtime',
           '--offline',
         ].includes(a),
     ) ||
     (args.includes('--local') && args.includes('--shared')) ||
-    (args.includes('--offline-webview') && args.includes('--online-webview'))
+    (args.includes('--offline-webview') && args.includes('--online-webview')) ||
+    (args.includes('--fixed-runtime') &&
+      (args.includes('--offline-webview') || args.includes('--online-webview')))
   )
     throw new Error(
-      'Usage: npm run desktop:build -- [--local|--shared] [--arm64] [--check [--run]] [--offline-webview|--online-webview] [--offline]',
+      'Usage: npm run desktop:build -- [--local|--shared] [--arm64] [--check [--run]] [--offline-webview|--online-webview|--fixed-runtime] [--offline]',
     );
   const check = args.includes('--check'),
     local = args.includes('--local');
@@ -123,19 +129,48 @@ try {
       ? https(process.env.LICENSE_RENEWAL_URL, '/v1/lease', 'LICENSE_RENEWAL_URL')
       : undefined;
   const remoteUrl = local ? undefined : https(process.env.CONSTRUCTION_URL, '/', 'CONSTRUCTION_URL');
-  const offlineWebview =
-    args.includes('--offline-webview') || (local && !args.includes('--online-webview'));
+  // Three ways to answer «which WebView2 does the installer bring»:
+  //
+  // - offlineInstaller (the default for --local): Tauri downloads Microsoft's ~127 MB standalone
+  //   installer on the first build and caches it. On a machine that cannot resolve
+  //   `go.microsoft.com`/`msedge.sf.dl.delivery.mp.microsoft.com` this is exactly where a build dies
+  //   with `io: No such host is known. (os error 11001)` — after Rust has already compiled.
+  // - downloadBootstrapper: nothing is downloaded at build time; the *customer's* machine downloads
+  //   the runtime when it installs. That is the fastest way past that error when the target PC has
+  //   internet.
+  // - fixedRuntime: the operator unzips Microsoft's fixed-version runtime into
+  //   `src-tauri/webview2-fixed/`; nothing is downloaded at build time and nothing at install time.
+  //   The one that works on a build machine with no route out *and* a customer with no internet.
+  const fixed = args.includes('--fixed-runtime'),
+    offlineWebview =
+      !fixed && (args.includes('--offline-webview') || (local && !args.includes('--online-webview')));
+  let webview = base.bundle.windows.webviewInstallMode;
+  if (fixed) {
+    const runtime = await fixedRuntimeStatus(cwd);
+    // A missing folder is not a warning here: the build would either fall back to a download or
+    // package a runtime that is not there, and both are discovered by the compile's last step.
+    if (!runtime)
+      throw new Error(
+        `--fixed-runtime needs Microsoft's fixed WebView2 runtime extracted into ${fixedRuntimeDirectory(cwd)}: download the .cab from https://developer.microsoft.com/en-us/microsoft-edge/webview2/ and extract it there (the folder must contain msedgewebview2.exe and its name must say the architecture, e.g. Microsoft.WebView2.FixedVersionRuntime.<version>.x64).`,
+      );
+    if (runtime.arch && runtime.arch !== (arm ? 'arm64' : 'x64'))
+      throw new Error(
+        `The fixed runtime in src-tauri/webview2-fixed is ${runtime.arch}, but the build is for ${arm ? 'arm64' : 'x64'}. Download the ${arm ? 'ARM64' : 'X64'} .cab.`,
+      );
+    webview = { type: 'fixedRuntime', path: fixedRuntimeDirectory(cwd) };
+  } else if (offlineWebview) webview = { type: 'offlineInstaller', silent: true };
+
   // Tauri downloads NSIS and (for the offline WebView2 installer) the runtime once per machine.
   // --offline refuses a build whose cache is incomplete instead of failing after the compile.
   if (!check && offlineWebview) {
-    const tools = await toolsetStatus(cwd, { arch: arm ? 'arm64' : 'x64' });
+    const tools = await toolsetStatus(cwd, { arch: arm ? 'arm64' : 'x64', cacheRoot: defaultCacheRoot() });
     if (!tools.complete)
       console.warn(
         `Warning: the Tauri tool cache is incomplete (${[!tools.nsis && 'NSIS', !tools.webview2 && 'WebView2 offline installer'].filter(Boolean).join(', ')} missing in ${tools.directory ?? 'an unknown folder'}). The first build on this machine needs a network for those files; docs/windows.md explains how to copy them from a machine that has built before.`,
       );
   }
   if (!check && args.includes('--offline')) {
-    const tools = await toolsetStatus(cwd, { arch: arm ? 'arm64' : 'x64' });
+    const tools = await toolsetStatus(cwd, { arch: arm ? 'arm64' : 'x64', cacheRoot: defaultCacheRoot() });
     if (!tools.complete)
       throw new Error(
         `--offline was requested but the Tauri tool cache is not ready: ${[
@@ -161,7 +196,7 @@ try {
     local,
     stage: staging ? basename(staging) : '.standalone-bundle-example',
     remoteUrl,
-    offlineWebview,
+    webview,
   });
   if (check) console.log(JSON.stringify(config, null, 2));
   else

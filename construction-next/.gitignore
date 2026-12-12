@@ -14,6 +14,9 @@ playwright-report/
 test-results/
 
 src-tauri/.standalone-bundle-*/
+# Microsoft's fixed WebView2 runtime, extracted by the person building the installer (~180 MB of
+# Microsoft binaries; never committed). See `--fixed-runtime` in docs/windows.md.
+src-tauri/webview2-fixed/
 # *.bonyaad-license
 # *.pem
 # The publisher PUBLIC key is checked in so builds need no secret; private keys never are.
