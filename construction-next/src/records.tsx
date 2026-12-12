@@ -2162,8 +2162,11 @@ export function AccountStatement({ project }: { project: Scope }) {
   // Every narrowing starts the walk again: a cursor from the unfiltered list would page into rows the
   // new filter never chose.
   useEffect(() => setCursor([null]), [currency, source, from, to, sort, q, size, accountId]);
+  // The address names the account, and a hand-typed `/m/accounts/abc` is not one: the page says so
+  // without asking the server for `account=NaN` first.
+  const valid = Number.isInteger(accountId) && accountId > 0;
   const r = useRemote<Row & { next?: string | null; total?: number }>(
-    picked === null
+    picked === null || !valid
       ? null
       : `/api/accounts/ledger` +
           query({
@@ -2200,7 +2203,7 @@ export function AccountStatement({ project }: { project: Scope }) {
         <NoProject />
       </main>
     );
-  if (!Number.isInteger(accountId) || accountId <= 0)
+  if (!valid)
     return (
       <main className="page">
         <Empty title={t('common.notFound')} description={t('common.notFoundHint')} />
