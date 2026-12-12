@@ -190,6 +190,7 @@ const icons: Record<string, LucideIcon> = {
   '/m/exchange': Repeat,
   '/m/machinery': Truck,
   '/m/logbook': Construction,
+  '/m/contracts': ClipboardCheck,
   '/m/employees': Users,
   '/attendance': CalendarCheck,
   '/m/leaves': ClipboardList,
@@ -218,6 +219,8 @@ export const titles: Record<string, Key> = {
   '/m/exchange': 'nav.exchange',
   '/m/machinery': 'nav.machinery',
   '/m/logbook': 'nav.logbook',
+  '/m/contracts': 'nav.contracts',
+
   '/m/employees': 'nav.employees',
   '/attendance': 'nav.attendance',
   '/m/leaves': 'nav.leaves',
@@ -287,7 +290,17 @@ const _entry = (url: string, key: string, Icon: LucideIcon): NavItem => [
  * page a site manager should be able to reach.
  */
 function managerRail(): NavGroup[] {
-  const rail: NavGroup[] = [
+  // The seven, drawn as their own lines rather than as folders: each one is a page he opens every
+  // day, and a folder holding a single link is a click that buys nothing.
+  const daily: NavGroup[] = [
+    // The dashboard is where he lands and where the project's state is read at a glance, so it is
+    // the first line — not a line hidden inside a folder called «other sections».
+    {
+      id: 'home',
+      label: 'nav.dashboard',
+      icon: LayoutGrid,
+      entries: [_entry('/', 'dashboard', LayoutGrid)],
+    },
     { id: 'register', label: 'nav.group.register', icon: ClipboardList, entries: registerPages },
     {
       id: 'receipts',
@@ -321,26 +334,59 @@ function managerRail(): NavGroup[] {
     },
     { id: 'revenue', label: 'nav.revenue', icon: Coins, entries: [_entry('/m/revenue', 'revenue', Coins)] },
   ];
-  // The rest of the project, in the rail's own groups, skipping whatever the seven above already
-  // said — a page is offered once, and a second line for the same address is noise.
-  const named = new Set(rail.flatMap((g) => g.entries.map(([url]) => url)));
-  const rest: NavGroup[] = generalRail('project_manager').map((g) => ({
-    ...g,
-    entries: g.entries.filter(([url]) => !named.has(url)),
-  }));
-  return [...rail, ...rest].filter((g) => g.entries.length > 0);
+  // Everything else he is responsible for still has to be reachable, and it was eleven more lines
+  // under the seven — a rail of eighteen lines to scroll through to reach the one page you wanted.
+  // His own daily seven stay exactly as they are; what sits below them is the rest of one project in
+  // four quiet folders, in the same order the rest of the office reads them.
+  const named = new Set(daily.flatMap((g) => g.entries.map(([url]) => url)));
+  const extra: NavGroup[] = [
+    {
+      id: 'people',
+      label: 'nav.group.people',
+      icon: Users,
+      entries: [
+        _entry('/attendance', 'attendance', CalendarCheck),
+        _entry('/m/leaves', 'leaves', ClipboardList),
+        _entry('/m/payroll', 'payroll', FileText),
+      ],
+    },
+    {
+      id: 'site',
+      label: 'nav.group.site',
+      icon: Truck,
+      entries: [
+        _entry('/m/company', 'company', Building2),
+        _entry('/m/projects', 'projects', FolderKanban),
+      ],
+    },
+    {
+      id: 'admin',
+      label: 'nav.group.admin',
+      icon: Settings,
+      // Settings is where the reader also finds their profile and the app's own preferences, so the
+      // rail stops saying «شناسنامه» three lines above a page that opens onto it.
+      entries: [
+        _entry('/m/categories', 'categories', SlidersHorizontal),
+        _entry('/settings', 'appSettings', Settings),
+      ],
+    },
+    {
+      id: 'reach',
+      label: 'nav.group.other',
+      icon: LayoutGrid,
+      entries: [_entry('/m/exchange', 'exchange', Repeat), _entry('/m/logbook', 'logbook', Construction)],
+    },
+  ];
+  // A line the role cannot open is dropped here rather than drawn and refused; the fold itself
+  // disappears when it holds nothing, so no caption ever opens onto an empty list.
+  return [
+    ...daily,
+    ...extra
+      .map((g) => ({ ...g, entries: g.entries.filter(([url]) => !named.has(url)) }))
+      .filter((g) => g.entries.length > 0),
+  ];
 }
-/**
- * The rail, built from `pages` and filtered by role.
- *
- * A group with nothing the reader may open is dropped, so a project manager never sees an empty
- * «مدیریت و تنظیمات» heading that unfolds onto nothing — the same promise as the pages themselves.
- *
- * The project manager's rail is not the general one with lines taken out: it is his own list, in his
- * own order, because «which seven things does a site manager open in a day» is a different question
- * from «what exists». He still passes through `canOpen` for every address, so the menu and the
- * router cannot disagree about what he may open.
- */
+
 export function railFor(role: Role): NavGroup[] {
   const rail = role === 'project_manager' ? managerRail() : generalRail(role);
   // A role may not be offered an address it cannot open, whichever rail it came from.

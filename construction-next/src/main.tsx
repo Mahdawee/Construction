@@ -14,7 +14,7 @@ import '@fontsource-variable/vazirmatn';
 import '@fontsource-variable/inter';
 import './style.css';
 import { api, message, type Scope, type Session } from './api';
-import { Brand, Empty, ErrorBox, Loading } from './ui';
+import { Brand, Empty, ErrorBoundary, ErrorBox, Loading } from './ui';
 import { Shell, Login } from './shell';
 import { Dashboard } from './dashboard';
 import { LicenseBoundary, FirstAdmin } from './activation';
@@ -315,13 +315,17 @@ function App() {
   );
 }
 createRoot(document.getElementById('root')!).render(
-  <BrandProvider>
-    <PreferencesProvider>
-      <BrowserRouter>
-        <LicenseBoundary>
-          <App />
-        </LicenseBoundary>
-      </BrowserRouter>
-    </PreferencesProvider>
-  </BrandProvider>,
+  // The boundary sits outside every provider and every screen: whatever throws, the reader gets a
+  // sentence and a reload button instead of the white page that started this.
+  <ErrorBoundary>
+    <BrandProvider>
+      <PreferencesProvider>
+        <BrowserRouter>
+          <LicenseBoundary>
+            <App />
+          </LicenseBoundary>
+        </BrowserRouter>
+      </PreferencesProvider>
+    </BrandProvider>
+  </ErrorBoundary>,
 );

@@ -1,4 +1,13 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  Component,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ErrorInfo,
+  type ReactNode,
+} from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -172,6 +181,66 @@ export function ErrorBox({ text, onRetry }: { text: string; onRetry?: () => void
         </button>
       )}
     </div>
+  );
+}
+/**
+ * The last line of defence between a bug and an empty screen.
+ *
+ * A render error used to unmount everything above it, so one broken label or one bad row left the
+ * office staring at a white page with no sentence, no button and nothing in the tab. React still
+ * logs the error for us; the reader gets the same look as any other empty state, with the one
+ * action that actually helps (reload) and the error's own words behind a details toggle, so a
+ * support call can start with the sentence instead of «it is white».
+ */
+export class ErrorBoundary extends Component<
+  { children: ReactNode; onError?: (error: Error) => void },
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    // Kept in the console rather than swallowed: the boundary is a net under the page, not a lid
+    // over the bug.
+    console.error(error, info.componentStack);
+    this.props.onError?.(error);
+  }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return <CrashScreen error={this.state.error} onRetry={() => this.setState({ error: null })} />;
+  }
+}
+function CrashScreen({ error, onRetry }: { error: Error; onRetry: () => void }) {
+  const { t } = useI18n();
+  return (
+    <main className="page">
+      <div className="empty" role="alert">
+        <div className="empty-icon">
+          <AlertCircle size={25} />
+        </div>
+        <strong>{t('common.crash')}</strong>
+        <span>{t('common.crashHint')}</span>
+        <div className="row-actions">
+          <button
+            className="btn primary"
+            onClick={() => {
+              onRetry();
+              window.location.reload();
+            }}
+          >
+            {t('common.retry')}
+          </button>
+          <button className="btn" onClick={onRetry}>
+            {t('common.back')}
+          </button>
+        </div>
+        <details className="crash-detail">
+          <summary>{t('common.more')}</summary>
+          <code dir="ltr">{error.message}</code>
+        </details>
+      </div>
+    </main>
   );
 }
 export function Empty({

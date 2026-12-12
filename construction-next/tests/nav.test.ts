@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { canWrite, type Role } from '../shared/catalog';
 import { canOpen, pages, railFor, subPageUrls } from '../src/nav';
+import { fa, ps, en } from '../src/i18n/messages';
 
 /**
  * The rail is the promise the office reads: this is the menu, and behind each line is a page.
@@ -14,6 +15,35 @@ import { canOpen, pages, railFor, subPageUrls } from '../src/nav';
  */
 
 const roles: Role[] = ['super_admin', 'project_manager', 'viewer'];
+
+test('every line of the rail has a name in all three languages', () => {
+  // This is the bug that opened the ticket: `/m/contracts` had no title key, so `titles['/m/contracts']`
+  // reached the translator as `undefined`, the translator threw while React was drawing the rail, and
+  // the office saw a white page. A menu line without a name is a broken build, and it is cheap to
+  // say so here instead of in the browser.
+  for (const role of roles)
+    for (const group of railFor(role)) {
+      assert.ok(group.label, `${role}: a rail group has no label key`);
+      for (const language of [fa, ps, en])
+        assert.equal(
+          typeof language[group.label],
+          'string',
+          `${role}: group ${group.id} has no label in one language`,
+        );
+      for (const [url, , label, Icon] of group.entries) {
+        assert.ok(
+          url && label && Icon,
+          `${role}: the line for ${url} is missing its address, name or icon`,
+        );
+        for (const language of [fa, ps, en])
+          assert.equal(
+            typeof language[label],
+            'string',
+            `${role}: ${url} (${label}) has no name in one language`,
+          );
+      }
+    }
+});
 
 test('the rail offers only pages the role can open, for every role', () => {
   for (const role of roles)
@@ -38,18 +68,26 @@ test('a page no role may open is not in the rail, and a page in the rail is a re
 
 test('the project manager has the seven things he asked for, first, in his own order', () => {
   const rail = railFor('project_manager');
-  // «ثبت» is a folder holding the sections he records in; the other six are single pages. Those
-  // seven come first, in his own order; the rest of his project follows them.
+  // The dashboard first, then «ثبت» — the folder holding the sections he records in — and after it
+  // the six single pages. That is his own order; the rest of his project follows them.
   assert.deepEqual(
-    rail.slice(0, 7).map((g) => g.id),
-    ['register', 'receipts', 'expenses', 'cashbook', 'reports', 'settlements', 'revenue'],
+    rail.slice(0, 8).map((g) => g.id),
+    ['home', 'register', 'receipts', 'expenses', 'cashbook', 'reports', 'settlements', 'revenue'],
   );
   // The register folder holds the five sections that have a page today. «کرایه» is a section the
   // office is still defining, so it is deliberately absent rather than pointed at a guess.
   assert.deepEqual(
-    rail[0]!.entries.map(([url]) => url),
+    rail[1]!.entries.map(([url]) => url),
     ['/m/employees', '/m/machinery', '/m/advances', '/m/contracts', '/m/sarafi'],
   );
+  // A rail that opens quiet: only «ثبت» and the four areas below the seven are folders, and a
+  // single page is never a folder of one. What is left is a menu that reads at a glance instead of
+  // eighteen lines to scroll.
+  assert.ok(
+    rail.slice(2, 8).every((g) => g.entries.length === 1),
+    'each of the six daily pages is a line of its own',
+  );
+  assert.equal(rail.filter((g) => g.entries.length > 1).length, 5, 'one folder and four areas');
 });
 
 test('a project manager runs the whole project, and only the installation is not his', () => {

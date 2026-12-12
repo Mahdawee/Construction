@@ -29,6 +29,17 @@ import { LicenseBanner } from './license-banner';
 // housekeeping pages from a project manager while `/m/company` still opened a card that said
 // «دسترسی ندارید», and the supervisor of the site was shown money pages nobody had opened for him.
 const groups = railFor;
+/**
+ * The folders a first visit starts with shut.
+ *
+ * The rail is a working menu, not a site map: what a reader opens every hour is a line, what they
+ * open every week is a folder. The manager's first six and the six lines of the general rail are
+ * lines; «ثبت» and the four areas under the manager's seven are folders, and so are the general
+ * rail's own areas. They start folded so the rail opens at a glance, and `railFor` has already
+ * dropped the folders that would be empty, so nothing opens onto nothing. The folder holding the
+ * page in view opens by itself (see the arrival effect), so a reload never hides where you are.
+ */
+const FOLDED_AT_START = ['work', 'money', 'site', 'people', 'admin', 'reach', 'register'];
 
 export function Shell({
   session,
@@ -50,13 +61,30 @@ export function Shell({
   // A rail group is a folder: it remembers being closed, except that the group holding the page in
   // front of the reader is always open, so collapsing never hides where they are.
   const [folded, setFolded] = useState<Record<string, boolean>>(() => {
+    // A first visit opens the rail quiet: the seven things a site manager does every day are lines of
+    // their own and are always open, so the folders under them (and the five areas of the general
+    // rail) start shut and unfold when asked. That is the difference between a menu that is eighteen
+    // lines to scroll and one that is read at a glance. A stored choice always wins, and the effect
+    // below opens the folder holding the page in view.
+    const first = Object.fromEntries(FOLDED_AT_START.map((id) => [id, true]));
     try {
       const saved = JSON.parse(localStorage.getItem('bonyaad_nav_folded') ?? '{}');
-      return saved && typeof saved === 'object' ? saved : {};
+      return saved && typeof saved === 'object' ? { ...first, ...saved } : first;
     } catch {
-      return {};
+      return first;
     }
   });
+  // A reader arriving for the first time (no stored fold) still has to see the folder they are
+  // standing in: the page is in the rail, but behind a shut caption. It is opened once, on mount,
+  // and only when there was nothing stored to respect.
+  const storedFold = useRef<boolean>(false);
+  useEffect(() => {
+    try {
+      storedFold.current = localStorage.getItem('bonyaad_nav_folded') != null;
+    } catch {
+      storedFold.current = false;
+    }
+  }, []);
   const toggleGroup = (id: string) =>
     setFolded((old) => {
       const next = { ...old, [id]: !old[id] };
@@ -77,7 +105,7 @@ export function Shell({
   // view (see `holdsPage` below), so nothing is ever hidden without a sign.
   const arrived = useRef(pathname);
   useEffect(() => {
-    if (arrived.current === pathname) return;
+    if (arrived.current === pathname && storedFold.current) return;
     arrived.current = pathname;
     const group = rail.find((g) => g.entries.some(([u]) => u === pathname));
     if (!group) return;
@@ -218,7 +246,32 @@ export function Shell({
             // The housekeeping pages are drawn under the Settings group's own heading, and only a
             // page this role may open ever reaches here — `railFor` has already filtered.
             const entries = g.entries;
-            const extra = g.id === 'admin' && isAdmin ? adminExtra : [];
+            // One line per page: the administrator's five housekeeping pages are drawn after the
+            // area's own lines, and a page the area already lists is not listed again. The count on
+            // the caption said eleven for a folder of nine, which is how the duplication showed.
+            const extra =
+              g.id === 'admin' && isAdmin
+                ? adminExtra.filter(([u]) => !entries.some(([x]) => x === u))
+                : [];
+            // A folder holding one page is that page: the manager's «رسیدات» is a line, not a
+            // caption that opens onto a single line. The GroupIcon is the entry's own icon, so the
+            // rail still says what kind of page it is.
+            if (entries.length === 1 && extra.length === 0) {
+              const [url, , labelKey, Icon] = entries[0]!;
+              return (
+                <NavLink
+                  key={g.id}
+                  end={url === '/'}
+                  to={url}
+                  title={t(labelKey)}
+                  onClick={() => setOpen(false)}
+                  className={({ isActive }) => (isActive ? 'nav-link top selected' : 'nav-link top')}
+                >
+                  <Icon size={17} />
+                  <span>{t(labelKey)}</span>
+                </NavLink>
+              );
+            }
             // The group that contains the page in view is never folded away, whichever kind of
             // entry it is: the page must keep a visible mark in the rail.
             // The group holding the page in view, kept as a mark so a folded group still says where
@@ -229,7 +282,7 @@ export function Shell({
               (g.id === 'admin' && extra.some(([u]) => u === pathname));
             const isFolded = folded[g.id] === true;
             const GroupIcon = g.icon;
-            const count = entries.length + extra.filter(([u]) => u !== '/settings').length;
+            const count = entries.length + extra.length;
             return (
               <div className={`nav-group ${isFolded ? 'folded' : ''}`} key={g.id}>
                 <button

@@ -51,10 +51,17 @@ const nativeDigits = (s: string) => s.replace(/\d/g, (d) => NATIVE[Number(d)]);
 
 export const translate = (lang: Lang): Translate => {
   const dict: Dict = lang === 'ps' ? psDict : lang === 'en' ? enDict : fa;
-  return (key, values) =>
-    (dict[key] ?? fa[key] ?? key).replace(/\{(\w+)\}/g, (all, name: string) =>
+  return (key, values) => {
+    // A key with no sentence is a bug in the catalogue, not a reason to stop drawing the page. It
+    // used to reach `.replace` as `undefined` and throw while React was rendering the rail, and a
+    // throw in the rail is the whole screen: the office saw a white page and no idea why, because
+    // one menu line had lost its name. The key itself is still the honest fallback — it is visibly
+    // wrong, which is how it gets fixed, and it is a string, which is how the page still opens.
+    const sentence = dict[key] ?? fa[key] ?? (typeof key === 'string' ? key : '');
+    return String(sentence).replace(/\{(\w+)\}/g, (all, name: string) =>
       values && name in values ? String(values[name]) : all,
     );
+  };
 };
 
 /** Every user-visible time is shown in the office's own zone, not the visitor's computer. */

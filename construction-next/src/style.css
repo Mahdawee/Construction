@@ -704,8 +704,8 @@ input[type='search']::-webkit-search-cancel-button {
    and a caret that turns as it opens. The count is what makes the closed state trustworthy — a
    folded area still says it is not empty. */
 .nav-group + .nav-group {
-  margin-top: 3px;
-  padding-top: 3px;
+  margin-top: 2px;
+  padding-top: 2px;
   border-top: 1px solid #ffffff0d;
 }
 .nav-caption {
@@ -718,7 +718,7 @@ input[type='search']::-webkit-search-cancel-button {
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.02em;
-  padding: 8px 10px;
+  padding: 6px 10px;
   margin: 0;
   border: 0;
   border-radius: 8px;
@@ -774,10 +774,32 @@ input[type='search']::-webkit-search-cancel-button {
 }
 .nav-items {
   padding-inline-start: 3px;
-  padding-block: 1px 5px;
+  padding-block: 1px 3px;
 }
 .nav-items[hidden] {
   display: none;
+}
+/* A line of its own, not a folder: the manager's own seven — receipts, expenses, the day book, the
+   reports, the settlements, the revenue — are pages he opens every hour, so they are drawn at the
+   caption's own weight and height, indented like the folders beside them and carrying the page's
+   icon. They used to be a caption with one child inside, which cost a click and a scroll and said
+   nothing a line does not say. */
+.nav-link.top {
+  min-height: 31px;
+  margin: 1px 0;
+  padding: 5px 10px;
+  gap: 9px;
+  font-size: 12px;
+  font-weight: 650;
+  color: #c3d3e0;
+}
+.nav-link.top svg {
+  flex: none;
+  inline-size: 15px;
+  color: #93a9ba;
+}
+.nav-link.top.selected {
+  font-weight: 750;
 }
 .nav-link.sub {
   min-height: 32px;
@@ -800,11 +822,11 @@ input[type='search']::-webkit-search-cancel-button {
 .nav-link {
   position: relative;
   display: flex;
-  gap: 10px;
+  gap: 9px;
   align-items: center;
-  min-height: 37px;
-  margin: 2px 0;
-  padding: 6px 10px;
+  min-height: 32px;
+  margin: 1px 0;
+  padding: 5px 10px;
   border: 1px solid transparent;
   border-radius: 8px;
   color: #cbd9e5;
@@ -1117,7 +1139,29 @@ input[type='search']::-webkit-search-cancel-button {
     padding-inline: 0;
     cursor: default;
   }
-  .min-nav .nav-link.sub {
+  .min-nav /* A line of its own, not a folder: the manager's own seven — receipts, expenses, the day book, the
+   reports, the settlements, the revenue — are pages he opens every hour, so they are drawn at the
+   caption's own weight and height, indented like the folders beside them and carrying the page's
+   icon. They used to be a caption with one child inside, which cost a click and a scroll and said
+   nothing a line does not say. */
+.nav-link.top {
+    min-height: 31px;
+    margin: 1px 0;
+    padding: 5px 10px;
+    gap: 9px;
+    font-size: 12px;
+    font-weight: 650;
+    color: #c3d3e0;
+  }
+  .nav-link.top svg {
+    flex: none;
+    inline-size: 15px;
+    color: #93a9ba;
+  }
+  .nav-link.top.selected {
+    font-weight: 750;
+  }
+  .nav-link.sub {
     display: none;
   }
   .min-nav .nav-link,
@@ -2225,6 +2269,25 @@ td .money small {
   padding: 9px;
   background: var(--chip-grey);
   color: var(--chip-grey-ink);
+}
+/* The technical details under a crash: quiet, closed, and readable left-to-right like every other
+   line of code in the app. */
+.crash-detail {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.crash-detail summary {
+  cursor: pointer;
+}
+.crash-detail code {
+  display: block;
+  margin-top: 5px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--chip-grey);
+  font-size: 11px;
+  overflow-wrap: anywhere;
 }
 .dialog {
   color: var(--ink);
