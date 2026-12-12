@@ -23,13 +23,17 @@ DROP TABLE IF EXISTS leaves;
 DROP TABLE IF EXISTS payroll;
 DROP TABLE IF EXISTS employees;
 
--- The ledger rows the personnel documents posted, and the accounts they posted to. The `source` check
--- is replaced below, so the rows are removed first.
-DELETE FROM ledger WHERE source IN ('payroll', 'advance');
+-- The ledger rows the old payslips posted. The table they hung off is gone, so the rows are an
+-- amount with no paper behind it; the accounts those rows landed in stay, because a worker's account
+-- is what the new model keeps — it is the party's own page, with whatever history remains.
+DELETE FROM ledger WHERE source = 'payroll';
 
--- The accounts of the people those payslips and advances belonged to. Their documents are gone with
--- them, so the account is a name with no history.
-DELETE FROM kahta WHERE kind = 'S' AND owner_type = 'employee';
+-- An advance still stands: it is money a person has received, and it still points at that person's
+-- account. So the accounts are **not** deleted — an office that already paid advances has documents
+-- referring to them, and deleting the account would take the document with it. What goes is the link
+-- to the personnel file that no longer exists: the account is a party of the project, standing on
+-- its own, which is exactly what the accounts page reads.
+UPDATE kahta SET owner_type = NULL, owner_id = NULL WHERE owner_type = 'employee';
 
 -- 2. The account table itself. Three things change:
 --
