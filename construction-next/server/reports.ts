@@ -573,13 +573,13 @@ export async function contractLedger(
   const { start, end } = reportRange(q, calendar);
   // A contract is signed either with one of the office's own accounts (a contractor) or with a
   // buyer. The statement is the same paper in both cases, so both parties have to reach it: asking
-  // only for `party_type='kahta'` made every buyer contract answer 404.
+  // only for `party_type='kahta'` made every buyer contract answer 404. The side is now the name the
+  // contract itself carries, with the internal account as the fallback for a row saved before that.
   const [detail] = await sql.query(
     `SELECT c.id,c.doc_no,c.title,c.currency,c.party_type,
-       COALESCE(k.name,b.name) AS party
+       COALESCE(NULLIF(c.party_name,''),k.name) AS party
      FROM contracts c
      LEFT JOIN kahta k ON k.project_id=c.project_id AND k.id=c.account_id
-     LEFT JOIN customers b ON b.project_id=c.project_id AND b.id=c.customer_id
      WHERE c.project_id=$1 AND c.id=$2 AND c.archived_at IS NULL`,
     [p, contract],
   );
@@ -720,7 +720,7 @@ export async function setupProgress(sql: Sql, user: Actor, q: Row = {}) {
   // statements one after another anyway, and the dashboard paid eight round trips for six numbers.
   const [steps] = await sql.query<Record<string, number | boolean>>(
     `SELECT
-      (SELECT COUNT(*) FROM kahta WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL)::integer AS accounts,
+      (SELECT COUNT(*) FROM kahta WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL AND kind<>'P')::integer AS accounts,
       (SELECT COUNT(*) FROM receipts WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL)::integer AS receipts,
       (SELECT COUNT(*) FROM expenses WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL)::integer AS expenses,
       (SELECT COUNT(*) FROM employees WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL)::integer AS staff,
@@ -825,5 +825,108 @@ export async function accountLedger(sql: Sql, user: Actor, q: Row, rebuild: bool
     // The cursor is the row's date and id: two movements on one day are common, so the id keeps the
     // walk from skipping or repeating a row at a page boundary.
     next: rows.length > size && last ? `${last.entry_date}:${last.id}` : null,
+  };
+}
+
+/**
+ * The day book: one page per day, in date order, with the cash that came in, the cash that went out
+ * and the balance it left behind.
+ *
+ * This is the page an office actually keeps by hand — «روزنامچه» — and it is never written by hand
+ * here: every line is a movement the ledger already holds, made by a receipt, an approved expense, an
+ * advance, revenue handed to a sarafi or a currency deal. Writing it from the documents instead of
+ * from the ledger would be a second set of rules to keep in step; reading the ledger means the day's
+ * closing figure is by construction the balance the finance report and the account statements show.
+ *
+ * Two choices are deliberately visible on the page rather than hidden:
+ *
+ *   * it is one currency, because «the balance» of a book holding both afghanis and dollars is not a
+ *     number until the two are converted, and the office's rate changes daily;
+ *   * it is one account or all of them, because a cashier closes one drawer and a manager closes the
+ *     project. The account column is shown in both cases, so a merged page still says where each
+ *     line moved.
+ *
+ * A day with no movement is left out rather than printed as an empty ruled line.
+ */
+export async function cashBook(sql: Sql, user: Actor, q: Row, max = 5000): Promise<Row> {
+  const p = await projectAccess(sql, user, q.project);
+  const currency = q.currency === 'USD' ? 'USD' : 'AFN';
+  // The account is chosen from the project's own, and a chosen account of another project is refused
+  // instead of silently answered with this project's merged book.
+  const account = q.account ? id(q.account, 'حساب') : null;
+  if (account) {
+    const [own] = await sql.query('SELECT id FROM kahta WHERE id=$1 AND project_id=$2', [account, p]);
+    if (!own) fail(404, 'حساب یافت نشد.');
+  }
+  const { start, end } = reportRange(q);
+  // The period is asked as `$3`/`$4` and the account as `$5`, so both statements below can share the
+  // same argument list — binding a value twice wrote a statement whose parameter count and count of
+  // `$n` did not match, and the page answered with a 500 for every period.
+  const base = ['l.project_id=$1', 'l.currency=$2', "l.approval_status='approved'"];
+  // Each statement carries exactly the arguments it references: a prepared statement refuses a list
+  // with a parameter it never uses, which is what made every request a 500.
+  const openingArgs: unknown[] = [p, currency, start];
+  const lineArgs: unknown[] = [p, currency, end];
+  const accountClause = (args: unknown[]) => (account ? ` AND l.account_id=${bind(args, account)}` : '');
+  // What the book already held when the period opened. The opening figure is read from the ledger
+  // before `start` and not from the documents: a receipt whose entry date is the first of the month
+  // is part of the period, and everything earlier is the opening balance, whichever section made it.
+  const [opening] = await sql.query<{ balance: string }>(
+    `SELECT COALESCE(SUM(l.debit-l.credit),0) AS balance FROM ledger l
+      WHERE ${base.join(' AND ')}${accountClause(openingArgs)} AND l.entry_date<$3`,
+    openingArgs,
+  );
+  // The day's lines, oldest first, so the running balance grows down the page the way a day book is
+  // read. A day's own total is worked out below from its lines rather than by a second query.
+  const lines = await sql.query<Row>(
+    `SELECT l.id,l.entry_date,l.account_id,k.name AS account,l.source,l.source_id,l.doc_no,
+       COALESCE(l.description,'') AS description,l.debit,l.credit,(l.debit-l.credit) AS change
+     FROM ledger l JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id
+     WHERE ${base.join(' AND ')}${accountClause(lineArgs)} AND l.entry_date<=$3
+     ORDER BY l.entry_date,l.id LIMIT ${Number(max) + 1}`,
+    lineArgs,
+  );
+  // One page per day: the rows of a day, and the day's three figures. The running balance is carried
+  // across the days, so the last figure of a day is the first figure of the next one — which is the
+  // whole point of the book.
+  const days: Row[] = [];
+  let running = BigInt(opening?.balance ?? 0);
+  for (const line of lines.slice(0, max)) {
+    const change = BigInt(String(line.change ?? 0));
+    running += change;
+    let day = days.at(-1);
+    if (!day || day.date !== line.entry_date) {
+      day = { date: line.entry_date, debit: 0n, credit: 0n, rows: [] as Row[], balance: '0' };
+      days.push(day);
+    }
+    day.debit = BigInt(String(day.debit)) + BigInt(String(line.debit ?? 0));
+    day.credit = BigInt(String(day.credit)) + BigInt(String(line.credit ?? 0));
+    day.balance = running.toString();
+    (day.rows as Row[]).push({ ...line, balance: running.toString() });
+  }
+  // BigInt does not survive JSON, and these figures are read by the screen's money formatter, so each
+  // day is handed over as strings — the same shape the account statement already uses.
+  for (const day of days) {
+    day.debit = String(day.debit);
+    day.credit = String(day.credit);
+  }
+  const totals = days.reduce(
+    (sum, day) => ({
+      debit: sum.debit + BigInt(String(day.debit)),
+      credit: sum.credit + BigInt(String(day.credit)),
+    }),
+    { debit: 0n, credit: 0n },
+  );
+  return {
+    currency,
+    account,
+    start,
+    end,
+    opening: String(opening?.balance ?? 0),
+    closing: running.toString(),
+    debit: totals.debit.toString(),
+    credit: totals.credit.toString(),
+    days,
+    truncated: lines.length > max,
   };
 }

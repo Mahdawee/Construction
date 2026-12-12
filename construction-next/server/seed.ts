@@ -138,9 +138,8 @@ export async function fillSamples(sql: Sql, actor: number) {
     [pid],
   );
   const [cu] = await sql.query(
-    `WITH a AS (INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'U','U1','شرکت توسعهٔ آفتاب') RETURNING id)
-      INSERT INTO customers(project_id,kind,name,contact,account_id,created_by) SELECT $1,'company','شرکت توسعهٔ آفتاب','دفتر پروژه',id,$2 FROM a RETURNING id`,
-    [pid, user.id],
+    "INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'U','U1','شرکت توسعهٔ آفتاب') RETURNING id",
+    [pid],
   );
   // A machine is an account like every other party: `M1` holds its rent and its fuel.
   const [mach] = await sql.query(
@@ -154,8 +153,10 @@ export async function fillSamples(sql: Sql, actor: number) {
     `INSERT INTO contracts(project_id,title,doc_no,party_type,account_id,entry_date,amount,status,created_by) VALUES($1,'خاک‌برداری و تسطیح ساحه','CT-001','kahta',$2,$3,68000000,'active',$4) RETURNING id`,
     [pid, k1.id, offset(-92), user.id],
   );
+  // A buyer's contract names its side in words and points at that side's account, which is what the
+  // ledger needs; there is no buyer page to hold the name any more.
   await sql.query(
-    "INSERT INTO contracts(project_id,title,doc_no,party_type,customer_id,entry_date,amount,status,created_by) VALUES($1,'اعمار فاز اول پروژه','CT-002','customer',$2,$3,1200000000,'active',$4)",
+    "INSERT INTO contracts(project_id,title,doc_no,party_type,party_name,account_id,entry_date,amount,status,created_by) VALUES($1,'اعمار فاز اول پروژه','CT-002','customer','شرکت توسعهٔ آفتاب',$2,$3,1200000000,'active',$4)",
     [pid, cu.id, offset(-178), user.id],
   );
   await sql.query(
@@ -272,12 +273,11 @@ export async function fillSamples(sql: Sql, actor: number) {
     "INSERT INTO leaves(project_id,employee_id,start_date,end_date,days,kind,status,reason,created_by) VALUES($1,$2,$3,$3,1,'annual','pending','مرخصی شخصی',$4)",
     [pid, emp.id, offset(4), user.id],
   );
-  // Every account made above is tied to its record, so a later save of that machine, worker, buyer
-  // or contractor reuses the same account instead of opening a second one.
+  // Every account made above is tied to its record, so a later save of that machine, worker or
+  // contractor reuses the same account instead of opening a second one.
   for (const [table, type, code] of [
     ['machinery', 'machine', 'M1'],
     ['employees', 'employee', 'S1'],
-    ['customers', 'customer', 'U1'],
     ['contracts', 'contract', 'C1'],
   ] as const)
     await sql.query(
@@ -451,14 +451,12 @@ async function fillMoreSamples(
     ['individual', 'عبدالواحد', 'مصالح متفرقه'],
     ['company', 'شرکت سمنت غوری', 'سمنت'],
   ];
-  for (const [i, [kind, name, contact]] of buyers.entries()) {
+  for (const [i, [, name]] of buyers.entries()) {
     const [row] = await sql.query<{ id: number }>(
-      `WITH a AS (INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'U',$2,$3) RETURNING id)
-       INSERT INTO customers(project_id,kind,name,contact,account_id,created_by)
-       SELECT $4,$5,$3,$6,id,$7 FROM a RETURNING id`,
-      [ctx.pid, `U${20 + i}`, name, ctx.pid, kind, contact, user.id],
+      "INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'U',$2,$3) RETURNING id",
+      [ctx.pid, `U${20 + i}`, name],
     );
-    if (!row) throw new Error('مشتری نمونه ساخته نشد.');
+    if (!row) throw new Error('طرف قرارداد نمونه ساخته نشد.');
   }
   await sql.query(
     `INSERT INTO contracts(project_id,title,doc_no,party_type,account_id,entry_date,amount,status,created_by) VALUES
@@ -899,7 +897,6 @@ const SAMPLE_TABLES = [
   'advances',
   'expenses',
   'receipts',
-  'customers',
   'machinery',
   'employees',
   'kahta',

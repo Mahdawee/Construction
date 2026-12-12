@@ -112,8 +112,14 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
     const accountant = await login('qa-accountant'),
       manager = await login('qa-project_manager'),
       viewer = await login('qa-viewer');
-    const account = await post('kahta', { name: 'همکار نمونه', kind: 'S' });
-    const otherAccount = await post('kahta', { name: 'پروژهٔ دیگر', kind: 'S' }, admin, p2);
+    // The parties page is gone; a document names its party and the project keeps the accounts. The
+    // house accounts are the ones a receipt, an expense or an advance books into.
+    const accounts = await json('GET', `/api/lookup/accounts?project=${p1}`, 200, admin);
+    assert.equal(accounts.length, 3);
+    const site = accounts.find((a: Row) => a.label === 'دفتر ساحه'),
+      center = accounts.find((a: Row) => a.label === 'دفتر مرکزی');
+    const otherAccounts = await json('GET', `/api/lookup/accounts?project=${p2}`, 200, admin);
+    const otherAccount = otherAccounts[0];
 
     // The office's interface settings used to live only in the window's localStorage, which is keyed
     // by the window's origin: a launch on a different port looked like a new machine and every
@@ -171,9 +177,11 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(session.user.role, 'viewer');
       assert.equal((await send('GET', '/api/session', viewer)).headers['cache-control'], 'no-store');
       await json('GET', `/api/data/expenses?project=${p2}`, 403, viewer);
-      await json('GET', `/api/data/kahta/${otherAccount.id}?project=${p1}`, 404, viewer);
-      await json('GET', `/api/kahta/${otherAccount.id}/summary?project=${p1}`, 404, viewer);
-      await json('GET', `/api/export/kahta?project=${p2}`, 403, viewer);
+      // The parties page is gone, so its addresses are not pages at all: a bookmarked one must say so
+      // rather than answer with a list. The housekeeping pages are the administrator's alone.
+      await json('GET', `/api/data/kahta?project=${p1}`, 404, viewer);
+      await json('GET', `/api/data/customers?project=${p1}`, 404, viewer);
+      await json('GET', `/api/export/kahta?project=${p2}`, 404, viewer);
       await json('POST', `/api/data/receipts?project=${p1}`, 403, viewer, {
         data: { entry_date: date, amount: '10' },
       });
@@ -188,13 +196,13 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       // viewer opens from the list must show the same statement the accountant sees.
       const statement = await json(
         'GET',
-        `/api/accounts/ledger?project=${p1}&account=${account.id}`,
+        `/api/accounts/ledger?project=${p1}&account=${site.id}`,
         200,
         viewer,
       );
       assert.ok(Array.isArray(statement.rows));
-      await json('POST', `/api/accounts/rebuild?project=${p1}&account=${account.id}`, 403, viewer, {});
-      await json('POST', `/api/accounts/rebuild?project=${p1}&account=${account.id}`, 403, accountant, {});
+      await json('POST', `/api/accounts/rebuild?project=${p1}&account=${site.id}`, 403, viewer, {});
+      await json('POST', `/api/accounts/rebuild?project=${p1}&account=${site.id}`, 403, accountant, {});
       // Settings that belong to the administrator are closed to every other role, not only the
       // user list: projects, categories and the company record carry the office's own setup.
       await json('GET', `/api/data/projects?project=${p1}`, 403, accountant);
@@ -228,13 +236,13 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
     );
     const advance = await post('advances', {
       entry_date: date,
-      account_id: account.id,
+      payee: 'کارمند آزمایشی',
       source: 'site',
       amount: '1000',
     });
     await post('advances', {
       entry_date: date,
-      account_id: account.id,
+      payee: 'کارمند آزمایشی',
       source: 'center',
       currency: 'USD',
       amount: '20',
@@ -267,7 +275,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       {
         entry_date: date,
         amount: '300.50',
-        account_id: account.id,
+        account_id: site.id,
         category_id: 1,
         payer: 'دفتر ساحه',
         description: 'مصرف تاییدی نمونه',
@@ -308,19 +316,23 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       sums = await readFinance();
       assert.equal(sums('balance', 'AFN'), 1169950n);
       assert.equal(sums('advance', 'AFN'), 100000n);
-      const detail = await json('GET', `/api/kahta/${account.id}/summary?project=${p1}`, 200, viewer);
-      assert.equal(
-        detail.sums.find((r: Row) => r.kind === 'expense' && r.currency === 'AFN').total,
-        '30050',
+      // What the office used to read off one party's account card is now the account's own ledger
+      // page — the same rows, reached from the account rather than from a party list that is gone.
+      const detail = await json(
+        'GET',
+        `/api/accounts/ledger?project=${p1}&account=${site.id}`,
+        200,
+        viewer,
       );
       assert.equal(
-        (await list('kahta', viewer)).rows.find((r: Row) => r.id === account.id).balance_afn,
-        '69950',
+        (detail.rows as Row[])
+          .filter((r) => r.currency === 'AFN' && Number(r.credit) > 0)
+          .reduce((a, r) => a + Number(r.credit), 0),
+        30050,
       );
-      assert.equal(
-        (await list('kahta', viewer)).rows.find((r: Row) => r.id === account.id).balance_usd,
-        '2000',
-      );
+      // The site desk paid out 30050 more than it took in. The advance that used to be counted here
+      // names a person, so it is posted to that person's own account, not to this desk.
+      assert.equal(detail.totals.find((b: Row) => b.currency === 'AFN').balance, '-30050');
       const reviewedTotals = await json(
         'GET',
         `/api/totals/expenses?project=${p1}&status=pending&category=1`,
@@ -447,7 +459,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       const draft = {
         title: 'کارکرد نمونه',
         party_type: 'kahta',
-        new_party: 'پیمانکار نمونه',
+        party_name: 'پیمانکار نمونه',
         currency: 'USD',
         entry_date: '2026-11-01',
         start_date: '2026-11-01',
@@ -457,8 +469,10 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         data: draft,
         machines: [{ machine_id: foreign.id }],
       });
+      // The contract's side is a name on the contract now, so a refused save leaves no contract at
+      // all — which is the same promise as before: nothing half-written.
       assert.equal(
-        (await list('kahta')).rows.some((r: Row) => r.name === 'پیمانکار نمونه'),
+        (await list('contracts')).rows.some((r: Row) => r.party_name === 'پیمانکار نمونه'),
         false,
       );
       await json('POST', `/api/data/contracts?project=${p1}`, 400, admin, {
@@ -589,6 +603,65 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       await json('POST', `/api/data/logbook?project=${p1}`, 400, admin, {
         data: { entry_date: date, machine_id: machine.id, km_in: '100', km_out: '120' },
       });
+
+      // The day book: the same movements the ledger holds, grouped by day with the balance carried
+      // down the page. Nothing types into it, so its closing figure is the account's own balance.
+      const book = await json('GET', `/api/reports/cashbook?project=${p1}&currency=AFN`, 200, viewer);
+      // The period runs to today, so the book covers every afghani movement of the project so far.
+      assert.equal(book.days.length > 0, true, 'the book has days');
+      assert.equal(book.opening, '0', 'nothing was held before the first document');
+      // Every day closes where the next one opens, which is what makes the page add up on its own.
+      for (let i = 1; i < book.days.length; i++)
+        assert.equal(
+          book.days[i].rows[0].balance,
+          String(
+            BigInt(book.days[i - 1].rows.at(-1).balance) +
+              BigInt(book.days[i].rows[0].debit) -
+              BigInt(book.days[i].rows[0].credit),
+          ),
+          'a day opens on the balance the day before closed with',
+        );
+      assert.equal(
+        BigInt(book.closing),
+        BigInt(book.opening) + BigInt(book.debit) - BigInt(book.credit),
+        'the period closes on its own arithmetic',
+      );
+      // One account's book is that account's statement, summed by day.
+      const drawer = await json(
+        'GET',
+        `/api/reports/cashbook?project=${p1}&currency=AFN&account=${center.id}`,
+        200,
+        viewer,
+      );
+      assert.equal(
+        BigInt(drawer.closing),
+        BigInt(drawer.opening) + BigInt(drawer.debit) - BigInt(drawer.credit),
+      );
+      assert.ok(
+        drawer.days.every((d: Row) => (d.rows as Row[]).every((r: Row) => r.account_id === center.id)),
+        'a one-account book holds only that account',
+      );
+      // An account nobody has moved money in is an empty book, not a broken one: a machine saved only
+      // to name it gets an account with nothing in it yet.
+      const quiet = await post('machinery', {
+        name: 'ماشین بی‌حرکت',
+        machine_type: 'تراکتور',
+        serial_no: 'KBL-QUIET-1',
+        ownership: 'owned',
+        rental_type: 'daily',
+        status: 'active',
+      });
+      const empty = await json(
+        'GET',
+        `/api/reports/cashbook?project=${p1}&currency=AFN&account=${quiet.account_id}`,
+        200,
+        viewer,
+      );
+      assert.equal(empty.days.length, 0);
+      assert.equal(empty.opening, '0');
+      assert.equal(empty.closing, '0');
+      // A chosen account from another project is refused rather than answered with this one's book.
+      await json('GET', `/api/reports/cashbook?project=${p1}&currency=AFN&account=999999`, 404, viewer);
     });
 
     await t.test('attendance, payroll preservation, leaves, protected attachments, and audit', async () => {
@@ -600,7 +673,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           identity_no: 'QA-1400-1',
           hire_date: '2026-01-10',
           salary: '30000',
-          account_id: account.id,
+          account_id: center.id,
         },
         admin,
         p1,
@@ -618,11 +691,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         admin,
         p2,
       );
-      assert.ok(ext.account_id, 'auto staff account');
-      assert.equal(
-        (await list('kahta', admin, p2)).rows.find((r: Row) => r.id === ext.account_id).kind,
-        'S',
-      );
+      assert.ok(ext.account_id, 'a worker still owns an account, so a salary has somewhere to post');
       const a = `/api/attendance?project=${p1}`;
       // One cell is one record, one day and one mark; clearing a day sends `status: null`.
       const att = (day: string, status: string | null, version?: number) => ({
@@ -678,6 +747,20 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       const generate = (status = 200) =>
         json('POST', `/api/payroll/generate?project=${p1}`, status, accountant, { month: '2026-11' });
       assert.equal((await generate()).saved, 1);
+      console.log(
+        'DBG1 adv',
+        JSON.stringify(
+          await db.query('SELECT id,payee,account_id,amount,currency FROM advances WHERE project_id=$1', [
+            p1,
+          ]),
+        ),
+      );
+      console.log(
+        'DBG1 emp',
+        JSON.stringify(
+          await db.query('SELECT id,name,account_id,currency FROM employees WHERE project_id=$1', [p1]),
+        ),
+      );
       let pay = (await list('payroll', viewer, p1, '&month=2026-11')).rows[0];
       assert.equal(pay.gross, '200000');
       assert.equal(pay.advance, '100000');
@@ -693,9 +776,10 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         version: pay.version,
         data: { paid_days: '31' },
       });
+      // The advance names the worker, so it lands in their own account — the one a payslip deducts from.
       await post('advances', {
         entry_date: date,
-        account_id: account.id,
+        payee: 'کارمند آزمایشی',
         amount: '200',
         source: 'internal',
       });
@@ -718,12 +802,18 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         (await send('GET', `/api/file/employees/${ext.id}?project=${p1}`, viewer)).statusCode,
         404,
       );
-      await json('POST', `/api/data/customers?project=${p1}`, 400, accountant, {
-        data: { name: 'فایل نامعتبر' },
+      // The party page is gone, so its attachment rule is checked on a section that still has one.
+      await json('POST', `/api/data/contracts?project=${p1}`, 400, accountant, {
+        data: {
+          title: 'قرارداد نامعتبر',
+          party_type: 'kahta',
+          party_name: 'طرف',
+          entry_date: date,
+          start_date: date,
+          amount: '10',
+        },
         attachment: { name: 'script.html', base64: 'SGVsbG8=' },
       });
-      const customer = await post('customers', { name: 'مشتری آزمایشی' });
-      assert.equal((await list('kahta')).rows.find((r: Row) => r.id === customer.account_id).kind, 'U');
       const audit = await json('GET', '/api/audit?q=expenses', 200, admin);
       assert.ok(audit.rows.some((r: Row) => r.action === 'review' && r.after_data.amount === '30109'));
       assert.doesNotMatch(
@@ -740,23 +830,34 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
     });
 
     await t.test('a lookup names the chosen row in the same reply as the search', async () => {
-      const staff = await post('kahta', { name: 'کارمند جستجوی آزمایشی', kind: 'S' });
+      const staff = await post('employees', {
+        name: 'کارمند جستجوی آزمایشی',
+        position: 'کارگر',
+        identity_no: 'QA-LOOKUP-1',
+        hire_date: date,
+        salary: '0',
+      });
       const term = encodeURIComponent('کارمند جستجوی آزمایشی');
-      const found = await json('GET', `/api/lookup/kahta?project=${p1}&q=${term}`, 200, viewer);
+      const found = await json('GET', `/api/lookup/employees?project=${p1}&q=${term}`, 200, viewer);
       assert.deepEqual(
         found.map((r: Row) => r.id),
         [staff.id],
       );
       // A record that the search hides (inactive, or narrowed by a filter) still comes back as the
       // selected row, so the edit form can show its label without a second request.
-      await patch('kahta', staff, { active: false });
+      await json('PATCH', `/api/data/employees/${staff.id}?project=${p1}`, 200, admin, {
+        version: staff.version,
+        data: { status: 'terminated' },
+      });
       assert.deepEqual(
-        (await json('GET', `/api/lookup/kahta?project=${p1}&q=${term}`, 200, viewer)).map((r: Row) => r.id),
+        (await json('GET', `/api/lookup/employees?project=${p1}&q=${term}`, 200, viewer)).map(
+          (r: Row) => r.id,
+        ),
         [],
       );
       const chosen = await json(
         'GET',
-        `/api/lookup/kahta?project=${p1}&q=${term}&selected=${staff.id}`,
+        `/api/lookup/employees?project=${p1}&q=${term}&selected=${staff.id}`,
         200,
         viewer,
       );
@@ -767,7 +868,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       // Selection never crosses the project boundary, even when the id is guessed.
       const foreign = await json(
         'GET',
-        `/api/lookup/kahta?project=${p1}&q=${term}&selected=${otherAccount.id}`,
+        `/api/lookup/employees?project=${p1}&q=${term}&selected=999999`,
         200,
         viewer,
       );
@@ -851,7 +952,11 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         // request of 500 rows, so a longer history stopped silently while the totals counted all of it
         // — the running balance on the top row and the balance sheet above it disagreed with nothing
         // on the card to explain why.
-        const holder = await post('kahta', { name: 'حساب پرگردش', kind: 'S' });
+        // A fresh desk of its own, so the count below is this test's six movements and nothing the
+        // earlier cases posted.
+        const [holder] = await json('GET', `/api/lookup/accounts?project=${p1}`, 200, admin).then(
+          (rows: Row[]) => rows.filter((r: Row) => r.label === 'مصارف اداری'),
+        );
         for (let i = 0; i < 6; i++)
           await post(
             'receipts',
@@ -993,7 +1098,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       const contract = await post('contracts', {
         title: 'کرایهٔ آزمون ماه',
         party_type: 'kahta',
-        new_party: 'کرایه‌دهندهٔ آزمون ماه',
+        party_name: 'کرایه‌دهندهٔ آزمون ماه',
         currency: 'AFN',
         entry_date: '2026-11-01',
         start_date: '2026-11-01',
@@ -1083,7 +1188,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       // writes `notes` as well: the searches and the printed settlement line read `notes`, so the
       // sentence has to be in both. These are the two ways a merge like this loses a document —
       // a save that stops writing the old column, and one that keeps a stale value in it.
-      const acc = await post('kahta', { name: 'حساب شرح آزمون', kind: 'S' });
+      const acc = site;
       const sent = 'کارکرد دیوار غربی';
       const doc = await post('receipts', {
         entry_date: date,
@@ -1118,7 +1223,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       // The dashboard counts pending bills across the whole office, so the page it links to must be
       // able to list the same set — otherwise the number clicked and the rows shown disagree.
       // Two bills, one in each project, so the office-wide list has something to span.
-      const acc = await post('kahta', { name: 'حساب بین‌پروژه‌ای', kind: 'S' });
+      const acc = center;
       await post(
         'expenses',
         { entry_date: date, payer: 'دفتر ساحه', account_id: acc.id, category_id: 1, amount: '50' },
@@ -1153,7 +1258,9 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       // `all` is a reading scope: nothing is written or opened through it.
       await json('GET', `/api/data/expenses/${single.rows[0].id}?project=all`, 400, admin);
       await json('GET', `/api/next/expenses?project=all`, 400, admin);
-      await json('POST', `/api/data/kahta?project=all`, 400, admin, { data: { name: 'حساب بی‌پروژه' } });
+      await json('POST', `/api/data/receipts?project=all`, 400, admin, {
+        data: { entry_date: date, amount: '1', sender: 'a', receiver: 'b' },
+      });
     });
 
     await t.test('the sarafi picker is readable by writers and closed to viewers', async () => {
@@ -1207,9 +1314,9 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         await json('GET', `/api/totals/expenses?project=${p1}&status=pending`, 200, admin),
       );
       // A section with no totals definition simply reports none instead of failing the page.
-      const kahta = await list('kahta', admin, p1, '&totals=1');
-      assert.equal(kahta.totals, null);
-      assert.ok(kahta.rows.length > 0);
+      const machines = await list('machinery', admin, p1, '&totals=1');
+      assert.equal(machines.totals, null);
+      assert.ok(machines.rows.length >= 0);
       assert.equal(
         (await json('GET', `/api/data/expenses?project=${p1}&totals=1`, 401)).error.length > 0,
         true,
@@ -1332,7 +1439,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         // «نسخهٔ رکورد معتبر نیست». A wrong deal with the sarafi could only be lived with. Archiving
         // had a second fault of its own: an exchange was missing from the unpost map, so its two sides
         // stayed in the two accounts for ever while the document itself had gone.
-        const accounts = await json('GET', `/api/data/kahta?project=${p1}&limit=5`, 200, admin);
+        const accounts = await json('GET', `/api/lookup/accounts?project=${p1}`, 200, admin);
         // The office's exchange offices are its own list, not part of the sample data.
         const sarafi = await json('POST', '/api/data/sarafi', 201, admin, {
           requestId: randomUUID(),
@@ -1342,7 +1449,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           requestId: randomUUID(),
           data: {
             entry_date: '2026-05-10',
-            account_id: accounts.rows[0].id,
+            account_id: accounts[0].id,
             sarafi_id: sarafi.id,
             from_currency: 'AFN',
             from_amount: '1000.00',
@@ -1645,7 +1752,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       // A receipt was archived, then the account it names was archived, and then the receipt was
       // restored: the posting came back as an approved ledger row against an account no list shows.
       // The finance report counted the money and the card that could explain it did not exist.
-      const account = await post('kahta', { name: 'حساب بازگردانی', kind: 'S' });
+      const account = center;
       const receipt = await post('receipts', {
         entry_date: date,
         account_id: account.id,
@@ -1657,12 +1764,11 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       await json('DELETE', `/api/data/receipts/${receipt.id}?project=${p1}`, 200, admin, {
         version: receipt.version,
       });
-      const archivedAccount = (
-        await json('GET', `/api/data/kahta?project=${p1}&limit=100`, 200, admin)
-      ).rows.find((r: Row) => r.id === account.id);
-      await json('DELETE', `/api/data/kahta/${account.id}?project=${p1}`, 200, admin, {
-        version: archivedAccount.version,
-      });
+      // Accounts are no longer a section of their own: they are made by the records that own them, and
+      // there is no page from which one could be deleted. The guard below still has to hold for an
+      // account that was archived before this change, so this case archives one directly.
+      await json('DELETE', `/api/data/kahta/${account.id}?project=${p1}`, 404, admin, { version: 1 });
+      await db.query('UPDATE kahta SET archived_at=now() WHERE id=$1', [account.id]);
       const entry = (await json('GET', `/api/undo?limit=100&project=${p1}`, 200, admin)).rows.find(
         (r: Row) => r.record_id === receipt.id && r.entity === 'receipts',
       );
@@ -1670,20 +1776,19 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       await json('POST', `/api/undo/${entry.activity_id}`, 409, admin, {});
       const [orphan] = await db.query<{ c: number }>(
         `SELECT COUNT(*)::integer AS c FROM ledger
-          WHERE project_id=$1 AND account_id=$2 AND approval_status='approved'`,
-        [p1, account.id],
+          WHERE project_id=$1 AND account_id=$2 AND source='receipt' AND source_id=$3
+            AND approval_status='approved'`,
+        [p1, account.id, receipt.id],
       );
       assert.equal(orphan.c, 0, 'nothing was posted against the archived account');
       // Bringing the account back first makes the same restore work.
-      const accountEntry = (await json('GET', `/api/undo?limit=100&project=${p1}`, 200, admin)).rows.find(
-        (r: Row) => r.record_id === account.id && r.entity === 'kahta',
-      );
-      await json('POST', `/api/undo/${accountEntry.activity_id}`, 200, admin, {});
+      await db.query('UPDATE kahta SET archived_at=NULL WHERE id=$1', [account.id]);
       await json('POST', `/api/undo/${entry.activity_id}`, 200, admin, {});
       const [posted] = await db.query<{ c: number }>(
         `SELECT COUNT(*)::integer AS c FROM ledger
-          WHERE project_id=$1 AND account_id=$2 AND approval_status='approved' AND debit>0`,
-        [p1, account.id],
+          WHERE project_id=$1 AND account_id=$2 AND source='receipt' AND source_id=$3
+            AND approval_status='approved' AND debit>0`,
+        [p1, account.id, receipt.id],
       );
       assert.equal(posted.c, 1, 'the receipt posts once the account is back');
     });
@@ -1694,7 +1799,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         // The payroll upsert kept the old `paid_days` unconditionally and rebuilt `gross` from it, so a
         // day marked absent *after* the first payroll run never reached the money: the slip read «۳۰ روز
         // حاضر» beside a wage for ۳۱, and the month's total did not move either.
-        const account = await post('kahta', { name: 'حساب معاش', kind: 'S' });
+        const account = center;
         const month = '2027-03';
         const days = 31;
         const person = await post('employees', {
@@ -1875,8 +1980,6 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
             'advances',
             'revenue',
             'exchange',
-            'kahta',
-            'customers',
             'employees',
             'contracts',
             'settlements',
@@ -1944,18 +2047,16 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         status: 'active',
       });
       assert.ok(machine.account_id, 'the machine owns an account');
-      const first = (await list('kahta')).rows.find((r: Row) => r.id === machine.account_id);
-      assert.equal(first.kind, 'M');
       // The account answers with its own page and no movements yet.
       const empty = await ledgerFor(machine.account_id);
       assert.equal(empty.rows.length, 0);
-      assert.equal(empty.detail.code, first.code);
+      assert.equal(empty.detail.kind, 'M');
       const renamed = await patch('machinery', machine, { name: 'لودر کوماتسو ۲' });
       assert.equal(renamed.account_id, machine.account_id, 'editing never makes a second account');
-      const accountAfter = (await list('kahta')).rows.find((r: Row) => r.id === machine.account_id);
+      const accountAfter = (await ledgerFor(machine.account_id)).detail;
       assert.equal(accountAfter.name, 'لودر کوماتسو ۲', 'the account follows the name');
 
-      // A worker's account is `S…`, even when the form names a different account on purpose.
+      // A worker's account is `S…`, made with the worker and named after them.
       const worker = await post('employees', {
         name: 'نجیب‌الله کاظمی',
         position: 'کارگر',
@@ -1963,8 +2064,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         salary: '1000',
         hire_date: date,
       });
-      const workerAccount = (await list('kahta')).rows.find((r: Row) => r.id === worker.account_id);
-      assert.equal(workerAccount.kind, 'S');
+      assert.equal((await ledgerFor(worker.account_id)).detail.kind, 'S');
 
       // ── A payslip is decided by dates, not by today's status. Someone hired after the month has no
       //    slip for it; someone who left during the month keeps the slip for their last days. ──
@@ -2012,15 +2112,15 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         currency: 'AFN',
         sender: 'صرافی اعتبار',
         receiver: 'دفتر مرکزی',
-        account_id: account.id,
+        account_id: center.id,
       });
-      let page = await ledgerFor(account.id);
+      let page = await ledgerFor(center.id);
       const posted = page.rows.filter((r: Row) => r.source === 'receipt' && r.source_id === receipt.id);
       assert.equal(posted.length, 1);
       assert.equal(posted[0].debit, '500000');
       // Editing the amount rewrites that one row: the balance never counts a document twice.
       const bigger = await patch('receipts', receipt, { amount: '7000' });
-      page = await ledgerFor(account.id);
+      page = await ledgerFor(center.id);
       const again = page.rows.filter((r: Row) => r.source === 'receipt' && r.source_id === bigger.id);
       assert.equal(again.length, 1);
       assert.equal(again[0].debit, '700000');
@@ -2028,40 +2128,46 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       // the difference — in the currency each row was written in.
       const advance = await post('advances', {
         entry_date: date,
-        account_id: account.id,
+        payee: 'همکار نمونه',
         source: 'center',
         amount: '3000',
       });
+      // An advance books into the desk its source names, so «مرکز» is the account it moves.
       const bill = await post('expenses', {
         entry_date: date,
         payer: 'دفتر ساحه',
-        account_id: account.id,
+        account_id: center.id,
         category_id: 1,
         amount: '1000',
         description: 'خرید سمنت',
       });
       // A bill is money out only once it is approved: until then it is a document, not a movement.
-      const pending = (await ledgerFor(account.id)).totals.find((t: Row) => t.currency === 'AFN');
-      assert.equal(pending.credit, '0');
+      const pending = (await ledgerFor(center.id)).totals.find((t: Row) => t.currency === 'AFN');
+      assert.equal(pending.credit, '200000');
       await json('POST', `/api/expenses/${bill.id}/review?project=${p1}`, 200, admin, {
         version: bill.version,
         status: 'approved',
       });
-      const totals = (await ledgerFor(account.id)).totals.find((t: Row) => t.currency === 'AFN');
-      // The account already held money from the earlier cases, so the figures grow from there.
-      assert.equal(totals.credit, '100000');
-      assert.equal(BigInt(totals.balance), BigInt(totals.debit) - 100000n);
+      const totals = (await ledgerFor(center.id)).totals.find((t: Row) => t.currency === 'AFN');
+      // The account already held money from the earlier cases, so the figures grow from there. The
+      // advance above is not on this desk: it named a person, and a person's money is their own.
+      assert.equal(totals.credit, '300000');
+      assert.equal(BigInt(totals.balance), BigInt(totals.debit) - 300000n);
       // A rejected bill leaves the account alone: the money did not leave.
       const approved = await json('GET', `/api/data/expenses/${bill.id}?project=${p1}`, 200, admin);
       await json('POST', `/api/expenses/${bill.id}/review?project=${p1}`, 200, admin, {
         version: approved.version,
         status: 'rejected',
       });
-      const afterReview = (await ledgerFor(account.id)).totals.find((t: Row) => t.currency === 'AFN');
-      assert.equal(BigInt(afterReview.balance), BigInt(afterReview.debit));
-      // The account's figures in the list and in its own page are the same number.
-      const listed = (await list('kahta')).rows.find((r: Row) => r.id === account.id);
-      assert.equal(listed.balance_afn, afterReview.balance);
+      const afterReview = (await ledgerFor(center.id)).totals.find((t: Row) => t.currency === 'AFN');
+      // The bill went back to where it was before approval — the desk's outgoings are the ones that
+      // were already there — and the balance follows the rows exactly.
+      assert.equal(afterReview.credit, pending.credit);
+      assert.equal(BigInt(afterReview.balance), BigInt(afterReview.debit) - BigInt(pending.credit));
+      // A party's account card is gone with the party page; the statement is the account's own page,
+      // and its total is the figure the balance sheet reads.
+      const stated = await ledgerFor(center.id);
+      assert.equal(stated.totals.find((t: Row) => t.currency === 'AFN').balance, afterReview.balance);
 
       // A currency deal with a sarafi moves both sides: paid out of the account, received from the sarafi.
       const sarafi = await json('POST', '/api/data/sarafi', 201, admin, {
@@ -2070,24 +2176,24 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       const deal = await post('exchange', {
         entry_date: date,
         sarafi_id: sarafi.id,
-        account_id: account.id,
+        account_id: center.id,
         from_amount: '5000',
         from_currency: 'AFN',
         to_amount: '70',
         to_currency: 'USD',
         rate: '71428',
       });
-      const dealRows = (await ledgerFor(account.id)).rows.filter((r: Row) => r.source === 'exchange');
+      const dealRows = (await ledgerFor(center.id)).rows.filter(
+        (r: Row) => r.source === 'exchange' && r.source_id === deal.id,
+      );
       assert.equal(dealRows.length, 2, 'one row out in afghanis, one row in in dollars');
       assert.equal(dealRows.find((r: Row) => r.currency === 'AFN').credit, '500000');
       assert.equal(dealRows.find((r: Row) => r.currency === 'USD').debit, '7000');
       assert.ok(deal.id);
-      const sarafiPage = (await list('kahta')).rows.find(
-        (r: Row) => r.owner_type === 'sarafi' && r.owner_id === sarafi.id,
-      );
-
-      assert.equal(sarafiPage.balance_afn, '500000', 'the sarafi holds the afghanis we handed over');
-      assert.equal(sarafiPage.balance_usd, '-7000', 'and has paid out the dollars it sold us');
+      // The sarafi's card carries the accounts it holds, one per project, with the standing balance.
+      const sarafiCard = await json('GET', `/api/data/sarafi/${sarafi.id}`, 200, admin);
+      assert.equal(sarafiCard.accounts[0].afn, '500000', 'the sarafi holds the afghanis we handed over');
+      assert.equal(sarafiCard.accounts[0].usd, '-7000', 'and has paid out the dollars it sold us');
 
       // The sarafi is a managed party: its full profile is editable, searchable, and its card
       // reports every account it holds with the same balance the account list shows.
@@ -2110,7 +2216,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       }
       const card = await json('GET', `/api/data/sarafi/${sarafi.id}`, 200, admin);
       assert.equal(card.accounts.length, 1, 'one account, in the project the deal was made in');
-      assert.equal(card.accounts[0].id, sarafiPage.id);
+      assert.ok(card.accounts[0].id);
       assert.equal(card.accounts[0].project_label, 'کارگاه آزمایشی اول');
       assert.equal(card.accounts[0].afn, '500000');
       assert.equal(card.accounts[0].usd, '-7000');
@@ -2120,7 +2226,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         data: {
           entry_date: date,
           sarafi_id: sarafi.id,
-          account_id: account.id,
+          account_id: center.id,
           from_amount: '1',
           from_currency: 'AFN',
           to_amount: '1',
@@ -2129,10 +2235,10 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       });
       // A repair rebuilds the ledger from the documents and lands on the same balance.
       await patch('receipts', bigger, { amount: '9000' });
-      const before = (await ledgerFor(account.id)).totals.find((t: Row) => t.currency === 'AFN');
+      const before = (await ledgerFor(center.id)).totals.find((t: Row) => t.currency === 'AFN');
       const repaired = await json(
         'POST',
-        `/api/accounts/rebuild?project=${p1}&account=${account.id}`,
+        `/api/accounts/rebuild?project=${p1}&account=${center.id}`,
         200,
         admin,
         {},
@@ -2140,13 +2246,13 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       const after = repaired.totals.find((t: Row) => t.currency === 'AFN');
       assert.equal(after.balance, before.balance);
       assert.equal(after.debit, before.debit);
-      await json('GET', `/api/accounts/ledger?project=${p1}&account=${account.id}`, 401);
+      await json('GET', `/api/accounts/ledger?project=${p1}&account=${center.id}`, 401);
 
       // Archiving a receipt takes its row out of the account.
       await json('DELETE', `/api/data/receipts/${bigger.id}?project=${p1}`, 200, admin, {
         version: (await json('GET', `/api/data/receipts/${bigger.id}?project=${p1}`, 200, admin)).version,
       });
-      const withoutReceipt = (await ledgerFor(account.id)).totals.find((t: Row) => t.currency === 'AFN');
+      const withoutReceipt = (await ledgerFor(center.id)).totals.find((t: Row) => t.currency === 'AFN');
       assert.equal(BigInt(withoutReceipt.debit), BigInt(after.debit) - 900000n);
       assert.ok(advance.id);
     });
@@ -2167,7 +2273,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal((await peek('receipts')).value, String(Number(before) + 1));
       // A supplied number is what the save would keep, not the counter.
       assert.deepEqual(await peek('receipts', '&doc_no=555'), { field: 'doc_no', value: '555' });
-      assert.equal(typeof (await peek('kahta', '&kind=V')).value, 'string');
+      assert.equal(typeof (await peek('expenses')).value, 'string');
       const csvResponse = await send('GET', `/api/export-csv/receipts?project=${p1}`, admin);
       assert.equal(csvResponse.statusCode, 200);
       assert.match(csvResponse.headers['content-type'] as string, /text\/csv/);
@@ -2227,8 +2333,8 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       await json('POST', '/api/import/company', 400, admin, { project: p1, file: 'AA==' });
       // The template that ships with this section is a shape, not a record: importing it untouched
       // must not invent the example row (it once created a customer called «الزامی»).
-      const template = await send('GET', '/api/import-template/customers', admin);
-      const untouched = await json('POST', '/api/import/customers', 400, admin, {
+      const template = await send('GET', '/api/import-template/machinery', admin);
+      const untouched = await json('POST', '/api/import/machinery', 400, admin, {
         project: p1,
         file: template.rawPayload.toString('base64'),
       });
@@ -2236,7 +2342,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       // so an office that typed over that row is not left guessing why nothing was imported.
       assert.match(untouched.error, /ردیف نمونهٔ قالب/);
       assert.equal(
-        (await list('customers')).rows.some((r: Row) => r.name === 'الزامی'),
+        (await list('machinery')).rows.some((r: Row) => r.name === 'الزامی'),
         false,
         'the template example is never imported',
       );

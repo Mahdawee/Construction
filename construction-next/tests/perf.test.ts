@@ -42,7 +42,7 @@ test('a page load does not need more than one request per screen', { timeout: 60
     // A listing: the page and its currency totals in one reply.
     assert.equal(await counts([`/api/data/receipts?project=${project}&totals=1`]), 1);
     // A reference picker: the search list and the chosen row in one reply.
-    assert.equal(await counts([`/api/lookup/kahta?project=${project}&selected=1`]), 1);
+    assert.equal(await counts([`/api/lookup/accounts?project=${project}&selected=1`]), 1);
   } finally {
     await app.close();
     await db.close();

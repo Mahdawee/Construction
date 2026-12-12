@@ -79,11 +79,13 @@ import {
   peekCounter,
   reviewExpense,
   scope,
+  refSpec,
   spec,
 } from './records';
 import {
   accountLedger,
   accountSummary,
+  cashBook,
   attendanceList,
   contractLedger,
   fuelReport,
@@ -168,6 +170,14 @@ function fieldsForExport(key: string, m: Module) {
     ]),
   ];
 }
+/** The kind of document a ledger row came from, in the words the office reads. */
+const MOVEMENT_LABEL: Record<string, string> = {
+  receipt: 'رسید پول',
+  expense: 'مصرف',
+  advance: 'پیش‌پرداخت',
+  revenue: 'عاید تسلیم‌شده',
+  exchange: 'تبدیل ارز در صرافی',
+};
 /** A document written by a machine, not a list to be filled from a sheet. */
 const importable = (key: string) =>
   !['company', 'payroll', 'projects', 'sarafi', 'categories', 'contracts'].includes(key);
@@ -395,14 +405,9 @@ function sheetRows(
  * module is what keeps one query honest for every referenced section.
  */
 async function referenceByName(sql: Sql, user: Actor, f: Field, name: string, project: unknown) {
-  const target = spec(f.ref!),
+  const target = refSpec(f.ref!),
     column = f.ref === 'contracts' ? 'title' : 'name',
-    label =
-      f.ref === 'kahta'
-        ? `concat(r.code, ' · ', r.${column})`
-        : f.ref === 'contracts'
-          ? `concat(r.doc_no, ' · ', r.${column})`
-          : null,
+    label = f.ref === 'contracts' ? `concat(r.doc_no, ' · ', r.${column})` : null,
     scoped = target.scope ? 'TRUE' : 'project_id=$2';
   const [found] = await sql.query(
     `SELECT r.id FROM ${target.table} r
@@ -1259,6 +1264,10 @@ export async function buildApp(db: Database, opts: AppOptions) {
       calendar = await officeCalendar(db, req);
     return inSnapshot((sql) => contractLedger(sql, u, query(req), 500, calendar));
   });
+  app.get('/api/reports/cashbook', async (req) => {
+    const u = await actor(req);
+    return inSnapshot((sql) => cashBook(sql, u, query(req)));
+  });
   app.get('/api/reports/fuel', async (req) => {
     const u = await actor(req),
       calendar = await officeCalendar(db, req);
@@ -1649,6 +1658,66 @@ export async function buildApp(db: Database, opts: AppOptions) {
             ])
             .commit();
         if (model.truncated) sheet.addRow(['جدول محدود به ۵۰٬۰۰۰ ردیف است.']).commit();
+        sheet.commit();
+      });
+    }
+    if (kind === 'cashbook') {
+      const model = await inSnapshot((sql) => cashBook(sql, u, q, 50000));
+      return xlsx(res, kind, async (book) => {
+        const sheet = workbookSheet(book, 'روزنامچه', [
+          'تاریخ',
+          'حساب',
+          'نوع',
+          'نمبر سند',
+          'شرح',
+          'وارد',
+          'صادر',
+          'مانده',
+        ]);
+        sheet
+          .addRow(['ماندهٔ آغاز دوره', null, null, null, null, null, null, asNumber(model.opening)])
+          .commit();
+        for (const day of model.days as Row[]) {
+          for (const line of day.rows as Row[])
+            sheet
+              .addRow([
+                line.entry_date,
+                line.account,
+                MOVEMENT_LABEL[line.source as string] ?? line.source,
+                line.doc_no,
+                line.description,
+                asNumber(line.debit),
+                asNumber(line.credit),
+                asNumber(line.balance),
+              ])
+              .commit();
+          // The day closes with its own total, printed on the line that carries the day's date alone:
+          // a book whose days are not totalled is a list of movements, not a day book.
+          sheet
+            .addRow([
+              day.date,
+              null,
+              'جمع روز',
+              null,
+              null,
+              asNumber(day.debit),
+              asNumber(day.credit),
+              asNumber(day.balance),
+            ])
+            .commit();
+        }
+        sheet
+          .addRow([
+            'ماندهٔ ختم دوره',
+            null,
+            null,
+            null,
+            null,
+            asNumber(model.debit),
+            asNumber(model.credit),
+            asNumber(model.closing),
+          ])
+          .commit();
         sheet.commit();
       });
     }

@@ -25,6 +25,7 @@ export const roles: [Role, string][] = [
   ['accountant', 'محاسب'],
   ['viewer', 'ناظر'],
 ];
+/** Who may file a document. A viewer reads only; every other role posts. */
 export const canWrite = (r: Role) => r !== 'viewer';
 export const canArchive = (r: Role) => r === 'super_admin' || r === 'project_manager';
 export const currencies: [Currency, string][] = [
@@ -187,7 +188,7 @@ const rental = [
   ['daily', 'روزانه'],
   ['monthly', 'ماهانه'],
 ] as const;
-const kahta = ref('account_id', 'حساب کهاته', 'kahta');
+const house = ref('account_id', 'حساب (دخل مرکزی / ساحوی / داخلی)', 'accounts');
 const file = true;
 
 // SQL table and column identifiers are selected only from this checked-in catalog.
@@ -206,7 +207,7 @@ export const modules: Record<string, Module> = {
       date('reported_on', 'تاریخ گزارش واتساپ'),
       text('sender', 'فرستنده (صرافی / منبع)', true),
       text('receiver', 'گیرنده', true),
-      ref('account_id', 'حساب کهاته (محل ثبت پول)', 'kahta'),
+      house,
       ref('sarafi_id', 'شرکت صرافی', 'sarafi'),
       text('transfer_no', 'نمبر حواله'),
       text('province', 'محل اخذ / ولایت'),
@@ -235,7 +236,7 @@ export const modules: Record<string, Module> = {
       doc,
       entry,
       text('payer', 'مصرف‌کننده / پرداخت‌کننده', true),
-      kahta,
+      house,
       ref('category_id', 'کتگوری مصرف', 'categories', true),
       text('bill_no', 'نمبر بل'),
       text('via', 'بدست / از طریق'),
@@ -265,52 +266,23 @@ export const modules: Record<string, Module> = {
     ],
     search: ['doc_no', 'description', 'payer', 'bill_no'],
   },
-  kahta: {
-    table: 'kahta',
-    title: 'کهاته‌ها',
-    singular: 'حساب کهاته',
-    hint: 'حساب اشخاص و بخش‌های پروژه، پیش‌پرداخت‌ها و بیلانس به تفکیک ارز.',
-    status: 'kind',
-    counter: 'code',
-    fields: [
-      pick('kind', 'نوع حساب', accountKinds, 'S'),
-      text('code', 'کد کهاته'),
-      text('name', 'نام حساب', true),
-      text('phone', 'شماره تماس'),
-      enabled(),
-      notes,
-    ],
-    columns: [
-      'code',
-      'name',
-      'kind',
-      'adv_afn',
-      'adv_usd',
-      'exp_afn',
-      'exp_usd',
-      'balance_afn',
-      'balance_usd',
-      'active',
-    ],
-    search: ['code', 'name', 'phone'],
-  },
   advances: {
     table: 'advances',
     title: 'پیش‌پرداخت‌ها',
     singular: 'پیش‌پرداخت',
-    hint: 'وجوه دریافتی کهاته از ساحه، مرکز یا منابع داخلی.',
+    hint: 'ثبت پولی که مدیر پروژه به یک شخص یا بخش زیر دستش می‌دهد (پیش‌پرداخت).',
     date: 'entry_date',
     status: 'source',
     fields: [
       entry,
-      ref('account_id', 'حساب کهاته', 'kahta', true),
+      text('payee', 'دریافت‌کننده (شخص یا بخش)', true),
       pick('source', 'منبع', sources, 'site'),
       amount,
       cash,
       notes,
     ],
-    columns: ['entry_date', 'account_id', 'source', 'amount', 'notes'],
-    search: ['notes'],
+    columns: ['entry_date', 'payee', 'source', 'amount', 'notes'],
+    search: ['payee', 'notes'],
   },
   revenue: {
     table: 'revenue',
@@ -347,7 +319,7 @@ export const modules: Record<string, Module> = {
     fields: [
       entry,
       ref('sarafi_id', 'شرکت صرافی', 'sarafi', true),
-      ref('account_id', 'حساب کهاته (منبع پول)', 'kahta', true),
+      ref('account_id', 'حساب (منبع پول)', 'accounts', true),
       num('from_amount', 'مبلغ داده‌شده', 'money', true),
       pick('from_currency', 'واحد پولی داده‌شده', currencies, 'AFN'),
       num('to_amount', 'مبلغ گرفته‌شده', 'money', true),
@@ -366,39 +338,11 @@ export const modules: Record<string, Module> = {
     ],
     search: ['notes'],
   },
-  customers: {
-    table: 'customers',
-    title: 'مشتریان',
-    singular: 'مشتری',
-    hint: 'مشخصات مشتریان حقیقی یا حقوقی، کهاته و ضمیمهٔ اسناد.',
-    attach: file,
-    fields: [
-      text('name', 'نام مشتری', true),
-      pick(
-        'kind',
-        'نوع مشتری',
-        [
-          ['individual', 'حقیقی'],
-          ['company', 'حقوقی'],
-        ],
-        'individual',
-      ),
-      text('contact', 'شخص رابط'),
-      text('phone', 'شماره تماس'),
-      text('email', 'ایمیل'),
-      text('identity_no', 'نمبر تذکره / جواز'),
-      text('address', 'آدرس'),
-      enabled(),
-      notes,
-    ],
-    columns: ['name', 'kind', 'contact', 'phone', 'account_id', 'active'],
-    search: ['name', 'contact', 'phone', 'identity_no'],
-  },
   contracts: {
     table: 'contracts',
     title: 'قراردادها',
     singular: 'قرارداد',
-    hint: 'قرارداد مشتری یا قراردادی، شرایط پرداخت و تخصیص ماشین‌آلات.',
+    hint: 'قراردادی که با یک شخص، شرکت یا اداره بسته می‌شود: طرف قرارداد، مبلغ و شرایط پرداخت.',
     date: 'entry_date',
     status: 'status',
     counter: 'doc_no',
@@ -406,17 +350,20 @@ export const modules: Record<string, Module> = {
     fields: [
       doc,
       text('title', 'عنوان قرارداد', true),
+      // A contract has one side: whoever it was signed with. «مشتری» and «کهاته» were two kinds of
+      // party, and the page that held each kind is gone — so a contract now names its side in words,
+      // and the kind only says which book the money moves in (the contractor's work and payments, or
+      // the buyer's receipts).
       pick(
         'party_type',
         'نوع طرف قرارداد',
         [
-          ['customer', 'مشتری'],
+          ['customer', 'خریدار / کارفرما'],
           ['kahta', 'قراردادی / فروشنده'],
         ],
         'kahta',
       ),
-      ref('customer_id', 'مشتری', 'customers'),
-      kahta,
+      text('party_name', 'نام طرف قرارداد', true),
       date('entry_date', 'تاریخ عقد', true),
       date('start_date', 'تاریخ شروع', true),
       date('end_date', 'تاریخ ختم'),
@@ -437,14 +384,14 @@ export const modules: Record<string, Module> = {
       area('payment_terms', 'شرایط پرداخت'),
       notes,
     ],
-    columns: ['doc_no', 'title', 'party_label', 'entry_date', 'amount', 'status'],
+    columns: ['doc_no', 'title', 'party_name', 'entry_date', 'amount', 'status'],
     search: ['doc_no', 'title', 'scope'],
   },
   settlements: {
     table: 'settlements',
-    title: 'تسویهٔ قراردادی‌ها',
-    singular: 'کارکرد / تادیه',
-    hint: 'دفتر حساب جاری: کارکرد، تادیه و ماندهٔ جداگانهٔ هر قرارداد و ارز.',
+    title: 'ثبت اجراآت و تادیه',
+    singular: 'اجرا / تادیه',
+    hint: 'کارکرد و پولی که به قراردادی‌ها و اشخاص پروژه داده می‌شود؛ جمع و باقی (credit) هر قرارداد در همین صفحه.',
     date: 'entry_date',
     status: 'kind',
     fields: [
@@ -454,8 +401,8 @@ export const modules: Record<string, Module> = {
         'kind',
         'نوع سند',
         [
-          ['work', 'کارکرد'],
-          ['payment', 'تادیه'],
+          ['work', 'اجرا (کارکرد)'],
+          ['payment', 'تادیه (پول داده‌شده)'],
         ],
         'work',
       ),
@@ -565,7 +512,7 @@ export const modules: Record<string, Module> = {
       ),
       num('salary', 'معاش ماهانه', 'money', true),
       cash,
-      { ...kahta, refFilter: 'staff' },
+      house,
       pick(
         'status',
         'وضعیت',
@@ -739,7 +686,9 @@ export const modules: Record<string, Module> = {
   },
 };
 export const extraFields: Record<string, Field> = {
-  account_id: kahta,
+  account_id: house,
+  payee: text('payee', 'دریافت‌کننده (شخص یا بخش)'),
+  party_name: text('party_name', 'نام طرف قرارداد'),
   account_code: text('account_code', 'کود حساب (صفحهٔ حساب)'),
   sarafi_id: ref('sarafi_id', 'شرکت صرافی', 'sarafi'),
   pay_side: pick(

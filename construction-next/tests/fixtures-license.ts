@@ -9,7 +9,15 @@ import { LicenseGate } from '../server/license/gate';
 
 export const machine = 'BNY1-' + '1A'.repeat(32);
 export const alternate = 'BNY1-' + '2B'.repeat(32);
-export const start = Math.floor(Date.parse('2026-11-18T05:00:00Z') / 1000);
+/**
+ * The moment a licence fixture is issued from: the top of the current hour, in real time.
+ *
+ * It used to be a fixed date. The licence desk refuses to issue a term that has already run out, so
+ * the whole suite turned red on the day that date passed — a failing build that said nothing about
+ * the code. Anchoring to now keeps «ten days from here» in the future for as long as the tests run,
+ * and every assertion in them is written relative to it anyway.
+ */
+export const start = Math.floor(Date.now() / 3_600_000) * 3600;
 export async function scratch(t: TestContext, name = 'license') {
   const dir = await mkdtemp(join(tmpdir(), `bonyaad-${name}-`));
   t.after(() => rm(dir, { recursive: true, force: true }));

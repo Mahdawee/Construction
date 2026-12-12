@@ -63,8 +63,8 @@ import {
   Select,
   TableSkeleton,
   DateNode,
+  Dates,
 } from './ui';
-import { Dates } from './dashboard';
 import { fileSize, useDownload } from './download';
 import { DatePicker } from './datepicker';
 import { useI18n } from './i18n';
@@ -717,11 +717,6 @@ function RecordView({
             </Link>
           </>
         )}
-        {kind === 'customers' && row.account_id && (
-          <Link className="btn" to={`/m/advances?account=${row.account_id}`} onClick={onClose}>
-            {t('records.customerAdvances')}
-          </Link>
-        )}
         {/* Almost every document leaves the office on paper: the view of every section prints, and
             the sections that are real documents (a receipt, an expense, a payslip) also carry the
             signature lines. */}
@@ -1269,6 +1264,9 @@ export function Records({
     // The list reads exactly what the header's picker says — one project, or every project the
     // reader may open. There is no second scope switch on the page that could disagree with it.
     everyone = !m?.scope && project === 'all',
+    // A page this role may not open is not a page at all (`src/nav.ts`): it never reaches this
+    // screen, and if a bookmarked `/m/kahta` does, `m` is undefined and the reader gets the
+    // «چنین صفحه‌ای نیست» answer below instead of a list built from a section that no longer exists.
     allowed = m && (m.scope ? role === 'super_admin' : project !== null),
     // A document belongs to one project. Every form here — a new record, a review, an archive, an
     // account card, an import — acts inside one project, and while the reader is in the merged view
@@ -1435,8 +1433,14 @@ export function Records({
   if (!allowed)
     return (
       <main className="page">
-        <PageTitle title={tt(m.title)} detail={tt(m.hint)} />
-        {m.scope ? <ErrorBox text={t('records.noAccess')} /> : <NoProject />}
+        {m.scope ? (
+          <Empty title={t('common.notFound')} description={t('common.notFoundHint')} />
+        ) : (
+          <>
+            <PageTitle title={tt(m.title)} detail={tt(m.hint)} />
+            <NoProject />
+          </>
+        )}
       </main>
     );
   const close = () => {

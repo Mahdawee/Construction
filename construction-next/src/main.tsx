@@ -21,6 +21,7 @@ import { LicenseBoundary, FirstAdmin } from './activation';
 import { PreferencesProvider, usePrefs } from './prefs';
 import { BrandProvider } from './brand';
 import { useI18n } from './i18n';
+import { canOpen } from './nav';
 
 // The dashboard is the first screen almost every visit needs, so it ships with the shell. The
 // record forms, the reports, the settings and the user manager are big and rarely opened together,
@@ -70,6 +71,39 @@ function RecordRoute({
  */
 const LAST_PAGE = 'bonyaad_last_page';
 const SKIP_PAGES = ['/license', '/login', '/setup'];
+/**
+ * A page this role may not open does not exist for it.
+ *
+ * The rail already hides those pages, but an address can arrive from a bookmark, a link somebody
+ * sent, or the browser's own back button. Rendering the route and letting the page say «دسترسی
+ * ندارید» is how a project manager used to reach the company card, the user list and the activity
+ * log: a screen that existed only to refuse them. The guard answers the same way the router answers
+ * any address that is not a page — «چنین صفحه‌ای نیست» — so there is nothing to click through to.
+ */
+function Guarded({
+  role,
+  children,
+}: {
+  role: Session['user'] extends null ? never : NonNullable<Session['user']>['role'];
+  children: React.ReactNode;
+}) {
+  const { pathname } = useLocation();
+  const { t } = useI18n();
+  if (canOpen(pathname, role)) return <>{children}</>;
+  return (
+    <main className="page">
+      <Empty
+        title={t('common.notFound')}
+        description={t('common.notFoundHint')}
+        action={
+          <Link className="btn primary" to="/">
+            {t('common.dashboard')}
+          </Link>
+        }
+      />
+    </main>
+  );
+}
 function rememberPage(path: string) {
   if (!path || SKIP_PAGES.some((p) => path.startsWith(p))) return;
   try {
@@ -220,54 +254,56 @@ function App() {
   if (!session.user) return <Login demo={session.demo} reload={() => reload()} />;
   return (
     <Shell session={session} project={project} setProject={setProject} reload={() => reload()}>
-      <Suspense fallback={fallback}>
-        <Routes>
-          <Route
-            path="/"
-            element={
-              <Dashboard
-                project={project}
-                setProject={setProject}
-                projects={session.projects}
-                role={session.user.role}
-              />
-            }
-          />
-          {/* A saved bookmark to the sign-in or setup page, opened by someone already signed in,
-              used to fall through to "page not found". It belongs on the workspace instead. */}
-          <Route path="/login" element={<Navigate to="/" replace />} />
-          <Route path="/setup" element={<Navigate to="/" replace />} />
-          <Route
-            path="/m/:kind"
-            element={<RecordRoute project={project} session={session} reload={() => reload()} />}
-          />
-          <Route path="/attendance" element={<Attendance project={project} session={session} />} />
-          <Route
-            path="/reports"
-            element={<Reports key={String(project)} project={project} session={session} />}
-          />
-          <Route path="/users" element={<Users session={session} onReload={() => reload()} />} />
-          <Route path="/audit" element={<Audit session={session} />} />
-          <Route path="/profile" element={<Profile session={session} onReload={() => reload()} />} />
-          <Route path="/settings" element={<AppSettings session={session} />} />
-          <Route
-            path="*"
-            element={
-              <main className="page">
-                <Empty
-                  title={t('common.notFound')}
-                  description={t('common.notFoundHint')}
-                  action={
-                    <Link className="btn primary" to="/">
-                      {t('common.dashboard')}
-                    </Link>
-                  }
+      <Guarded role={session.user.role}>
+        <Suspense fallback={fallback}>
+          <Routes>
+            <Route
+              path="/"
+              element={
+                <Dashboard
+                  project={project}
+                  setProject={setProject}
+                  projects={session.projects}
+                  role={session.user.role}
                 />
-              </main>
-            }
-          />
-        </Routes>
-      </Suspense>
+              }
+            />
+            {/* A saved bookmark to the sign-in or setup page, opened by someone already signed in,
+              used to fall through to "page not found". It belongs on the workspace instead. */}
+            <Route path="/login" element={<Navigate to="/" replace />} />
+            <Route path="/setup" element={<Navigate to="/" replace />} />
+            <Route
+              path="/m/:kind"
+              element={<RecordRoute project={project} session={session} reload={() => reload()} />}
+            />
+            <Route path="/attendance" element={<Attendance project={project} session={session} />} />
+            <Route
+              path="/reports"
+              element={<Reports key={String(project)} project={project} session={session} />}
+            />
+            <Route path="/users" element={<Users session={session} onReload={() => reload()} />} />
+            <Route path="/audit" element={<Audit session={session} />} />
+            <Route path="/profile" element={<Profile session={session} onReload={() => reload()} />} />
+            <Route path="/settings" element={<AppSettings session={session} />} />
+            <Route
+              path="*"
+              element={
+                <main className="page">
+                  <Empty
+                    title={t('common.notFound')}
+                    description={t('common.notFoundHint')}
+                    action={
+                      <Link className="btn primary" to="/">
+                        {t('common.dashboard')}
+                      </Link>
+                    }
+                  />
+                </main>
+              }
+            />
+          </Routes>
+        </Suspense>
+      </Guarded>
     </Shell>
   );
 }

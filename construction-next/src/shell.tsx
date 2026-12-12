@@ -1,136 +1,35 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Repeat,
   Bell,
-  BookOpen,
   Building2,
-  CalendarCheck,
-  ChartNoAxesCombined,
   ChevronDown,
-  FolderKanban,
   CircleHelp,
-  ClipboardCheck,
-  ClipboardList,
-  Coins,
-  Construction,
-  FileSignature,
-  FileText,
-  History,
   Gauge,
-  HandCoins,
-  Landmark,
-  LayoutGrid,
   LogOut,
   MapPin,
   Menu,
-  Receipt,
   Settings,
   ShieldCheck,
-  SlidersHorizontal,
-  Truck,
   UserRound,
-  Users,
-  Wallet,
   X,
-  type LucideIcon,
 } from 'lucide-react';
 import { roles } from '../shared/catalog';
 import { api, message, query, scopeValue, useRemote, type Scope, type Session } from './api';
 import { Brand, ErrorBox, FormField, initials, OnwardArrow, PasswordField, Select } from './ui';
 import { useI18n } from './i18n';
-import type { Key } from './i18n/messages';
+import { adminExtra, railFor, subPageUrls, titles } from './nav';
 import { useLicenseStatus } from './activation';
 import { usePrefs } from './prefs';
 import { LicenseBanner } from './license-banner';
 
-type NavItem = [string, string, Key, LucideIcon];
-/** A group of the rail. `hint` is what the section holds, shown when the group is collapsed. */
-type NavGroup = { id: string; label: Key; icon: LucideIcon; entries: NavItem[] };
-// The rail is read top-down as the office works: what happened, where the money is, what the site
-// does, who works, and — last — the housekeeping. Each area folds, and the choice is remembered, so
-// a bookkeeper who never touches payroll can keep that part closed for good.
-const groups: NavGroup[] = [
-  {
-    id: 'work',
-    label: 'nav.group.work',
-    icon: LayoutGrid,
-    entries: [
-      ['/', 'nav.dashboard', 'nav.dashboard', LayoutGrid],
-      ['/reports', 'nav.reports', 'nav.reports', ChartNoAxesCombined],
-    ],
-  },
-  {
-    id: 'money',
-    label: 'nav.group.money',
-    icon: Wallet,
-    entries: [
-      ['/m/receipts', 'nav.receipts', 'nav.receipts', Wallet],
-      ['/m/expenses', 'nav.expenses', 'nav.expenses', Receipt],
-      ['/m/kahta', 'nav.kahta', 'nav.kahta', BookOpen],
-      ['/m/advances', 'nav.advances', 'nav.advances', HandCoins],
-      ['/m/revenue', 'nav.revenue', 'nav.revenue', Coins],
-      ['/m/exchange', 'nav.exchange', 'nav.exchange', Repeat],
-    ],
-  },
-  {
-    id: 'site',
-    label: 'nav.group.site',
-    icon: Truck,
-    entries: [
-      ['/m/customers', 'nav.customers', 'nav.customers', Users],
-      ['/m/contracts', 'nav.contracts', 'nav.contracts', FileSignature],
-      ['/m/settlements', 'nav.settlements', 'nav.settlements', ClipboardCheck],
-      ['/m/machinery', 'nav.machinery', 'nav.machinery', Truck],
-      ['/m/logbook', 'nav.logbook', 'nav.logbook', Construction],
-    ],
-  },
-  {
-    id: 'people',
-    label: 'nav.group.people',
-    icon: Users,
-    entries: [
-      ['/m/employees', 'nav.employees', 'nav.employees', Users],
-      ['/attendance', 'nav.attendance', 'nav.attendance', CalendarCheck],
-      ['/m/leaves', 'nav.leaves', 'nav.leaves', ClipboardList],
-      ['/m/payroll', 'nav.payroll', 'nav.payroll', FileText],
-    ],
-  },
-  {
-    id: 'admin',
-    label: 'nav.group.admin',
-    icon: Settings,
-    entries: [
-      ['/m/sarafi', 'nav.sarafi', 'nav.sarafi', Landmark],
-      ['/settings', 'nav.appSettings', 'nav.settings', Settings],
-      ['/license', 'nav.license', 'nav.license', ShieldCheck],
-    ],
-  },
-];
-// Pages whose data the server hands only to the administrator (`scope: 'admin'` in the catalog, or
-// an `admin()` route). Showing them to a bookkeeper meant a section that opened onto «دسترسی ندارید»
-// — a menu promising a door that is locked. The rail now lists what the reader can actually open; the
-// pages themselves still check, so a typed URL is refused the same way. The licence page is the one
-// exception: every role may read the installation's state, so it stays in the rail for everyone.
-const adminEntries = new Set(['/m/sarafi']);
-/** The housekeeping pages that live inside Settings; the rail shows them under its own heading. */
-const adminExtra: NavItem[] = [
-  ['/m/company', 'nav.company', 'nav.company', Building2],
-  ['/m/categories', 'nav.categories', 'nav.categories', SlidersHorizontal],
-  ['/m/projects', 'nav.projects', 'nav.projects', FolderKanban],
-  ['/users', 'nav.users', 'nav.users', UserRound],
-  ['/audit', 'nav.audit', 'nav.audit', History],
-];
-/** Pages reachable from Settings; used for the breadcrumb and the active state. */
-const subPages: Record<string, Key> = {
-  '/m/company': 'nav.company',
-  '/m/categories': 'nav.categories',
-  '/m/sarafi': 'nav.sarafi',
-  '/m/projects': 'nav.projects',
-  '/users': 'nav.users',
-  '/audit': 'nav.audit',
-  '/profile': 'nav.profile',
-};
+// The rail is *derived*, not written twice: `src/nav.ts` holds every page, who may open it and where
+// it sits, and both this file and the router read that one list. A page a role may not open is never
+// drawn, and typing its address does not render it either — before this, the rail hid the
+// housekeeping pages from a project manager while `/m/company` still opened a card that said
+// «دسترسی ندارید», and an accountant was shown money pages whose every button refused them.
+const groups = railFor;
+
 export function Shell({
   session,
   project,
@@ -180,11 +79,7 @@ export function Shell({
   useEffect(() => {
     if (arrived.current === pathname) return;
     arrived.current = pathname;
-    const group = groups.find(
-      (g) =>
-        g.entries.some(([u]) => u === pathname) ||
-        (g.id === 'admin' && adminExtra.some(([u]) => u === pathname)),
-    );
+    const group = rail.find((g) => g.entries.some(([u]) => u === pathname));
     if (!group) return;
     setFolded((old) => {
       if (old[group.id] !== true) return old;
@@ -249,11 +144,12 @@ export function Shell({
     // The housekeeping pages — company, sarafi, categories, projects, users, activity log — are the
     // administrator's: they are the only role the server lets read them.
     isAdmin = user.role === 'super_admin',
+    rail = groups(user.role),
     // `all` (or no project at all) is the merged view: the reader is looking at the whole company,
     // and the picker says so instead of naming a site whose figures are not the ones on screen.
     merged = project === 'all' || project === null;
-  const active = groups.flatMap((g) => g.entries).find((x) => x[0] === pathname);
-  const page = active ? t(active[2]) : subPages[pathname] ? t(subPages[pathname]) : t('nav.workspace');
+  const active = rail.flatMap((g) => g.entries).find((x) => x[0] === pathname);
+  const page = t(active ? active[2] : (titles[pathname] ?? 'nav.workspace'));
   // One tab, one name: «رسیدات پول — بنیاد» rather than a tab that keeps saying whatever the page
   // was called when the window opened. It follows the office's own name as well, so a renamed
   // installation says its name here before anything else on screen is read.
@@ -318,9 +214,10 @@ export function Shell({
           </div>
         </div>
         <nav className={`side-nav ${prefs.navHints ? '' : 'terse'}`} aria-label={t('nav.workspace')}>
-          {groups.map((g) => {
-            // A sub-page of Settings is shown inside the Settings group, and keeps that group open.
-            const entries = g.entries.filter(([u]) => isAdmin || !adminEntries.has(u));
+          {rail.map((g) => {
+            // The housekeeping pages are drawn under the Settings group's own heading, and only a
+            // page this role may open ever reaches here — `railFor` has already filtered.
+            const entries = g.entries;
             const extra = g.id === 'admin' && isAdmin ? adminExtra : [];
             // The group that contains the page in view is never folded away, whichever kind of
             // entry it is: the page must keep a visible mark in the rail.
@@ -329,8 +226,7 @@ export function Shell({
             // exactly that group, so the one section you wanted out of the way could not be shut.
             const holdsPage =
               entries.some(([u]) => u === pathname) ||
-              (g.id === 'admin' &&
-                (Object.hasOwn(subPages, pathname) || extra.some(([u]) => u === pathname)));
+              (g.id === 'admin' && extra.some(([u]) => u === pathname));
             const isFolded = folded[g.id] === true;
             const GroupIcon = g.icon;
             const count = entries.length + extra.filter(([u]) => u !== '/settings').length;
@@ -363,7 +259,7 @@ export function Shell({
                       className={({ isActive }) =>
                         isActive
                           ? 'nav-link selected'
-                          : url === '/settings' && Object.hasOwn(subPages, pathname)
+                          : url === '/settings' && subPageUrls.includes(pathname)
                             ? // The settings page is not open, one of its pages is: it reads as the
                               // area you are inside rather than as a second current page.
                               'nav-link holds'

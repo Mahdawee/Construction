@@ -504,31 +504,16 @@ export async function fillSmokeOffice(
       }
     }
 
-    // ── Customers, one of which the contract of the phase is signed with ───────────────────────
-    const customerIds: number[] = [];
+    // ── The sides contracts are signed with. The buyers page is gone, so each side is an account
+    //     carrying the name the office would have typed, and a contract names it in words.
+    const buyerAccounts: { id: number; name: string }[] = [];
     for (let c = 0; c < 6; c++) {
       const name = `${rnd.pick(['شرکت', 'گروه', 'مؤسسهٔ'])} ${rnd.pick(LAST)} ${rnd.pick(['ساخت', 'تجارت', 'انکشاف'])}`;
-      const [acc] = await sql.query<{ id: number }>(
-        "INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'U',$2,$3) RETURNING id",
-        [pid, `U${c + 1}`, name],
+      const [acc] = await sql.query<{ id: number; name: string }>(
+        "INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'U',$2,$3) RETURNING id,name",
+        [pid, `U${pi * 10 + c + 1}`, name],
       );
-      const [row] = await sql.query<{ id: number }>(
-        `INSERT INTO customers(project_id,kind,name,contact,phone,email,address,account_id,created_by)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
-        [
-          pid,
-          c % 3 ? 'company' : 'individual',
-          name,
-          `مسئول قرارداد ${c + 1}`,
-          `07${rnd.int(70, 99)} ${rnd.int(100, 999)} ${rnd.int(100, 999)}`,
-          `buyer${c + 1}@example.af`,
-          rnd.pick(['کابل، شهر نو', 'کابل، کارتهٔ سه', 'هرات، جادهٔ مخابرات', 'مزار، ناحیهٔ چهارم']),
-          acc.id,
-          actor,
-        ],
-      );
-      await sql.query(`UPDATE kahta SET owner_type='customer', owner_id=$1 WHERE id=$2`, [row.id, acc.id]);
-      customerIds.push(row.id);
+      buyerAccounts.push(acc);
     }
 
     // ── Contracts, with their rental lines and settlements ────────────────────────────────────
@@ -537,16 +522,17 @@ export async function fillSmokeOffice(
       const date = dayOffset(startDate, 10 + c * 20);
       // A contract is signed either with one of the office's own accounts or with a buyer; both
       // kinds of party have to age as badly as each other over a year of documents.
-      const buyer = c === 1 ? customerIds[pi % customerIds.length] : null;
+      const buyer = c === 1 ? buyerAccounts[pi % buyerAccounts.length] : null;
       const [row] = await sql.query<{ id: number }>(
-        `INSERT INTO contracts(project_id,title,doc_no,party_type,${buyer ? 'customer_id' : 'account_id'},entry_date,start_date,end_date,amount,currency,status,created_by)
-         VALUES($1,$2,$3,$4,$5,$6,$6,$7,$8,'AFN',$9,$10) RETURNING id`,
+        `INSERT INTO contracts(project_id,title,doc_no,party_type,party_name,account_id,entry_date,start_date,end_date,amount,currency,status,created_by)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$7,$8,$9,'AFN',$10,$11) RETURNING id`,
         [
           pid,
           rnd.pick(['اعمار فاز اول', 'خاک‌برداری و تسطیح', 'کارهای تاسیساتی', 'دیوار احاطه']),
           `CT-${String(pi + 1).padStart(2, '0')}${c + 1}`,
           buyer ? 'customer' : 'kahta',
-          buyer ?? site,
+          buyer ? buyer.name : 'دفتر ساحه',
+          buyer ? buyer.id : site,
           date,
           dayOffset(date, rnd.int(60, 180)),
           amount,

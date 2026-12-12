@@ -57,7 +57,6 @@ function specTable() {
       'revenue',
       'exchange',
       'kahta',
-      'customers',
       'employees',
       'contracts',
       'settlements',

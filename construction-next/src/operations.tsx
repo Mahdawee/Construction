@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertCircle,
@@ -9,15 +9,17 @@ import {
   FileText,
   Layers,
   Moon,
+  NotebookPen,
   Printer,
   Save,
   Truck,
 } from 'lucide-react';
-import { accountKinds, canWrite, fieldFor, marks, modules } from '../shared/catalog';
+import { accountKinds, canWrite, currencies, fieldFor, marks, modules } from '../shared/catalog';
 import { currentMonthKey } from '../shared/months';
 import { formatFixed, today } from '../shared/values';
 import { api, message, query, scopeValue, useRemote, type Row, type Scope, type Session } from './api';
-import { Dates, type Overview } from './dashboard';
+import type { FlowTotal } from '../shared/finance';
+import { type Overview } from './dashboard';
 import { useI18n, type Key } from './i18n';
 import { DatePicker } from './datepicker';
 import { financeLines, financeReader } from '../shared/finance';
@@ -38,6 +40,7 @@ import {
   TableSkeleton,
   dateNode,
   monthNode,
+  Dates,
 } from './ui';
 
 /**
@@ -772,7 +775,7 @@ function AttendanceRow({
 }
 function Finance({ data }: { data: Overview }) {
   const { t, tt } = useI18n();
-  const read = financeReader(data.totals);
+  const read = financeReader(data.totals as FlowTotal[]);
   // One project is one book. More than one is the merged sheet, and then the figures above are the
   // sum of the projects — which is right only because no document may name another project's account
   // (the schema enforces it with a composite key), so no riyal is counted in two books. The table
@@ -1046,6 +1049,106 @@ function Ledger({ data }: { data: Row }) {
     </div>
   );
 }
+/**
+ * The day book, printed as the office keeps it: one block per day, the day's lines inside it, and the
+ * day's total on the line that closes it.
+ *
+ * The running balance is repeated on every line before the day's total, because that is what makes a
+ * day book useful at a glance — the reader follows the money down the page and can stop anywhere. The
+ * closing figure of a day is the opening figure of the next, so the page adds up on its own.
+ */
+function CashBook({ data }: { data: Row }) {
+  const { t } = useI18n();
+  const days = (data.days ?? []) as Row[];
+  const sourceLabel: Record<string, string> = {
+    receipt: t('nav.receipts'),
+    expense: t('nav.expenses'),
+    advance: t('nav.advances'),
+    revenue: t('nav.revenue'),
+    exchange: t('nav.exchange'),
+  };
+  return (
+    <div className="report-tables">
+      <p className="help">{t('ops.cashbookHint')}</p>
+      <div className="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>{t('ops.date')}</th>
+              <th>{t('ops.account')}</th>
+              <th>{t('ops.type')}</th>
+              <th>{t('ops.detail')}</th>
+              <th>{t('ops.in')}</th>
+              <th>{t('ops.out')}</th>
+              <th>{t('ops.balance')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr className="total">
+              <td colSpan={6}>{t('ops.openingBalance')}</td>
+              <td>
+                <Money value={data.opening} currency={data.currency as string} />
+              </td>
+            </tr>
+            {!days.length && (
+              <tr>
+                <td colSpan={7}>{t('ops.cashbookEmpty')}</td>
+              </tr>
+            )}
+            {days.map((day) => (
+              <Fragment key={day.date as string}>
+                {(day.rows as Row[]).map((line) => (
+                  <tr key={line.id}>
+                    <td>{dateNode(line.entry_date)}</td>
+                    <td>{line.account}</td>
+                    <td>{sourceLabel[line.source as string] ?? line.source}</td>
+                    {/* A movement names its paper: the document number is what a reader looks up. */}
+                    <td>{[line.doc_no, line.description].filter(Boolean).join(' · ') || '—'}</td>
+                    <td>
+                      <Money value={line.debit} currency={data.currency as string} />
+                    </td>
+                    <td>
+                      <Money value={line.credit} currency={data.currency as string} />
+                    </td>
+                    <td>
+                      <Money value={line.balance} currency={data.currency as string} />
+                    </td>
+                  </tr>
+                ))}
+                <tr className="total">
+                  <td>{dateNode(day.date)}</td>
+                  <td colSpan={3}>{t('ops.dayTotal')}</td>
+                  <td>
+                    <Money value={day.debit} currency={data.currency as string} />
+                  </td>
+                  <td>
+                    <Money value={day.credit} currency={data.currency as string} />
+                  </td>
+                  <td>
+                    <Money value={day.balance} currency={data.currency as string} />
+                  </td>
+                </tr>
+              </Fragment>
+            ))}
+            <tr className="total">
+              <td colSpan={4}>{t('ops.closingBalance')}</td>
+              <td>
+                <Money value={data.debit} currency={data.currency as string} />
+              </td>
+              <td>
+                <Money value={data.credit} currency={data.currency as string} />
+              </td>
+              <td>
+                <Money value={data.closing} currency={data.currency as string} />
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <Signatures names={[t('sign.accountant'), t('sign.manager')]} />
+    </div>
+  );
+}
 function Fuel({ data }: { data: Row }) {
   const { t, tt } = useI18n();
   const row = data.totals;
@@ -1115,17 +1218,21 @@ function Fuel({ data }: { data: Row }) {
   );
 }
 export function Reports({ project, session }: { project: Scope; session: Session }) {
-  const { t } = useI18n();
+  const { t, tt } = useI18n();
   const [params, setParams] = useSearchParams();
   const download = useDownload();
   const [saved_file, setSavedFile] = useState<{ name: string; bytes: number } | null>(null);
   const [fileError, setFileError] = useState('');
-  const tab = ['ledger', 'fuel'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'finance';
+  const tab = ['ledger', 'fuel', 'cashbook'].includes(params.get('tab') ?? '')
+    ? params.get('tab')!
+    : 'finance';
   const [contract, setContract] = useState(params.get('contract') ?? ''),
     [machine, setMachine] = useState(params.get('machine') ?? ''),
     [month, setMonth] = useState(''),
     [from, setFrom] = useState(''),
-    [to, setTo] = useState('');
+    [to, setTo] = useState(''),
+    [cashAccount, setCashAccount] = useState(''),
+    [cashCurrency, setCashCurrency] = useState('AFN');
   // Switching from a contract statement to a machine's logbook (or back) used to keep the other tab's
   // choice in state: the sheet then asked the server for a machine in a contract's slot, and the
   // report that appeared was the previous subject's until the reader picked again. A contract and a
@@ -1142,8 +1249,10 @@ export function Reports({ project, session }: { project: Scope; session: Session
     contract: tab === 'ledger' ? contract : null,
     machine: tab === 'fuel' ? machine : null,
     month: tab === 'finance' ? null : month,
-    from: tab === 'finance' ? from : null,
-    to: tab === 'finance' ? to : null,
+    from: tab === 'finance' || tab === 'cashbook' ? from : null,
+    to: tab === 'finance' || tab === 'cashbook' ? to : null,
+    account: tab === 'cashbook' && cashAccount ? cashAccount : null,
+    currency: tab === 'cashbook' ? cashCurrency : null,
   };
   // Every saved file says so, and a failed export says why instead of writing an error page.
   const saveReport = async () => {
@@ -1159,7 +1268,9 @@ export function Reports({ project, session }: { project: Scope; session: Session
     path = `/api/reports/${tab}`;
   // A contract statement and a machine's logbook are one contract's and one machine's: they need a
   // single project, and in the merged view the picker above the sheet asks for one.
-  const ready = (merged || !!project) && (tab === 'finance' || (tab === 'ledger' ? !!contract : !!machine));
+  const ready =
+    (merged || !!project) &&
+    (tab === 'finance' || tab === 'cashbook' || (tab === 'ledger' ? !!contract : !!machine));
   const r = useRemote<Row>(ready ? path + qs : null);
   const current = session.projects.find((p) => p.id === project);
   const title =
@@ -1167,7 +1278,9 @@ export function Reports({ project, session }: { project: Scope; session: Session
       ? t('ops.reportFinance')
       : tab === 'ledger'
         ? t('ops.reportLedger')
-        : t('ops.reportMachinery');
+        : tab === 'cashbook'
+          ? t('ops.reportCashbook')
+          : t('ops.reportMachinery');
   return (
     <main className="page">
       <div className="no-print">
@@ -1229,6 +1342,12 @@ export function Reports({ project, session }: { project: Scope; session: Session
               >
                 <FileText size={17} /> {t('ops.financeTab')}
               </button>
+              <button
+                className={tab === 'cashbook' ? 'on' : ''}
+                onClick={() => setParams({ tab: 'cashbook' })}
+              >
+                <NotebookPen size={17} /> {t('ops.cashbookTab')}
+              </button>
               <button className={tab === 'ledger' ? 'on' : ''} onClick={() => setParams({ tab: 'ledger' })}>
                 <BookOpenCheck size={17} /> {t('ops.ledgerTab')}
               </button>
@@ -1237,7 +1356,31 @@ export function Reports({ project, session }: { project: Scope; session: Session
               </button>
             </div>
             <div className="report-controls">
-              {tab === 'finance' ? (
+              {tab === 'cashbook' ? (
+                <>
+                  <Dates
+                    from={from}
+                    to={to}
+                    onChange={(a, b) => {
+                      setFrom(a);
+                      setTo(b);
+                    }}
+                  />
+                  <Lookup
+                    target="accounts"
+                    project={typeof project === 'number' ? project : null}
+                    label={t('ops.account')}
+                    value={cashAccount}
+                    onChange={setCashAccount}
+                  />
+                  <Select
+                    label={t('ops.currency')}
+                    value={cashCurrency}
+                    onChange={setCashCurrency}
+                    options={currencies.map(([code, name]) => [code, tt(name)] as [string, string])}
+                  />
+                </>
+              ) : tab === 'finance' ? (
                 <Dates
                   from={from}
                   to={to}
@@ -1288,10 +1431,10 @@ export function Reports({ project, session }: { project: Scope; session: Session
                     {t('ops.sarafiParty')} {current.sarafi}
                   </p>
                 )}
-                {(tab === 'finance' ? from || to : month) && (
+                {(tab === 'finance' || tab === 'cashbook' ? from || to : month) && (
                   <p className="help">
                     <CalendarDays size={15} /> {t('ops.range')}{' '}
-                    {tab !== 'finance' && month ? (
+                    {tab !== 'finance' && tab !== 'cashbook' && month ? (
                       monthNode(month)
                     ) : (
                       <>
@@ -1305,6 +1448,8 @@ export function Reports({ project, session }: { project: Scope; session: Session
                   <Finance data={r.data as Overview} />
                 ) : tab === 'ledger' ? (
                   <Ledger data={r.data} />
+                ) : tab === 'cashbook' ? (
+                  <CashBook data={r.data} />
                 ) : (
                   <Fuel data={r.data} />
                 )}

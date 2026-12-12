@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { officeMonth } from '../shared/months';
 import { formatFixed, pageSizes } from '../shared/values';
+import { DatePicker } from './datepicker';
 import { useI18n } from './i18n';
 import { fieldFor, type Module } from '../shared/catalog';
 import { query, useDebounce, useRemote, type Row } from './api';
@@ -1320,6 +1321,24 @@ export function NoProject({ merged = false }: { merged?: boolean }) {
         description={merged ? t('common.needsProjectHint') : t('dashboard.noProjectHint')}
         action={<CircleHelp size={18} />}
       />
+    </div>
+  );
+}
+
+export function Dates({
+  from,
+  to,
+  onChange,
+}: {
+  from: string;
+  to: string;
+  onChange: (a: string, b: string) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="dates">
+      <DatePicker label={t('dashboard.from')} value={from} onChange={(v) => onChange(v, to)} />
+      <DatePicker label={t('dashboard.to')} value={to} onChange={(v) => onChange(from, v)} />
     </div>
   );
 }

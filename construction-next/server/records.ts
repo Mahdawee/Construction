@@ -36,6 +36,26 @@ import {
 export function spec(key: string): Module {
   return Object.hasOwn(modules, key) ? modules[key] : fail(404, 'این بخش وجود ندارد.');
 }
+/**
+ * The table a form's picker points at.
+ *
+ * Most pickers name a catalogue section; «حساب» names the accounts themselves, which are not a
+ * section any more (they were rows of the parties page) but are still where a document's money
+ * lands. So a reference resolves through this, and only the *listing* routes go through `spec` —
+ * `/api/data/accounts` stays a 404 while a form can still point at an account.
+ */
+const accountsSpec: Module = {
+  table: 'kahta',
+  title: 'حساب',
+  singular: 'حساب',
+  hint: 'حساب‌های خود پروژه: دخل مرکزی، ساحوی و مصارف اداری.',
+  fields: [],
+  columns: [],
+  search: [],
+};
+export function refSpec(key: string): Module {
+  return key === 'accounts' ? accountsSpec : spec(key);
+}
 const ints = (n: unknown, title: string) => id(n, title);
 const validVersion = (body: Row) => id(body.version, 'نسخهٔ رکورد');
 /**
@@ -125,25 +145,15 @@ function readField(f: Field, v: unknown) {
 }
 function aliases(m: Module) {
   const inputs = [...m.fields];
-  if (m.table === 'customers') inputs.push({ key: 'account_id', label: '', type: 'ref', ref: 'kahta' });
   if (m.table === 'payroll') inputs.push({ key: 'employee_id', label: '', type: 'ref', ref: 'employees' });
   const parts = inputs
     .filter((f) => f.type === 'ref')
     .map(
       (f) =>
-        `(SELECT ${f.ref === 'contracts' ? "concat(r.doc_no, ' · ', r.title)" : f.ref === 'kahta' ? "concat(r.code, ' · ', r.name)" : 'r.name'} FROM ${spec(f.ref!).table} r WHERE r.id=t.${f.key}${spec(f.ref!).scope ? '' : ' AND r.project_id=t.project_id'}) AS ${f.key}_label`,
-    );
-  if (m.table === 'contracts')
-    parts.push(
-      `COALESCE((SELECT c.name FROM customers c WHERE c.id=t.customer_id AND c.project_id=t.project_id),(SELECT k.name FROM kahta k WHERE k.id=t.account_id AND k.project_id=t.project_id)) AS party_label`,
+        `(SELECT ${f.ref === 'contracts' ? "concat(r.doc_no, ' · ', r.title)" : 'r.name'} FROM ${refSpec(f.ref!).table} r WHERE r.id=t.${f.key}${refSpec(f.ref!).scope ? '' : ' AND r.project_id=t.project_id'}) AS ${f.key}_label`,
     );
   if (m.table === 'expenses')
     parts.push('(SELECT name FROM users u WHERE u.id=t.reviewed_by) AS reviewer_label');
-  // The account code a machine, a worker or a contract holds, so a list shows where its money lives.
-  if (['machinery', 'employees', 'contracts', 'customers'].includes(m.table))
-    parts.push(
-      '(SELECT r.code FROM kahta r WHERE r.project_id=t.project_id AND r.id=t.account_id AND r.archived_at IS NULL) AS account_code',
-    );
   if (m.attach) parts.push('(SELECT name FROM files f WHERE f.id=t.file_id) AS attachment_name');
   return ['t.*', ...parts].join(', ');
 }
@@ -223,6 +233,35 @@ function addCursor(m: Module, token: unknown, conditions: string[], p: unknown[]
     conditions.push(m.table === 'contracts' ? `(${pair} OR ${column} IS NULL)` : pair);
   }
 }
+/**
+ * The accounts a document's money can land in: the three the project owns.
+ *
+ * «دفتر مرکزی», «دفتر ساحه» and «مصارف اداری» are made on first use (`houseAccount`), because a
+ * project with no documents has no accounts yet and the form must still offer something. They are
+ * read from the ledger's own table, so a project that already moved money finds its existing ones.
+ */
+export async function houseAccounts(
+  sql: Sql,
+  user: Actor,
+  q: Row,
+): Promise<{ id: number; label: string }[]> {
+  // One project, not the merged view: an account belongs to a project, so there is no single answer
+  // to «which account» across the whole company.
+  const pid = oneProject(
+    await scope(sql, user, spec('receipts'), q.project),
+    'برای انتخاب حساب، یک پروژه را انتخاب کنید.',
+  );
+  // A null project is the merged view or the housekeeping scope; neither names an account.
+  if (!pid) fail(400, 'برای انتخاب حساب، یک پروژه را انتخاب کنید.');
+  const project = pid as number;
+  for (const side of ['center', 'site', 'internal'] as const) await houseAccount(sql, project, side);
+  const rows = await sql.query<{ id: number; label: string }>(
+    "SELECT id, name AS label FROM kahta WHERE project_id=$1 AND kind='P' AND archived_at IS NULL ORDER BY code,id",
+    [project],
+  );
+  return rows;
+}
+
 /** The one request a listing page makes: its page of rows and the currency totals beside it. */
 export async function recordList(
   sql: Sql,
@@ -239,24 +278,7 @@ export async function recordList(
   const size = limit(q.limit, 25, max),
     order = recordOrder(m);
   const page = `SELECT ${aliases(m)} FROM ${m.table} t WHERE ${conditions.join(' AND ')} ORDER BY ${order} LIMIT ${bind(p, size + 1)}`;
-  // Aggregate only the accounts in the current page (or current export chunk).
-  // Every account's figures come from the one ledger: money in, money out and the signed balance,
-  // each currency on its own — exactly the columns the paper balance sheet has.
-  const statement =
-    m.table === 'kahta'
-      ? `SELECT t.*, COALESCE(m.afn,0) AS adv_afn, COALESCE(m.usd,0) AS adv_usd,
-      COALESCE(m.out_afn,0) AS exp_afn, COALESCE(m.out_usd,0) AS exp_usd,
-      COALESCE(m.afn,0)-COALESCE(m.out_afn,0) AS balance_afn,
-      COALESCE(m.usd,0)-COALESCE(m.out_usd,0) AS balance_usd FROM (${page}) t
-    LEFT JOIN LATERAL (SELECT
-        SUM(debit)  FILTER (WHERE currency='AFN') AS afn,
-        SUM(debit)  FILTER (WHERE currency='USD') AS usd,
-        SUM(credit) FILTER (WHERE currency='AFN') AS out_afn,
-        SUM(credit) FILTER (WHERE currency='USD') AS out_usd
-      FROM ledger l WHERE l.project_id=t.project_id AND l.account_id=t.id
-        AND l.approval_status='approved') m ON true
-    ORDER BY ${order}`
-      : page;
+  const statement = page;
   const wants = withTotals && Object.hasOwn(totalled, m.table);
   // The page and the totals describe the same filter but neither needs the other's result, so both
   // statements are in flight together instead of one after the other.
@@ -335,13 +357,20 @@ export async function recordTotals(
     p,
   );
 }
+/**
+ * The extra condition a picker asks for. A contractor is a *contract*, not a party, so the rule
+ * names the contract's own side; the two party rules («staff», «vendor») went with the page that
+ * held the parties.
+ */
 const lookupRules: Record<string, string> = {
-  staff: "t.kind='S'",
   contractor: "t.party_type='kahta'",
-  vendor: "t.kind IN ('C','V')",
 };
 export async function lookup(sql: Sql, user: Actor, key: string, q: Row) {
-  if (!['kahta', 'customers', 'employees', 'contracts', 'machinery', 'categories', 'sarafi'].includes(key))
+  // A document's money lands in one of the project's own accounts — the centre's desk, the site's
+  // desk, or the office's own spending. They were rows of the kahta page, which is gone; the picker
+  // reads the accounts the ledger already keeps, so nothing had to be invented to replace it.
+  if (key === 'accounts') return houseAccounts(sql, user, q);
+  if (!['employees', 'contracts', 'machinery', 'categories', 'sarafi'].includes(key))
     fail(404, 'فهرست در دسترس نیست.');
   const m = spec(key);
   // Reading the sarafi list is how a receipt, an exchange or a revenue names the house it was paid
@@ -351,23 +380,13 @@ export async function lookup(sql: Sql, user: Actor, key: string, q: Row) {
   const p: unknown[] = [];
   const where = ['t.archived_at IS NULL'];
   if (!m.scope) where.push(`t.project_id=${bind(p, await projectAccess(sql, user, q.project))}`);
-  const label =
-    key === 'contracts'
-      ? "concat(t.doc_no, ' · ', t.title)"
-      : key === 'kahta'
-        ? "concat(t.code, ' · ', t.name)"
-        : 't.name';
+  const label = key === 'contracts' ? "concat(t.doc_no, ' · ', t.title)" : 't.name';
   const term = searchTerm(q.q);
   if (term) where.push(`${label} ILIKE ${bind(p, term)}`);
-  if (key === 'kahta' || key === 'customers') where.push('t.active');
   if (key === 'employees') where.push("t.status='active'");
   if (key === 'machinery') where.push("t.status<>'inactive'");
   const filt = q.filter as keyof typeof lookupRules;
-  if (
-    ((filt === 'staff' || filt === 'vendor') && key === 'kahta') ||
-    (filt === 'contractor' && key === 'contracts')
-  )
-    where.push(lookupRules[filt]);
+  if (filt === 'contractor' && key === 'contracts') where.push(lookupRules[filt]);
   // The list and the currently chosen row travel in one round trip: a form that edits an archived
   // or filtered-out record still shows its own label, without the client paying for a second call.
   const chosen = q.selected ? String(q.selected) : '';
@@ -413,14 +432,6 @@ export async function peekCounter(
     ]);
     return { field: 'doc_no', value: String(Number(row?.value ?? 0) + 1) };
   }
-  if (key === 'kahta') {
-    const kind = data.kind ?? 'S';
-    const [row] = await sql.query('SELECT value FROM counters WHERE project_id=$1 AND namespace=$2', [
-      pid,
-      `kahta:${kind}`,
-    ]);
-    return { field: 'code', value: `${kind}${Number(row?.value ?? 0) + 1}` };
-  }
   return null;
 }
 async function allocate(sql: Sql, pid: number, key: string, manual: string | null, prefix = '') {
@@ -430,21 +441,73 @@ async function allocate(sql: Sql, pid: number, key: string, manual: string | nul
   if (/^[0-9]{1,15}$/.test(n) && BigInt(n) > 0n) await next(sql, pid, key, BigInt(n));
   return normalized;
 }
-async function autoAccount(
-  sql: Sql,
-  pid: number,
-  actor: number,
-  kind: string,
-  name: string,
-  phone?: string,
-) {
-  const code = await allocate(sql, pid, `kahta:${kind}`, null, kind);
-  const [a] = await sql.query(
-    'INSERT INTO kahta(project_id,kind,code,name,phone) VALUES($1,$2,$3,$4,$5) RETURNING *',
-    [pid, kind, code, name, phone ?? null],
+/**
+ * The account of a party named in a document — a contract's side, a person paid an advance.
+ *
+ * There is no parties page any more, so this is where a party is remembered: the project keeps one
+ * internal account per name, and the next document that names the same party finds the same account
+ * instead of making a second one. Renaming a party starts a new account rather than moving the old
+ * one's history, which is what the office means when it types a different name.
+ */
+async function ensureParty(sql: Sql, pid: number, actor: number, name: string, kind = 'P') {
+  const clean = name.trim().slice(0, 180);
+  const [found] = await sql.query<{ id: number }>(
+    'SELECT id FROM kahta WHERE project_id=$1 AND kind=$2 AND name=$3 AND archived_at IS NULL ORDER BY id LIMIT 1',
+    [pid, kind, clean],
   );
-  await audit(sql, actor, 'create', 'kahta', a.id, pid, null, a);
-  return a.id as number;
+  if (found) return found.id;
+  return newAccount(sql, pid, actor, kind, clean);
+}
+/**
+ * A fresh account of one series, with the first code that series has not already used.
+ *
+ * The three desks the project owns are made with fixed codes `P1`–`P3` and never claim a counter
+ * number, so asking the counter for `P1` handed back a code that was already in use — the insert
+ * failed with a duplicate and the *save* was reported as «این کد … قبلاً ثبت شده است», which named
+ * nothing the reader had typed. So the code is checked before it is used, and the counter is asked
+ * again until one is free.
+ */
+async function newAccount(sql: Sql, pid: number, actor: number, kind: string, name: string) {
+  const clean = name.trim().slice(0, 180);
+  for (let attempt = 0; ; attempt++) {
+    const code = await allocate(sql, pid, `kahta:${kind}`, null, kind);
+    const [taken] = await sql.query('SELECT id FROM kahta WHERE project_id=$1 AND code=$2', [pid, code]);
+    if (!taken) {
+      const [a] = await sql.query(
+        'INSERT INTO kahta(project_id,kind,code,name) VALUES($1,$2,$3,$4) RETURNING *',
+        [pid, kind, code, clean],
+      );
+      await audit(sql, actor, 'create', 'kahta', a.id, pid, null, a);
+      return a.id as number;
+    }
+    if (attempt > 50) fail(500, 'کد حساب طرف قرارداد ساخته نشد.');
+  }
+}
+/**
+ * The account of a person's name, before or after they are hired.
+ *
+ * It is made as a staff account (`S…`, kind «پرسونل») and carries the name, because the two things
+ * that will later look for it — the employee record and the payslip's own reading of the ledger — both
+ * look for a person's account. An already-hired worker's existing account is never duplicated.
+ */
+async function partyAccount(sql: Sql, pid: number, actor: number, name: string) {
+  return ensureParty(sql, pid, actor, name, 'S');
+}
+/**
+ * The account the project already keeps for a name, if any.
+ *
+ * A party's account is made by the first document that names them — an advance to a worker, a
+ * contract's side — and it carries that name. When the worker is hired afterwards, this finds it so
+ * the payroll can deduct what they were already paid instead of opening a second, empty account.
+ */
+async function namedParty(sql: Sql, pid: number, name: string) {
+  const [found] = await sql.query<{ id: number }>(
+    `SELECT id FROM kahta WHERE project_id=$1 AND kind IN ('S','P') AND name=$2
+        AND archived_at IS NULL AND (owner_type IS NULL OR owner_type='employee')
+      ORDER BY (kind='S') DESC, id LIMIT 1`,
+    [pid, name],
+  );
+  return found?.id ?? null;
 }
 async function checkReferences(sql: Sql, m: Module, data: Row, previous: Row | null, pid: number | null) {
   // Each reference is an independent lookup, so a form with four pickers checks them side by side
@@ -454,7 +517,7 @@ async function checkReferences(sql: Sql, m: Module, data: Row, previous: Row | n
     .map((f) => ({ f, val: data[f.key] }))
     .filter(({ f, val }) => val && val !== previous?.[f.key])
     .map(async ({ f, val }) => {
-      const target = spec(f.ref!);
+      const target = refSpec(f.ref!);
       const valid = await sql.query(
         `SELECT id FROM ${target.table} WHERE id=$1 AND archived_at IS NULL${target.scope ? '' : ' AND project_id=$2'}${f.refFilter ? ' AND ' + lookupRules[f.refFilter].replaceAll('t.', '') : ''}`,
         target.scope ? [val] : [val, pid],
@@ -600,12 +663,11 @@ export async function fullRecord(sql: Sql, m: Module, rid: number, pid: number |
 
 /**
  * Which piece of the app each section is the account of, and which series its account uses. A
- * contract and a buyer already carry their own account; the rest are linked through AUTO_OWNER.
+ * contract, a party and the house desks are found by name; these two are linked through AUTO_OWNER.
  */
 const AUTO_OWNER: Record<string, { type: OwnerKind; field: string }> = {
   machinery: { type: 'machine', field: 'account_id' },
   employees: { type: 'employee', field: 'account_id' },
-  customers: { type: 'customer', field: 'account_id' },
 };
 
 /** The account a saved document moved money in, and the rows it posted to the ledger. */
@@ -853,13 +915,11 @@ export async function recordSave(
     // when the box comes back empty, which empties both on purpose.
     for (const f of m.fields) if (f.mirror) data[f.mirror] = data[f.key];
     if (key === 'contracts') {
-      if (data.party_type === 'customer') {
-        data.account_id = null;
-        if (!data.customer_id) fail(400, 'مشتری را انتخاب کنید.');
-      } else {
-        data.customer_id = null;
-        if (!data.account_id && !text(input.new_party)) fail(400, 'کهاته یا نام طرف قرارداد را وارد کنید.');
-      }
+      // The side of a contract is a name, not a row in another page: both pages that held parties
+      // («کهاته‌ها», «مشتریان») are gone. The name still has to reach the ledger, so the project keeps
+      // one internal account per named side and finds it again by that name — see `ensureParty`.
+      data.party_name = text(data.party_name ?? input.new_party, 180, 'نام طرف قرارداد');
+      if (!data.party_name) fail(400, 'نام طرف قرارداد را وارد کنید.');
       if (
         before?.party_type === 'kahta' &&
         data.party_type === 'customer' &&
@@ -871,6 +931,13 @@ export async function recordSave(
         ).length
       )
         fail(409, 'قرارداد دارای تسویه است و نوع طرف آن قابل تغییر نیست.');
+      // The schema keeps one rule about a contract's side: a contractor's contract names its account,
+      // a buyer's names the buyer. `party_name` is the word the office reads, and both kinds reach the
+      // ledger through an account the project keeps for that name.
+      const named = await ensureParty(sql, pid!, user.id, String(data.party_name));
+      if (data.party_type === 'customer') data.customer_id = data.customer_id ?? named;
+      data.account_id = data.account_id ?? named;
+      if (data.party_type !== 'customer') data.customer_id = null;
     }
     await checkReferences(sql, m, data, before, pid);
     // The office's own name for the product is one short line, not free text: it is normalised here
@@ -892,8 +959,6 @@ export async function recordSave(
       span(data.hire_date, data.termination_date);
     if (m.counter === 'doc_no' && (!before || data.doc_no !== before.doc_no))
       data.doc_no = await allocate(sql, pid!, key, data.doc_no);
-    if (key === 'kahta' && (!before || data.code !== before.code || data.kind !== before.kind))
-      data.code = await allocate(sql, pid!, `kahta:${data.kind}`, data.code, data.kind);
     if (key === 'receipts') {
       // Money always lands in an account. When the office picked one the receipt keeps it; otherwise
       // it lands in the centre's own account, so a receipt is never an orphan amount.
@@ -935,30 +1000,40 @@ export async function recordSave(
       const side = (data.pay_side ?? 'site') as 'center' | 'site' | 'internal';
       data.account_id = data.account_id ?? (await houseAccount(sql, pid!, side));
     }
-    // A machine, a worker and a buyer each own exactly one account; the first save makes it. A new
-    // record has no id yet, so its insert runs first and the account is linked right after it.
+    // A machine and a worker each own exactly one account; the first save makes it. A new record has
+    // no id yet, so its insert runs first and the account is linked right after it.
     const owner = AUTO_OWNER[key];
-    if (key === 'customers' || key === 'employees') {
-      const kind = key === 'customers' ? 'U' : 'S';
-      const oldId = before?.account_id;
-      if (key === 'customers') data.account_id = oldId ?? null;
-      if (!data.account_id)
-        data.account_id = await autoAccount(sql, pid!, user.id, kind, data.name, data.phone);
-      else if (key === 'customers' && (data.name !== before?.name || data.phone !== before?.phone)) {
-        const [oldAccount] = await sql.query(
-          'SELECT * FROM kahta WHERE project_id=$1 AND id=$2 FOR UPDATE',
-          [pid, data.account_id],
-        );
-        const [account] = await sql.query(
-          'UPDATE kahta SET name=$1,phone=$2,version=version+1,updated_at=now() WHERE project_id=$3 AND id=$4 RETURNING *',
-          [data.name, data.phone, pid, data.account_id],
-        );
-        await audit(sql, user.id, 'update', 'kahta', account.id, pid, oldAccount, account);
-      }
-      if (key === 'employees') data.salary ??= '0';
+    if (key === 'employees') {
+      // A worker owns exactly one account, and it is theirs — the same account the salary and the
+      // advances are posted to. An account already carrying their name (an advance was paid to them
+      // before anyone hired them) is adopted instead of a second one being opened, so money they have
+      // already received is still theirs to deduct. A *new* worker has no id yet, so nothing is linked
+      // here: `AUTO_OWNER` makes the account after the insert, when the id exists.
+      if (!before) data.account_id = await namedParty(sql, pid!, String(data.name));
+      data.salary ??= '0';
     }
-    if (key === 'contracts' && data.party_type === 'kahta' && !data.account_id)
-      data.account_id = await autoAccount(sql, pid!, user.id, 'C', text(input.new_party)!);
+    if (key === 'advances') {
+      // An advance is money a person has already received, so it belongs to *their* account — which is
+      // exactly what the payslip deducts from. Naming a worker therefore credits the worker, even when
+      // nobody has hired them yet: the account is made under their name and the employee record adopts
+      // it later, so no advance ever lands somewhere the payroll cannot see.
+      data.payee = text(data.payee, 180, 'دریافت‌کننده');
+      if (!data.payee) fail(400, 'دریافت‌کننده را وارد کنید.');
+      const [staff] = await sql.query<{ id: number; account_id: number | null }>(
+        'SELECT id,account_id FROM employees WHERE project_id=$1 AND name=$2 AND archived_at IS NULL ORDER BY id LIMIT 1',
+        [pid, data.payee],
+      );
+      data.account_id = staff
+        ? await ensureAccount(
+            sql,
+            user.id,
+            pid!,
+            { type: 'employee', id: staff.id },
+            String(data.payee),
+            staff.account_id,
+          )
+        : (data.account_id ?? (await partyAccount(sql, pid!, user.id, String(data.payee))));
+    }
     if (key === 'settlements') {
       // Keep a contract read lock until this write commits, so the party type cannot change underneath it.
       const [contract] = await sql.query(
@@ -1008,7 +1083,7 @@ export async function recordSave(
     } else {
       if (pid !== null) {
         data.project_id = pid;
-        if (key !== 'kahta') data.created_by = user.id;
+        data.created_by = user.id;
       }
       [current] = await sql.query(
         `INSERT INTO ${m.table} (${Object.keys(data).join(',')}) VALUES (${Object.values(data)
@@ -1090,23 +1165,6 @@ export async function recordArchive(
     );
     const before = await recordGet(sql, m, rid, pid, true);
     if (validVersion(obj(raw)) !== before.version) fail(409, 'رکورد تغییر کرده است؛ فهرست را تازه کنید.');
-    // An account that still holds a balance cannot be archived. Archiving it took it out of the
-    // chart of accounts while its ledger rows stayed in the project's figures: the account list no
-    // longer named an account that the balance sheet still counted, so the office could not explain
-    // its own total and had no screen left to reach the money. The document that moved the money has
-    // to be archived first — that takes the ledger rows out with it — and only then the account.
-    if (m.table === 'kahta') {
-      const [held] = await sql.query<{ n: number }>(
-        `SELECT COUNT(*)::integer AS n FROM ledger
-          WHERE project_id=$1 AND account_id=$2 AND approval_status='approved' AND (debit<>0 OR credit<>0)`,
-        [pid, rid],
-      );
-      if (held?.n)
-        fail(
-          409,
-          'این حساب گردش مالی دارد و بایگانی نمی‌شود؛ نخست اسنادِ آن را بایگانی کنید یا حساب را غیرفعال کنید.',
-        );
-    }
     await sql.query(
       `UPDATE ${m.table} SET archived_at=now(),version=version+1,updated_at=now() WHERE id=$1`,
       [rid],

@@ -77,11 +77,9 @@ test('the sample office covers every section, and the lists are long enough to p
   const sections: [string, string][] = [
     ['receipts', 'رسیدها'],
     ['expenses', 'مصارف'],
-    ['kahta', 'حساب‌ها'],
     ['advances', 'پیش‌پرداخت‌ها'],
     ['revenue', 'عواید'],
     ['exchange', 'صرافی'],
-    ['customers', 'مشتریان'],
     ['contracts', 'قراردادها'],
     ['settlements', 'تسویه‌ها'],
     ['machinery', 'ماشین‌آلات'],
@@ -116,8 +114,6 @@ test('the sample office covers every section, and the lists are long enough to p
     'revenue',
     'machinery',
     'contracts',
-    'customers',
-    'kahta',
   ])
     assert.ok(
       (await count(db, table)) > 25,
