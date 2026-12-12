@@ -3,8 +3,8 @@ import { fail } from './guard';
 import { accountKinds } from '../shared/catalog';
 
 /** Which record of the app an account stands for. */
-export type OwnerKind = 'machine' | 'employee' | 'contract' | 'customer' | 'sarafi';
-export type SourceKind = 'receipt' | 'expense' | 'advance' | 'revenue' | 'exchange';
+export type OwnerKind = 'machine' | 'employee' | 'contract' | 'customer' | 'sarafi' | 'project';
+export type SourceKind = 'receipt' | 'expense' | 'advance' | 'revenue' | 'exchange' | 'payroll';
 
 /** The kahta prefix each owner kind uses, so `M1` is a machine and `S1` a person. */
 const prefix: Record<OwnerKind, string> = {
@@ -13,6 +13,7 @@ const prefix: Record<OwnerKind, string> = {
   contract: 'C',
   customer: 'U',
   sarafi: 'X',
+  project: 'P',
 };
 export const ownerKinds = Object.keys(prefix) as OwnerKind[];
 export const kindLabel = (k: string) => accountKinds.find(([id]) => id === k)?.[1] ?? k;
@@ -51,7 +52,19 @@ export async function ensureAccount(
   );
   if (found) return found.id;
   const kind = prefix[owner.type];
-  const code = await allocateCode(sql, project, kind);
+  // The `P` series is shared by the three desks (`P1`–`P3`) the project owns from the start and by
+  // the project's own account, so the counter can hand back a code already in use. The first free one
+  // is taken instead, which is what the account book means by "the next account".
+  let code = await allocateCode(sql, project, kind);
+  for (let attempt = 0; ; attempt++) {
+    const [taken] = await sql.query('SELECT id FROM kahta WHERE project_id=$1 AND code=$2', [
+      project,
+      code,
+    ]);
+    if (!taken) break;
+    code = await allocateCode(sql, project, kind);
+    if (attempt > 500) fail(500, 'کد حساب آزاد پیدا نشد.');
+  }
   const [account] = await sql.query<Row>(
     `INSERT INTO kahta(project_id,kind,code,name,owner_type,owner_id)
      VALUES($1,$2,$3,$4,$5,$6) RETURNING *`,
@@ -83,6 +96,70 @@ export async function houseAccount(sql: Sql, project: number, side: 'center' | '
     [project, 'P', code, name],
   );
   return row.id;
+}
+
+/**
+ * The project's own account — the one that answers «what has this project cost, and what does it
+ * hold?» for the project as a whole, beside the three desks it keeps.
+ *
+ * It is made when the migration runs and found here by its owner, so a project renamed on the
+ * projects page keeps the same balance and a new project gets one the first time anything looks.
+ */
+export async function projectAccountOf(sql: Sql, actor: number, project: number) {
+  const [found] = await sql.query<{ id: number }>(
+    'SELECT id FROM kahta WHERE project_id=$1 AND owner_type=$2 AND owner_id=$1 AND archived_at IS NULL',
+    [project, 'project'],
+  );
+  if (found) return found.id;
+  const [row] = await sql.query<Row>('SELECT name FROM projects WHERE id=$1', [project]);
+  if (!row) fail(400, 'پروژه معتبر نیست.');
+  // The code is `PR` whenever it is free — the same code the migration writes — so a project made
+  // after the migration reads the same as one made before it. A project that has already spent `PR`
+  // on a hand-written account falls back to the next free number of the series.
+  const [taken] = await sql.query('SELECT id FROM kahta WHERE project_id=$1 AND code=$2', [project, 'PR']);
+  if (taken) return ensureAccount(sql, actor, project, { type: 'project', id: project }, String(row.name));
+  const [account] = await sql.query<Row>(
+    "INSERT INTO kahta(project_id,kind,code,name,owner_type,owner_id) VALUES($1,'P','PR',$2,'project',$1) RETURNING *",
+    [project, String(row.name).slice(0, 180)],
+  );
+  await audit(sql, actor, 'create', 'kahta', account.id, project, null, account);
+  return account.id as number;
+}
+
+/**
+ * The broker's account — «واسطه‌های کرایه و متفرقه» — one per project, code `H1`.
+ *
+ * The office pays odd hands and small rentals through a broker it does not keep a file on, and the
+ * office asked for that money to have an account of its own rather than land in a desk. There is one
+ * per project, made with the project, so the account book always shows it beside the desks.
+ */
+export async function brokerAccount(sql: Sql, actor: number, project: number) {
+  const [found] = await sql.query<{ id: number }>(
+    "SELECT id FROM kahta WHERE project_id=$1 AND kind='H' AND code='H1' AND archived_at IS NULL",
+    [project],
+  );
+  if (found) return found.id;
+  const [row] = await sql.query<Row>(
+    "INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'H','H1','واسطه‌های کرایه و متفرقه') ON CONFLICT DO NOTHING RETURNING id",
+    [project],
+  );
+  if (!row) return brokerAccount(sql, actor, project);
+  await audit(sql, actor, 'create', 'kahta', row.id, project, null, row);
+  return row.id as number;
+}
+
+/**
+ * Every account a project owns by itself, whatever its documents say: the three desks, the project's
+ * own account and the broker's.
+ *
+ * A project that has never recorded a movement still deals with all of them — the office pays small
+ * rentals through the broker and reads the project's balance before anything is saved — so they are
+ * made on first use and the accounts page opens on a book that is not half empty.
+ */
+export async function standingAccounts(sql: Sql, actor: number, project: number) {
+  for (const side of ['center', 'site', 'internal'] as const) await houseAccount(sql, project, side);
+  await projectAccountOf(sql, actor, project);
+  await brokerAccount(sql, actor, project);
 }
 
 /**

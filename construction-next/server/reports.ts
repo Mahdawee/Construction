@@ -1,9 +1,8 @@
-import { marks } from '../shared/catalog';
 import { type FlowTotal } from '../shared/finance';
 import type { Calendar } from '../shared/months';
 import { maxPageSize, roundDiv } from '../shared/values';
-import { today, inclusiveDays } from '../shared/values';
-import { audit, bind, type Database, type Row, type Sql } from './db';
+import { inclusiveDays } from '../shared/values';
+import { audit, bind, type Row, type Sql } from './db';
 import {
   checkedDate,
   checkedMonth,
@@ -12,11 +11,8 @@ import {
   fail,
   limit,
   id,
-  obj,
   projectAccess,
-  text,
   visibleProjects,
-  writer,
   type Actor,
 } from './guard';
 // The repair re-posts through the same routine a save uses, so the two can never disagree.
@@ -156,404 +152,7 @@ export async function accountSummary(sql: Sql, user: Actor, project: unknown, ac
   return { detail, sums, history };
 }
 
-/**
- * One month of attendance, ready to be edited cell by cell.
- *
- * The grid is people *and* machines: every active worker and every active machine gets a row, and the
- * row carries the mark of each day of the month. A day with no record is `null`, not a made-up status,
- * so the office can see what has not been marked yet and the payroll only counts what was saved.
- */
-/** Every project the reader may open, in the order the header lists them. */
-async function readableProjects(sql: Sql, user: Actor) {
-  return (await visibleProjects(sql, user)).map((p: Row) => Number(p.id));
-}
-export async function attendanceList(sql: Sql, user: Actor, q: Row, calendar: Calendar = 'gregorian') {
-  // `all` is the merged reading view: the same grid over every project the reader can open, with
-  // each person's project beside their name. Marks are per project (a person belongs to one project),
-  // so the merged grid is a report — the screen does not let it be edited, and a save always names
-  // the one project it belongs to.
-  const merged = q.project === 'all';
-  const p = merged ? 0 : await projectAccess(sql, user, q.project);
-  const scope = merged ? await readableProjects(sql, user) : [p];
-  if (q.mode != null && q.mode !== 'month' && q.mode !== 'day') fail(400, 'نوع نمایش حاضری معتبر نیست.');
-  // A month view that asked for a month must get that month or an error: silently answering with
-  // today's single day would show an empty grid and look like a month with no attendance.
-  const monthly = q.mode === 'month';
-  if (monthly && !q.month) fail(400, 'ماه را انتخاب کنید.');
-  const { start, end, days } = monthly ? checkedMonth(q.month, calendar) : { ...dayRange(q), days: 1 };
-  if (!monthly) {
-    const rows = await sql.query(
-      `SELECT e.id,e.name,e.position,e.project_id,pr.name AS project_name,a.status,a.notes,a.version
-         FROM employees e JOIN projects pr ON pr.id=e.project_id
-         LEFT JOIN attendance a ON a.project_id=e.project_id AND a.employee_id=e.id AND a.entry_date=$2
-        WHERE e.project_id=ANY($1::integer[]) AND e.archived_at IS NULL AND e.status='active'
-        ORDER BY pr.name, e.id`,
-      [scope, start],
-    );
-    const machines = await sql.query(
-      `SELECT m.id,m.name,m.machine_type,m.project_id,pr.name AS project_name,m.status AS machine_status,ma.status,ma.notes,ma.version
-         FROM machinery m JOIN projects pr ON pr.id=m.project_id
-         LEFT JOIN machine_attendance ma
-           ON ma.project_id=m.project_id AND ma.machine_id=m.id AND ma.entry_date=$2
-        WHERE m.project_id=ANY($1::integer[]) AND m.archived_at IS NULL AND m.status='active'
-        ORDER BY pr.name, m.id`,
-      [scope, start],
-    );
-    return {
-      mode: 'day',
-      merged,
-      date: start,
-      rows: rows.map((r) => ({ ...r, kind: 'employee' })),
-      machines: machines.map((r) => ({ ...r, kind: 'machine' })),
-    };
-  }
-  // The whole month in one round trip: workers with a map of day → mark, then machines the same way.
-  const staff = await sql.query<Row>(
-    `WITH base AS (
-       SELECT e.id,e.name,e.position,e.project_id,pr.name AS project_name,e.status AS employee_status,
-              COALESCE(jsonb_object_agg(to_char(a.entry_date,'YYYY-MM-DD'), a.status)
-                FILTER (WHERE a.entry_date IS NOT NULL), '{}'::jsonb) AS marks,
-              COALESCE(jsonb_object_agg(to_char(a.entry_date,'YYYY-MM-DD'), a.version)
-                FILTER (WHERE a.entry_date IS NOT NULL), '{}'::jsonb) AS versions
-         FROM employees e JOIN projects pr ON pr.id=e.project_id
-         LEFT JOIN attendance a ON a.project_id=e.project_id AND a.employee_id=e.id AND a.entry_date BETWEEN $2 AND $3
-        WHERE e.project_id=ANY($1::integer[]) AND e.archived_at IS NULL AND e.status='active'
-        GROUP BY e.id, pr.name
-     )
-     SELECT * FROM base ORDER BY project_name, id`,
-    [scope, start, end],
-  );
-  const machines = await sql.query<Row>(
-    `WITH base AS (
-       SELECT m.id,m.name,m.machine_type,m.project_id,pr.name AS project_name,m.status AS machine_status,
-              COALESCE(jsonb_object_agg(to_char(ma.entry_date,'YYYY-MM-DD'), ma.status)
-                FILTER (WHERE ma.entry_date IS NOT NULL), '{}'::jsonb) AS marks,
-              COALESCE(jsonb_object_agg(to_char(ma.entry_date,'YYYY-MM-DD'), ma.version)
-                FILTER (WHERE ma.entry_date IS NOT NULL), '{}'::jsonb) AS versions
-         FROM machinery m JOIN projects pr ON pr.id=m.project_id
-         LEFT JOIN machine_attendance ma ON ma.project_id=m.project_id AND ma.machine_id=m.id AND ma.entry_date BETWEEN $2 AND $3
-        WHERE m.project_id=ANY($1::integer[]) AND m.archived_at IS NULL AND m.status='active'
-        GROUP BY m.id, pr.name
-     )
-     SELECT * FROM base ORDER BY project_name, id`,
-    [scope, start, end],
-  );
-  return {
-    mode: 'month',
-    merged,
-    month: String(q.month),
-    days: dayList(start, days),
-    rows: staff.map((r) => ({ ...r, kind: 'employee' })),
-    machines: machines.map((r) => ({ ...r, kind: 'machine' })),
-  };
-}
-function dayRange(q: Row) {
-  const date = q.date ? checkedDate(q.date) : today();
-  return { start: date, end: date };
-}
-/** Every day of the month with its weekday, so the grid can mark Fridays without a calendar client. */
-function dayList(start: string, days: number) {
-  const out: { date: string; weekday: number }[] = [];
-  const from = new Date(start + 'T00:00:00Z');
-  for (let i = 0; i < days; i++) {
-    const d = new Date(from.getTime() + i * 86400000);
-    out.push({ date: d.toISOString().slice(0, 10), weekday: d.getUTCDay() });
-  }
-  return out;
-}
-const markKeys = new Set(marks.map(([m]) => m));
-
-/**
- * Save a month of attendance in one go.
- *
- * Each cell is a (record, day, mark). Sending the whole grid means a day the office cleared is
- * written as cleared, not silently kept: the payload is the truth for the days it names. Every row is
- * version-checked, so two people marking the same month cannot overwrite each other, and the whole
- * month lands in one transaction — a half-saved month would make a wrong payslip.
- */
-export async function saveAttendance(
-  db: Database,
-  user: Actor,
-  q: Row,
-  raw: unknown,
-  calendar: Calendar = 'gregorian',
-) {
-  writer(user);
-  const b = obj(raw);
-  const monthly = b.mode === 'month';
-  const cells = b.cells;
-  if (!Array.isArray(cells) || cells.length < 1 || cells.length > 6000)
-    fail(400, 'تعداد خانه‌های حاضری باید بین ۱ و ۶۰۰۰ باشد.');
-  // A mark belongs to one person in one project. The merged grid is a report, so a save that names
-  // no single project is refused here with a sentence instead of failing on a missing id later.
-  if (q.project === 'all') fail(400, 'برای ثبت حاضری، یک پروژه را انتخاب کنید.');
-  return db.transaction(async (sql) => {
-    const p = await projectAccess(sql, user, q.project);
-    const month = monthly ? checkedMonth(b.month, calendar) : null;
-    const single = monthly ? null : checkedDate(b.date);
-    const seen = new Set<string>();
-    const parsed = (cells as unknown[]).map((raw) => {
-      const v = obj(raw);
-      const kind: 'employee' | 'machine' | null =
-        v.kind === 'machine' ? 'machine' : v.kind === 'employee' ? 'employee' : null;
-      if (!kind) fail(400, 'نوع ردیف حاضری معتبر نیست.');
-      const record = id(v.id, kind === 'machine' ? 'ماشین' : 'کارمند');
-      const date = single ?? checkedDate(v.date);
-      if (month && (date < month.start || date > month.end))
-        fail(400, 'تاریخ حاضری باید در همان ماه انتخاب‌شده باشد.');
-      // `null` clears the day: the office wiped the cell on purpose.
-      const status = v.status == null ? null : String(v.status);
-      if (status !== null && !markKeys.has(status as never)) fail(400, 'وضعیت حاضری معتبر نیست.');
-      const key = `${kind}:${record}:${date}`;
-      if (seen.has(key)) fail(400, 'یک خانه دو بار فرستاده شده است.');
-      seen.add(key);
-      return {
-        kind,
-        record,
-        date,
-        status,
-        notes: text(v.notes, 500, 'یادداشت'),
-        version: v.version == null ? null : id(v.version, 'نسخهٔ حاضری'),
-      };
-    });
-    // Every named row must belong to this project. A mark is only *written* for a row that is still
-    // active — that is the point of the check — but a *clear* is a deletion of what is already there:
-    // a worker who left, or a machine sold, can still have a day that was marked in error, and the
-    // office has to be able to take it back. Requiring an active row for a clear refused the whole
-    // batch («همهٔ کارمندان باید فعال…») whenever the grid held one inactive row, so nothing on the
-    // screen could be corrected until that row was removed from the grid.
-    const staffIds = [...new Set(parsed.filter((c) => c.kind === 'employee').map((c) => c.record))];
-    const machineIds = [...new Set(parsed.filter((c) => c.kind === 'machine').map((c) => c.record))];
-    const written = <T extends { kind: string | null; status: string | null }>(rows: T[], kind: string) =>
-      rows.filter((c) => c.kind === kind && c.status !== null);
-    const writeStaff = [...new Set(written(parsed, 'employee').map((c) => c.record))];
-    const writeMachines = [...new Set(written(parsed, 'machine').map((c) => c.record))];
-    if (staffIds.length) {
-      const found = await sql.query(
-        'SELECT id FROM employees WHERE project_id=$1 AND id=ANY($2::int[]) AND archived_at IS NULL',
-        [p, staffIds],
-      );
-      if (found.length !== staffIds.length) fail(400, 'همهٔ کارمندان باید متعلق به همین پروژه باشند.');
-    }
-    if (machineIds.length) {
-      const found = await sql.query(
-        'SELECT id FROM machinery WHERE project_id=$1 AND id=ANY($2::int[]) AND archived_at IS NULL',
-        [p, machineIds],
-      );
-      if (found.length !== machineIds.length) fail(400, 'همهٔ ماشین‌ها باید متعلق به همین پروژه باشند.');
-    }
-    if (writeStaff.length) {
-      const active = await sql.query(
-        "SELECT id FROM employees WHERE project_id=$1 AND id=ANY($2::int[]) AND status='active'",
-        [p, writeStaff],
-      );
-      if (active.length !== writeStaff.length)
-        fail(400, 'برای کارمند غیرفعال نمی‌توان حاضری نوشت؛ فقط پاک‌کردن روزها ممکن است.');
-    }
-    if (writeMachines.length) {
-      const active = await sql.query(
-        "SELECT id FROM machinery WHERE project_id=$1 AND id=ANY($2::int[]) AND status<>'inactive'",
-        [p, writeMachines],
-      );
-      if (active.length !== writeMachines.length)
-        fail(400, 'برای ماشین غیرفعال نمی‌توان حاضری نوشت؛ فقط پاک‌کردن روزها ممکن است.');
-    }
-    const conflict = () => fail(409, 'حاضری تغییر کرده است. صفحه را تازه کنید و دوباره ثبت کنید.');
-    const saveOne = async (table: string, column: string, owner: number[]) => {
-      if (!owner.length) return { saved: 0, cleared: 0 };
-      const before = await sql.query(
-        `SELECT ${column} AS owner,entry_date,version FROM ${table}
-          WHERE project_id=$1 AND ${column}=ANY($2::int[]) AND entry_date = ANY($3::date[]) FOR UPDATE`,
-        [p, owner, datesOf(parsed, column)],
-      );
-      const versions = new Map(before.map((r) => [`${r.owner}:${r.entry_date}`, r.version]));
-      const mine = parsed.filter((c) =>
-        column === 'employee_id' ? c.kind === 'employee' : c.kind === 'machine',
-      );
-      for (const c of mine) if ((versions.get(`${c.record}:${c.date}`) ?? null) !== c.version) conflict();
-      // Two lists of values do not describe two cells: `=ANY(people) AND =ANY(days)` is the whole
-      // grid of that rectangle, so clearing two diagonal cells wiped four — the two the office meant
-      // and the two it had marked the day before. Each cell is named as the pair it is.
-      const clear = mine.filter((c) => c.status === null);
-      // A clear is reported as the number of cells that were really wiped, not the number asked for:
-      // the grid sends every cell the reader touched, and a day that was already blank has nothing to
-      // remove — counting it again told the reader «۳ پاک شد» for one deletion.
-      const wiped = clear.length
-        ? await sql.query(
-            `DELETE FROM ${table} t USING jsonb_to_recordset($2::jsonb) AS c(owner int,entry_date date)
-              WHERE t.project_id=$1 AND t.${column}=c.owner AND t.entry_date=c.entry_date
-              RETURNING t.entry_date`,
-            [p, JSON.stringify(clear.map((c) => ({ owner: c.record, entry_date: c.date })))],
-          )
-        : [];
-      const write = mine.filter((c) => c.status !== null);
-      if (!write.length) return { saved: 0, cleared: wiped.length };
-      const saved = await sql.query<Row>(
-        `WITH changes AS (SELECT * FROM jsonb_to_recordset($3::jsonb) AS r(owner int,entry_date date,status text,notes text,version int))
-         INSERT INTO ${table}(project_id,${column},entry_date,status,notes,updated_by)
-         SELECT $1,owner,entry_date,status,notes,$2 FROM changes ORDER BY owner,entry_date
-         ON CONFLICT(${column},entry_date) DO UPDATE
-           SET status=excluded.status,notes=excluded.notes,updated_by=excluded.updated_by,updated_at=now(),version=${table}.version+1
-           WHERE ${table}.version=(SELECT version FROM changes WHERE owner=excluded.${column} AND entry_date=excluded.entry_date)
-         RETURNING ${column} AS owner,entry_date`,
-        [
-          p,
-          user.id,
-          JSON.stringify(
-            write.map((c) => ({
-              owner: c.record,
-              entry_date: c.date,
-              status: c.status,
-              notes: c.notes,
-              version: c.version,
-            })),
-          ),
-        ],
-      );
-      if (saved.length !== write.length) conflict();
-      return { saved: saved.length, cleared: wiped.length };
-    };
-    const staff = await saveOne('attendance', 'employee_id', staffIds);
-    const machines = await saveOne('machine_attendance', 'machine_id', machineIds);
-    await audit(
-      sql,
-      user.id,
-      'upsert',
-      'attendance',
-      null,
-      p,
-      null,
-      { mode: monthly ? 'month' : 'day', date: single, month: month?.start?.slice(0, 7) ?? null },
-      { reversible: false },
-    );
-    return { saved: staff.saved + machines.saved, cleared: staff.cleared + machines.cleared };
-  });
-}
-/** The dates a batch actually touches for one owner kind, so the version lock reads only those. */
-function datesOf(cells: { kind: string | null; date: string }[], column: string) {
-  return [
-    ...new Set(
-      cells
-        .filter((c) => (column === 'employee_id' ? c.kind === 'employee' : c.kind === 'machine'))
-        .map((c) => c.date),
-    ),
-  ];
-}
-export async function generatePayroll(
-  db: Database,
-  user: Actor,
-  q: Row,
-  raw: unknown,
-  calendar: Calendar = 'gregorian',
-) {
-  writer(user);
-  const { start, end, days, month } = checkedMonth(obj(raw).month, calendar);
-  return db.transaction(async (sql) => {
-    const p = await projectAccess(sql, user, q.project);
-    await sql.query('SELECT id FROM projects WHERE id=$1 FOR UPDATE', [p]);
-    const [result] = await sql.query(
-      // Paid days follow the attendance, with one exception: a slip the office edited by hand keeps the
-      // number it was given. The two cases are told apart by comparing the stored `paid_days` with the
-      // `present_days` the same run produced — while they agree the figure is the machine's, and the
-      // moment they differ somebody typed it.
-      //
-      // This used to keep the old `paid_days` unconditionally, so a day marked absent after the first
-      // payroll run never reached the money: a slip read «۳۰ روز حاضر» beside a wage for ۳۱, and the
-      // `gross` was rebuilt from the same stale number, so the total did not move either.
-      //
-      // A *paid* day is a day present or a day on paid leave (the payroll's own «مرخصی» mark); an
-      // absence and a holiday are the two days that are not paid. `present_days` keeps its own
-      // meaning — the days the office marked present — so a printed slip still says what it always
-      // said. While the generator paid `present` only, a worker on approved paid leave lost a day's
-      // wage for a day they were entitled to: the one place attendance was *wrong* about money
-      // rather than silent.
-      `WITH marks AS (
-        SELECT employee_id,COUNT(*)::integer AS present FROM attendance WHERE project_id=$1 AND entry_date BETWEEN $2 AND $3 AND status='present' GROUP BY employee_id
-      ), paid_marks AS (
-        SELECT employee_id,COUNT(*)::integer AS paid FROM attendance WHERE project_id=$1 AND entry_date BETWEEN $2 AND $3 AND status IN ('present','leave') GROUP BY employee_id
-      ), paid_in_month AS (
-        -- Money a worker has already received this month, read from the one ledger: an advance paid into
-        -- their account, or a wage posted straight to the person as an expense. Both are already in
-        -- hand, so both are deducted when the payslip is made.
-        SELECT l.account_id,l.currency,SUM(l.debit)::bigint AS amount FROM ledger l
-        WHERE l.project_id=$1 AND l.approval_status='approved' AND l.debit>0
-          AND l.entry_date BETWEEN $2 AND $3
-          AND EXISTS (SELECT 1 FROM employees e2 WHERE e2.account_id=l.account_id AND e2.project_id=l.project_id AND e2.archived_at IS NULL)
-        GROUP BY l.account_id,l.currency
-      ), employees_in_month AS (
-        -- Who was on the payroll that month is a question of dates, not of the status column today:
-        -- a person hired in March has no payslip in January, and a person who left on the 9th is paid
-        -- for the days they worked, with their last month cut at their leaving date. Reading only
-        -- 'active' gave a December slip to everybody hired the following spring, and dropped the
-        -- final month of everyone who had left — the one payslip an office is sure to look for.
-        SELECT e.id,e.salary,e.currency,coalesce(m.present,0) AS present,coalesce(pm.paid,0) AS paid,
-          coalesce(a.amount,0) AS advance,
-          GREATEST($2::date,COALESCE(e.hire_date,$2::date)) AS first_day,
-          LEAST($3::date,COALESCE(e.termination_date,$3::date)) AS last_day
-        FROM employees e LEFT JOIN marks m ON m.employee_id=e.id
-          LEFT JOIN paid_marks pm ON pm.employee_id=e.id
-          LEFT JOIN paid_in_month a ON a.account_id=e.account_id AND a.currency=e.currency
-        WHERE e.project_id=$1 AND e.archived_at IS NULL
-          -- A staff row saved before the hire date was required has no date to compare: it is paid
-          -- as it always was, rather than silently dropped from every month.
-          AND (e.hire_date IS NULL OR e.hire_date <= $3::date)
-          AND (e.termination_date IS NULL OR e.termination_date >= $2::date)
-      ), published AS (
-        INSERT INTO payroll(project_id,employee_id,pay_month,present_days,paid_days,salary,gross,advance,net,currency,created_by,priced_calendar)
-        SELECT $1,id,$4,LEAST(present,last_day-first_day+1),LEAST(paid,last_day-first_day+1),salary,
-          round(salary::numeric*LEAST(paid,last_day-first_day+1)/$5::integer)::bigint,advance,
-          round(salary::numeric*LEAST(paid,last_day-first_day+1)/$5::integer)::bigint-advance,currency,$6,$7 FROM employees_in_month
-        ON CONFLICT(project_id,employee_id,pay_month) DO UPDATE SET
-          present_days=excluded.present_days,
-          salary=excluded.salary,
-          paid_days=CASE
-            WHEN payroll.archived_at IS NULL AND payroll.paid_days <> payroll.present_days THEN payroll.paid_days
-            ELSE excluded.paid_days END,
-          gross=CASE
-            WHEN payroll.archived_at IS NULL THEN round(excluded.salary::numeric * CASE
-              WHEN payroll.paid_days <> payroll.present_days THEN payroll.paid_days
-              ELSE excluded.paid_days END / $5::integer)::bigint
-            ELSE excluded.gross END,
-          currency=excluded.currency,advance=excluded.advance,
-          deductions=CASE WHEN payroll.archived_at IS NULL THEN payroll.deductions ELSE 0 END,
-          additions=CASE WHEN payroll.archived_at IS NULL THEN payroll.additions ELSE 0 END,
-          topup=CASE WHEN payroll.archived_at IS NULL THEN payroll.topup ELSE 0 END,
-          tax=CASE WHEN payroll.archived_at IS NULL THEN payroll.tax ELSE 0 END,
-          notes=CASE WHEN payroll.archived_at IS NULL THEN payroll.notes ELSE NULL END,
-          net=CASE WHEN payroll.archived_at IS NULL
-            THEN round(excluded.salary::numeric * CASE
-                 WHEN payroll.paid_days <> payroll.present_days THEN payroll.paid_days
-                 ELSE excluded.paid_days END / $5::integer)::bigint
-               - payroll.deductions - payroll.tax - excluded.advance + payroll.additions + payroll.topup
-            ELSE excluded.net END,
-          priced_calendar=excluded.priced_calendar,
-          version=payroll.version+1,updated_at=now(),archived_at=NULL
-        WHERE payroll.archived_at IS NOT NULL OR payroll.currency=excluded.currency
-        RETURNING id
-      ) SELECT (SELECT COUNT(*)::integer FROM published) AS saved,(SELECT COUNT(*)::integer FROM employees_in_month) AS eligible`,
-      [p, start, end, month, days, user.id, calendar],
-    );
-    if (result.saved !== result.eligible)
-      fail(409, 'واحد پولی معاش تغییر کرده است. پیش از تولید مجدد، فیش موجود را بررسی و بایگانی کنید.');
-    // A slip made by an earlier run belongs to whoever was eligible then. Once the dates say a person
-    // was never on the payroll in this month (hired later, or had already left), that slip is not a
-    // record of anything — leaving it behind kept a wrong number in the payroll total for ever.
-    const stale = await sql.query(
-      `DELETE FROM payroll y USING employees e
-        WHERE y.project_id=$1 AND y.pay_month=$2 AND y.employee_id=e.id AND y.archived_at IS NULL
-          AND e.project_id=y.project_id
-          AND ((e.hire_date IS NOT NULL AND e.hire_date > $3::date) OR (e.termination_date IS NOT NULL AND e.termination_date < $4::date))
-        RETURNING y.id`,
-      [p, month, end, start],
-    );
-    await audit(sql, user.id, 'generate', 'payroll', null, p, null, {
-      month,
-      saved: result.saved,
-      removed: stale.length,
-    });
-    return { saved: result.saved as number, removed: stale.length };
-  });
-}
+/** The dates a report covers: one month when it names one, otherwise the range it was asked for. */
 function reportRange(q: Row, calendar: Calendar = 'gregorian') {
   if (q.month) return checkedMonth(q.month, calendar);
   const start = q.from ? checkedDate(q.from) : '1900-01-01',
@@ -641,17 +240,15 @@ export async function fuelReport(
     `SELECT * FROM machine_logs WHERE ${where} ORDER BY entry_date,id LIMIT $5`,
     [...params, max + 1],
   );
-  // Whether the machine worked on a day is the attendance grid's answer, not the logbook's: the
-  // logbook holds the trips somebody remembered to write, the grid is filled every morning. The same
-  // marks decide the machine's hire on a contract, so the fuel report and the contract finally agree
-  // about a machine's month — the report used to show whatever trips had been written and nothing
-  // said how many days of that month the machine had actually stood on site.
-  const [attendance] = await sql.query<Row & { worked: number; idle: number; marked: number }>(
-    `SELECT COUNT(*) FILTER (WHERE status='present')::integer AS worked,
-            COUNT(*) FILTER (WHERE status<>'present')::integer AS idle,
-            COUNT(*)::integer AS marked
-       FROM machine_attendance
-      WHERE project_id=$1 AND machine_id=$2 AND entry_date BETWEEN $3 AND $4`,
+  // A machine's working days are the days its logbook has a line for — the trips and the hours are
+  // written on the same sheet — so the report counts the days the machine was on site from the
+  // logbook itself. The attendance grid that used to answer this is gone with the personnel section,
+  // and a second set of marks would not have agreed with the fuel figures anyway.
+  const [worked] = await sql.query<Row & { worked: number; marked: number; span: number }>(
+    `SELECT COUNT(DISTINCT entry_date)::integer AS worked, COUNT(*)::integer AS marked,
+            ($4::date - $3::date + 1)::integer AS span
+       FROM machine_logs
+      WHERE project_id=$1 AND machine_id=$2 AND entry_date BETWEEN $3 AND $4 AND archived_at IS NULL`,
     params,
   );
   // Litres per worked day is the figure a workshop actually compares across machines; it is null
@@ -660,16 +257,16 @@ export async function fuelReport(
   // The figure is returned in the same integer hundredths the litres are stored in, because that is
   // what the screen's money formatter reads: rounding it into a decimal string here made the panel
   // throw `Cannot convert 0.00 to a BigInt` and the whole fuel report render blank.
-  const worked = Number(attendance?.worked ?? 0);
+  const workedDays = Number(worked?.worked ?? 0);
   const perDay = (v: unknown) =>
-    worked > 0 ? roundDiv(BigInt(String(v ?? 0)), BigInt(worked)).toString() : null;
+    workedDays > 0 ? roundDiv(BigInt(String(v ?? 0)), BigInt(workedDays)).toString() : null;
   return {
     detail,
     totals: {
       ...totals,
-      worked_days: worked,
-      idle_days: Number(attendance?.idle ?? 0),
-      marked_days: Number(attendance?.marked ?? 0),
+      worked_days: workedDays,
+      idle_days: Math.max(0, Number(worked?.span ?? 0) - workedDays),
+      marked_days: Number(worked?.marked ?? 0),
       used_per_day: perDay(totals.used),
       added_per_day: perDay(totals.added),
       // The logbook totals beside the grid's own counts. Cast to `Row` on purpose: the export reads
@@ -723,7 +320,7 @@ export async function setupProgress(sql: Sql, user: Actor, q: Row = {}) {
       (SELECT COUNT(*) FROM kahta WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL AND kind<>'P')::integer AS accounts,
       (SELECT COUNT(*) FROM receipts WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL)::integer AS receipts,
       (SELECT COUNT(*) FROM expenses WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL)::integer AS expenses,
-      (SELECT COUNT(*) FROM employees WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL)::integer AS staff,
+      (SELECT COUNT(*) FROM kahta WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL AND kind='S')::integer AS people,
       (SELECT COUNT(*) FROM contracts WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL)::integer AS contracts,
       (SELECT COUNT(*) FROM machinery WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL)::integer AS machines,
       (SELECT COUNT(*) FROM (SELECT project_id,account_id FROM advances WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL
@@ -735,7 +332,7 @@ export async function setupProgress(sql: Sql, user: Actor, q: Row = {}) {
     projects: projects.length,
     company: Boolean(steps?.company),
     accounts: Number(steps?.accounts ?? 0),
-    staff: Number(steps?.staff ?? 0),
+    people: Number(steps?.people ?? 0),
     contracts: Number(steps?.contracts ?? 0),
     machines: Number(steps?.machines ?? 0),
     opening: Number(steps?.opening ?? 0),
@@ -750,7 +347,14 @@ export async function setupProgress(sql: Sql, user: Actor, q: Row = {}) {
  * what went out, per currency. `rebuild` recomputes the ledger from the documents themselves, which is
  * how an old installation (or a failed import) repairs its balances without touching a document.
  */
-export async function accountLedger(sql: Sql, user: Actor, q: Row, rebuild: boolean): Promise<Row> {
+export async function accountLedger(
+  sql: Sql,
+  user: Actor,
+  q: Row,
+  rebuild: boolean,
+  /** The most rows one call may ask for: a page of the card, or a whole statement for a sheet. */
+  cap = maxPageSize,
+): Promise<Row> {
   // Reading an account's statement is a reading right: a viewer who may open the project is allowed
   // to see one account's balance and movements. Only the repair rewrites the ledger, and the button
   // that starts it is shown to the roles that may archive — so the server asks for the same right
@@ -772,6 +376,10 @@ export async function accountLedger(sql: Sql, user: Actor, q: Row, rebuild: bool
       ['advances', 'SELECT * FROM advances WHERE project_id=$1 AND archived_at IS NULL'],
       ['revenue', 'SELECT * FROM revenue WHERE project_id=$1 AND archived_at IS NULL'],
       ['exchange', 'SELECT * FROM exchange WHERE project_id=$1 AND archived_at IS NULL'],
+      // A wage is a document of the account like every other: a repair that left it out emptied the
+      // party's card while the slip stood in the list, which is exactly the disagreement a repair is
+      // meant to end.
+      ['payroll', 'SELECT * FROM payroll WHERE project_id=$1 AND archived_at IS NULL'],
     ] as const)
       for (const row of await sql.query<Row>(statement, [p])) await postMovements(sql, user, key, row, p);
     await audit(sql, user.id, 'generate', 'kahta', account, p, null, { rebuild: true });
@@ -780,7 +388,9 @@ export async function accountLedger(sql: Sql, user: Actor, q: Row, rebuild: bool
   // the totals above it are the whole account, so a list that quietly stopped at its 500th movement
   // left the oldest rows — and the running balance carried on the top row — disagreeing with the
   // balance sheet beside it, with nothing on the card to say the list had been cut.
-  const size = limit(q.limit, 50, maxPageSize);
+  const size = limit(q.limit, 50, cap);
+  // An export asks for the whole statement, not a page of it: the caller names the cap (the export
+  // route caps at the same 50,000 rows the other sheets do).
   const where = ['l.project_id=$1', 'l.account_id=$2', "l.approval_status='approved'"];
   const args: unknown[] = [p, account];
   if (q.before) {

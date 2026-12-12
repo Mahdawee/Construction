@@ -28,7 +28,6 @@ import { canOpen } from './nav';
 // so each one arrives as its own chunk the first time a page asks for it: a cold start no longer
 // downloads code for screens the office is not looking at.
 const Records = lazy(() => import('./records').then((m) => ({ default: m.Records })));
-const Attendance = lazy(() => import('./operations').then((m) => ({ default: m.Attendance })));
 const Reports = lazy(() => import('./operations').then((m) => ({ default: m.Reports })));
 const CashBookPage = lazy(() => import('./operations').then((m) => ({ default: m.CashBookPage })));
 const Users = lazy(() => import('./admin').then((m) => ({ default: m.Users })));
@@ -65,8 +64,8 @@ function RecordRoute({
  * reader into a screen that no longer applies to them.
  *
  * The dashboard is the one page that is erased rather than written. It is where every visit starts,
- * so it used to be skipped — and a skipped page left the previous one behind: opening attendance,
- * returning to the dashboard and reloading the site reopened attendance, a screen the reader had
+ * so it used to be skipped — and a skipped page left the previous one behind: opening the wage list,
+ * returning to the dashboard and reloading the site reopened the wage list, a screen the reader had
  * already left. Erasing the note on the dashboard means «آخرین صفحه» is the page the visit really
  * closed in.
  */
@@ -277,7 +276,6 @@ function App() {
               path="/m/:kind"
               element={<RecordRoute project={project} session={session} reload={() => reload()} />}
             />
-            <Route path="/attendance" element={<Attendance project={project} session={session} />} />
             <Route
               path="/reports"
               element={<Reports key={String(project)} project={project} session={session} />}

@@ -56,7 +56,6 @@ import {
   logoutSession,
   obj,
   officeCalendar,
-  personnel,
   projectAccess,
   requireActor,
   searchTerm,
@@ -88,12 +87,9 @@ import {
   accountLedger,
   accountSummary,
   cashBook,
-  attendanceList,
   contractLedger,
   fuelReport,
-  generatePayroll,
   overview,
-  saveAttendance,
   pendingReviews,
   setupProgress,
 } from './reports';
@@ -436,8 +432,14 @@ function databaseMessage(code: string | undefined): { status: number; message: s
 function error_log(e: Error, req: FastifyRequest) {
   console.error(JSON.stringify({ url: req.url, code: (e as { code?: string }).code, message: e.message }));
 }
+/** A stored figure as a whole number of its own unit. A count column comes back from the database as
+ * `2500.00` for the hundredths it is stored in, so the trailing zeros are dropped before the figure is
+ * read; a rate column is already whole. */
+function storedUnits(s: unknown) {
+  return String(s ?? '0').replace(/\.0+$/, '');
+}
 function asNumber(s: string, places = 2) {
-  const exact = formatFixed(s, places).replace('−', '-');
+  const exact = formatFixed(storedUnits(s), places).replace('−', '-');
   return String(s).replace(/^-/, '').length <= 15 ? Number(exact) : exact;
 }
 
@@ -1240,22 +1242,9 @@ export async function buildApp(db: Database, opts: AppOptions) {
     const u = await actor(req);
     return inSnapshot((sql) => accountSummary(sql, u, query(req).project, params(req).id));
   });
-  // Every month-scoped endpoint reads the office's calendar first: it decides which *days* a stored
-  // month key covers, and it is an office fact rather than the reader's display setting (see
-  // `officeCalendar`). The key itself is unchanged, so nothing that filters by `pay_month` moves.
-  app.get('/api/attendance', async (req) => {
-    const u = await actor(req);
-    // The attendance grid is the payroll's first page: it is the manager's and the administrator's,
-    // the supervisor reads the wage in the reports instead.
-    personnel(u);
-    return attendanceList(db, u, query(req), await officeCalendar(db, req));
-  });
-  app.post('/api/attendance', async (req) =>
-    saveAttendance(db, await actor(req), query(req), req.body, await officeCalendar(db, req)),
-  );
-  app.post('/api/payroll/generate', async (req) =>
-    generatePayroll(db, await actor(req), query(req), req.body, await officeCalendar(db, req)),
-  );
+  // The attendance grid and the payroll run that read it are gone with the personnel section: a wage
+  // is now a document of «حساب‌ها» (see the `payroll` module in `shared/catalog.ts`), saved like any
+  // other record and posted into the party's own account.
   app.get('/api/reports/finance', async (req) => {
     const u = await actor(req);
     return inSnapshot((sql) => overview(sql, u, query(req), false));
@@ -1316,7 +1305,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
     // sheet leaves out — a retired field — is left out of both. This handler kept its own copy of the
     // list, and the copy still offered «ملاحظات» beside «شرح / تفصیل» with the same sentence in both.
     const columns = fieldsForExport(key, m);
-    filter(m, p, q, allowed); // Validate filters before sending download headers.
+    filter(m, p, q, allowed); // Validate the filters before any download header is sent.
     // A sheet that spans the office must say which project each row belongs to. The merged list on
     // screen has a project column for exactly that reason, and the file it hands out had none: a
     // bookkeeper comparing two sites' bills could not tell which site a line came from, and the total
@@ -1379,7 +1368,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
       m = specFor(u, key),
       p = await scope(db, u, m, q.project),
       allowed = p === 'all' ? await readable(u) : [];
-    filter(m, p, q, allowed);
+    filter(m, p, q, allowed); // Validate the filters before any download header is sent.
     const columns = fieldsForExport(key, m);
     // The CSV of a merged scope names the project of each row, exactly as the Excel sheet does.
     const projectNames =
@@ -1718,6 +1707,48 @@ export async function buildApp(db: Database, opts: AppOptions) {
             asNumber(model.closing),
           ])
           .commit();
+        sheet.commit();
+      });
+    }
+    if (kind === 'account') {
+      // One account's statement as a sheet: the same rows, running balance and totals the card on
+      // screen prints, so the office can hand out the file instead of photographing the page.
+      const model = await inSnapshot((sql) => accountLedger(sql, u, { ...q, limit: 50000 }, false, 50000));
+      return xlsx(res, kind, async (book) => {
+        const head = workbookSheet(book, 'حساب', ['کد', 'نام', 'نوعیت', 'ارز']);
+        head
+          .addRow([model.detail.code, model.detail.name, model.detail.kind, model.detail.currency ?? ''])
+          .commit();
+        head.commit();
+        const totals = workbookSheet(book, 'بیلانس', ['ارز', 'آمد (بدهکار)', 'رفت (بستانکار)', 'بیلانس']);
+        for (const r of model.totals)
+          totals.addRow([r.currency, asNumber(r.debit), asNumber(r.credit), asNumber(r.balance)]).commit();
+        totals.commit();
+        const sheet = workbookSheet(book, 'رفت و آمد', [
+          'تاریخ',
+          'گردش',
+          'نمبر سند',
+          'تفصیل',
+          'آمد',
+          'رفت',
+          'ارز',
+          'بیلانس تا این تاریخ',
+        ]);
+        for (const r of model.rows)
+          sheet
+            .addRow([
+              r.entry_date,
+              r.source,
+              r.doc_no,
+              r.description,
+              asNumber(r.debit),
+              asNumber(r.credit),
+              r.currency,
+              asNumber(r.running),
+            ])
+            .commit();
+        if (model.total > model.rows.length)
+          sheet.addRow([`جدول محدود به ${model.rows.length} ردیف از ${model.total} ردیف است.`]).commit();
         sheet.commit();
       });
     }

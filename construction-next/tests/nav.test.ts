@@ -74,11 +74,13 @@ test('the project manager has the seven things he asked for, first, in his own o
     rail.slice(0, 8).map((g) => g.id),
     ['home', 'register', 'receipts', 'expenses', 'cashbook', 'reports', 'settlements', 'revenue'],
   );
-  // The register folder holds the five sections that have a page today. «کرایه» is a section the
-  // office is still defining, so it is deliberately absent rather than pointed at a guess.
+  // The register folder holds the sections that have a page today, and «حساب‌ها» leads them: it is
+  // where every party those sections make becomes a balance, and «معاشات» closes them because a wage
+  // is paid to one of those parties. «کرایه» is a section the office deliberately does not have, so
+  // it is absent rather than pointed at a guess.
   assert.deepEqual(
     rail[1]!.entries.map(([url]) => url),
-    ['/m/employees', '/m/machinery', '/m/advances', '/m/contracts', '/m/sarafi'],
+    ['/m/accounts', '/m/machinery', '/m/advances', '/m/contracts', '/m/sarafi', '/m/payroll'],
   );
   // A rail that opens quiet: only «ثبت» and the four areas below the seven are folders, and a
   // single page is never a folder of one. What is left is a menu that reads at a glance instead of
@@ -87,7 +89,7 @@ test('the project manager has the seven things he asked for, first, in his own o
     rail.slice(2, 8).every((g) => g.entries.length === 1),
     'each of the six daily pages is a line of its own',
   );
-  assert.equal(rail.filter((g) => g.entries.length > 1).length, 5, 'one folder and four areas');
+  assert.equal(rail.filter((g) => g.entries.length > 1).length, 4, 'one folder and three areas');
 });
 
 test('a project manager runs the whole project, and only the installation is not his', () => {
@@ -103,9 +105,7 @@ test('a project manager runs the whole project, and only the installation is not
     '/m/contracts',
     '/m/machinery',
     '/m/logbook',
-    '/m/employees',
-    '/attendance',
-    '/m/leaves',
+    '/m/accounts',
     '/m/payroll',
     '/m/company',
     '/m/projects',
@@ -119,7 +119,7 @@ test('a project manager runs the whole project, and only the installation is not
     assert.equal(canOpen(url, 'project_manager'), false, `${url} is the installation's, not a site's`);
 });
 
-test('«ناظر» reads the money and the lists, and gets no personnel file', () => {
+test('«ناظر» reads the money and the lists, and gets no page that writes', () => {
   // What a chairman opens: the dashboard, the reports, the documents, the contracts and machines.
   for (const url of [
     '/',
@@ -133,16 +133,16 @@ test('«ناظر» reads the money and the lists, and gets no personnel file', (
     '/m/contracts',
     '/m/machinery',
     '/m/logbook',
+    // The accounts book is money: the chairman reads a party's balance, its movements and its
+    // transactions, and prints or downloads the statement. He writes nothing in it.
+    '/m/accounts',
     '/cashbook',
     '/profile',
     '/settings',
   ])
     assert.ok(canOpen(url, 'viewer'), `${url} is a reading page`);
-  // And what he does not: the workers' files and the site's own settings.
+  // And what he does not: the wage documents and the site's own settings.
   for (const url of [
-    '/m/employees',
-    '/attendance',
-    '/m/leaves',
     '/m/payroll',
     '/m/company',
     '/m/projects',
@@ -152,17 +152,18 @@ test('«ناظر» reads the money and the lists, and gets no personnel file', (
     '/audit',
   ])
     assert.equal(canOpen(url, 'viewer'), false, `${url} is not the supervisor's page`);
-  // The rail agrees: no «پرسونل» and no office desk in it.
+  // The rail agrees: the accounts book is in it, the wage documents and the office's desks are not.
   const rail = railFor('viewer');
-  assert.equal(
-    rail.some((g) => g.id === 'people'),
-    false,
+  assert.ok(
+    rail.some((g) => g.entries.some(([url]) => url === '/m/accounts')),
+    'the supervisor is offered the accounts book',
   );
   for (const group of rail)
     for (const [url] of group.entries)
       assert.equal(
-        ['/m/employees', '/attendance', '/m/leaves', '/m/payroll', '/m/company'].includes(url),
+        ['/m/payroll', '/m/company', '/m/projects', '/m/categories'].includes(url),
         false,
+        `${url} is not the supervisor's line`,
       );
 });
 
@@ -183,6 +184,9 @@ test('the super admin keeps every page, including the installation', () => {
 test('an address no page claims opens for nobody, and writing stays with the roles that write', () => {
   for (const role of roles) assert.equal(canOpen('/m/unknown', role), false);
   assert.equal(canOpen('/m/kahta', 'super_admin'), false, 'the parties page is gone');
+  assert.equal(canOpen('/m/employees', 'super_admin'), false, 'the personnel file is gone');
+  assert.equal(canOpen('/attendance', 'super_admin'), false, 'the attendance grid is gone');
+  assert.equal(canOpen('/m/leaves', 'super_admin'), false, 'the leaves are gone');
   assert.equal(canOpen('/m/customers', 'super_admin'), false, 'the buyers page is gone');
   // The rail decides what is shown; the server decides who writes. They must agree on these.
   assert.equal(canWrite('project_manager'), true);

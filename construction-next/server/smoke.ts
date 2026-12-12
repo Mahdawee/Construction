@@ -1,12 +1,12 @@
 import type { Row, Sql } from './db';
-import { houseAccount } from './ledger';
+import { houseAccount, projectAccountOf } from './ledger';
 import { hashPassword, type Actor } from './guard';
 import { postMovements } from './records';
 
 /**
  * A year of an office in one go, so the whole workspace can be tried against a real-size book
  * instead of the two-project sample: six projects, around a hundred workers, several thousand
- * documents, twelve months of attendance and payroll, leaves, contracts, machinery and settlements.
+ * documents, twelve months of wages, contracts, machinery and settlements.
  *
  * Only reachable on a demo installation (`--demo`), where it is a scenario and not a ledger. It
  * writes the same rows a year of typing would — through the same tables, with the same checks — so
@@ -77,19 +77,6 @@ const LAST = [
   'بابکر',
   'شریفی',
 ];
-const POSITIONS = [
-  'کارگر ساده',
-  'بنا',
-  'آرماتوربند',
-  'نجار',
-  'جوشکار',
-  'راننده',
-  'سرپرست ساحه',
-  'انجنیر ساحه',
-  'محاسب پروژه',
-  'انباردار',
-];
-const DEPARTMENTS = ['اجرایی', 'فنی', 'مالی', 'تدارکات', 'اداری'];
 const CATEGORIES = [
   'مواد ساختمانی',
   'اجرت کارگران',
@@ -118,24 +105,6 @@ const MACHINES = [
 ];
 
 type Options = { projects?: number; staffPerProject?: number; months?: number; seed?: number };
-
-/** Insert many rows that all share one shape, a few hundred at a time, in one statement per chunk. */
-async function batch(
-  sql: Sql,
-  table: string,
-  columns: string[],
-  rows: unknown[][],
-  tail = '',
-  chunk = 300,
-) {
-  for (let i = 0; i < rows.length; i += chunk) {
-    const part = rows.slice(i, i + chunk);
-    const values = part
-      .map((_, r) => `(${columns.map((_, c) => `$${r * columns.length + c + 1}`).join(',')})`)
-      .join(',');
-    await sql.query(`INSERT INTO ${table}(${columns.join(',')}) VALUES${values}${tail}`, part.flat());
-  }
-}
 
 /**
  * Fill the installation with the scenario. The office's own tables are emptied first, so it can be
@@ -208,72 +177,18 @@ export async function fillSmokeOffice(
     const office = await houseAccount(sql, pid, 'internal');
 
     // ── People ────────────────────────────────────────────────────────────────────────────────
-    const staff: {
-      id: number;
-      account: number;
-      salary: number;
-      active: boolean;
-      hire: string;
-      leftAt?: string;
-    }[] = [];
+    // A person is an account of the project — there is no personnel file any more — so a worker is
+    // an `S…` row in the book, and the wage paid to that account is a document beside it.
+    const staff: { account: number; name: string; rate: number; days: number }[] = [];
     const count = Math.max(2, Math.round(staffPerProject * (pi < 4 ? 1 : 0.6)));
-    let staffCode = 0;
     for (let i = 0; i < count; i++) {
-      const kind = rnd.next() < 0.15 ? 'daily_wage' : rnd.next() < 0.5 ? 'contract' : 'permanent';
-      const salary = rnd.int(9, 42) * 100_000;
+      const rate = rnd.int(40, 160) * 10_000;
       const name = `${rnd.pick(FIRST)} ${rnd.pick(LAST)}`;
       const [acc] = await sql.query<{ id: number }>(
         "INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'S',$2,$3) RETURNING id",
-        [pid, `S${++staffCode}`, name],
+        [pid, `S${i + 1}`, name],
       );
-      const terminated = pi === projects - 1 && i % 7 === 0;
-      // A person who has left was hired before they left: the hire date is drawn from the term of
-      // service, not from the project's start, or the row would read as "left before being hired".
-      // Hired on or after the project began, and (for someone who has left) early enough that their
-      // leaving date still falls after their hire. Both bounds are dates, not statuses.
-      // Hired on or after the project began, and (for someone who has left) early enough that their
-      // leaving date still falls after their hire. Both bounds are dates, not statuses.
-      const served = Math.round(
-        (Date.parse(todayIso + 'T00:00:00Z') - Date.parse(startDate + 'T00:00:00Z')) / 86_400_000,
-      );
-      const hire = terminated
-        ? dayOffset(todayIso, -Math.min(rnd.int(120, 400), Math.max(30, served - 30)))
-        : dayOffset(startDate, rnd.int(0, Math.min(120, Math.max(0, served))));
-      const [emp] = await sql.query<{ id: number }>(
-        `INSERT INTO employees(project_id,name,father_name,identity_no,position,department,employment_type,hire_date,termination_date,salary,currency,status,account_id,created_by,phone)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'AFN',$11,$12,$13,$14) RETURNING id`,
-        [
-          pid,
-          name,
-          rnd.pick(LAST),
-          // Every worker carries a tazkira number: it is a required field on the form, and a sample
-          // office without one cannot hand its own staff list back as a sheet.
-          `13${rnd.int(10, 99)}-${rnd.int(1000, 9999)}-${rnd.int(100, 999)}`,
-          POSITIONS[i % POSITIONS.length],
-          DEPARTMENTS[i % DEPARTMENTS.length],
-          kind,
-          hire,
-          terminated ? dayOffset(todayIso, -20) : null,
-          salary,
-          terminated ? 'terminated' : 'active',
-          acc.id,
-          actor,
-          `07${rnd.int(70, 99)} ${rnd.int(100, 999)} ${rnd.int(100, 999)}`,
-        ],
-      );
-      await sql.query('UPDATE kahta SET owner_type=$1,owner_id=$2 WHERE id=$3', [
-        'employee',
-        emp.id,
-        acc.id,
-      ]);
-      staff.push({
-        id: emp.id,
-        account: acc.id,
-        salary,
-        active: !terminated,
-        hire,
-        leftAt: terminated ? dayOffset(todayIso, -20) : undefined,
-      });
+      staff.push({ account: acc.id, name, rate, days: rnd.int(18, 26) });
       people += 1;
     }
 
@@ -426,39 +341,7 @@ export async function fillSmokeOffice(
         documents += 1;
       }
 
-      // Attendance: every active worker, every day so far, Fridays a holiday.
-      // Everyone on the books is marked for the days they were there: a worker who has left was still
-      // working until their last day, and their final payslip is built from those marks.
-      const active = staff.filter(
-        (person) => person.active || (person.leftAt && person.leftAt >= `${month}-01`),
-      );
-      const marks: unknown[][] = [];
-      for (const person of active)
-        for (let d = 1; d <= length; d++) {
-          const date = `${month}-${String(d).padStart(2, '0')}`;
-          if (date > todayIso) break;
-          // Nobody is marked before they were hired or after the day they left: the app refuses a mark
-          // there, and a scenario that writes one fills the office with days it cannot explain.
-          if (date < person.hire || date < startDate || (person.leftAt && date > person.leftAt)) continue;
-          const weekday = new Date(date + 'T00:00:00Z').getUTCDay();
-          const roll = rnd.next();
-          marks.push([
-            pid,
-            person.id,
-            date,
-            weekday === 5 ? 'holiday' : roll < 0.06 ? 'absent' : roll < 0.09 ? 'leave' : 'present',
-            actor,
-          ]);
-        }
-      await batch(
-        sql,
-        'attendance',
-        ['project_id', 'employee_id', 'entry_date', 'status', 'updated_by'],
-        marks,
-        ' ON CONFLICT DO NOTHING',
-      );
-
-      // A machine's day on the site, and an occasional leave request.
+      // A machine's day on the site.
       if (machines.length) {
         const machine = rnd.pick(machines);
         const date = dayIn(rnd.int(1, length));
@@ -480,27 +363,6 @@ export async function fillSmokeOffice(
           ],
         );
         documents += 1;
-      }
-      if (back % 2 === 0) {
-        const person = rnd.pick(active);
-        const from = dayIn(rnd.int(1, 20));
-        const days = rnd.int(1, 3);
-        // Leave is taken while employed: skip the person if the span would run outside their service.
-        if (from < person.hire || (person.leftAt && dayOffset(from, days - 1) > person.leftAt)) continue;
-        await sql.query(
-          `INSERT INTO leaves(project_id,employee_id,start_date,end_date,days,kind,status,reason,created_by)
-           VALUES($1,$2,$3,$4,$5,$6,$7,'مرخصی شخصی',$8)`,
-          [
-            pid,
-            person.id,
-            from,
-            dayOffset(from, days - 1),
-            days,
-            rnd.pick(['annual', 'sick', 'unpaid', 'other']),
-            rnd.pick(['pending', 'approved', 'approved', 'rejected']),
-            actor,
-          ],
-        );
       }
     }
 
@@ -578,34 +440,42 @@ export async function fillSmokeOffice(
       documents += buyer ? 0 : 2;
     }
 
-    // ── Payroll for every month the attendance covers ─────────────────────────────────────────
-    for (let back = months - 1; back >= 0; back--) {
-      const month = monthBack(back);
-      if (month > monthOf(todayIso)) continue;
-      const length = daysInMonth(month);
-      await sql.query(
-        // A paid day is a day present or a day on paid leave, exactly as `generatePayroll` counts it:
-        // a simulated month whose figures disagree with the generator's would fail the checks that
-        // expect the two to be one rule.
-        `WITH marks AS (
-           SELECT employee_id,COUNT(*) FILTER (WHERE status='present')::integer AS present,
-                  COUNT(*) FILTER (WHERE status IN ('present','leave'))::integer AS paid
-             FROM attendance
-           WHERE project_id=$1 AND entry_date BETWEEN $2 AND $3 AND status IN ('present','leave')
-           GROUP BY employee_id
-         )
-         INSERT INTO payroll(project_id,employee_id,pay_month,present_days,paid_days,salary,gross,advance,net,currency,created_by)
-         SELECT $1,e.id,$4,COALESCE(m.present,0),COALESCE(m.paid,0),e.salary,
-                round(e.salary::numeric*COALESCE(m.paid,0)/$5::integer)::bigint,0,
-                round(e.salary::numeric*COALESCE(m.paid,0)/$5::integer)::bigint,e.currency,$6
-         FROM employees e LEFT JOIN marks m ON m.employee_id=e.id
-         -- Who was employed in this month, by date: someone hired afterwards is not on it, and someone
-         -- who left during it still is, with the marks they actually worked.
-         WHERE e.project_id=$1 AND e.archived_at IS NULL
-           AND e.hire_date <= $3::date AND (e.termination_date IS NULL OR e.termination_date >= $2::date)
-         ON CONFLICT(project_id,employee_id,pay_month) DO NOTHING`,
-        [pid, `${month}-01`, `${month}-${length}`, month, length, actor],
-      );
+    // ── A wage for every month: the workers by days, the machines by days and hours ────────────
+    //    The wage is a document of the account book, posted the way the form posts one — debit the
+    //    party's own account, credit the project's — so a year of the scenario leaves every account
+    //    card agreeing with the payroll list. The project's own account is made here, once.
+    await projectAccountOf(sql, actor, pid);
+    {
+      for (let back = months - 1; back >= 0; back--) {
+        const month = monthBack(back);
+        if (month > monthOf(todayIso)) continue;
+        for (const worker of staff) {
+          // A day count and a rate are both stored in hundredths, so the wage is the product of the
+          // two divided by a hundred — the same arithmetic `recordSave` does for a typed slip.
+          const gross = String(worker.rate * worker.days);
+          const [row] = await sql.query<Row>(
+            `INSERT INTO payroll(project_id,party_type,party_name,party_account,pay_month,days,basis,rate,gross,net,currency,created_by)
+             VALUES($1,'employee',$2,$3,$4,$5,'daily',$6,$7,$7,'AFN',$8)
+             ON CONFLICT (project_id,party_type,party_account,pay_month) DO NOTHING RETURNING *`,
+            [pid, worker.name, worker.account, month, worker.days * 100, worker.rate, gross, actor],
+          );
+          if (row) await postMovements(sql, user, 'payroll', row, pid);
+          documents += 1;
+        }
+        for (const machine of machines) {
+          const hours = rnd.int(160, 260);
+          const hourly = 90_000;
+          const gross = String(hourly * hours);
+          const [row] = await sql.query<Row>(
+            `INSERT INTO payroll(project_id,party_type,party_name,party_account,pay_month,days,hours,basis,rate,gross,net,currency,created_by)
+             VALUES($1,'machine','ماشین‌ری '||$2,$3,$4,2600,$5,'hourly',$6,$7,$7,'AFN',$8)
+             ON CONFLICT (project_id,party_type,party_account,pay_month) DO NOTHING RETURNING *`,
+            [pid, String(machine.id), machine.account, month, hours * 100, hourly, gross, actor],
+          );
+          if (row) await postMovements(sql, user, 'payroll', row, pid);
+          documents += 1;
+        }
+      }
     }
 
     // The counters continue where the numbers written above end, so a new save does not repeat one.

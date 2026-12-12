@@ -59,6 +59,7 @@ export const accountKinds = [
   ['V', 'فروشنده'],
   ['U', 'مشتری'],
   ['X', 'صرافی'],
+  ['H', 'واسطهٔ کرایه'],
 ] as const;
 export const marks = [
   ['present', 'حاضر'],
@@ -497,111 +498,84 @@ export const modules: Record<string, Module> = {
     columns: ['entry_date', 'machine_id', 'driver', 'destination', 'hours', 'fuel_added', 'fuel_used'],
     search: ['driver', 'destination', 'notes'],
   },
-  employees: {
-    table: 'employees',
-    title: 'کارمندان',
-    singular: 'کارمند',
-    hint: 'پروفایل کارمندان، شرایط استخدام، معاش و کهاتهٔ پرسونل.',
-    status: 'status',
-    attach: file,
+  // «حساب‌ها»: one page for every party the project keeps a balance with — the workers it pays, the
+  // machines it hires, the contractors and suppliers it signs with, the sarafi it deals through, the
+  // broker it rents an odd hand from, and the project itself. A party is no longer a *record in a
+  // personnel file* that also happens to own an account; the account is the record, and the document
+  // that names the party makes it (see `server/ledger.ts`: `partyAccount`).
+  accounts: {
+    table: 'kahta',
+    title: 'حساب‌ها',
+    singular: 'حساب',
+    hint: 'حساب هر طرف پروژه — کارمند، ماشین‌ری، قراردادی، صرافی، واسطه — با بیلانس و همهٔ رفت‌وآمدها.',
+    // An account is read by everyone who may read the books, and written by the same two roles that
+    // write everything else. Its money comes from the documents; the card is where it is explained.
+    print: true,
+    status: 'active',
     fields: [
-      text('name', 'نام کامل', true),
-      text('father_name', 'نام پدر'),
-      text('identity_no', 'نمبر تذکره', true),
-      text('position', 'سمت', true),
-      text('department', 'بخش'),
+      // A code is offered, not demanded: the book numbers a new party itself in its own series, and a
+      // code the office does type is checked against the series.
+      { key: 'code', label: 'کد حساب', type: 'text' },
+      text('name', 'نام حساب', true),
+      pick('kind', 'نوعیت حساب', accountKinds, 'P'),
       text('phone', 'شماره تماس'),
-      text('address', 'آدرس'),
-      // A hire date is required: the payslip of a month is decided by dates (who was hired, who has
-      // left), so a staff row without one cannot be paid correctly and would silently drop out.
-      date('hire_date', 'تاریخ استخدام', true),
-      date('termination_date', 'تاریخ ختم کار'),
-      pick(
-        'employment_type',
-        'نوع استخدام',
-        [
-          ['permanent', 'دایمی'],
-          ['contract', 'قراردادی'],
-          ['daily_wage', 'روز مزد'],
-        ],
-        'contract',
-      ),
-      num('salary', 'معاش ماهانه', 'money', true),
-      cash,
-      house,
-      pick(
-        'status',
-        'وضعیت',
-        [
-          ['active', 'فعال'],
-          ['terminated', 'ختم کار'],
-        ],
-        'active',
-      ),
       notes,
     ],
-    columns: ['name', 'position', 'department', 'employment_type', 'salary', 'status'],
-    search: ['name', 'position', 'department', 'identity_no'],
+    columns: ['code', 'name', 'kind', 'phone'],
+    search: ['code', 'name', 'phone', 'notes'],
   },
-  leaves: {
-    table: 'leaves',
-    title: 'مرخصی‌ها',
-    singular: 'مرخصی',
-    hint: 'ثبت بازه، نوع و وضعیت مرخصی؛ تعداد روزها خودکار محاسبه می‌شود.',
-    date: 'start_date',
-    status: 'status',
-    fields: [
-      ref('employee_id', 'کارمند', 'employees', true),
-      pick(
-        'kind',
-        'نوع مرخصی',
-        [
-          ['annual', 'سالانه'],
-          ['sick', 'مریضی'],
-          ['unpaid', 'بدون معاش'],
-          ['other', 'سایر'],
-        ],
-        'annual',
-      ),
-      date('start_date', 'از تاریخ', true),
-      date('end_date', 'تا تاریخ', true),
-      text('reason', 'دلیل', true),
-      pick(
-        'status',
-        'وضعیت',
-        approval.filter(([s]) => s !== 'recheck'),
-        'pending',
-      ),
-      notes,
-    ],
-    columns: ['employee_id', 'kind', 'start_date', 'end_date', 'days', 'status'],
-    search: [
-      'reason',
-      'notes',
-      '(SELECT name FROM employees e WHERE e.id=t.employee_id AND e.project_id=t.project_id)',
-    ],
-  },
+  // معاش: a wage paid to a party of the project. It is a document of the accounts book, not a
+  // separate personnel page: the party is the account, the month is the period, and the slip posts
+  // into that account the way a receipt posts into the desk it names. A worker is paid in days, a
+  // machine in days *and* hours (a machine can run two shifts), and the money leaves the project's
+  // own account for theirs.
   payroll: {
     table: 'payroll',
     title: 'معاشات',
     singular: 'فیش معاش',
-    hint: 'تولید معاش ماهانه از حاضری و پیش‌پرداخت؛ با ثبت تعدیلات و چاپ فیش.',
+    hint: 'پرداخت معاش ماهانه به کارمند (روز) یا ماشین‌ری (روز و ساعت)؛ با ثبت آن در حساب طرف.',
     print: true,
+    date: 'pay_month',
     fields: [
-      num('paid_days', 'روزهای قابل پرداخت', 'int', true),
-      num('salary', 'معاش ماهانه'),
+      pick(
+        'party_type',
+        'نوعیت طرف',
+        [
+          ['employee', 'کارمند'],
+          ['machine', 'ماشین‌ری'],
+        ],
+        'employee',
+      ),
+      // The party is an account in «حساب‌ها», and the picker searches that book rather than asking the
+      // office to retype a name that is already in it. A party with no account yet is given one by
+      // this very document (`partyAccount` on the server), so an empty picker still works.
+      ref('party_account', 'حساب طرف', 'accounts'),
+      text('party_name', 'نام طرف (کارمند یا ماشین)'),
+      { key: 'pay_month', label: 'ماه معاش', type: 'month', required: true },
+      num('days', 'روزهای کارکرد', 'decimal'),
+      num('hours', 'ساعت‌های کارکرد', 'decimal'),
+      pick(
+        'basis',
+        'اساس محاسبه',
+        [
+          ['daily', 'روزانه'],
+          ['hourly', 'ساعتی'],
+          ['fixed', 'مبلغ ثابت'],
+        ],
+        'daily',
+      ),
+      num('rate', 'نرخ روز / ساعت'),
+      num('base', 'مبلغ پایه (ثابت)'),
       num('deductions', 'کسر'),
+      num('tax', 'مالیه'),
       num('additions', 'اضافه'),
       num('topup', 'توپ‌اپ'),
-      num('tax', 'مالیه'),
-      num('advance', 'پیش‌پرداخت'),
-      notes,
+      num('gross', 'مجموع'),
+      num('net', 'قابل پرداخت'),
+      area('note', 'شرح / تفصیل'),
     ],
-    columns: ['employee_id', 'pay_month', 'present_days', 'paid_days', 'gross', 'advance', 'net'],
-    search: [
-      'notes',
-      '(SELECT name FROM employees e WHERE e.id=t.employee_id AND e.project_id=t.project_id)',
-    ],
+    columns: ['pay_month', 'party_name', 'party_type', 'days', 'hours', 'gross', 'net'],
+    search: ['party_name', 'note'],
   },
   projects: {
     table: 'projects',
@@ -724,7 +698,6 @@ export const extraFields: Record<string, Field> = {
     ],
     'site',
   ),
-  employee_id: ref('employee_id', 'کارمند', 'employees'),
   party_label: text('party_label', 'طرف قرارداد'),
   reviewer_label: text('reviewer_label', 'بررسی‌کننده'),
   adv_afn: num('adv_afn', 'دریافتی (AFN)'),
@@ -735,7 +708,6 @@ export const extraFields: Record<string, Field> = {
   balance_usd: num('balance_usd', 'مانده (USD)'),
   approval_status: pick('approval_status', 'وضعیت تأیید', approval),
   pay_month: { key: 'pay_month', label: 'ماه معاش', type: 'month' },
-  present_days: num('present_days', 'روز حاضر', 'int'),
   days: num('days', 'تعداد روز', 'int'),
   gross: num('gross', 'ناخالص'),
   net: num('net', 'خالص قابل پرداخت'),

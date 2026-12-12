@@ -62,7 +62,7 @@ export function checkedDate(v: unknown, title = 'تاریخ'): string {
  *
  * `calendar` is the office's own calendar setting (`ui_prefs.dates`). It matters to the *days* and
  * never to the *key*: `2026-11` still names the stored month `2026-11`, but in a Jalali office that key
- * is «قوس» — 22 Nov to 21 Dec — and billing, attendance and payroll all read those days. With
+ * is «قوس» — 22 Nov to 21 Dec — and billing and payroll read those days. With
  * `gregorian` this is the plain month it always was.
  *
  * `keyOnly()` is for the callers that ask about *stored keys* rather than days (a payroll list, a
@@ -184,18 +184,6 @@ export function admin(u: Actor) {
 export function managerOrAdmin(u: Actor) {
   if (u.role !== 'super_admin' && u.role !== 'project_manager')
     fail(403, 'این عملیات فقط برای مدیر پروژه و سوپر ادمین مجاز است.');
-}
-/**
- * The personnel pages: the workers' files, the attendance grid, the leaves and the payslips.
- *
- * «ناظر» — the owner or the chairman — reads the money, which is what a supervisor is for; the
- * personnel file is not the money, and the programme does not put a payroll page in front of a
- * seat that has no business writing one. The rail already hides these four; this is the same answer
- * at the door, so a saved address cannot walk around the menu.
- */
-export function personnel(u: Actor) {
-  if (u.role === 'viewer')
-    fail(403, 'صفحه‌های پرسونل برای ناظر باز نیست؛ خلاصهٔ آن در راپورها و روزنامچه دیده می‌شود.');
 }
 export function writer(u: Actor) {
   if (!canWrite(u.role)) fail(403, 'دسترسی شما فقط برای مشاهده است.');

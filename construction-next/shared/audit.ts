@@ -10,8 +10,8 @@ export const AUDIT_ACTIONS = {
   logout: { fa: 'خروج', ps: 'وتل', en: 'Sign out' },
   login_failed: { fa: 'ورود ناموفق', ps: 'ناکامه ننوتل', en: 'Failed sign-in' },
   review: { fa: 'بررسی مصرف', ps: 'د لګښت کتنه', en: 'Expense review' },
-  upsert: { fa: 'ثبت حاضری', ps: 'حاضري ثبت', en: 'Attendance saved' },
-  generate: { fa: 'تولید معاش', ps: 'معاش جوړول', en: 'Payroll run' },
+  upsert: { fa: 'ثبت گروهی', ps: 'په ډله ثبت', en: 'Bulk save' },
+  generate: { fa: 'بازسازی', ps: 'بیا جوړول', en: 'Rebuild' },
   data_reset: { fa: 'پاک‌سازی داده‌های نمونه', ps: 'د نمونې معلومات پاکول', en: 'Sample data reset' },
   restore: { fa: 'بازگرداندن حذف‌شده', ps: 'د ړنګ شوي راګرځول', en: 'Restore deleted' },
   undo: { fa: 'بازگرداندن ویرایش', ps: 'د سمون راګرځول', en: 'Undo edit' },
@@ -30,7 +30,6 @@ export const AUDIT_ENTITIES = {
   users: { fa: 'کاربران', ps: 'کاروونکي', en: 'Users' },
   installation: { fa: 'داده‌های نصب', ps: 'د نصب معلومات', en: 'Installation data' },
   backups: { fa: 'نسخه‌های پشتیبان', ps: 'بیک‌اپونه', en: 'Backups' },
-  attendance: { fa: 'حاضری', ps: 'حاضري', en: 'Attendance' },
 } as const;
 
 export type AuditEntity = keyof typeof AUDIT_ENTITIES;

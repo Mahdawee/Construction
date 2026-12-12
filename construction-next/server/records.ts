@@ -1,14 +1,14 @@
 import { createHash } from 'node:crypto';
-import { canWrite, modules, type Field, type Module } from '../shared/catalog';
+import { accountKinds, canWrite, modules, type Field, type Module } from '../shared/catalog';
 import { MAX_APP_NAME, appNameProblem, cleanAppName } from '../shared/brand';
 import { digits, inclusiveDays, parseFixed, roundDiv } from '../shared/values';
-import { hireTotals, type HireMark } from '../shared/hire';
+import { hireTotals } from '../shared/hire';
+import { officeMonth } from '../shared/months';
 import type { Calendar } from '../shared/months';
 import { bind, audit, type Sql, type Database, type Row } from './db';
 import {
   admin,
   managerOrAdmin,
-  personnel,
   archiver,
   checkedDate,
   checkedMonth,
@@ -27,7 +27,9 @@ import {
 import {
   ensureAccount,
   houseAccount,
+  standingAccounts,
   post,
+  projectAccountOf,
   repost,
   sarafiAccount,
   unpost,
@@ -38,16 +40,9 @@ import {
 export function spec(key: string): Module {
   return Object.hasOwn(modules, key) ? modules[key] : fail(404, 'این بخش وجود ندارد.');
 }
-/**
- * The four sections that are one person's file: the worker, the day they worked, the day they were
- * away, and the payslip their month earned. They are the manager's and the administrator's; «ناظر»
- * reads the money in the reports and the day book and is not shown a payroll page at all.
- */
-const PERSONNEL = new Set(['employees', 'leaves', 'payroll']);
-export function specFor(user: Actor, key: string): Module {
-  const m = spec(key);
-  if (PERSONNEL.has(key)) personnel(user);
-  return m;
+/** The section a request names, once the request's own rules have had their say. */
+export function specFor(_user: Actor, key: string): Module {
+  return spec(key);
 }
 /**
  * The table a form's picker points at.
@@ -93,6 +88,9 @@ export async function scope(
     else managerOrAdmin(user);
     return null;
   }
+  // An account belongs to one project — its code, its balance and its documents are that site's — so
+  // the merged scope has no single book to read and says which choice it needs.
+  if (project === 'all' && m.table === 'kahta') fail(400, 'برای خواندن حساب‌ها یک پروژه را انتخاب کنید.');
   if (project === 'all') return 'all';
   return projectAccess(tx, user, project);
 }
@@ -162,7 +160,6 @@ function readField(f: Field, v: unknown) {
 }
 function aliases(m: Module) {
   const inputs = [...m.fields];
-  if (m.table === 'payroll') inputs.push({ key: 'employee_id', label: '', type: 'ref', ref: 'employees' });
   const parts = inputs
     .filter((f) => f.type === 'ref')
     .map(
@@ -271,12 +268,64 @@ export async function houseAccounts(
   // A null project is the merged view or the housekeeping scope; neither names an account.
   if (!pid) fail(400, 'برای انتخاب حساب، یک پروژه را انتخاب کنید.');
   const project = pid as number;
-  for (const side of ['center', 'site', 'internal'] as const) await houseAccount(sql, project, side);
+  await standingAccounts(sql, user.id, project);
   const rows = await sql.query<{ id: number; label: string }>(
     "SELECT id, name AS label FROM kahta WHERE project_id=$1 AND kind='P' AND archived_at IS NULL ORDER BY code,id",
     [project],
   );
   return rows;
+}
+
+/**
+ * The accounts a picker offers: every account of one project, by kind, searched by code or name.
+ *
+ * `houseAccounts` is still what a document uses when it must land in one of the project's own desks;
+ * this is what a form offers when the money can go to *any* party — a settlement paid to a
+ * contractor, a wage to a worker, an advance to whoever received it.
+ */
+async function accountPicker(sql: Sql, user: Actor, q: Row) {
+  // An account belongs to a project, so the merged view has no single list to offer.
+  const pid = oneProject(
+    await scope(sql, user, spec('accounts'), q.project),
+    'برای انتخاب حساب، یک پروژه را انتخاب کنید.',
+  );
+  if (!pid) fail(400, 'برای انتخاب حساب، یک پروژه را انتخاب کنید.');
+  const project = pid as number,
+    p: unknown[] = [project];
+  // The desks, the project's own account and the broker's are created on demand, so a project that has
+  // never moved money still offers the whole book.
+  await standingAccounts(sql, user.id, project);
+  // The project is the one thing a picker never crosses: an account of another site is not a choice,
+  // however it is asked for.
+  const where = ['k.project_id=$1', 'k.archived_at IS NULL'];
+  // The selected row is what the form already holds, so it is answered even when the search or the
+  // kind would hide it — but only it: the form asked what its choice is called, not for a list. The
+  // id is still read inside the project, so a guessed id from another site names nothing.
+  const selected = typeof q.selected === 'string' && /^\d+$/.test(q.selected) ? Number(q.selected) : null;
+  if (selected !== null) where.push(`k.id=${bind(p, selected)}`);
+  else {
+    if (typeof q.kind === 'string' && /^[SMPCVUXH]$/.test(q.kind)) where.push(`k.kind=${bind(p, q.kind)}`);
+    if (typeof q.exclude === 'string' && /^\d+$/.test(q.exclude))
+      where.push(`k.id<>${bind(p, Number(q.exclude))}`);
+    const term = searchTerm(q.q);
+    if (term) where.push(`(k.name ILIKE ${bind(p, `%${term}%`)} OR k.code ILIKE ${bind(p, `%${term}%`)})`);
+  }
+  const rows = await sql.query(
+    `SELECT k.id, k.code, k.kind, k.name,
+            COALESCE(SUM(l.debit-l.credit) FILTER (WHERE l.currency='AFN'),0)::text AS afn,
+            COALESCE(SUM(l.debit-l.credit) FILTER (WHERE l.currency='USD'),0)::text AS usd
+       FROM kahta k LEFT JOIN ledger l ON l.project_id=k.project_id AND l.account_id=k.id
+      WHERE ${where.join(' AND ')}
+      GROUP BY k.id, k.code, k.kind, k.name
+      ORDER BY k.code
+      LIMIT 50`,
+    p,
+  );
+  return rows.map((r) => ({
+    ...r,
+    label: `${r.code} · ${r.name}`,
+    hint: accountKinds.find(([k]) => k === r.kind)?.[1] ?? '',
+  }));
 }
 
 /** The one request a listing page makes: its page of rows and the currency totals beside it. */
@@ -383,14 +432,11 @@ const lookupRules: Record<string, string> = {
   contractor: "t.party_type='kahta'",
 };
 export async function lookup(sql: Sql, user: Actor, key: string, q: Row) {
-  // A document's money lands in one of the project's own accounts — the centre's desk, the site's
-  // desk, or the office's own spending. They were rows of the kahta page, which is gone; the picker
-  // reads the accounts the ledger already keeps, so nothing had to be invented to replace it.
-  if (key === 'accounts') return houseAccounts(sql, user, q);
-  if (!['employees', 'contracts', 'machinery', 'categories', 'sarafi'].includes(key))
-    fail(404, 'فهرست در دسترس نیست.');
-  // The worker picker on an attendance or payslip form is a personnel page in a smaller shape.
-  if (key === 'employees') personnel(user);
+  // A document's money lands in an account of the project. That used to be one of the three desks
+  // the project owns; now it can be any party — the worker paid, the machine hired, the sarafi — so
+  // the picker searches the whole book, by code or by name, filtered by kind when the form asks.
+  if (key === 'accounts') return accountPicker(sql, user, q);
+  if (!['contracts', 'machinery', 'categories', 'sarafi'].includes(key)) fail(404, 'فهرست در دسترس نیست.');
   const m = spec(key);
   // Reading the sarafi list is how a receipt, an exchange or a revenue names the house it was paid
   // through, so anyone allowed to write those forms has to be able to pick from it. Managing the
@@ -402,7 +448,6 @@ export async function lookup(sql: Sql, user: Actor, key: string, q: Row) {
   const label = key === 'contracts' ? "concat(t.doc_no, ' · ', t.title)" : 't.name';
   const term = searchTerm(q.q);
   if (term) where.push(`${label} ILIKE ${bind(p, term)}`);
-  if (key === 'employees') where.push("t.status='active'");
   if (key === 'machinery') where.push("t.status<>'inactive'");
   const filt = q.filter as keyof typeof lookupRules;
   if (filt === 'contractor' && key === 'contracts') where.push(lookupRules[filt]);
@@ -509,24 +554,8 @@ async function newAccount(sql: Sql, pid: number, actor: number, kind: string, na
  * that will later look for it — the employee record and the payslip's own reading of the ledger — both
  * look for a person's account. An already-hired worker's existing account is never duplicated.
  */
-async function partyAccount(sql: Sql, pid: number, actor: number, name: string) {
-  return ensureParty(sql, pid, actor, name, 'S');
-}
-/**
- * The account the project already keeps for a name, if any.
- *
- * A party's account is made by the first document that names them — an advance to a worker, a
- * contract's side — and it carries that name. When the worker is hired afterwards, this finds it so
- * the payroll can deduct what they were already paid instead of opening a second, empty account.
- */
-async function namedParty(sql: Sql, pid: number, name: string) {
-  const [found] = await sql.query<{ id: number }>(
-    `SELECT id FROM kahta WHERE project_id=$1 AND kind IN ('S','P') AND name=$2
-        AND archived_at IS NULL AND (owner_type IS NULL OR owner_type='employee')
-      ORDER BY (kind='S') DESC, id LIMIT 1`,
-    [pid, name],
-  );
-  return found?.id ?? null;
+async function partyAccount(sql: Sql, pid: number, actor: number, name: string, kind = 'S') {
+  return ensureParty(sql, pid, actor, name, kind);
 }
 async function checkReferences(sql: Sql, m: Module, data: Row, previous: Row | null, pid: number | null) {
   // Each reference is an independent lookup, so a form with four pickers checks them side by side
@@ -586,38 +615,13 @@ async function saveMachines(
     const rate = old ? old.rate : rental === 'monthly' ? machine!.monthly_rate : machine!.daily_rate;
     return { mid, start, end, rental, rate: rate == null ? null : String(rate), calendar };
   });
-  // The attendance of every machine on this contract, in one read. A daily hire is billed on the days
-  // the machine was marked *working* (see `shared/hire.ts`), so the grid the office fills each morning
-  // is the number the contract carries — it used to bill every calendar day of the window while the
-  // grid had no say at all.
-  const marksByMachine = new Map<number, HireMark[]>();
-  const open = windows.filter((w) => w.start && w.end);
-  const from = open.map((w) => w.start!).sort()[0],
-    to = open
-      .map((w) => w.end!)
-      .sort()
-      .at(-1);
-  if (open.length && from && to) {
-    const rows = await sql.query<Row>(
-      `SELECT machine_id,to_char(entry_date,'YYYY-MM-DD') AS date,status FROM machine_attendance
-        WHERE project_id=$1 AND machine_id=ANY($2::integer[])
-          AND entry_date BETWEEN $3::date AND $4::date`,
-      [pid, [...new Set(open.map((w) => w.mid))], from, to],
-    );
-    for (const r of rows) {
-      const list = marksByMachine.get(r.machine_id) ?? [];
-      list.push({ date: String(r.date), status: String(r.status) });
-      marksByMachine.set(r.machine_id, list);
-    }
-  }
+  // The hire of a line is its own window (see `shared/hire.ts`): the attendance grid that once
+  // decide a daily hire's days is gone, so the contract's dates are the count.
   const values: unknown[] = [];
   const tuples = windows.map((w) => {
     // A mark outside a line's own window is another line's business: two contracts can hire the same
     // machine in different months.
-    const mine = (marksByMachine.get(w.mid) ?? []).filter(
-      (m) => w.start && w.end && m.date >= w.start && m.date <= w.end,
-    );
-    const hire = hireTotals(w, mine);
+    const hire = hireTotals(w, []);
     if (hire.total !== null) maxAmount(BigInt(hire.total));
     const base = values.length;
     values.push(
@@ -686,11 +690,17 @@ export async function fullRecord(sql: Sql, m: Module, rid: number, pid: number |
  */
 const AUTO_OWNER: Record<string, { type: OwnerKind; field: string }> = {
   machinery: { type: 'machine', field: 'account_id' },
-  employees: { type: 'employee', field: 'account_id' },
 };
 
 /** The account a saved document moved money in, and the rows it posted to the ledger. */
-export async function postMovements(sql: Sql, user: Actor, key: string, row: Row, pid: number | null) {
+export async function postMovements(
+  sql: Sql,
+  user: Actor,
+  key: string,
+  row: Row,
+  pid: number | null,
+  calendar: Calendar = 'gregorian',
+) {
   if (pid === null) return;
   const { id: sourceId } = row;
   if (key === 'receipts' && row.account_id) {
@@ -832,6 +842,37 @@ export async function postMovements(sql: Sql, user: Actor, key: string, row: Row
     await unpost(sql, pid, 'exchange', sourceId);
     for (const [i, movement] of rows.entries()) await post(sql, movement, i);
   }
+  if (key === 'payroll') {
+    // A wage leaves the project and belongs to the party it was paid to. The party's account gains
+    // it as money received (a debit: the office now owes it, or has settled it), and the project's
+    // own account pays it out — the same pair every other document writes, so the wage appears on
+    // the worker's card, on the machine's card and in the project's balance, from one save.
+    const projectAccount = await projectAccountOf(sql, user.id, pid);
+    await repost(sql, pid, 'payroll', sourceId, [
+      {
+        project: pid,
+        account: row.party_account,
+        date: monthEnd(row.pay_month, calendar),
+        source: 'payroll',
+        sourceId,
+        description: `معاش ${row.pay_month} — ${row.party_name}`,
+        debit: row.net,
+        currency: row.currency,
+        actor: user.id,
+      },
+      {
+        project: pid,
+        account: projectAccount,
+        date: monthEnd(row.pay_month, calendar),
+        source: 'payroll',
+        sourceId,
+        description: `پرداخت معاش ${row.pay_month} — ${row.party_name}`,
+        credit: row.net,
+        currency: row.currency,
+        actor: user.id,
+      },
+    ]);
+  }
   if (key === 'revenue') {
     // Money handed to the sarafi leaves the office: it is a credit in the sarafi's account, and a
     // later receipt from that sarafi clears it.
@@ -857,8 +898,21 @@ export async function postMovements(sql: Sql, user: Actor, key: string, row: Row
     ]);
   }
 }
+/**
+ * The day a month's wage is dated: the last day of that office month.
+ *
+ * A slip names a month, not a day, and the ledger is a book of days. The end of the month is the
+ * day the wage became due, so the account's running balance reads «paid by the end of the month» and
+ * a worker's card in December shows November's wage below November's movements rather than above
+ * them.
+ */
+function monthEnd(key: string, calendar: Calendar) {
+  const month = officeMonth(key, calendar);
+  return month.end;
+}
+
 /** The sections whose rows post to the ledger. */
-const POSTS = new Set(['receipts', 'expenses', 'advances', 'revenue', 'exchange']);
+const POSTS = new Set(['receipts', 'expenses', 'advances', 'revenue', 'exchange', 'payroll']);
 
 export async function recordSave(
   db: Database,
@@ -888,7 +942,7 @@ export async function recordSave(
         .update(JSON.stringify([input, envelope.attachment, envelope.machines]))
         .digest('hex')
     : null;
-  if ((key === 'company' || key === 'payroll') && !recordId) fail(405, 'ثبت مستقیم در این بخش مجاز نیست.');
+  if (key === 'company' && !recordId) fail(405, 'ثبت مستقیم در این بخش مجاز نیست.');
   const save = async (sql: Sql) => {
     // A save is always inside one project; `all` is a reading scope, not a place to write.
     const pid = oneProject(await scope(sql, user, m, project), 'برای ثبت، یک پروژه انتخاب کنید.');
@@ -974,8 +1028,6 @@ export async function recordSave(
       data.app_name = cleanAppName(data.app_name);
     }
     if (data.start_date && data.end_date) span(data.start_date, data.end_date);
-    if (key === 'employees' && data.hire_date && data.termination_date)
-      span(data.hire_date, data.termination_date);
     if (m.counter === 'doc_no' && (!before || data.doc_no !== before.doc_no))
       data.doc_no = await allocate(sql, pid!, key, data.doc_no);
     if (key === 'receipts') {
@@ -1022,36 +1074,44 @@ export async function recordSave(
     // A machine and a worker each own exactly one account; the first save makes it. A new record has
     // no id yet, so its insert runs first and the account is linked right after it.
     const owner = AUTO_OWNER[key];
-    if (key === 'employees') {
-      // A worker owns exactly one account, and it is theirs — the same account the salary and the
-      // advances are posted to. An account already carrying their name (an advance was paid to them
-      // before anyone hired them) is adopted instead of a second one being opened, so money they have
-      // already received is still theirs to deduct. A *new* worker has no id yet, so nothing is linked
-      // here: `AUTO_OWNER` makes the account after the insert, when the id exists.
-      if (!before) data.account_id = await namedParty(sql, pid!, String(data.name));
-      data.salary ??= '0';
-    }
     if (key === 'advances') {
       // An advance is money a person has already received, so it belongs to *their* account — which is
-      // exactly what the payslip deducts from. Naming a worker therefore credits the worker, even when
-      // nobody has hired them yet: the account is made under their name and the employee record adopts
-      // it later, so no advance ever lands somewhere the payroll cannot see.
+      // exactly what the accounts page shows and what a wage is paid against. The receiver is a party
+      // of the project, so they are an account like every other: the account already named in the book
+      // is adopted, and a name nobody has an account for yet gets one, in the personnel series.
       data.payee = text(data.payee, 180, 'دریافت‌کننده');
       if (!data.payee) fail(400, 'دریافت‌کننده را وارد کنید.');
-      const [staff] = await sql.query<{ id: number; account_id: number | null }>(
-        'SELECT id,account_id FROM employees WHERE project_id=$1 AND name=$2 AND archived_at IS NULL ORDER BY id LIMIT 1',
-        [pid, data.payee],
-      );
-      data.account_id = staff
-        ? await ensureAccount(
-            sql,
-            user.id,
-            pid!,
-            { type: 'employee', id: staff.id },
-            String(data.payee),
-            staff.account_id,
-          )
-        : (data.account_id ?? (await partyAccount(sql, pid!, user.id, String(data.payee))));
+      data.account_id = data.account_id ?? (await partyAccount(sql, pid!, user.id, String(data.payee)));
+    }
+    if (key === 'accounts') {
+      // The account book is written by hand only when the office adds a party of its own — the broker,
+      // a supplier, a customer. The series the code belongs to is the kind's own, so `S` accounts
+      // remain the people's and `M` the machines'.
+      data.name = text(data.name, 180, 'نام حساب');
+      if (!data.name) fail(400, 'نام حساب را وارد کنید.');
+      data.kind ??= 'P';
+      if (!accountKinds.some(([k]) => k === data.kind)) fail(400, 'نوعیت حساب معتبر نیست.');
+      const supplied = data.code ? digits(String(data.code)) : '';
+      data.code = await allocate(sql, pid!, `kahta:${data.kind}`, supplied || null, String(data.kind));
+      // A code the book already holds is never handed out twice. The desks and the broker's account
+      // are made with fixed codes (`P1`–`P3`, `H1`) and claim no counter number, so the counter can
+      // still be sitting on one of them; the next free code of the series is taken instead of the
+      // save failing on a duplicate the office never typed.
+      if (!supplied)
+        for (let n = 0; ; n++) {
+          const [taken] = await sql.query('SELECT id FROM kahta WHERE project_id=$1 AND code=$2', [
+            pid,
+            data.code,
+          ]);
+          if (!taken) break;
+          if (n > 50) fail(500, 'کد حساب ساخته نشد.');
+          data.code = await allocate(sql, pid!, `kahta:${data.kind}`, null, String(data.kind));
+        }
+      if (!before) {
+        // A hand-made account is a party of the project, not a document: it owns no record behind it.
+        data.owner_type = null;
+        data.owner_id = null;
+      }
     }
     if (key === 'settlements') {
       // Keep a contract read lock until this write commits, so the party type cannot change underneath it.
@@ -1071,21 +1131,72 @@ export async function recordSave(
       BigInt(data.km_in) < BigInt(data.km_out)
     )
       fail(400, 'کیلومتر ورود نمی‌تواند از کیلومتر خروج کمتر باشد.');
-    if (key === 'leaves') data.days = span(data.start_date, data.end_date);
     if (key === 'payroll') {
-      const { days } = checkedMonth(before!.pay_month, calendar);
-      if (data.paid_days > days) fail(400, 'روزهای قابل پرداخت نباید از تعداد روزهای ماه بیشتر باشد.');
-      for (const f of ['salary', 'deductions', 'additions', 'topup', 'tax', 'advance']) data[f] ??= '0';
-      const gross = roundDiv(BigInt(data.salary) * BigInt(data.paid_days), BigInt(days));
-      data.gross = maxAmount(gross);
-      data.net = maxAmount(
+      // A wage is paid to a party of the project — a worker in days, a machine in days *and* hours —
+      // and it posts into that party's own account. The party is found by name in the book: the
+      // account carries the name, so two wages for the same month find the same account and the same
+      // slip, and the slip is the document the account card shows.
+      data.pay_month = String((data.pay_month ?? before?.pay_month) || '');
+      checkedMonth(data.pay_month, calendar);
+      data.party_type ??= 'employee';
+      if (!['employee', 'machine'].includes(String(data.party_type)))
+        fail(400, 'نوعیت طرف معاش معتبر نیست.');
+      const kind = data.party_type === 'machine' ? 'M' : 'S';
+      // The slip names an account of the book; the name is what the slip said at the time, kept so
+      // an archived account still has a readable slip. When the office picked an account and typed no
+      // name, the account's own name is used; when it typed a name and picked nothing, that party's
+      // account is found (or opened) by name.
+      data.party_name = text(data.party_name, 180, 'نام طرف معاش');
+      if (data.party_account) {
+        const [party] = await sql.query('SELECT id,name FROM kahta WHERE id=$1 AND project_id=$2', [
+          data.party_account,
+          pid,
+        ]);
+        if (!party) fail(400, 'حساب طرف معاش در این پروژه معتبر نیست.');
+        data.party_name = String(data.party_name || party.name);
+      } else {
+        if (!data.party_name) fail(400, 'نام طرف معاش را وارد کنید.');
+        data.party_account = await partyAccount(sql, pid!, user.id, String(data.party_name), kind);
+      }
+      for (const f of ['days', 'hours', 'rate', 'base', 'deductions', 'additions', 'topup', 'tax'])
+        data[f] ??= '0';
+      // A count and a money figure are both stored as whole hundredths, and the form and the database
+      // agree on that. A figure typed as a decimal («26.5» days, «1200.50» a day) is read into the
+      // same units, so a save and an edit compute the same wage.
+      const unitsOf = (v: unknown) => {
+        const s = String(v ?? '0').trim();
+        if (/^-?\d+$/.test(s)) return BigInt(s);
+        try {
+          return parseFixed(s, 2);
+        } catch {
+          return fail(400, 'عدد یا تعداد اعشار معتبر نیست.');
+        }
+      };
+      const basis = String(data.basis ?? 'daily');
+      if (!['daily', 'hourly', 'fixed'].includes(basis)) fail(400, 'اساس محاسبهٔ معاش معتبر نیست.');
+      const { days: monthDays } = checkedMonth(String(data.pay_month), calendar);
+      // A rate is money (stored to the hundredth of a unit) and days and hours are counted to the
+      // hundredth of a day, so the product is scaled by the two decimals of the count: 120000 a day
+      // for 25 days is 3,000,000, which is `12000000 × 2500 / 100` in stored units.
+      const days = unitsOf(data.days),
+        hours = unitsOf(data.hours),
+        rate = unitsOf(data.rate);
+      if (days > BigInt(monthDays) * 100n) fail(400, 'روزهای کارکرد نباید از روزهای ماه بیشتر باشد.');
+      // The wage: `daily` and `hourly` multiply a rate by the days or the hours recorded, `fixed` is
+      // the base figure as typed.
+      const units = basis === 'hourly' ? hours : days;
+      const gross = basis === 'fixed' ? unitsOf(data.base) : roundDiv(rate * units, 100n);
+      maxAmount(gross);
+      data.gross = gross.toString();
+      const net =
         gross -
-          BigInt(data.deductions) -
-          BigInt(data.tax) -
-          BigInt(data.advance) +
-          BigInt(data.additions) +
-          BigInt(data.topup),
-      );
+        unitsOf(data.deductions) -
+        unitsOf(data.tax) +
+        unitsOf(data.additions) +
+        unitsOf(data.topup);
+      if (net < 0n) fail(400, 'قابل پرداخت نمی‌تواند منفی باشد.');
+      data.net = net.toString();
+      data.basis = basis;
     }
     if (m.attach && envelope.attachment != null)
       data.file_id = await storeFile(sql, envelope.attachment, key === 'company');
@@ -1102,7 +1213,9 @@ export async function recordSave(
     } else {
       if (pid !== null) {
         data.project_id = pid;
-        data.created_by = user.id;
+        // The accounts book is the one section whose rows are not documents: `kahta` carries no
+        // author, because a party stands in the book for as long as the project does.
+        if (m.table !== 'kahta') data.created_by = user.id;
       }
       [current] = await sql.query(
         `INSERT INTO ${m.table} (${Object.keys(data).join(',')}) VALUES (${Object.values(data)
@@ -1137,7 +1250,7 @@ export async function recordSave(
         );
     }
     // The movement this document makes in the account it belongs to.
-    if (POSTS.has(key)) await postMovements(sql, user, key, current, pid);
+    if (POSTS.has(key)) await postMovements(sql, user, key, current, pid, calendar);
     const assignments =
       key === 'contracts' && (envelope.machines != null || !before)
         ? await saveMachines(sql, pid!, current.id, envelope.machines ?? [], calendar)
@@ -1215,6 +1328,9 @@ export async function recordArchive(
         advances: 'advance',
         revenue: 'revenue',
         exchange: 'exchange',
+        // A wage is a document of the account like any other: archiving it must take its two rows
+        // back out, or the party's card keeps a wage the office has already deleted.
+        payroll: 'payroll',
       } as const
     )[key];
     // The project already known above, not the scope read a second time — that second read could

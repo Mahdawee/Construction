@@ -71,7 +71,7 @@ import { useI18n } from './i18n';
 
 /** Sections that accept a filled sheet; the rest are documents, not lists. */
 const importable = (kind: string) =>
-  !['company', 'payroll', 'projects', 'sarafi', 'categories', 'contracts'].includes(kind);
+  !['company', 'projects', 'sarafi', 'categories', 'contracts'].includes(kind);
 type FormValue = string | boolean;
 function toInput(f: Field, v: unknown) {
   if (v == null) return '';
@@ -356,6 +356,10 @@ function RecordEditor({
                   suggested &&
                   ((kind === 'receipts' && f.key === 'equivalent_amount') ||
                     (kind === 'settlements' && f.key === 'amount'));
+                // Two ways to name a party on a wage slip — pick the account, or type the name and let
+                // the slip open it — so the field says which one wins and what happens if it is left
+                // empty.
+                const partyHint = kind === 'payroll' && f.key === 'party_name';
                 // A checkbox is placed as itself: a caption band above a checkbox would print the
                 // field's name twice, once in bold and once beside the box.
                 if (f.type === 'bool')
@@ -379,7 +383,9 @@ function RecordEditor({
                     required={f.required}
                     wide={f.wide}
                     hint={
-                      showSuggestion ? (
+                      partyHint ? (
+                        t('records.partyAccountHint')
+                      ) : showSuggestion ? (
                         <>
                           {t('records.suggestion')} <bdi>{suggested}</bdi> · {t('records.suggestionHint')}{' '}
                           <button
@@ -473,12 +479,6 @@ function RecordEditor({
                   {line.total != null && (
                     <small>
                       {t('records.computed')} <Money value={line.total} currency={line.currency} />
-                      {line.basis === 'attendance' && (
-                        <>
-                          {' · '}
-                          {t('records.hireWorkedDays').replace('{n}', String(line.work_days ?? 0))}
-                        </>
-                      )}
                     </small>
                   )}
                 </div>
@@ -628,17 +628,6 @@ function RecordView({
               {t('records.reviewNote')}: {row.approval_note}
             </p>
           )}
-          {/* A payslip is priced from the days of the month it is filed under, and the office's
-              calendar decides what those days are. A slip made before the calendar was chosen (or
-              under the other one) says so, so nobody rereads old money through new rules. */}
-          {kind === 'payroll' && row.priced_calendar && (
-            <p className="help">
-              {t('records.pricedCalendar')}:{' '}
-              {row.priced_calendar === 'jalali'
-                ? t('settings.calendar.jalali')
-                : t('settings.calendar.gregorian')}
-            </p>
-          )}
           {row.machines?.length > 0 && (
             <div className="table-scroll">
               <table>
@@ -663,14 +652,11 @@ function RecordView({
                         <DateNode date={r.end_date} />
                       </td>
                       <td>{r.units ?? '—'}</td>
-                      {/* A hire billed on the attendance grid says so, and how many days it counted.
-                          The reader of a printed contract must never have to guess whether «۶» is six
-                          days worked or six days of calendar. */}
-                      <td>
-                        {r.basis === 'attendance'
-                          ? t('records.hireAttendance').replace('{n}', String(r.work_days ?? 0))
-                          : t('records.hireCalendar')}
-                      </td>
+                      {/* A hire is counted on its own window — the days the contract names, or the
+                          months the office's calendar gives — so the reader of a printed contract
+                          never has to guess what «۶» counts. There is one reckoning now, so the cell
+                          says it once instead of choosing between two words that were the same. */}
+                      <td>{t('records.hireCalendar')}</td>
                       <td>
                         <Money value={r.total} currency={r.currency} />
                       </td>
@@ -877,6 +863,7 @@ function AccountDialog({
   onClose: () => void;
 }) {
   const { t, tt } = useI18n();
+  const download = useDownload();
   const [rev, setRev] = useState(0);
   // The movement list is paged like every other list. It used to be one fixed request of 500 rows,
   // so an account with a longer history showed its newest 500 and simply stopped — while the balance
@@ -931,6 +918,7 @@ function AccountDialog({
     advance: tt('پیش‌پرداخت'),
     revenue: tt('عاید تسلیم‌شده'),
     exchange: tt('تبدیل ارز در صرافی'),
+    payroll: tt('معاش'),
   };
   return (
     <Dialog title={`${row.code} · ${row.name}`} hint={t('records.kahtaHint')} onClose={onClose} wide>
@@ -1052,6 +1040,18 @@ function AccountDialog({
       <div className="dialog-foot no-print">
         <button className="btn primary" onClick={() => window.print()}>
           <Printer size={17} /> {t('records.printPdf')}
+        </button>
+        {/* The statement as a file: the same rows and totals the sheet prints, for the office that
+            files a month rather than a photograph of it. */}
+        <button
+          className="btn"
+          disabled={download.busy === 'account'}
+          onClick={() =>
+            void download.run('account', '/api/report-export/account' + query({ project, account: row.id }))
+          }
+        >
+          <Download size={17} />{' '}
+          {download.busy === 'account' ? t('common.preparing') : t('records.downloadSheet')}
         </button>
         <Link className="btn" to={`/m/expenses?account=${row.id}`} onClick={onClose}>
           {tt('مصارف')}
@@ -1510,19 +1510,6 @@ export function Records({
       setBusy(false);
     }
   }
-  async function payroll() {
-    setBusy(true);
-    setError('');
-    try {
-      const r = await api('/api/payroll/generate' + query({ project }), 'POST', { month });
-      setRev((v) => v + 1);
-      setFlash(t('records.payrollSaved').replace('{n}', i18n.n(r.saved)));
-    } catch (e) {
-      setError(message(e));
-    } finally {
-      setBusy(false);
-    }
-  }
   // Every file this screen saves says so afterwards: which name, how big, and — for an import — what
   // came of it. A button that quietly writes something in the downloads folder is not an answer.
   async function save(url: string, key: string) {
@@ -1538,7 +1525,7 @@ export function Records({
   }
   // Filing a document needs a project: in the merged view the button is disabled and says why,
   // instead of opening a form that would have to guess where the document belongs.
-  const add = canWrite(role) && kind !== 'company' && kind !== 'payroll' && !needsProject;
+  const add = canWrite(role) && kind !== 'company' && !needsProject;
   const statuses = m.status ? fieldFor(m, m.status).options : null;
   return (
     <main className="page">
@@ -1596,7 +1583,7 @@ export function Records({
                 />
               </label>
             )}
-            {canWrite(role) && kind !== 'company' && kind !== 'payroll' && (
+            {canWrite(role) && kind !== 'company' && (
               <button
                 className="btn primary"
                 disabled={needsProject}
@@ -1604,16 +1591,6 @@ export function Records({
                 onClick={() => setModal({ action: 'edit', row: null, project: picked })}
               >
                 <Plus size={18} /> {tt(m.singular)} {t('records.newBadge')}
-              </button>
-            )}
-            {kind === 'payroll' && canWrite(role) && (
-              <button
-                className="btn primary"
-                onClick={() => void payroll()}
-                disabled={busy || !month || needsProject}
-                title={needsProject ? t('records.needsProject') : undefined}
-              >
-                <RefreshCw size={17} /> {t('records.generatePayroll')}
               </button>
             )}
           </>
@@ -1699,10 +1676,11 @@ export function Records({
               </Link>
             )}
           </div>
-          {/* The rule the money follows, said on the screen that spends it: attendance is the only
-              input of a payslip, and a day nobody recorded is not paid. It was nowhere in the app
-              before — the office had to infer it from a wage that came out short. It sits under the
-              toolbar rather than inside it, so the month picker keeps the line it belongs on. */}
+          {/* The rule the money follows, said on the screen that spends it: the slip's own days and
+              its rate are the whole of the arithmetic, and it posts into the party's account. It is
+              new to the office, which used to infer it from a wage that came out short. It sits
+              under the toolbar rather than inside it, so the month picker keeps the line it belongs
+              on. */}
           {kind === 'payroll' && (
             <p className="help payroll-rule">
               <Info size={15} /> {t('records.payrollRule')}
@@ -1787,10 +1765,7 @@ export function Records({
               title={kind === 'payroll' ? t('records.payrollEmpty') : undefined}
               description={kind === 'payroll' ? t('records.payrollEmptyHint') : undefined}
               action={
-                // Payroll has no «new record» form: an empty month is filled by the generate button
-                // that is already at the top of this page, so the empty state points at it instead of
-                // offering a second copy of the same button.
-                kind === 'payroll' ? undefined : add ? (
+                add ? (
                   <button
                     className="btn primary"
                     onClick={() => setModal({ action: 'edit', row: null, project: picked })}

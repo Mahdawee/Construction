@@ -1,7 +1,6 @@
 import {
   BookOpen,
   Building2,
-  CalendarCheck,
   ChartNoAxesCombined,
   ClipboardCheck,
   ClipboardList,
@@ -19,7 +18,6 @@ import {
   SlidersHorizontal,
   Truck,
   UserRound,
-  Users,
   Wallet,
   type LucideIcon,
 } from 'lucide-react';
@@ -56,8 +54,8 @@ export type NavItem = [string, string, Key, LucideIcon];
  * - `desk` — the pages that belong to the *project*, not to a person: the company card, the project
  *   list, the expense categories, the exchange houses. A manager needs all four to run a site, and
  *   a supervisor who does not sit in the office is not given them.
- * - `people` — the workers: their files, the attendance grid, the leaves, the payslips. A manager's
- *   own; the chairman reads the money, not the personnel file.
+ * - `people` — the accounts book and the wages: «حساب‌ها» and «معاشات». A manager writes them; a
+ *   supervisor reads and prints them, because an account's balance is money.
  *
  * There is deliberately no case of «can open but every action is refused»: that is the shape of the
  * bug this file was written to fix. A «ناظر» opens a page and reads it; the buttons are not drawn,
@@ -69,8 +67,9 @@ export type Audience = 'everyone' | 'admin' | 'books' | 'desk' | 'people';
 const roleAudiences: Record<Role, Audience[]> = {
   super_admin: ['everyone', 'admin', 'books', 'desk', 'people'],
   project_manager: ['everyone', 'books', 'desk', 'people'],
-  // The supervisor reads the money and the lists; the personnel file and the office's own settings
-  // are not theirs, and neither is a page that rewinds the ledger.
+  // The supervisor reads the money and the lists — the accounts book included, which he may print
+  // and download — and nothing that writes; the office's own settings are not his, and neither is a
+  // page that rewinds the ledger.
   viewer: ['everyone', 'books'],
 };
 
@@ -110,9 +109,9 @@ export const pages: Page[] = [
   page('/m/machinery', 'books', 'site', 'machinery'),
   page('/m/logbook', 'books', 'site', 'logbook'),
   page('/m/contracts', 'books', 'site', 'contracts'),
-  page('/m/employees', 'people', 'people', 'employees'),
-  page('/attendance', 'people', 'people'),
-  page('/m/leaves', 'people', 'people', 'leaves'),
+  // The accounts book is a reading of the money the office holds with each party, so it belongs to
+  // the books: a chairman who may read a receipt may read the balance it landed in, and print it.
+  page('/m/accounts', 'books', 'people', 'accounts'),
   page('/m/payroll', 'people', 'people', 'payroll'),
   page('/profile', 'everyone', 'admin'),
   page('/settings', 'everyone', 'admin'),
@@ -191,9 +190,7 @@ const icons: Record<string, LucideIcon> = {
   '/m/machinery': Truck,
   '/m/logbook': Construction,
   '/m/contracts': ClipboardCheck,
-  '/m/employees': Users,
-  '/attendance': CalendarCheck,
-  '/m/leaves': ClipboardList,
+  '/m/accounts': Wallet,
   '/m/payroll': FileText,
   '/settings': Settings,
   '/license': ShieldCheck,
@@ -221,9 +218,7 @@ export const titles: Record<string, Key> = {
   '/m/logbook': 'nav.logbook',
   '/m/contracts': 'nav.contracts',
 
-  '/m/employees': 'nav.employees',
-  '/attendance': 'nav.attendance',
-  '/m/leaves': 'nav.leaves',
+  '/m/accounts': 'nav.accounts',
   '/m/payroll': 'nav.payroll',
   '/m/sarafi': 'nav.sarafi',
   '/m/company': 'nav.company',
@@ -261,11 +256,12 @@ export const groupNames: Record<string, Key> = {
  * reader would record a hire in the wrong book and only notice at the end of the month.
  */
 export const registerPages: NavItem[] = [
-  ['/m/employees', 'nav.employees', 'nav.employees', Users],
+  ['/m/accounts', 'nav.accounts', 'nav.accounts', Wallet],
   ['/m/machinery', 'nav.machinery', 'nav.machinery', Truck],
   ['/m/advances', 'nav.advances', 'nav.advances', Coins],
   ['/m/contracts', 'nav.contracts', 'nav.contracts', ClipboardCheck],
   ['/m/sarafi', 'nav.sarafi', 'nav.sarafi', Landmark],
+  ['/m/payroll', 'nav.payroll', 'nav.payroll', FileText],
 ];
 
 const _entry = (url: string, key: string, Icon: LucideIcon): NavItem => [
@@ -280,10 +276,9 @@ const _entry = (url: string, key: string, Icon: LucideIcon): NavItem => [
  *
  * The seven are what the office asked for — ثبت, رسیدات, مصارف, روزنامچه, راپورها, تسویه, عواید —
  * and they come first because they are his day. Everything below them is the rest of his project,
- * which he may open and does open: the contracts and the machines, the workers and their attendance,
- * the leaves and the payslips, the currency desk, and the two settings he owns as the person running
- * the site — the company card he prints on his documents, the project list he works in, and the
- * categories his bills are filed under.
+ * which he may open and does open: the accounts book, the machines, the payslips, the currency desk,
+ * and the settings he owns as the person running the site — the company card he prints on his
+ * documents, the project list he works in, and the categories his bills are filed under.
  *
  * What is *not* here is the super admin's own page: the users and the activity log. He is not the
  * administrator of the installation, and a page that resets passwords or rewinds the ledger is not a
@@ -340,16 +335,6 @@ function managerRail(): NavGroup[] {
   // four quiet folders, in the same order the rest of the office reads them.
   const named = new Set(daily.flatMap((g) => g.entries.map(([url]) => url)));
   const extra: NavGroup[] = [
-    {
-      id: 'people',
-      label: 'nav.group.people',
-      icon: Users,
-      entries: [
-        _entry('/attendance', 'attendance', CalendarCheck),
-        _entry('/m/leaves', 'leaves', ClipboardList),
-        _entry('/m/payroll', 'payroll', FileText),
-      ],
-    },
     {
       id: 'site',
       label: 'nav.group.site',
@@ -411,7 +396,7 @@ function generalRail(role: Role): NavGroup[] {
     work: LayoutGrid,
     money: Wallet,
     site: Truck,
-    people: Users,
+    people: Wallet,
     admin: Settings,
   };
   return ['work', 'money', 'site', 'people', 'admin']

@@ -4,21 +4,20 @@ import { inclusiveDays } from './values';
 /**
  * How a machine's hire on a contract is counted.
  *
- * A daily hire is settled on the days the machine *worked*: the office marks every machine in the
- * attendance grid each day — working, idle, in repair, holiday — and that grid is the record of
- * whether a machine earned its hire. Billing the calendar instead meant a machine that stood in
- * repair for two weeks was charged for those days, and the one screen that said so had no effect on
- * the money.
+ * A daily hire is settled on the days of its own window: the contract says «from this day to that
+ * day», and the machine is at the site's disposal for them. It used to be settled on the attendance
+ * grid instead — every machine was marked each morning as working or idle, and a day in repair was
+ * not billed. That grid is gone: the office removed the whole attendance section, and the hire had
+ * to be answerable without it. The contract's own dates are the agreement, so they are the count.
  *
- * A monthly hire is a month's rent by its nature: the office pays for the machine to be at its
- * disposal, so the calendar still decides the months. Its working days are recorded beside it as
- * information — the fuel report reads them — never as a discount nobody agreed to.
+ * A monthly hire is a month's rent: the calendar decides the months, counted in the office's own
+ * calendar, not in 30-day blocks.
  *
- * Where the office has marked *nothing* for the line's window, the hire is the calendar hire it
- * always was. A silent zero would empty a contract the first time a clerk saved it before the
- * attendance clerk had caught up, and the office would find a contractor's hire at zero with no
- * sentence explaining why. `basis` is therefore stored with every line: it says which reckoning the
- * money came from, and it travels to the contract's page and its export.
+ * A line with an open end is a standing arrangement, not a number: it bills nothing until the office
+ * says when it stopped, and the screen shows «—» rather than a guess.
+ *
+ * `basis` still travels with every line — the contract page and its export say which reckoning the
+ * money came from — and it always reads `calendar`: the contract's own dates are the count.
  */
 export type HireMark = { date: string; status: string };
 export interface HireWindow {
@@ -42,7 +41,7 @@ export interface HireTotal {
   /** What is billed: days for a daily hire, months for a monthly one. `null` while either date is open. */
   units: number | null;
   total: string | null;
-  basis: 'attendance' | 'calendar';
+  basis: 'calendar';
 }
 
 /** How many of the office's months a window touches: 1–30 Nov is one, 22 Nov – 22 Dec is two. */
@@ -95,16 +94,11 @@ export function hireTotals(line: HireWindow, marks: HireMark[]): HireTotal {
   const windowDays = inclusiveDays(line.start, line.end);
   const marked = Math.min(marks.length, windowDays);
   const unmarkedDays = Math.max(windowDays - marked, 0);
-  const attended = marked > 0;
-  // A day marked twice cannot happen (the table's key is machine + day) but a mark outside the window
-  // could, so the counts are held inside it by the caller and capped here.
-  const days = attended ? Math.min(workDays, windowDays) : windowDays;
-  // A monthly hire is counted in the office's own months, not in 30-day blocks: a window of 31 days
-  // that touches two months (22 Nov – 22 Dec is 31 days of «قوس» and «جدی») is two months' rent, and a
-  // July of 31 days inside one Gregorian month is one. The block rule charged one month for the first
-  // and rounded a real month up, which is neither the calendar nor the market.
+  // The window is the count. A monthly hire is counted in the office's own months, not in 30-day
+  // blocks: a window of 31 days that touches two months (22 Nov – 22 Dec is 31 days of «قوس» and
+  // «جدی») is two months' rent, and a July of 31 days inside one Gregorian month is one.
   const months = officeMonths(line.start, line.end, line.calendar ?? 'gregorian');
-  const units = line.rental === 'monthly' ? months : days;
+  const units = line.rental === 'monthly' ? months : windowDays;
   const total = line.rate == null ? null : (BigInt(line.rate) * BigInt(units >= 0 ? units : 0)).toString();
   return {
     marked,
@@ -113,7 +107,6 @@ export function hireTotals(line: HireWindow, marks: HireMark[]): HireTotal {
     unmarkedDays,
     units,
     total,
-    // Only a daily hire's money can come from the grid; a monthly hire's units are calendar months.
-    basis: attended && line.rental === 'daily' ? 'attendance' : 'calendar',
+    basis: 'calendar',
   };
 }

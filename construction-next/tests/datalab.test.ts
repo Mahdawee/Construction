@@ -84,8 +84,6 @@ test('the sample office covers every section, and the lists are long enough to p
     ['settlements', 'تسویه‌ها'],
     ['machinery', 'ماشین‌آلات'],
     ['machine_logs', 'لوگ‌بوک'],
-    ['employees', 'کارمندان'],
-    ['leaves', 'رخصتی‌ها'],
     ['payroll', 'معاش'],
     ['projects', 'پروژه‌ها'],
     ['categories', 'دسته‌ها'],
@@ -107,9 +105,7 @@ test('the sample office covers every section, and the lists are long enough to p
     'receipts',
     'expenses',
     'machine_logs',
-    'attendance',
     'payroll',
-    'employees',
     'advances',
     'revenue',
     'machinery',
@@ -120,43 +116,38 @@ test('the sample office covers every section, and the lists are long enough to p
       `${table} is long enough to show a second page (has ${await count(db, table)})`,
     );
 
-  // The slips must be arithmetic the office can follow, not invented numbers: the gross is the salary
-  // prorated over the days actually paid, and the net is that gross with the deductions taken and the
-  // additions put back. The divisor is the length of the month in the slip, so it is computed here the
-  // same way the generator does rather than assumed to be thirty.
+  // The slips must be arithmetic the office can follow, not invented numbers: the wage is the rate of
+  // the reckoning the slip names — a day's rate for the days, an hour's rate for the hours, or the
+  // fixed base as it stands — and the net is that wage with the deductions and the tax taken and the
+  // additions and the top-up put back. The counts and the money are stored in hundredths alike, so the
+  // product is divided by a hundred.
   const [wrongGross] = await db.query<{ n: number }>(
-    `SELECT COUNT(*)::integer AS n FROM payroll p
-      WHERE p.paid_days > 0
-        AND p.gross <> round(p.salary::numeric * p.paid_days
-              / extract(day FROM (date_trunc('month', (p.pay_month || '-01')::date) + interval '1 month - 1 day')))::bigint`,
+    `SELECT COUNT(*)::integer AS n FROM payroll
+      WHERE gross <> CASE basis
+        WHEN 'fixed' THEN base
+        WHEN 'hourly' THEN round(rate * hours / 100.0)::bigint
+        ELSE round(rate * days / 100.0)::bigint END`,
   );
-  assert.equal(wrongGross.n, 0, 'gross is the salary prorated over the days paid');
+  assert.equal(wrongGross.n, 0, 'the gross is the rate of the slip times its own days or hours');
   const [wrongNet] = await db.query<{ n: number }>(
     `SELECT COUNT(*)::integer AS n FROM payroll
-      WHERE net <> gross - deductions - tax - advance + additions + topup`,
+      WHERE net <> gross - deductions - tax + additions + topup`,
   );
-  assert.equal(wrongNet.n, 0, 'net is gross less deductions and plus additions');
-  // And the slips must follow the attendance: a worker marked present — or on paid leave — on n days in
-  // a month has a slip for n days. Two legitimate exceptions, both of which the generator is supposed to make, so the
-  // query allows exactly those and nothing else:
-  //   • someone hired mid-month is not paid for the days before they started;
-  //   • someone who has left is not paid past their last day.
-  const [unpaid] = await db.query<{ n: number }>(
+  assert.equal(wrongNet.n, 0, 'net is gross less deductions and tax, plus additions and top-up');
+  // Every wage is paid to an account of its own project, and its days stay inside the month it names:
+  // a slip for 31 days in a thirty-day month would be a typo the form itself would refuse.
+  const [stray] = await db.query<{ n: number }>(
     `SELECT COUNT(*)::integer AS n FROM payroll p
-       JOIN employees e ON e.id = p.employee_id
-      WHERE p.paid_days <> LEAST(
-              (SELECT COUNT(*) FROM attendance a
-                WHERE a.employee_id = p.employee_id AND a.status IN ('present','leave')
-                  AND to_char(a.entry_date,'YYYY-MM') = p.pay_month),
-              -- The days of the month that fall inside the person's employment.
-              (SELECT COUNT(*) FROM generate_series(
-                        make_date(substr(p.pay_month,1,4)::int, substr(p.pay_month,6,2)::int, 1),
-                        (date_trunc('month', (p.pay_month || '-01')::date) + interval '1 month - 1 day')::date,
-                        interval '1 day') AS d(day)
-                WHERE (e.hire_date IS NULL OR d.day >= e.hire_date)
-                  AND (e.termination_date IS NULL OR d.day <= e.termination_date)))`,
+      WHERE p.party_account IS NULL
+         OR NOT EXISTS (SELECT 1 FROM kahta k
+                         WHERE k.id = p.party_account AND k.project_id = p.project_id)`,
   );
-  assert.equal(unpaid.n, 0, 'paid days are the days the attendance records, inside the employment');
+  assert.equal(stray.n, 0, 'a wage is paid into an account of its own project');
+  const [overpaid] = await db.query<{ n: number }>(
+    `SELECT COUNT(*)::integer AS n FROM payroll
+      WHERE days > 31 * 100`,
+  );
+  assert.equal(overpaid.n, 0, 'no slip claims more days than any month has');
 
   // Three months of pay, so the month filter has something to filter.
   const [months] = await db.query<{ n: number }>(

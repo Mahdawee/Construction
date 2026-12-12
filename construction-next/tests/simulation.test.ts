@@ -50,7 +50,9 @@ test('a year of an office ties out and the ledger repair is a no-op', { timeout:
        AND NOT EXISTS (SELECT 1 FROM expenses e WHERE l.source='expense' AND e.id=l.source_id)
        AND NOT EXISTS (SELECT 1 FROM advances a WHERE l.source='advance' AND a.id=l.source_id)
        AND NOT EXISTS (SELECT 1 FROM revenue v WHERE l.source='revenue' AND v.id=l.source_id)
-       AND NOT EXISTS (SELECT 1 FROM exchange x WHERE l.source='exchange' AND x.id=l.source_id)`,
+       AND NOT EXISTS (SELECT 1 FROM exchange x WHERE l.source='exchange' AND x.id=l.source_id)
+       -- A wage is a document of the account too, and its two rows are explained by the slip.
+       AND NOT EXISTS (SELECT 1 FROM payroll p WHERE l.source='payroll' AND p.id=l.source_id)`,
   );
   assert.equal(unexplained[0].n, 0, 'ledger rows with no document behind them');
 
@@ -103,8 +105,10 @@ test('a year of an office ties out and the ledger repair is a no-op', { timeout:
       WHERE k.project_id<>l.project_id`,
   );
   assert.equal(crossProject[0].n, 0);
+  // A wage is dated by its month, so it can never reach past today: the month it names is one the
+  // office has already paid.
   const future = await db.query<Row>(
-    `SELECT COUNT(*)::int AS n FROM attendance WHERE entry_date > CURRENT_DATE`,
+    `SELECT COUNT(*)::int AS n FROM payroll WHERE pay_month > to_char(CURRENT_DATE,'YYYY-MM')`,
   );
   assert.equal(future[0].n, 0);
   // ── Every contract reaches its own statement, whether it was signed with an account or a buyer.
@@ -169,32 +173,33 @@ test('a year of an office ties out and the ledger repair is a no-op', { timeout:
   );
   assert.deepEqual(accountAfter, accountBefore, 'a refused receipt moved the balance');
 
-  // ── The payslip list is searched by the name it shows. ──────────────────────────────────────
+  // ── The payslip list is searched by the name it shows. A wage names its party, and that name is
+  //    what the office types into the search box. ──────────────────────────────────────────────
   const [person] = await db.query<Row>(
-    'SELECT id,name FROM employees WHERE project_id=4 ORDER BY id LIMIT 1',
+    'SELECT party_name FROM payroll WHERE project_id=4 ORDER BY id LIMIT 1',
   );
   const payslips = await db.transaction((sql) =>
-    recordList(sql, modules.payroll, 4, { q: person.name, limit: '50' }),
+    recordList(sql, modules.payroll, 4, { q: person.party_name, limit: '50' }),
   );
-  assert.ok(payslips.rows.length > 0, `searching payroll for «${person.name}» found nothing`);
+  assert.ok(payslips.rows.length > 0, `searching payroll for «${person.party_name}» found nothing`);
   assert.ok(
-    payslips.rows.every((row) => row.employee_id === person.id),
+    payslips.rows.every((row) => String(row.party_name).includes(String(person.party_name))),
     'the payroll search returned somebody else',
   );
-  const leaves = await db.transaction((sql) =>
-    recordList(sql, modules.leaves, 4, { q: person.name, limit: '50' }),
-  );
-  assert.ok(Array.isArray(leaves.rows));
 
-  // ── Nobody is on the payroll before they were hired, and nobody who left loses their last month.
-  //    Employment is a pair of dates; reading only today's status handed a December payslip to
-  //    everyone hired the next spring, and dropped the final pay of everyone who had left. ──
-  const offPayroll = await db.query<Row>(
-    `SELECT COUNT(*)::int AS n FROM payroll p JOIN employees e ON e.id=p.employee_id
-      WHERE p.archived_at IS NULL AND (e.hire_date > (p.pay_month || '-01')::date + interval '1 month' - interval '1 day'
-        OR (e.termination_date IS NOT NULL AND e.termination_date < (p.pay_month || '-01')::date))`,
+  // ── Every wage is a document of the account book: it names an account of its own project, it is
+  //    paid to a party of one of the two kinds, and its days stay inside the month it names. ─────
+  const strayWages = await db.query<Row>(
+    `SELECT COUNT(*)::int AS n FROM payroll p
+      WHERE p.archived_at IS NULL
+        AND (p.party_account IS NULL
+          OR NOT EXISTS (SELECT 1 FROM kahta k WHERE k.id=p.party_account AND k.project_id=p.project_id)
+          OR p.party_type NOT IN ('employee','machine')
+          -- A count is stored in hundredths, so 31 days is 3,100 and a month of hours at most
+          -- 31 × 24 is 74,400: a machine can run two shifts, never four days at once.
+          OR p.days > 3100 OR p.hours > 74400)`,
   );
-  assert.equal(offPayroll[0].n, 0, 'payslips for months a person was not employed');
+  assert.equal(strayWages[0].n, 0, 'wages with no account of their own, or with impossible counts');
   const months = await db.query<Row>(
     'SELECT DISTINCT pay_month FROM payroll WHERE archived_at IS NULL ORDER BY 1',
   );
@@ -202,56 +207,39 @@ test('a year of an office ties out and the ledger repair is a no-op', { timeout:
     months.length >= 10,
     `the scenario must cover a year of payroll, found ${months.length} months`,
   );
-  for (const { pay_month: month } of months) {
-    const eligible = await db.query<Row>(
-      `SELECT COUNT(*)::int AS n FROM employees WHERE project_id=4 AND archived_at IS NULL
-        AND hire_date <= (($1 || '-01')::date + interval '1 month' - interval '1 day')
-        AND (termination_date IS NULL OR termination_date >= ($1 || '-01')::date)`,
-      [month],
-    );
-    const slips = await db.query<Row>(
-      'SELECT COUNT(*)::int AS n FROM payroll WHERE project_id=4 AND pay_month=$1 AND archived_at IS NULL',
-      [month],
-    );
-    assert.equal(slips[0].n, eligible[0].n, `payroll for ${month} does not match who was employed`);
-  }
-  // Whoever worked a day of their last month has a slip for it, even though they have already left.
-  const leftOut = await db.query<Row>(
-    `SELECT COUNT(*)::int AS n FROM employees e
-      WHERE e.status='terminated' AND e.archived_at IS NULL AND e.termination_date IS NOT NULL
-        AND EXISTS (SELECT 1 FROM attendance a WHERE a.project_id=e.project_id AND a.employee_id=e.id AND a.entry_date <= e.termination_date)
-        AND NOT EXISTS (SELECT 1 FROM payroll p WHERE p.project_id=e.project_id AND p.employee_id=e.id
-          AND p.pay_month = to_char(e.termination_date,'YYYY-MM') AND p.archived_at IS NULL)`,
+  // A wage is paid once per party per month: the unique key says so, and the scenario must respect
+  // it rather than leaving a second slip to be silently dropped.
+  const doubled = await db.query<Row>(
+    `SELECT COUNT(*)::int AS n FROM (
+       SELECT project_id,party_type,party_account,pay_month FROM payroll
+        WHERE archived_at IS NULL GROUP BY 1,2,3,4 HAVING COUNT(*) > 1) t`,
   );
-  assert.equal(leftOut[0].n, 0, 'a person who worked in their last month has no payslip for it');
-
-  // ── A mark or a leave outside the employment window is refused, and the scenario never writes one.
-  //    A mark there would quietly become a paid day for a day nobody worked. ──
-  const paidForNothing = await db.query<Row>(
-    `SELECT COUNT(*)::int AS n FROM attendance a JOIN employees e ON e.id=a.employee_id AND e.project_id=a.project_id
-      WHERE a.entry_date < e.hire_date OR (e.termination_date IS NOT NULL AND a.entry_date > e.termination_date)`,
+  assert.equal(doubled[0].n, 0, 'two wages for one party in one month');
+  // The wage's own arithmetic: the rate of its reckoning times its days or hours, less the
+  // deductions and the tax, plus the additions and the top-up — the figures stored in hundredths.
+  const wrongWage = await db.query<Row>(
+    `SELECT COUNT(*)::int AS n FROM payroll
+      WHERE gross <> CASE basis
+        WHEN 'fixed' THEN base
+        WHEN 'hourly' THEN round(rate * hours / 100.0)::bigint
+        ELSE round(rate * days / 100.0)::bigint END
+         OR net <> gross - deductions - tax + additions + topup`,
   );
-  assert.equal(paidForNothing[0].n, 0, "attendance outside the employee's service");
-  const leaveOutside = await db.query<Row>(
-    `SELECT COUNT(*)::int AS n FROM leaves l JOIN employees e ON e.id=l.employee_id AND e.project_id=l.project_id
-      WHERE l.start_date < e.hire_date OR (e.termination_date IS NOT NULL AND l.end_date > e.termination_date)`,
-  );
-  assert.equal(leaveOutside[0].n, 0, "leave outside the employee's service");
+  assert.equal(wrongWage[0].n, 0, 'a wage whose figures do not add up');
 
   // ── No document predates its project: the office cannot have paid a bill for a site that did not
   //    exist yet. ──
-  for (const table of [
-    'receipts',
-    'expenses',
-    'advances',
-    'revenue',
-    'exchange',
-    'contracts',
-    'attendance',
-  ]) {
+  for (const table of ['receipts', 'expenses', 'advances', 'revenue', 'exchange', 'contracts']) {
     const early = await db.query<Row>(
       `SELECT COUNT(*)::int AS n FROM ${table} t JOIN projects p ON p.id=t.project_id WHERE t.entry_date < p.start_date`,
     );
     assert.equal(early[0].n, 0, `${table} dated before its project started`);
   }
+  // A wage is dated by its month, and the day it posts on is the last of that month — which is also
+  // the day the office reads on the account's card.
+  const earlyWage = await db.query<Row>(
+    `SELECT COUNT(*)::int AS n FROM payroll p JOIN projects pr ON pr.id=p.project_id
+      WHERE (p.pay_month || '-01')::date < date_trunc('month', pr.start_date)`,
+  );
+  assert.equal(earlyWage[0].n, 0, 'payroll for a month before its project started');
 });

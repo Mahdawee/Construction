@@ -1,9 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import type { Database, Sql } from './db';
-import { fail, hashPassword, text, username, type Actor } from './guard';
-import { postMovements } from './records';
-import { generatePayroll } from './reports';
+import { fail, hashPassword, officeCalendar, text, username, type Actor } from './guard';
+import { standingAccounts } from './ledger';
+import { postMovements, recordSave, spec } from './records';
 import { dayOffset, today } from '../shared/values';
+import { officeMonth } from '../shared/months';
 
 export const DEFAULT_CATEGORIES = [
   'مواد ساختمانی',
@@ -96,9 +97,74 @@ export async function seedDemo(sql: Sql, samples: boolean) {
  * The sample ledger every section of the app can be tried against: two active projects with
  * receipts, expenses in both approval states, an exchange-rate receipt, accounts of every kind,
  * machines and logbook rows, contracts with rental lines, settlements, revenue, advances, payroll and
- * attendance. Shared by the demo launcher, the maintenance tool and the temporary data screen in
+ * wages. Shared by the demo launcher, the maintenance tool and the temporary data screen in
  * Settings, so "fill with samples" and "start the demo" produce the same office.
  */
+/**
+ * A month's wage, saved the way the payroll page saves one.
+ *
+ * The sample office has to have wages on its people's cards and three months of payroll to page; a
+ * hand-written `INSERT` would leave those slips out of the ledger, and every account card would
+ * disagree with the payroll list. This goes through `recordSave`, which is the same door the form
+ * uses, so the demonstration books balance the way a real office's would.
+ */
+/**
+ * A wage's days, held inside its month.
+ *
+ * A Jalali month is 29 or 30 days, so a flat 26 written in a sample is a typo the payroll check
+ * catches; the days are clamped to the month the office's own calendar gives.
+ */
+async function clampedDays(sql: Sql, month: string, wanted: number) {
+  const { days } = officeMonth(month, await officeCalendar(sql));
+  return Math.max(1, Math.min(wanted, days));
+}
+async function saveWage(
+  sql: Sql,
+  user: Actor,
+  project: number,
+  wage: {
+    name: string;
+    type: 'employee' | 'machine';
+    kind: 'S' | 'M';
+    month: string;
+    basis: 'daily' | 'hourly' | 'fixed';
+    rate: number;
+    days?: number;
+    hours?: number;
+  },
+) {
+  const calendar = await officeCalendar(sql);
+  // One wage for one party in one month: the first pass pays the worker this month, so the volume
+  // pass finds that slip and leaves it alone rather than failing on the unique key.
+  const [paid] = await sql.query(
+    `SELECT p.id FROM payroll p JOIN kahta k ON k.id=p.party_account
+      WHERE p.project_id=$1 AND p.party_type=$2 AND p.pay_month=$3 AND k.name=$4`,
+    [project, wage.type, wage.month, wage.name],
+  );
+  if (paid) return;
+  await recordSave(
+    { transaction: (fn: (s: Sql) => Promise<unknown>) => fn(sql) } as unknown as Database,
+    user,
+    'payroll',
+    spec('payroll'),
+    String(project),
+    null,
+    {
+      data: {
+        party_type: wage.type,
+        party_name: wage.name,
+        pay_month: wage.month,
+        basis: wage.basis,
+        rate: String(Math.round(wage.rate * 100)),
+        days: String(wage.days ? await clampedDays(sql, wage.month, wage.days) : 0),
+        hours: String(wage.hours ?? 0),
+      },
+    },
+    undefined,
+    calendar,
+  );
+}
+
 export async function fillSamples(sql: Sql, actor: number) {
   // The samples post through the same routine a save uses, so the demo office's balances are the
   // balances of its documents — including the sarafi's account and the receipt's currency equivalent,
@@ -120,21 +186,14 @@ export async function fillSamples(sql: Sql, actor: number) {
     [sarafi.id, offset(-250), offset(-180), offset(-330)],
   );
   const pid = projects[0].id;
-  // The project's own house accounts (مرکز، ساحه، اداری) exist from the start, exactly as the paper
-  // ledger opens with them; money that belongs to nobody in particular lands here.
-  for (const project of projects)
-    for (const part of [
-      ['P1', 'دفتر مرکزی'],
-      ['P2', 'دفتر ساحه'],
-      ['P3', 'مصارف اداری'],
-    ])
-      await sql.query(
-        'INSERT INTO kahta(project_id,kind,code,name) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',
-        [project.id, 'P', part[0], part[1]],
-      );
-  const [staff, k1, k2] = await sql.query(
+  // Every project opens its book with the three desks, its own account and the broker's — exactly as
+  // the paper ledger opens; money that belongs to nobody in particular lands in a desk.
+  for (const project of projects) await standingAccounts(sql, user.id, project.id);
+  // `S1` (the worker's account) is made below with the wage that is paid to it; a second row with
+  // that code would be a duplicate of the same person in the same project.
+  const [k1, k2] = await sql.query(
     `INSERT INTO kahta(project_id,kind,code,name,phone) VALUES
-      ($1,'S','S1','فرید احمدی','0700 000 001'),($1,'C','C1','گروه عمرانی سپهر',NULL),($1,'V','V1','شرکت مصالح کوهستان',NULL) RETURNING id`,
+      ($1,'C','C1','گروه عمرانی سپهر',NULL),($1,'V','V1','شرکت مصالح کوهستان',NULL) RETURNING id`,
     [pid],
   );
   const [cu] = await sql.query(
@@ -163,14 +222,22 @@ export async function fillSamples(sql: Sql, actor: number) {
     `INSERT INTO contract_machines(project_id,contract_id,machine_id,start_date,end_date,units,rental_type,rate,total) VALUES($1,$2,$3,$4,$5,6,'daily',1650000,9900000)`,
     [pid, contract.id, mach.id, offset(-6), offset(-1)],
   );
+  // A worker is an account in «حساب‌ها» — there is no personnel file to hold a name any more — and
+  // the wage paid to them is a document of that book.
   const [emp] = await sql.query(
-    "INSERT INTO employees(project_id,name,position,department,employment_type,hire_date,salary,status,account_id,created_by) VALUES($1,'فرید احمدی','سرپرست ساحه','اجرایی','permanent',$2,2800000,'active',$3,$4) RETURNING id",
-    [pid, offset(-92), staff.id, user.id],
+    `INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'S','S1','فرید احمدی') RETURNING id`,
+    [pid],
   );
-  await sql.query(
-    "INSERT INTO employees(project_id,name,position,department,employment_type,hire_date,salary,status,created_by) VALUES($1,'مریم حسینی','محاسب پروژه','مالی','contract',$2,3200000,'active',$3)",
-    [pid, offset(-80), user.id],
-  );
+  if (process.env.SEED_DEBUG) console.log('step:first wage');
+  await saveWage(sql, user, pid, {
+    name: 'فرید احمدی',
+    type: 'employee',
+    kind: 'S',
+    month: lastMonths(1)[0]!,
+    basis: 'daily',
+    rate: 120000,
+    days: 24,
+  });
   for (const [i, project] of projects.entries()) {
     for (let j = 0; j < 6; j++) {
       const date = offset(-(j * 29 + 2 + i));
@@ -237,7 +304,7 @@ export async function fillSamples(sql: Sql, actor: number) {
   await postMovements(sql, user, 'receipts', usdReceipt, pid);
   for (const advance of await sql.query(
     `INSERT INTO advances(project_id,account_id,entry_date,source,amount,currency,created_by,notes) VALUES($1,$2,$3,'site',350000,'AFN',$4,'پیش‌پرداخت معاش'),($1,$5,$3,'center',19000000,'AFN',$4,'تخصیص بودجه خرید مواد') RETURNING *`,
-    [pid, staff.id, offset(-2), user.id, k2.id],
+    [pid, emp.id, offset(-2), user.id, k2.id],
   ))
     await postMovements(sql, user, 'advances', advance, pid);
   const [delivered] = await sql.query(
@@ -265,19 +332,12 @@ export async function fillSamples(sql: Sql, actor: number) {
       ($1,$2,$3,'عبدالله صالحی','ساحهٔ شمالی','07:00','15:30',125000,125900,750,12000,7500,$4)`,
     [pid, mach.id, offset(-1), user.id],
   );
-  await sql.query(
-    "INSERT INTO attendance(project_id,employee_id,entry_date,status,updated_by) VALUES($1,$2,$3,'present',$4),($1,$2,$5,'present',$4)",
-    [pid, emp.id, offset(0), user.id, offset(-1)],
-  );
-  await sql.query(
-    "INSERT INTO leaves(project_id,employee_id,start_date,end_date,days,kind,status,reason,created_by) VALUES($1,$2,$3,$3,1,'annual','pending','مرخصی شخصی',$4)",
-    [pid, emp.id, offset(4), user.id],
-  );
-  // Every account made above is tied to its record, so a later save of that machine, worker or
-  // contractor reuses the same account instead of opening a second one.
+
+  // Every account made above is tied to its record, so a later save of that machine or contractor
+  // reuses the same account instead of opening a second one. A worker has no record behind the
+  // account any more — the account *is* the worker.
   for (const [table, type, code] of [
     ['machinery', 'machine', 'M1'],
-    ['employees', 'employee', 'S1'],
     ['contracts', 'contract', 'C1'],
   ] as const)
     await sql.query(
@@ -290,7 +350,7 @@ export async function fillSamples(sql: Sql, actor: number) {
   await fillMoreSamples(sql, user, {
     pid,
     sarafi: sarafi.id,
-    staff: staff.id,
+    staff: emp.id,
     k2: k2.id,
     k1: k1.id,
     cu: cu.id,
@@ -336,7 +396,7 @@ export async function fillSamples(sql: Sql, actor: number) {
  * see how the pieces connect. That is not enough to test a list: with 25 rows to a page, a section
  * of six never shows a second page, never shows the «۱–۲۵ از ۶۲» counter, and never exercises the
  * cursor. So this pass is *volume with plausible variety*: more workers, more vouchers, months of
- * exchange and payroll, attendance across a month. Everything here goes through the same routines a
+ * exchange and wages across three months. Everything here goes through the same routines a
  * save uses, so balances remain the balances of the documents.
  *
  * It writes nothing a reset cannot remove: every row lands in a table `clearData` empties.
@@ -359,7 +419,7 @@ async function fillMoreSamples(
   },
 ) {
   const { offset } = ctx;
-  // ---- Workers: enough of them that the roster, the attendance grid and a payslip list all page.
+  // ---- Workers: enough of them that the accounts book and the payroll list both page.
   const people = [
     ['نصرالله کریمی', 'مسئول انبار', 'لوجستیک', 'permanent', 85, 2600000],
     ['زهرا نوری', 'مهندس سایت', 'اجرایی', 'permanent', 140, 4100000],
@@ -390,22 +450,31 @@ async function fillMoreSamples(
     ['محمد آصف کاویانی', 'سرپرست کارگران', 'ساحه', 'permanent', 205, 2650000],
     ['نجم‌الدین فرملی', 'کارگر ساده', 'ساحه', 'daily_wage', 9, 1400000],
   ] as const;
-  const workers: number[] = [ctx.emp];
-  for (const [name, position, department, type, ago, salary] of people) {
+  // Every worker is an account of the project: `S…`, kind «پرسونل», and the wage paid to them posts
+  // into it. The list is long enough that the accounts book has to page and search.
+  const workers: { id: number; name: string }[] = [{ id: ctx.emp, name: 'فرید احمدی' }];
+  for (const [i, [name, position, department, type, ago]] of people.entries()) {
     const [row] = await sql.query<{ id: number }>(
-      `INSERT INTO employees(project_id,name,position,department,employment_type,hire_date,salary,status,created_by)
-       VALUES($1,$2,$3,$4,$5,$6,$7,'active',$8) RETURNING id`,
-      [ctx.pid, name, position, department, type, offset(-ago), salary, user.id],
+      `INSERT INTO kahta(project_id,kind,code,name,phone,notes)
+       VALUES($1,'S',$2,$3,$4,$5) RETURNING id`,
+      [
+        ctx.pid,
+        `S${100 + i}`,
+        name,
+        `07${String(700000000 + i * 12345).slice(0, 8)}`,
+        `${position} · ${department} · ${type === 'daily_wage' ? 'روزمزد' : type === 'contract' ? 'قراردادی' : 'دایمی'} · استخدام ${offset(-ago)}`,
+      ],
     );
-    workers.push(row.id);
+    workers.push({ id: row.id, name });
   }
-  // A worker who has left: the payroll of the month they left must still hold their last slip, and
-  // the roster must show the row without offering them a new one.
-  await sql.query(
-    `INSERT INTO employees(project_id,name,position,department,employment_type,hire_date,termination_date,salary,status,created_by)
-     VALUES($1,'عزیزالله امینی','کارگر','اجرایی','daily_wage',$2,$3,1500000,'terminated',$4)`,
-    [ctx.pid, offset(-260), offset(-38), user.id],
+  // A worker who has left: the account stays, archived, and the wage of the month they left is
+  // still there to read.
+  const [left] = await sql.query<{ id: number }>(
+    `INSERT INTO kahta(project_id,kind,code,name,notes,archived_at)
+     VALUES($1,'S','S199','عزیزالله امینی','کارگر · ختم کار '||$2::text,$3::timestamptz) RETURNING id`,
+    [ctx.pid, offset(-38), `${offset(-38)}T00:00:00Z`],
   );
+  workers.push({ id: left.id, name: 'عزیزالله امینی' });
 
   // ---- Customers, suppliers and contracts, so those lists have more than one row each.
   const others = await sql.query<{ id: number }>(
@@ -550,21 +619,20 @@ async function fillMoreSamples(
     await postMovements(sql, user, 'exchange', row, ctx.pid);
   }
 
-  // ---- A month of attendance, so the grid is not two marks in an otherwise empty page.
-  for (const worker of workers)
-    for (let d = 1; d <= 24; d++) {
-      // A plausible month: mostly present, Fridays off, the odd absence and a few half days.
-      const date = offset(-d);
-      const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
-      // The four marks the grid offers: a Friday off, the odd absence and the odd leave.
-      const status =
-        weekday === 5 ? 'holiday' : d % 11 === 0 ? 'absent' : d % 17 === 0 ? 'leave' : 'present';
-      await sql.query(
-        `INSERT INTO attendance(project_id,employee_id,entry_date,status,updated_by) VALUES($1,$2,$3,$4,$5)
-         ON CONFLICT DO NOTHING`,
-        [ctx.pid, worker, date, status, user.id],
-      );
-    }
+  // ---- The wages of the last three months, one slip per worker per month, so the accounts book has
+  //      a wage on every person's card and the payroll list pages. Each slip is saved through the
+  //      same routine a typed one is, so the ledger agrees with the list.
+  for (const month of lastMonths(3))
+    for (const [i, worker] of workers.entries())
+      await saveWage(sql, user, ctx.pid, {
+        name: worker.name,
+        type: 'employee',
+        kind: 'S',
+        month,
+        basis: 'daily',
+        rate: 60000 + (i % 7) * 12000,
+        days: 22 + (i % 5),
+      });
 
   // ---- Advances and revenue, enough of each to page. Both go through `postMovements`, so the money
   //      lands in the ledger exactly as a typed voucher would; a hand-written row here would leave the
@@ -637,18 +705,6 @@ async function fillMoreSamples(
     await postMovements(sql, user, 'revenue', row, ctx.pid);
   }
 
-  // ---- Payroll for the last three months. It is built by the same routine the «تولید معاش» button
-  //      calls, so the slips agree with the attendance above rather than being invented numbers.
-  for (const month of lastMonths(3))
-    await generatePayroll(
-      {
-        transaction: (fn: (s: Sql) => Promise<unknown>) => fn(sql),
-      } as unknown as Database,
-      user,
-      { project: String(ctx.pid) },
-      { month },
-    );
-
   // ---- More vouchers, so receipts and expenses each page. Small amounts, ordinary descriptions.
   for (let i = 0; i < 26; i++) {
     const date = offset(-(i * 3 + 1));
@@ -709,7 +765,7 @@ async function fillMoreSamples(
   for (const [i, month] of lastMonths(3).entries())
     await sql.query(
       `INSERT INTO activity(actor_id,project_id,action,entity,after_data,created_at)
-       VALUES($1,$2,'generate','payroll',$3,$4)`,
+       VALUES($1,$2,'create','payroll',$3,$4)`,
       [user.id, ctx.pid, JSON.stringify({ pay_month: month }), offset(-(i * 30 + 2))],
     );
 
@@ -756,7 +812,7 @@ async function fillMoreSamples(
     ['کمپرسی سه‌چرخ', 'کمپرسی', 'KBL-4831', 'owned', 'daily', 870000, 'maintenance'],
   ];
   let loader: { id: number } | undefined;
-  const machines: { id: number }[] = [];
+  const machines: { id: number; name: string }[] = [];
   for (const [i, [name, type, serial, ownership, rental, rate, status]] of fleet.entries()) {
     const [row] = await sql.query<{ id: number }>(
       `WITH a AS (INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'M',$2,$3) RETURNING id)
@@ -766,30 +822,23 @@ async function fillMoreSamples(
     );
     if (!row) throw new Error('ماشین نمونه ساخته نشد.');
     if (i === 1) loader = row;
-    machines.push(row);
+    machines.push({ ...row, name });
   }
-  // ---- The same month for the machines, so the attendance grid, the fuel report and a contract's
-  //      hire all have a machine that worked some days and stood idle on others. A grid with only
-  //      people in it made the machine rows look like a feature nobody used.
-  for (const machine of machines)
-    for (let d = 1; d <= 24; d++) {
-      const date = offset(-d);
-      const weekday = new Date(`${date}T00:00:00Z`).getUTCDay();
-      // Fridays, every seventh day, and one machine in three resting: the pattern a site really has.
-      const status =
-        weekday === 5
-          ? 'holiday'
-          : d % 7 === 0
-            ? 'absent'
-            : machine.id % 3 === 0 && d % 4 === 0
-              ? 'leave'
-              : 'present';
-      await sql.query(
-        `INSERT INTO machine_attendance(project_id,machine_id,entry_date,status,updated_by) VALUES($1,$2,$3,$4,$5)
-         ON CONFLICT DO NOTHING`,
-        [ctx.pid, machine.id, date, status, user.id],
-      );
-    }
+  // ---- A machine is paid too: the machines on hire earn a wage of their own, counted in days and in
+  //      hours (a machine can run two shifts), and it posts into the machine's account beside its hire
+  //      settlements.
+  for (const month of lastMonths(2))
+    for (const [i, machine] of machines.entries())
+      await saveWage(sql, user, ctx.pid, {
+        name: machine.name,
+        type: 'machine',
+        kind: 'M',
+        month,
+        basis: i % 2 === 0 ? 'hourly' : 'daily',
+        rate: i % 2 === 0 ? 9000 : 210000,
+        days: 26,
+        hours: 180 + (i % 4) * 12,
+      });
 
   loader ??= { id: 0 };
   for (let i = 0; i < 34; i++) {
@@ -814,24 +863,6 @@ async function fillMoreSamples(
       ],
     );
   }
-
-  // ---- Leaves, in every state the screen can show, so the approve/reject path has an example.
-  for (const [i, status] of (['pending', 'approved', 'rejected'] as const).entries())
-    await sql.query(
-      `INSERT INTO leaves(project_id,employee_id,start_date,end_date,days,kind,status,reason,created_by)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-      [
-        ctx.pid,
-        workers[i],
-        offset(-(i * 6 + 3)),
-        offset(-(i * 6 + 2)),
-        2,
-        (['annual', 'sick', 'unpaid'] as const)[i],
-        status,
-        (['مسافرت خانوادگی', 'مریضی', 'کار شخصی'] as const)[i],
-        user.id,
-      ],
-    );
 
   // ---- Revenue and settlements, so those two lists are not one row on a page of twenty-five.
   for (let i = 0; i < 6; i++) {
@@ -885,9 +916,6 @@ const SAMPLE_TABLES = [
   'ledger',
   'counters',
   'create_requests',
-  'attendance',
-  'machine_attendance',
-  'leaves',
   'payroll',
   'machine_logs',
   'settlements',
@@ -898,7 +926,6 @@ const SAMPLE_TABLES = [
   'expenses',
   'receipts',
   'machinery',
-  'employees',
   'kahta',
   'user_projects',
   'projects',

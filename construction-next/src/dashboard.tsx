@@ -24,7 +24,7 @@ interface SetupProgress {
   projects: number;
   company: boolean;
   accounts: number;
-  staff: number;
+  people: number;
   contracts: number;
   machines: number;
   opening: number;
@@ -116,8 +116,8 @@ function SetupGuide({ progress, role }: { progress: SetupProgress | null | undef
       title: 'setup.step6.title',
       body: 'setup.step6.body',
       action: 'setup.step6.action',
-      to: '/m/employees',
-      done: data.staff > 0,
+      to: '/m/accounts',
+      done: data.people > 0,
     },
     {
       title: 'setup.step7.title',
