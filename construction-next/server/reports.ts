@@ -377,11 +377,15 @@ export async function accountLedger(
       ['expenses', 'SELECT * FROM expenses WHERE project_id=$1 AND archived_at IS NULL'],
       ['advances', 'SELECT * FROM advances WHERE project_id=$1 AND archived_at IS NULL'],
       ['revenue', 'SELECT * FROM revenue WHERE project_id=$1 AND archived_at IS NULL'],
-      ['exchange', 'SELECT * FROM exchange WHERE project_id=$1 AND archived_at IS NULL'],
       // A wage is a document of the account like every other: a repair that left it out emptied the
       // party's card while the slip stood in the list, which is exactly the disagreement a repair is
       // meant to end.
       ['payroll', 'SELECT * FROM payroll WHERE project_id=$1 AND archived_at IS NULL'],
+      // The currency desk is retired from the rail, but a database that still holds a deal must
+      // rebuild it: a repair that dropped those rows would change a balance it was meant to fix.
+      ['exchange', 'SELECT * FROM exchange WHERE project_id=$1 AND archived_at IS NULL'],
+      // اﺟﺮاأت و جمع: the credit a supplier booked and the payment made against it.
+      ['credits', 'SELECT * FROM credits WHERE project_id=$1 AND archived_at IS NULL'],
     ] as const)
       for (const row of await sql.query<Row>(statement, [p])) await postMovements(sql, user, key, row, p);
     await audit(sql, user.id, 'generate', 'kahta', account, p, null, { rebuild: true });
@@ -401,7 +405,11 @@ export async function accountLedger(
   if (q.currency === 'AFN' || q.currency === 'USD') where.push(`l.currency=${bind(args, q.currency)}`);
   if (q.source) {
     const source = text(q.source, 20);
-    if (!['receipt', 'expense', 'advance', 'revenue', 'exchange', 'payroll'].includes(String(source)))
+    if (
+      !['receipt', 'expense', 'advance', 'revenue', 'exchange', 'payroll', 'credit', 'opening'].includes(
+        String(source),
+      )
+    )
       fail(400, 'نوع گردش معتبر نیست.');
     where.push(`l.source=${bind(args, source)}`);
   }

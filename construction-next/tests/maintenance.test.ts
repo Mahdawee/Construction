@@ -102,7 +102,7 @@ test(
       const rs = await execute(plan.code);
       assert.equal(rs.current.counts.users, '0');
       assert.equal(rs.current.counts.projects, '0');
-      assert.equal(rs.current.counts.categories, '10');
+      assert.equal(rs.current.counts.categories, '24');
       assert.equal(rs.current.name, 'شرکت ساختمانی');
       assert.equal(rs.current.id, plan.current.id);
       assert.equal(sha(await readFile(rs.backup.path)), rs.backup.sha256);

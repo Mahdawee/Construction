@@ -6,17 +6,38 @@ import { postMovements, recordSave, spec } from './records';
 import { dayOffset, today } from '../shared/values';
 import { officeMonth } from '../shared/months';
 
+/**
+ * The categories the office files a bill under — its own twenty-four, in its own order.
+ *
+ * They replaced the ten this programme shipped with. The order is the office's: the works first,
+ * then the site's own daily needs, then the plants and the materials, and the two categories that
+ * take a scanned sheet («معاشات», «کرایه وسایط») among them.
+ */
 export const DEFAULT_CATEGORIES = [
+  'پروژه',
+  'دفتر',
+  'آشپزخانه',
+  'ابزار کار',
+  'پرزه جات',
+  'معاشات',
+  'کرایه وسایط',
+  'ترمیمات و حفظ و مراقبت',
+  'تیل',
+  'تیل پرچون',
+  'کرش پلانت',
+  'کانکریت پلانت',
+  'اسفالت پلانت',
+  'لابراتوار',
   'مواد ساختمانی',
-  'اجرت کارگر',
-  'حمل و نقل',
-  'تیل و روغنیات',
-  'مصارف اداری',
-  'تعمیرات',
-  'کرایهٔ ماشین‌آلات',
-  'معاشات پرسونل',
-  'مصارف صرافی و بانکی',
+  'آب ساحه',
+  'کمیشن صرافی',
+  'کاریگر روز مزد',
+  'سیم تاو',
+  'قالب کار',
+  'شرکت مرکز',
+  'اضافه خرچه',
   'متفرقه',
+  'رئسای پروژه',
 ];
 
 export async function markInstallation(sql: Sql, mode: 'demo' | 'office', samples = false) {
@@ -947,6 +968,8 @@ const SAMPLE_TABLES = [
   'employees',
   // The ledger points at the accounts, so it is emptied before them.
   'exchange',
+  'credits',
+  'timesheets',
   'ledger',
   'counters',
   'create_requests',

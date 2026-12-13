@@ -4,7 +4,15 @@ import { accountKinds } from '../shared/catalog';
 
 /** Which record of the app an account stands for. */
 export type OwnerKind = 'machine' | 'employee' | 'contract' | 'customer' | 'sarafi' | 'project';
-export type SourceKind = 'receipt' | 'expense' | 'advance' | 'revenue' | 'exchange' | 'payroll';
+export type SourceKind =
+  | 'receipt'
+  | 'expense'
+  | 'advance'
+  | 'revenue'
+  | 'exchange'
+  | 'payroll'
+  | 'credit'
+  | 'opening';
 
 /** The kahta prefix each owner kind uses, so `M1` is a machine and `S1` a person. */
 const prefix: Record<OwnerKind, string> = {

@@ -7,6 +7,18 @@ import { EN_VOCAB, PS_VOCAB } from '../src/i18n/vocab';
 export type ServerLang = 'fa' | 'ps' | 'en';
 
 const psMessages: Record<string, string> = {
+  'واحد پولی معادل باید با واحد پولی خود بل متفاوت باشد.':
+    'د معادل پیسې واحد دې د بل له پیسې واحد څخه بېل وي.',
+  'ماه کارکرد را برای این مصرف انتخاب کنید.': 'د دې مصرف لپاره د کار میاشت وټاکئ.',
+  'عکس حاضری یا لاگ‌بوک را ضمیمه کنید.': 'د حاضرۍ یا لاګ‌بوک عکس ضمیمه کړئ.',
+  'برای «X» باید عکس حاضری یا لاگ‌بوک (سند کارکرد) ضمیمه یا انتخاب شود.':
+    'د «X» لپاره دې د حاضرۍ یا لاګ‌بوک (د کارکرد سند) عکس ضمیمه یا وټاکل شي.',
+  'دخل پرداخت‌کننده معتبر نیست.': 'د تادیه کوونکي عاید معتبر نه دی.',
+  'حساب گیرنده در این پروژه معتبر نیست.': 'د ترلاسه کوونکي حساب په دې پروژه کې معتبر نه دی.',
+  'حساب مشتری در این پروژه معتبر نیست.': 'د مشتري حساب په دې پروژه کې معتبر نه دی.',
+  'سند حاضری انتخاب‌شده معتبر نیست.': 'ټاکل شوی د حاضرۍ سند معتبر نه دی.',
+  'نام طرف را وارد کنید.': 'د اړخ نوم ولیکئ.',
+  'مبلغ اجرا / تادیه باید بزرگ‌تر از صفر باشد.': 'د اجرا / تادیه مبلغ دې له صفر څخه زیاته وي.',
   'حساب‌ها از خود سند ساخته می‌شوند؛ حساب دستی ثبت نمی‌شود.':
     'حسابونه د هغه سند له مخې جوړېږي چې اړخ نوموي؛ په کتاب کې لاسي کرښه نه ثبتېږي.',
   'اجازهٔ بایگانی این رکورد را ندارید.': 'دې ریکارډ د ارشیف کولو اجازه نلرئ.',
@@ -161,6 +173,18 @@ const psMessages: Record<string, string> = {
 };
 
 const enMessages: Record<string, string> = {
+  'واحد پولی معادل باید با واحد پولی خود بل متفاوت باشد.':
+    "The equivalent currency must differ from the bill's own currency.",
+  'ماه کارکرد را برای این مصرف انتخاب کنید.': 'Choose the worked month for this bill.',
+  'عکس حاضری یا لاگ‌بوک را ضمیمه کنید.': 'Attach the attendance sheet or the logbook scan.',
+  'برای «X» باید عکس حاضری یا لاگ‌بوک (سند کارکرد) ضمیمه یا انتخاب شود.':
+    'For «X» an attendance sheet or logbook (a work sheet) must be attached or chosen.',
+  'دخل پرداخت‌کننده معتبر نیست.': 'That paying income is not valid.',
+  'حساب گیرنده در این پروژه معتبر نیست.': "The receiver's account is not valid in this project.",
+  'حساب مشتری در این پروژه معتبر نیست.': "The customer's account is not valid in this project.",
+  'سند حاضری انتخاب‌شده معتبر نیست.': 'The chosen attendance sheet is not valid.',
+  'نام طرف را وارد کنید.': 'Enter the party name.',
+  'مبلغ اجرا / تادیه باید بزرگ‌تر از صفر باشد.': 'The work / payment amount must be more than zero.',
   'حساب‌ها از خود سند ساخته می‌شوند؛ حساب دستی ثبت نمی‌شود.':
     'Accounts are made by the document that names the party; the book takes no typed row.',
   'اجازهٔ بایگانی این رکورد را ندارید.': 'You may not archive this record.',

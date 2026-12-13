@@ -173,12 +173,24 @@ const MOVEMENT_LABEL: Record<string, string> = {
   receipt: 'رسید پول',
   expense: 'مصرف',
   advance: 'پیش‌پرداخت',
-  revenue: 'عاید تسلیم‌شده',
+  revenue: 'عاید',
   exchange: 'تبدیل ارز در صرافی',
+  credit: 'اجرا / جمع',
+  opening: 'بیلانس اولیه',
 };
 /** A document written by a machine, not a list to be filled from a sheet. */
 const importable = (key: string) =>
-  !['company', 'payroll', 'projects', 'sarafi', 'categories', 'contracts', 'accounts'].includes(key);
+  ![
+    'company',
+    'payroll',
+    'projects',
+    'sarafi',
+    'categories',
+    'contracts',
+    'accounts',
+    'timesheets',
+    'credits',
+  ].includes(key);
 /** One cell of a CSV, safe in Excel: no leading formula, no stray quote, no broken line. */
 function csvCell(cell: string) {
   const text = String(cell ?? '').replace(/[\r\n]+/g, ' ');

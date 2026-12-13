@@ -55,6 +55,18 @@ export function specFor(_user: Actor, key: string): Module {
 export function refSpec(key: string): Module {
   return spec(key);
 }
+/**
+ * The words a picker's chosen row is shown by, read from the row itself.
+ *
+ * Most sections are named (`name`); a contract is its number and title, and a timesheet is «the
+ * month — the party» — a sheet called `name` was the picker's one broken line when the sheet was
+ * added, because the table has no such column.
+ */
+export function refLabel(f: Field): string {
+  if (f.ref === 'contracts') return "concat(r.doc_no, ' · ', r.title)";
+  if (f.ref === 'timesheets') return "concat(r.period, ' · ', r.party_name)";
+  return 'r.name';
+}
 const ints = (n: unknown, title: string) => id(n, title);
 const validVersion = (body: Row) => id(body.version, 'نسخهٔ رکورد');
 /**
@@ -155,7 +167,7 @@ function aliases(m: Module) {
     .filter((f) => f.type === 'ref')
     .map(
       (f) =>
-        `(SELECT ${f.ref === 'contracts' ? "concat(r.doc_no, ' · ', r.title)" : 'r.name'} FROM ${refSpec(f.ref!).table} r WHERE r.id=t.${f.key}${refSpec(f.ref!).scope ? '' : ' AND r.project_id=t.project_id'}) AS ${f.key}_label`,
+        `(SELECT ${refLabel(f)} FROM ${refSpec(f.ref!).table} r WHERE r.id=t.${f.key}${refSpec(f.ref!).scope ? '' : ' AND r.project_id=t.project_id'}) AS ${f.key}_label`,
     );
   if (m.table === 'expenses')
     parts.push('(SELECT name FROM users u WHERE u.id=t.reviewed_by) AS reviewer_label');
@@ -570,6 +582,43 @@ async function newAccount(sql: Sql, pid: number, actor: number, kind: string, na
 async function partyAccount(sql: Sql, pid: number, actor: number, name: string, kind = 'S') {
   return ensureParty(sql, pid, actor, name, kind);
 }
+
+/**
+ * The sarafi's own account on this project — the house the office keeps its money with.
+ *
+ * The office named one house as the source of its receipts for now; the project card names it, and
+ * a bill paid «از دخل صرافی» comes out of that house's account. A project with no house named yet
+ * falls back to the first sarafi the workspace has, and only then to the project's own desk, so a
+ * bill can always be saved and a balance always read.
+ */
+async function sarafiAccountOf(sql: Sql, actor: number, pid: number, named?: number | null) {
+  let house = named ? Number(named) : null;
+  if (!house) {
+    const [row] = await sql.query<{ id: number }>(
+      `SELECT COALESCE(p.sarafi_id, (SELECT id FROM sarafi WHERE kind='sarafi' AND archived_at IS NULL ORDER BY id LIMIT 1)) AS id
+       FROM projects p WHERE p.id=$1`,
+      [pid],
+    );
+    house = row?.id ?? null;
+  }
+  if (!house) return houseAccount(sql, pid, 'center');
+  return sarafiAccount(sql, actor, pid, house);
+}
+
+/** What a bill's category is called — the two categories that need a sheet are decided by its name. */
+async function categoryName(sql: Sql, categoryId: unknown): Promise<string> {
+  if (!categoryId) return '';
+  const [row] = await sql.query<{ name: string }>('SELECT name FROM categories WHERE id=$1', [
+    Number(categoryId),
+  ]);
+  return row?.name ?? '';
+}
+
+/** The buyer's own account when one is named, the project's desk when the income came in cash. */
+async function partyOrHouse(sql: Sql, pid: number, account: number | null) {
+  if (account) return account;
+  return houseAccount(sql, pid, 'center');
+}
 async function checkReferences(sql: Sql, m: Module, data: Row, previous: Row | null, pid: number | null) {
   // Each reference is an independent lookup, so a form with four pickers checks them side by side
   // instead of waiting for four round trips before it can save.
@@ -765,23 +814,96 @@ export async function postMovements(
       });
     await repost(sql, pid, 'receipt', sourceId, rows);
   }
-  if (key === 'expenses' && row.account_id)
-    await repost(sql, pid, 'expense', sourceId, [
+  if (key === 'expenses' && row.account_id) {
+    // A bill leaves one of the two incomes the office holds: the project's own account, or the
+    // sarafi's. `income_side` says which, and the money is credited out of that account.
+    const paidFrom =
+      row.income_side === 'sarafi' ? await sarafiAccountOf(sql, user.id, pid) : row.account_id;
+    const rows: Movement[] = [
       {
         project: pid,
-        account: row.account_id,
+        account: paidFrom,
         date: row.entry_date,
         source: 'expense',
         sourceId,
         docNo: row.doc_no,
         description: row.description,
-        debit: 0,
         credit: row.amount,
         currency: row.currency,
         approval: row.approval_status,
         actor: user.id,
       },
+    ];
+    // The receiver may be a party of the book: the bill then settles into that party's account as
+    // money it received, so its statement says what was paid and when.
+    if (row.payee_account && Number(row.payee_account) !== Number(paidFrom))
+      rows.push({
+        project: pid,
+        account: row.payee_account,
+        date: row.entry_date,
+        source: 'expense',
+        sourceId,
+        docNo: row.doc_no,
+        description: `دریافتی از بل ${row.doc_no ?? ''} — ${row.receiver ?? ''}`.trim(),
+        debit: row.amount,
+        currency: row.currency,
+        approval: row.approval_status,
+        actor: user.id,
+      });
+    // A second amount in another currency is the bill reckoned in the other currency: the same
+    // document writes the opposite side of that amount, exactly as a receipt does.
+    if (row.equivalent_amount && row.equivalent_currency && row.equivalent_currency !== row.currency)
+      rows.push({
+        project: pid,
+        account: paidFrom,
+        date: row.entry_date,
+        source: 'expense',
+        sourceId,
+        docNo: row.doc_no,
+        description: `معادل ارزی بل (${row.equivalent_currency})`,
+        debit: row.equivalent_amount,
+        currency: row.equivalent_currency,
+        approval: row.approval_status,
+        actor: user.id,
+      });
+    await repost(sql, pid, 'expense', sourceId, rows);
+  }
+  if (key === 'credits') {
+    // اجراأت: a credit raises what the project owes the party (a credit row in its account), and the
+    // payment against it lowers the same balance. The project's own account carries the mirror, so
+    // the cost is on the project as well as the debt on the party.
+    const projectAccount = await projectAccountOf(sql, user.id, pid);
+    const party = row.kind === 'payment' ? row.amount : 0;
+    const owed = row.kind === 'credit' ? row.amount : 0;
+    await repost(sql, pid, 'credit', sourceId, [
+      {
+        project: pid,
+        account: row.account_id,
+        date: row.entry_date,
+        source: 'credit',
+        sourceId,
+        docNo: row.doc_no,
+        description: row.description,
+        credit: owed,
+        debit: party,
+        currency: row.currency,
+        actor: user.id,
+      },
+      {
+        project: pid,
+        account: projectAccount,
+        date: row.entry_date,
+        source: 'credit',
+        sourceId,
+        docNo: row.doc_no,
+        description: `${row.kind === 'credit' ? 'اجرا / جمع' : 'تادیه'} — ${row.party_name}`,
+        debit: owed,
+        credit: party,
+        currency: row.currency,
+        actor: user.id,
+      },
     ]);
+  }
   if (key === 'advances')
     await repost(sql, pid, 'advance', sourceId, [
       {
@@ -887,28 +1009,55 @@ export async function postMovements(
     ]);
   }
   if (key === 'revenue') {
-    // Money handed to the sarafi leaves the office: it is a credit in the sarafi's account, and a
-    // later receipt from that sarafi clears it.
-    const account = row.sarafi_id
-      ? await sarafiAccount(sql, user.id, pid, row.sarafi_id)
-      : await houseAccount(sql, pid, 'center');
-    await repost(sql, pid, 'revenue', sourceId, [
-      {
+    // What the income does depends on how it reached the office:
+    //   * handed to the sarafi — the sarafi now holds it for the office, so it is a debit of the
+    //     sarafi's account (the house owes the project that money);
+    //   * cash — it is money in the project's own account;
+    //   * credit — nobody has paid yet, so the buyer's account is charged and the project's income
+    //     is only a promise; nothing is debited until the money arrives.
+    const rows: Movement[] = [];
+    const buyer = row.customer_account ? Number(row.customer_account) : null;
+    if (buyer)
+      rows.push({
         project: pid,
-        account,
+        account: buyer,
+        date: row.entry_date,
+        source: 'revenue',
+        sourceId,
+        docNo: row.doc_no,
+        description: `عواید — ${row.title ?? row.description ?? ''}`.trim(),
+        // The buyer owes the income: money they still hold against the office's work.
+        credit: row.amount,
+        currency: row.currency,
+        actor: user.id,
+      });
+    if (row.delivery === 'sarafi')
+      rows.push({
+        project: pid,
+        account: await sarafiAccountOf(sql, user.id, pid, row.sarafi_id ?? null),
         date: row.entry_date,
         source: 'revenue',
         sourceId,
         docNo: row.doc_no,
         description: row.description,
-        ...(row.sarafi_id
-          ? // Handed to the sarafi: it is now money the sarafi is holding for the office.
-            { debit: row.amount }
-          : { credit: row.amount }),
+        debit: row.amount,
         currency: row.currency,
         actor: user.id,
-      },
-    ]);
+      });
+    else if (row.delivery === 'cash')
+      rows.push({
+        project: pid,
+        account: await partyOrHouse(sql, pid, buyer),
+        date: row.entry_date,
+        source: 'revenue',
+        sourceId,
+        docNo: row.doc_no,
+        description: row.description,
+        debit: row.amount,
+        currency: row.currency,
+        actor: user.id,
+      });
+    await repost(sql, pid, 'revenue', sourceId, rows);
   }
 }
 /**
@@ -925,7 +1074,74 @@ function monthEnd(key: string, calendar: Calendar) {
 }
 
 /** The sections whose rows post to the ledger. */
-const POSTS = new Set(['receipts', 'expenses', 'advances', 'revenue', 'exchange', 'payroll']);
+const POSTS = new Set(['receipts', 'expenses', 'advances', 'revenue', 'exchange', 'payroll', 'credits']);
+
+/**
+ * The sections whose record carries its party's opening balance.
+ *
+ * A party is registered once and the balance it starts with is part of who it is: the worker's file,
+ * the machine's card, the contract's party, the sarafi's card and an account of the book itself all
+ * offer the two boxes. The row they belong to is the *account*, so the posting is the account's, and
+ * the document that names it only says how much it starts at.
+ */
+const OPENING = new Set(['employees', 'machinery', 'contracts', 'sarafi', 'accounts', 'timesheets']);
+
+/**
+ * The opening balance of a party, written as the first row of its account.
+ *
+ * It is a movement with no document behind it (`source='opening'`), dated the day the party was
+ * registered — so every statement opens with it, the running balance includes it, and the two
+ * currencies are kept apart exactly as the rest of the book keeps them. Saving the form again
+ * rewrites the same row instead of adding a second one, which is what «editable later» means.
+ */
+async function postOpening(sql: Sql, user: Actor, key: string, row: Row, pid: number) {
+  const accountId = Number(row.account_id ?? 0);
+  if (!accountId) return;
+  // A contract's opening balance belongs to the party it was signed with; an employee's and a
+  // machine's to their own account; a sarafi's to the house's account on this project.
+  const account = key === 'sarafi' ? await sarafiAccountOf(sql, user.id, pid, Number(row.id)) : accountId;
+  const afn = BigInt(String(row.opening_afn ?? 0)),
+    usd = BigInt(String(row.opening_usd ?? 0));
+  const [projectAccount] = await Promise.all([projectAccountOf(sql, user.id, pid)]);
+  const date =
+    (key === 'employees' && row.hire_date) ||
+    (key === 'contracts' && row.start_date) ||
+    (key === 'machinery' && row.purchase_date) ||
+    new Date().toISOString().slice(0, 10);
+  const rows: Movement[] = [];
+  for (const [amount, currency] of [
+    [afn, 'AFN'],
+    [usd, 'USD'],
+  ] as const) {
+    if (amount <= 0n) continue;
+    // The party starts holding this money: a debit in its own account, and the matching credit in
+    // the project's, so the project's balance answers «what is out with the parties» on day one.
+    rows.push({
+      project: pid,
+      account,
+      date: String(date),
+      source: 'opening',
+      sourceId: accountId,
+      description: `بیلانس اولیه (${currency})`,
+      debit: amount,
+      currency,
+      actor: user.id,
+    });
+    if (account !== projectAccount)
+      rows.push({
+        project: pid,
+        account: projectAccount,
+        date: String(date),
+        source: 'opening',
+        sourceId: accountId,
+        description: `بیلانس اولیهٔ طرف (${currency})`,
+        credit: amount,
+        currency,
+        actor: user.id,
+      });
+  }
+  await repost(sql, pid, 'opening', accountId, rows);
+}
 
 export async function recordSave(
   db: Database,
@@ -962,7 +1178,7 @@ export async function recordSave(
   // this page still allows — a phone number, a note — because that is the party's own information
   // and not its money.
   if (m.readOnly && !recordId) fail(405, 'حساب‌ها از خود سند ساخته می‌شوند؛ حساب دستی ثبت نمی‌شود.');
-  const save = async (sql: Sql) => {
+  const save = async (sql: Sql, envelope: Row = obj(raw)) => {
     // A save is always inside one project; `all` is a reading scope, not a place to write.
     const pid = oneProject(await scope(sql, user, m, project), 'برای ثبت، یک پروژه انتخاب کنید.');
     if (requestId) {
@@ -1002,6 +1218,12 @@ export async function recordSave(
           ? before[f.key]
           : readField(f, f.initial ?? null);
     }
+    // The two opening-balance boxes are money, not optional text: an empty box is «nothing yet», which
+    // is a zero and never a NULL in a column that a balance is summed from.
+    // (The same for the other money columns a form offers but does not require — a machine's contract
+    // total, a commission, a daily wage.)
+    for (const f of ['opening_afn', 'opening_usd', 'contract_total', 'daily_wage', 'commission_rate'])
+      if (f in data && data[f] == null) data[f] = '0';
     // The one explanation box writes both columns. The value it holds is the box's own, so a document
     // whose text was in the retired column is carried into the one the office now sees — including
     // when the box comes back empty, which empties both on purpose.
@@ -1085,21 +1307,123 @@ export async function recordSave(
         reviewed_at: null,
         approval_note: null,
       });
-      // The paper form asks «پرداخت از»: the side that paid is an account of its own, and a bill with
-      // no named receiver is charged to that side.
-      // A bill is paid *to* somebody. When the office names the payer as a party of the project — a
-      // supplier, a contractor, the hire broker — the money leaves from that party's own account, in
-      // that party's series; otherwise it leaves from the drawer «پرداخت از» names.
-      const payee = text(data.payer, 180, 'پرداخت‌کننده');
-      const payeeKind = String(data.payee_kind ?? 'V');
-      if (!['S', 'M', 'P', 'C', 'V', 'U', 'X', 'H'].includes(payeeKind))
-        fail(400, 'نوعیت پرداخت‌گیرنده معتبر نیست.');
-      const side = (data.pay_side ?? 'site') as 'center' | 'site' | 'internal';
+      // A bill is paid from one of the office's two incomes, and to somebody.
+      //
+      //   * «پرداخت از» names the income: the project's own account, or the sarafi's house. The
+      //     account the ledger is credited out of is that one, and `account_id` carries it.
+      //   * «گیرنده» is either a free-typed name (a shop, a driver) or a party that already holds an
+      //     account — and then the bill settles into that party's statement.
+      const side = String(data.income_side ?? 'project');
+      if (!['project', 'sarafi'].includes(side)) fail(400, 'دخل پرداخت‌کننده معتبر نیست.');
+      data.income_side = side;
+      // A bill paid from the project's income comes out of the project's own account — unless the
+      // office explicitly named one of the project's desks («دفتر مرکزی»، «دفتر ساحه»), which the
+      // import and the printed sheets still do.
+      const named =
+        (data.account_id ?? before?.account_id) ? Number(data.account_id ?? before?.account_id) : null;
+      let desk = named;
+      if (named) {
+        const [found] = await sql.query<{ owner_type: string | null }>(
+          'SELECT owner_type FROM kahta WHERE id=$1 AND project_id=$2',
+          [named, pid],
+        );
+        if (!found || found.owner_type === 'sarafi') desk = null;
+      }
       data.account_id =
-        data.account_id ??
-        (data.payee_kind
-          ? await partyAccount(sql, pid!, user.id, String(payee ?? ''), payeeKind)
-          : await houseAccount(sql, pid!, side));
+        side === 'sarafi'
+          ? await sarafiAccountOf(sql, user.id, pid!)
+          : (desk ?? (await projectAccountOf(sql, user.id, pid!)));
+      const payeeAccount = data.payee_account ? Number(data.payee_account) : null;
+      if (payeeAccount) {
+        const [found] = await sql.query('SELECT name FROM kahta WHERE id=$1 AND project_id=$2', [
+          payeeAccount,
+          pid,
+        ]);
+        if (!found) fail(400, 'حساب گیرنده در این پروژه معتبر نیست.');
+        data.payee_account = payeeAccount;
+        data.receiver = String(data.receiver || found.name).slice(0, 180);
+      }
+      data.pay_side = side === 'sarafi' ? 'center' : 'site';
+      data.receiver = text(data.receiver, 180, 'گیرنده');
+      data.via = text(data.via, 180, 'بدست / از طریق');
+      data.bill_no = text(data.bill_no, 120, 'نمبر بل');
+      positive(data.amount, 'مبلغ');
+      // The same rule a receipt keeps: an equivalent in the bill's own currency would be the same
+      // money twice in the same account.
+      if (data.exchange_rate != null) {
+        positive(data.exchange_rate, 'نرخ تبدیل');
+        if (!data.equivalent_currency) fail(400, 'واحد پولی معادل را انتخاب کنید.');
+        if (data.equivalent_amount == null)
+          data.equivalent_amount = maxAmount(
+            roundDiv(BigInt(data.amount) * BigInt(data.exchange_rate), 10000n),
+          );
+      }
+      if (data.equivalent_amount != null && !data.equivalent_currency)
+        fail(400, 'واحد پولی معادل را انتخاب کنید.');
+      if (data.equivalent_amount != null && data.equivalent_currency === data.currency)
+        fail(400, 'واحد پولی معادل باید با واحد پولی خود بل متفاوت باشد.');
+      // A wage and a hire are reckoned from a sheet, so the sheet must be here: the scanned timesheet
+      // / logbook / attendance sheet is required for «معاشات» and «کرایه وسایط», and the month it
+      // covers must be named in the bill.
+      const category = await categoryName(sql, data.category_id);
+      const needsSheet = ['معاشات', 'کرایه وسایط'].includes(category);
+      // The sheet may already be on file (`timesheet_id`): the office uploads one attendance sheet a
+      // month on «حاضری و کارکرد», and every wage of that month names it.
+      const attached = envelope.attachment != null || Boolean(before?.file_id);
+      if (needsSheet && !attached && !data.timesheet_id)
+        fail(400, `برای «${category}» باید عکس حاضری یا لاگ‌بوک (سند کارکرد) ضمیمه یا انتخاب شود.`);
+      if (needsSheet && !data.pay_month) fail(400, 'ماه کارکرد را برای این مصرف انتخاب کنید.');
+      if (needsSheet && data.pay_month) checkedMonth(String(data.pay_month), calendar);
+      if (data.timesheet_id) {
+        const [sheet] = await sql.query(
+          'SELECT id FROM timesheets WHERE id=$1 AND project_id=$2 AND archived_at IS NULL',
+          [Number(data.timesheet_id), pid],
+        );
+        if (!sheet) fail(400, 'سند حاضری انتخاب‌شده معتبر نیست.');
+      }
+    }
+    if (key === 'credits') {
+      data.party_name = text(data.party_name, 180, 'نام طرف');
+      if (!data.party_name) fail(400, 'نام طرف را وارد کنید.');
+      data.side = ['center', 'site'].includes(String(data.side)) ? data.side : 'site';
+      data.kind = ['credit', 'payment'].includes(String(data.kind)) ? data.kind : 'credit';
+      if (data.kind === 'credit' && data.amount == null && data.quantity != null && data.unit_price != null)
+        data.amount = maxAmount(roundDiv(BigInt(data.quantity) * BigInt(data.unit_price), 100n));
+      positive(data.amount, 'مبلغ اجرا / تادیه');
+      // The party is an account of the book, adopted by name if it already has one.
+      data.account_id = await partyAccount(sql, pid!, user.id, String(data.party_name), 'C');
+    }
+    if (key === 'timesheets') {
+      data.party_type = data.party_type === 'machine' ? 'machine' : 'employee';
+      data.party_name = text(data.party_name, 180, 'نام طرف');
+      if (!data.party_name) fail(400, 'نام طرف را وارد کنید.');
+      data.period = String((data.period ?? before?.period) || '');
+      checkedMonth(data.period, calendar);
+      // The party's own account carries the sheet, so a wage reads the days from the same place the
+      // office uploaded them to.
+      data.account_id = await partyAccount(
+        sql,
+        pid!,
+        user.id,
+        String(data.party_name),
+        data.party_type === 'machine' ? 'M' : 'S',
+      );
+      if (envelope.attachment == null && !before?.file_id) fail(400, 'عکس حاضری یا لاگ‌بوک را ضمیمه کنید.');
+    }
+    if (key === 'revenue') {
+      data.kind = data.kind === 'internal' ? 'internal' : 'invoice';
+      data.delivery = ['sarafi', 'cash', 'credit'].includes(String(data.delivery))
+        ? data.delivery
+        : 'sarafi';
+      data.title = text(data.title, 180, 'عنوان');
+      data.invoice_no = text(data.invoice_no, 60, 'نمبر بل عواید');
+      if (data.customer_account) {
+        const [found] = await sql.query('SELECT id FROM kahta WHERE id=$1 AND project_id=$2', [
+          Number(data.customer_account),
+          pid,
+        ]);
+        if (!found) fail(400, 'حساب مشتری در این پروژه معتبر نیست.');
+      }
     }
     // A machine and a worker each own exactly one account; the first save makes it. A new record has
     // no id yet, so its insert runs first and the account is linked right after it.
@@ -1183,6 +1507,19 @@ export async function recordSave(
     )
       fail(400, 'کیلومتر ورود نمی‌تواند از کیلومتر خروج کمتر باشد.');
     if (key === 'payroll') {
+      // A wage or a hire may name the attendance sheet it was counted from, and then the days and
+      // hours it holds are the sheet's — the office uploads one scan and the money follows it.
+      if (data.timesheet_id) {
+        const [sheet] = await sql.query<Row>(
+          'SELECT * FROM timesheets WHERE id=$1 AND project_id=$2 AND archived_at IS NULL',
+          [Number(data.timesheet_id), pid],
+        );
+        if (!sheet) fail(400, 'سند حاضری انتخاب‌شده معتبر نیست.');
+        data.days = String(sheet.total_days);
+        data.hours = String(sheet.total_hours);
+        if (Number(sheet.rate) > 0) data.rate = String(sheet.rate);
+        if (!data.party_name) data.party_name = String(sheet.party_name);
+      }
       // A wage is paid to a party of the project — a worker in days, a machine in days *and* hours —
       // and it posts into that party's own account. The party is found by name in the book: the
       // account carries the name, so two wages for the same month find the same account and the same
@@ -1302,6 +1639,9 @@ export async function recordSave(
     }
     // The movement this document makes in the account it belongs to.
     if (POSTS.has(key)) await postMovements(sql, user, key, current, pid, calendar);
+    // What a party starts with is the first row of its account, and it is edited from the form that
+    // holds the party — a worker, a machine, a contractor, a sarafi, or an account in the book.
+    if (OPENING.has(key) && pid !== null) await postOpening(sql, user, key, current, pid);
     // The worker now owns the account the form adopted: `owner_type`/`owner_id` are what makes a
     // second save find *that* account instead of looking the name up again, and what lets a rename
     // carry the account's name with it.
@@ -1396,6 +1736,8 @@ export async function recordArchive(
         // A wage is a document of the account like any other: archiving it must take its two rows
         // back out, or the party's card keeps a wage the office has already deleted.
         payroll: 'payroll',
+        // A credit and the payment against it move both the party's account and the project's.
+        credits: 'credit',
       } as const
     )[key];
     // The project already known above, not the scope read a second time — that second read could

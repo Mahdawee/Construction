@@ -195,6 +195,18 @@ const ref = (key: string, label: string, name: string, required = false, refFilt
 });
 const enabled = (label = 'فعال'): Field => ({ key: 'active', type: 'bool', label, initial: true });
 const cash = pick('currency', 'واحد پولی', currencies, 'AFN');
+/**
+ * What a party already owed or held when it was registered.
+ *
+ * It is one pair of boxes on the party's own form, not a separate document: the office registers a
+ * worker, a machine, a contractor or a sarafi *with* the balance they start at, and edits it later
+ * from the same form. `server/records.ts` posts it as the first row of the party's account, so every
+ * statement opens with it and the balance that follows includes it.
+ */
+const opening = (): Field[] => [
+  num('opening_afn', 'بیلانس اولیه (افغانی)'),
+  num('opening_usd', 'بیلانس اولیه (دالر)'),
+];
 // One explanation box per form.
 //
 // Reza's reading is right: «شرح / تفصیل» and «ملاحظات» are asked of the reader as one question, and the
@@ -270,59 +282,66 @@ export const modules: Record<string, Module> = {
     table: 'expenses',
     title: 'مصارف',
     singular: 'مصرف',
-    hint: 'ثبت بل‌ها و پرداخت‌ها؛ تنها مصارف تأییدشده در راپور مالی حساب می‌شوند.',
+    hint: 'هر بل با کتگوری، گیرنده و اینکه از دخل پروژه یا دخل صرافی پرداخت شده ثبت می‌شود.',
     date: 'entry_date',
     status: 'approval_status',
     counter: 'doc_no',
     print: true,
+    attach: true,
     fields: [
       doc,
       entry,
+      // This form asks both questions the paper bill asks: what it was for, and anything else the
+      // reader needs. Elsewhere the two boxes were merged; here the office asked for both.
+      area('description', 'تفصیل'),
+      // Who paid it out: the person on the site who handed the money over.
       text('payer', 'مصرف‌کننده / پرداخت‌کننده', true),
-      // Who is paid decides the series of the account the bill leaves from when the payer is a party
-      // of the project — a supplier's bill is not the site's own drawer. When the payer is the site
-      // itself, «پرداخت از» below names the drawer and this is ignored.
-      pick(
-        'payee_kind',
-        'نوعیت پرداخت‌گیرنده',
-        [
-          ['V', 'فروشنده'],
-          ['C', 'قراردادی'],
-          ['H', 'واسطهٔ کرایه'],
-          ['S', 'کارمند'],
-          ['U', 'مشتری'],
-        ],
-        'V',
-      ),
-      house,
-      ref('category_id', 'کتگوری مصرف', 'categories', true),
-      text('bill_no', 'نمبر بل'),
+      // Who received it — a shop, a driver, a labourer — or nothing, and then a party of the book
+      // (`payee_account`) is the receiver and the bill settles into that party's account.
+      text('receiver', 'گیرنده / حساب'),
+      ref('payee_account', 'حساب گیرنده (طرف حساب‌ها)', 'accounts'),
       text('via', 'بدست / از طریق'),
+      text('bill_no', 'نمبر بل'),
+      // Which income the bill was paid from. The project's own account or the sarafi's — the two
+      // places the office holds money, and the two it reads a balance from.
       pick(
-        'pay_side',
-        'پرداخت از (حساب پرداخت‌کننده)',
+        'income_side',
+        'پرداخت از',
         [
-          ['center', 'دخل مرکزی'],
-          ['site', 'ساحوی'],
-          ['internal', 'منابع داخلی'],
+          ['project', 'دخل پروژه'],
+          ['sarafi', 'دخل صرافی'],
         ],
-        'site',
+        'project',
       ),
+      // Which drawer of that income paid, when the office knows it — «دفتر مرکزی»، «دفتر ساحه»، a
+      // vendor's account. Left empty, the project's own account pays the bill.
+      ref('account_id', 'حساب پرداخت‌کننده (اختیاری)', 'accounts'),
+      ref('category_id', 'کتگوری', 'categories', true),
       amount,
       cash,
-      { ...desc, mirror: 'notes' },
-      mirrored(),
+      // A bill paid in another currency, or paid in one and reckoned in the other: the rate and the
+      // second amount are on the same paper, exactly as a receipt carries them.
+      num('exchange_rate', 'نرخ تبدیل', 'rate'),
+      pick('equivalent_currency', 'واحد پولی معادل', currencies, undefined, false),
+      num('equivalent_amount', 'مبلغ معادل'),
+      // The month a wage or a hire belongs to, and the attendance sheet it was counted from. They are
+      // asked on every bill and *required* for «معاشات» and «کرایه وسایط» (the server says so).
+      { key: 'pay_month', label: 'ماه کارکرد (برای معاشات و کرایه)', type: 'month' },
+      ref('timesheet_id', 'سند حاضری / کارکرد', 'timesheets'),
+      area('notes', 'ملاحظات'),
+      // One scan per bill: the paper receipt, or the timesheet a wage was computed from.
     ],
     columns: [
       'doc_no',
       'entry_date',
       'description',
-      'account_id',
+      'payer',
+      'receiver',
       'category_id',
       'amount',
       'approval_status',
     ],
-    search: ['doc_no', 'description', 'payer', 'bill_no'],
+    search: ['doc_no', 'description', 'payer', 'receiver', 'bill_no', 'via'],
   },
   advances: {
     table: 'advances',
@@ -357,28 +376,138 @@ export const modules: Record<string, Module> = {
     columns: ['entry_date', 'payee', 'party_kind', 'source', 'amount', 'notes'],
     search: ['payee', 'notes'],
   },
+  // «عواید»: what the project earned. Most of it is an invoice for the works; some of it is the
+  // office selling something of its own — a trailer, a load of jighal, a rig, crush. Either way the
+  // money is delivered to the sarafi, or taken in cash, or left as credit on the party's account.
   revenue: {
     table: 'revenue',
-    title: 'عواید تسلیم به صرافی',
-    singular: 'عاید تسلیم‌شده',
-    hint: 'ثبت تسلیمی عواید به صرافی، مستقل از رسیدات و مصارف.',
+    title: 'عواید',
+    singular: 'عاید',
+    hint: 'بل عواید و فروش داخلی (تریلر، جغل، رگ، کرش)؛ پول آن به صرافی تحویل یا نقد دریافت می‌شود.',
     date: 'entry_date',
     counter: 'doc_no',
+    print: true,
     fields: [
       doc,
       entry,
+      pick(
+        'kind',
+        'نوعیت عاید',
+        [
+          ['invoice', 'بل عواید (کارکرد)'],
+          ['internal', 'فروش داخلی'],
+        ],
+        'invoice',
+      ),
+      text('title', 'عنوان'),
       text('source_description', 'از درک'),
+      text('invoice_no', 'نمبر بل عواید'),
+      // The party who owes the money. Picking an account settles the income into that party's book;
+      // typing no account leaves it a name on the paper, which is how a walk-in buyer is recorded.
+      ref('customer_account', 'حساب مشتری / خریدار', 'accounts'),
       text('submitter', 'تسلیم‌دهنده', true),
       text('receiver', 'تسلیم‌گیرنده', true),
       ref('sarafi_id', 'شرکت صرافی (تحویل‌شده به)', 'sarafi'),
+      pick(
+        'delivery',
+        'طرز تسلیمی',
+        [
+          ['sarafi', 'تحویل به صرافی'],
+          ['cash', 'نقد'],
+          ['credit', 'قرض (بعداً)'],
+        ],
+        'sarafi',
+      ),
       text('location', 'موقعیت'),
       amount,
       cash,
-      { ...desc, mirror: 'notes' },
-      mirrored(),
+      num('equivalent_amount', 'مبلغ معادل'),
+      pick('equivalent_currency', 'واحد پولی معادل', currencies, undefined, false),
+      area('description', 'تفصیل'),
+      area('notes', 'ملاحظات'),
     ],
-    columns: ['doc_no', 'entry_date', 'sarafi_id', 'submitter', 'receiver', 'amount'],
-    search: ['doc_no', 'submitter', 'receiver', 'description'],
+    columns: ['doc_no', 'entry_date', 'kind', 'title', 'customer_account', 'amount', 'delivery'],
+    search: ['doc_no', 'title', 'invoice_no', 'submitter', 'receiver', 'description'],
+  },
+  // «اجراأت / جمع» — what a supplier or a party has done on credit, and the money paid against it.
+  //
+  // The office buys fuel, cement and rebar on credit and pays weeks later; sometimes a party works
+  // and is paid in stages. The bill that arrives is an expense, but the *debt* is this book: a
+  // `credit` line raises what the project owes that party, a `payment` line lowers it, and the
+  // party's own account carries the same two movements.
+  credits: {
+    table: 'credits',
+    title: 'اجراأت و جمع',
+    singular: 'اجرا / جمع',
+    hint: 'کارکرد و قرضِ یک طرف (تیل، سمنت، سیم‌گل، کار) و پولی که بعداً به او پرداخت می‌شود.',
+    date: 'entry_date',
+    counter: 'doc_no',
+    print: true,
+    fields: [
+      doc,
+      entry,
+      text('party_name', 'نام طرف (فروشنده / قراردادی)', true),
+      pick(
+        'side',
+        'از مرکز یا ساحه',
+        [
+          ['center', 'مرکز'],
+          ['site', 'ساحه'],
+        ],
+        'site',
+      ),
+      pick(
+        'kind',
+        'نوعیت سند',
+        [
+          ['credit', 'اجرا / جمع (قرض)'],
+          ['payment', 'تادیه (پول داده‌شده)'],
+        ],
+        'credit',
+      ),
+      ref('category_id', 'کتگوری', 'categories'),
+      area('description', 'تفصیل'),
+      num('quantity', 'مقدار', 'decimal'),
+      text('unit', 'واحد'),
+      num('unit_price', 'فی واحد'),
+      amount,
+      cash,
+      area('notes', 'ملاحظات'),
+    ],
+    columns: ['doc_no', 'entry_date', 'party_name', 'kind', 'side', 'amount', 'currency'],
+    search: ['doc_no', 'party_name', 'description', 'notes'],
+  },
+  // The scanned attendance sheet or logbook of one party in one month, with the days and hours the
+  // office counted from it. It is what a wage («معاشات») and a hire («کرایه وسایط») are computed from
+  // — see `server/records.ts`, which reads the total from here when a wage names no days of its own.
+  timesheets: {
+    table: 'timesheets',
+    title: 'حاضری و کارکرد',
+    singular: 'حاضری / کارکرد',
+    hint: 'بارگذاری عکس حاضری یا لاگ‌بوک و ثبت روزها و ساعت‌های کارکرد همان ماه برای یک کارمند یا ماشین.',
+    date: 'period',
+    attach: true,
+    print: true,
+    fields: [
+      pick(
+        'party_type',
+        'نوعیت طرف',
+        [
+          ['employee', 'کارمند'],
+          ['machine', 'ماشین'],
+        ],
+        'employee',
+      ),
+      text('party_name', 'نام طرف', true),
+      { key: 'period', label: 'ماه کارکرد', type: 'month', required: true },
+      num('total_days', 'مجموع روزهای حاضر', 'decimal'),
+      num('total_hours', 'مجموع ساعت‌های کارکرد', 'decimal'),
+      num('rate', 'نرخ روز / ساعت'),
+      cash,
+      area('notes', 'ملاحظات'),
+    ],
+    columns: ['period', 'party_name', 'party_type', 'total_days', 'total_hours', 'rate'],
+    search: ['party_name', 'notes'],
   },
   // A currency deal with a sarafi: the office hands over one currency and receives the other. Both
   // sides move money, so the deal is posted twice — a credit in the account and a debit of the money
@@ -455,6 +584,7 @@ export const modules: Record<string, Module> = {
       ),
       area('scope', 'شرح کار'),
       area('payment_terms', 'شرایط پرداخت'),
+      ...opening(),
       notes,
     ],
     columns: ['doc_no', 'title', 'party_name', 'entry_date', 'amount', 'status'],
@@ -515,6 +645,7 @@ export const modules: Record<string, Module> = {
       pick('rental_type', 'نوعیت کرایه', rental, 'daily'),
       num('daily_rate', 'نرخ روزانه'),
       num('monthly_rate', 'نرخ ماهانه'),
+      num('contract_total', 'مبلغ کل قرارداد / کرایه'),
       cash,
       pick(
         'status',
@@ -526,9 +657,12 @@ export const modules: Record<string, Module> = {
         ],
         'active',
       ),
+      // What the machine already owed or held when it was registered — the office asked for this on
+      // the party's own form, in both currencies, and for it to stay editable.
+      ...opening(),
       notes,
     ],
-    columns: ['name', 'machine_type', 'serial_no', 'ownership', 'rental_type', 'status'],
+    columns: ['name', 'machine_type', 'serial_no', 'ownership', 'rental_type', 'daily_rate', 'status'],
     search: ['name', 'machine_type', 'serial_no', 'model'],
   },
   logbook: {
@@ -578,6 +712,7 @@ export const modules: Record<string, Module> = {
       text('name', 'نام حساب', true),
       pick('kind', 'نوعیت حساب', accountKinds, 'P'),
       text('phone', 'شماره تماس'),
+      ...opening(),
       notes,
     ],
     columns: ['code', 'name', 'kind', 'phone'],
@@ -613,6 +748,7 @@ export const modules: Record<string, Module> = {
       ),
       date('hire_date', 'تاریخ استخدام', true),
       num('salary', 'معاش ماهانه'),
+      num('daily_wage', 'اجرت روزانه'),
       text('phone', 'شماره تماس'),
       text('address', 'آدرس'),
       pick(
@@ -625,6 +761,7 @@ export const modules: Record<string, Module> = {
         ],
         'active',
       ),
+      ...opening(),
       notes,
     ],
     columns: ['name', 'position', 'department', 'employment', 'hire_date', 'salary', 'status'],
@@ -753,7 +890,11 @@ export const modules: Record<string, Module> = {
       text('address', 'آدرس'),
       text('identity_no', 'نمبر تذکره / جواز'),
       text('email', 'ایمیل'),
+      // The commission the house takes on a transfer, and the balance the office already held with
+      // it. Both are typed once here and read on every receipt that names the house.
+      num('commission_rate', 'کمیشن (فیصد × ۱۰۰)', 'rate'),
       enabled(),
+      ...opening(),
       notes,
     ],
     columns: ['code', 'name', 'contact', 'phone', 'active'],
@@ -790,8 +931,41 @@ export const modules: Record<string, Module> = {
 };
 export const extraFields: Record<string, Field> = {
   account_id: house,
-  payee: text('payee', 'دریافت‌کننده (شخص یا بخش)'),
+  opening_afn: num('opening_afn', 'بیلانس اولیه (افغانی)'),
+  opening_usd: num('opening_usd', 'بیلانس اولیه (دالر)'),
+  receiver: text('receiver', 'گیرنده / حساب'),
+  income_side: pick(
+    'income_side',
+    'پرداخت از',
+    [
+      ['project', 'دخل پروژه'],
+      ['sarafi', 'دخل صرافی'],
+    ],
+    'project',
+  ),
+  title: text('title', 'عنوان'),
+  invoice_no: text('invoice_no', 'نمبر بل عواید'),
+  delivery: pick(
+    'delivery',
+    'طرز تسلیمی',
+    [
+      ['sarafi', 'تحویل به صرافی'],
+      ['cash', 'نقد'],
+      ['credit', 'قرض (بعداً)'],
+    ],
+    'sarafi',
+  ),
+  contract_total: num('contract_total', 'مبلغ کل قرارداد / کرایه'),
+  daily_wage: num('daily_wage', 'اجرت روزانه'),
+  commission_rate: num('commission_rate', 'کمیشن (فیصد × ۱۰۰)', 'rate'),
+  file_id: { key: 'file_id', label: 'فایل ضمیمه', type: 'text' },
   party_name: text('party_name', 'نام طرف قرارداد'),
+  party_name_text: text('party_name', 'نام طرف'),
+  period: { key: 'period', label: 'ماه', type: 'month' },
+  total_days: num('total_days', 'مجموع روزهای حاضر', 'decimal'),
+  total_hours: num('total_hours', 'مجموع ساعت‌های کارکرد', 'decimal'),
+  rate: num('rate', 'نرخ'),
+  payee: text('payee', 'دریافت‌کننده (شخص یا بخش)'),
   account_code: text('account_code', 'کود حساب (صفحهٔ حساب)'),
   sarafi_id: ref('sarafi_id', 'شرکت صرافی', 'sarafi'),
   pay_side: pick(

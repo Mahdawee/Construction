@@ -32,3 +32,6 @@ perf*.tmp.mjs
 
 # Throwaway probe scripts run against a live server while hunting a bug.
 zz-*.ts
+
+# A test database opened as a literal path by mistake is never part of the tree.
+:memory:*

@@ -1619,25 +1619,25 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       const other = await json('GET', `/api/data/accounts?project=${p2}&limit=1`, 200, admin);
       await json('GET', `/api/accounts/ledger?project=${p1}&account=${other.rows[0].id}`, 404, admin);
       // An account can be archived, and the book leaves it out — its movements are kept. The spare
-      // one is a vendor's, opened by the expense that pays it.
+      // one is a supplier's, opened by the credit (اجراأت) that names it: a bill paid to a shop whose
+      // name is only typed leaves no account behind, which is the rule the office asked for.
       const spareDoc = await post(
-        'expenses',
+        'credits',
         {
           entry_date: date,
-          payer: 'حساب بایگانی آزمون',
-          category_id: (await list('categories')).rows[0].id,
+          party_name: 'حساب بایگانی آزمون',
+          kind: 'credit',
           amount: '10',
           currency: 'AFN',
         },
         admin,
         p1,
       );
-      assert.ok(spareDoc);
-      const spare = (
-        await json('GET', `/api/data/accounts?project=${p1}&kind=V&limit=10`, 200, admin)
-      ).rows.find((r: Row) => r.name === 'حساب بایگانی آزمون');
-      assert.ok(spare, 'the vendor has an account');
       assert.ok(spareDoc.id);
+      const spare = (
+        await json('GET', `/api/data/accounts?project=${p1}&kind=C&limit=10`, 200, admin)
+      ).rows.find((r: Row) => r.name === 'حساب بایگانی آزمون');
+      assert.ok(spare, 'the party of a credit has an account');
       const before = (await json('GET', `/api/data/accounts?project=${p1}&limit=100`, 200, admin)).rows
         .length;
       await json('DELETE', `/api/data/accounts/${spare.id}?project=${p1}`, 200, admin, {
