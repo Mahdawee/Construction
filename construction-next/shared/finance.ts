@@ -16,6 +16,10 @@ export const financeLines = [
   ['advance', 'مجموع پیش‌پرداخت‌ها'],
   ['equivalent', 'مبالغ معادل ثبت‌شده در رسید'],
   ['revenue', 'پول تسلیم‌شده به صرافی'],
+  // Goods taken on credit and wages reckoned from a sheet: cost the project owes, not money it paid.
+  // Both sit above the balance and neither is subtracted from it — the cash never moved.
+  ['credit', 'اجراأت (قرضِ طرف‌ها)'],
+  ['opening', 'بیلانس اولیه (بدهی ثبت‌شده)'],
   ['sarafi', 'بیلانس صرافی'],
 ] as const;
 export function financeReader(rows: FlowTotal[]) {

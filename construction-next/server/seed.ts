@@ -687,6 +687,137 @@ async function fillMoreSamples(
         days: 22 + (i % 5),
       });
 
+  // The sheet a wage is reckoned from is a photograph, so the samples carry one: a one-pixel PNG is
+  // enough for the card to have a name to show and a download to open, and every sample sheet points
+  // at it rather than at twelve copies of the same bytes.
+  const [sheetFile] = await sql.query<{ id: string }>(
+    `INSERT INTO files(id,name,mime,bytes)
+     VALUES(gen_random_uuid(),'حاضری-نمونه.png','image/png',
+       decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO/aB2sAAAAASUVORK5CYII=','base64'))
+     RETURNING id`,
+  );
+  // ---- «حاضری و کارکرد»: one sheet per worker per month, the way the office really files a wage —
+  //      a photograph of the site's attendance, plus the days and hours counted off it. The wage above
+  //      is the slip; this is the paper behind it, and the payroll card reads the sheet.
+  for (const month of lastMonths(3))
+    for (const [i, worker] of workers.slice(0, 6).entries())
+      await sql.query(
+        `INSERT INTO timesheets(project_id,party_type,account_id,party_name,period,total_days,total_hours,rate,currency,file_id,notes,created_by)
+         VALUES($1,'employee',$2,$3,$4,$5,$6,$7,'AFN',$8,$9,$10)`,
+        [
+          ctx.pid,
+          worker.id,
+          worker.name,
+          month,
+          String((22 + (i % 5)) * 100),
+          String(176 * 100),
+          String(60000 + (i % 7) * 12000),
+          sheetFile!.id,
+          `حاضری ${month} — از دفتر ساحه`,
+          user.id,
+        ],
+      );
+  // Machines keep the same sheet, from the logbook: the days a loader worked and the hours on the
+  // clock. A hire is reckoned from it, so the sample has one of those too.
+  const machineAccounts = await sql.query<{ id: number; name: string }>(
+    "SELECT id,name FROM kahta WHERE project_id=$1 AND kind='M' ORDER BY id LIMIT 3",
+    [ctx.pid],
+  );
+  for (const month of lastMonths(2))
+    for (const [i, machine] of machineAccounts.entries()) {
+      await sql.query(
+        `INSERT INTO timesheets(project_id,party_type,account_id,party_name,period,total_days,total_hours,rate,currency,file_id,notes,created_by)
+         VALUES($1,'machine',$2,$3,$4,$5,$6,'0','AFN',$7,$8,$9)`,
+        [
+          ctx.pid,
+          machine.id,
+          machine.name,
+          month,
+          String((18 + (i % 6)) * 100),
+          String((140 + i * 9) * 100),
+          sheetFile!.id,
+          `لاگ‌بوک ${month}`,
+          user.id,
+        ],
+      );
+    }
+
+  // ---- اجراأت و جمع: the shop that sells on credit and is paid weeks later. Every row goes through
+  //      `postMovements`, so the party's own statement and the project's mirror both agree with the
+  //      list; the last three parties are left with a balance so the «owed» figure is not always zero.
+  const creditParties = [
+    ['سمنت فروشی نور', 5],
+    ['تیل و روغن پامیر', 8],
+    ['سیم‌گل فروشی کابل', 2],
+    ['کاریگر سنگ‌تراشی', 1],
+    ['تأمین‌کنندهٔ میلگرد', 4],
+  ] as const;
+  const creditAccounts = new Map<string, number>();
+  for (const [i, [party]] of creditParties.entries()) {
+    const [opened] = await sql.query<{ id: number }>(
+      `INSERT INTO kahta(project_id,kind,code,name)
+       SELECT $1,$4::text,'C'||(200+$2),$3::text
+       WHERE NOT EXISTS (SELECT 1 FROM kahta WHERE project_id=$1 AND name=$3::text)
+       RETURNING id`,
+      [ctx.pid, i, party, 'C'],
+    );
+    // `sql.query` answers with the array of rows itself (not a `{ rows }` wrapper, as pg does).
+    creditAccounts.set(
+      party,
+      opened?.id ??
+        (
+          await sql.query<{ id: number }>('SELECT id FROM kahta WHERE project_id=$1 AND name=$2', [
+            ctx.pid,
+            party,
+          ])
+        )[0]!.id,
+    );
+  }
+  // Sixteen credits over the last few months, twelve payments against them. Enough to page, and
+  // enough that the aged balances differ: the first three parties are paid in full, one half, one not
+  // at all, so the «owed» figure on the screen is not always zero.
+  for (let i = 0; i < 20; i++) {
+    const [party, cat] = creditParties[i % creditParties.length]!;
+    const accountId = creditAccounts.get(party)!;
+    const amount = 3800000 + i * 745000;
+    const [creditRow] = await sql.query(
+      `INSERT INTO credits(project_id,doc_no,entry_date,account_id,party_name,side,kind,category_id,description,quantity,unit,unit_price,amount,currency,created_by)
+       VALUES($1,$2,$3,$4,$5,'site','credit',$6,$7,40,'بوری',$8,$9,'AFN',$10) RETURNING *`,
+      [
+        ctx.pid,
+        String(700 + i * 2),
+        offset(-(i * 9 + 6)),
+        accountId,
+        party,
+        cat,
+        `خرید ${party} — قرض`,
+        String(Math.round(amount / 40)),
+        String(amount),
+        user.id,
+      ],
+    );
+    await postMovements(sql, user, 'credits', creditRow, ctx.pid);
+    if (i < 14) {
+      const paid = i % 4 === 3 ? 0 : i % 3 === 0 ? amount : Math.round(amount / 2);
+      if (!paid) continue;
+      const [payment] = await sql.query(
+        `INSERT INTO credits(project_id,doc_no,entry_date,account_id,party_name,side,kind,amount,currency,description,created_by)
+         VALUES($1,$2,$3,$4,$5,'site','payment',$6,'AFN',$7,$8) RETURNING *`,
+        [
+          ctx.pid,
+          String(701 + i * 2),
+          offset(-(i * 3 + 1)),
+          accountId,
+          party,
+          String(paid),
+          `تادیه به ${party}`,
+          user.id,
+        ],
+      );
+      await postMovements(sql, user, 'credits', payment, ctx.pid);
+    }
+  }
+
   // ---- Advances and revenue, enough of each to page. Both go through `postMovements`, so the money
   //      lands in the ledger exactly as a typed voucher would; a hand-written row here would leave the
   //      account cards and the reports disagreeing with the list.

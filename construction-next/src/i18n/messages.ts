@@ -503,6 +503,8 @@ export const fa = {
   'ops.change': 'تغییر',
   'ops.cashbookEmpty': 'در این بازه حرکتی در دفتر نیست.',
   'ops.openingRow': 'بیلانس اولیه',
+  'ops.oneDay': 'یک روز مشخص',
+  'ops.today': 'امروز',
   'ops.cashbookHint':
     'هر خط این دفتر را یک سند ساخته است: رسید پول، مصرف تأییدشده، اجراأت، عواید، معاش و بیلانس اولیهٔ هر طرف. کسی آن را دستی نمی‌نویسد.',
   'ops.contract': 'قرارداد',
@@ -1347,6 +1349,8 @@ export const ps: Dict = {
   'ops.change': 'بدلون',
   'ops.cashbookEmpty': 'په دې موده کې په دفتر کې هېڅ حرکت نشته.',
   'ops.openingRow': 'لومړنی بیلانس',
+  'ops.oneDay': 'یوه ټاکلې ورځ',
+  'ops.today': 'نن',
   'ops.cashbookHint':
     'هره کرښه یې یو سند جوړه کړې: د پیسو رسید، تصویب شوی مصرف، اجراأت، سپارل شوی عاید، معاش او د یو اړخ لومړنی بیلانس. دا په لاس نه لیکل کیږي.',
   'ops.contract': 'قرارداد',
@@ -2169,6 +2173,8 @@ export const en: Dict = {
   'ops.change': 'Change',
   'ops.cashbookEmpty': 'No movement is recorded in this period.',
   'ops.openingRow': 'Opening balance',
+  'ops.oneDay': 'One day',
+  'ops.today': 'Today',
   'ops.cashbookHint':
     'Every line here was made by a document: a receipt, a credit, an income, a wage, or a party opening balance. Nobody writes it by hand.',
   'ops.contract': 'Contract',

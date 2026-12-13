@@ -1459,7 +1459,7 @@ export function Records({
     status: filter,
     kind: m?.listKinds ? kindFilter : null,
     ...dates,
-    month: ['payroll', 'logbook'].includes(kind) ? month : null,
+    month: ['payroll', 'timesheets'].includes(kind) ? month : null,
     account,
     contract,
     machine,
@@ -2240,13 +2240,22 @@ export function AccountStatement({ project }: { project: Scope }) {
             <button className="btn" onClick={() => nav('/m/accounts')}>
               {tt('بازگشت به حساب‌ها')}
             </button>
+            {/* The statement is the paper the office hands over: it prints, in the same window the
+                reader has narrowed it to. */}
+            <button className="btn" onClick={() => window.print()}>
+              <Printer size={17} /> {t('records.printPdf')}
+            </button>
             <button
               className="btn"
               disabled={download.busy === 'account'}
+              // The sheet is the statement as it is on screen: the same currency, kind, search and
+              // date window. An export that ignored the filter was a second, wider statement than the
+              // one the reader had narrowed to.
               onClick={() =>
                 void download.run(
                   'account',
-                  '/api/report-export/account' + query({ project: picked, account: accountId }),
+                  '/api/report-export/account' +
+                    query({ project: picked, account: accountId, currency, source, from, to, q }),
                 )
               }
             >

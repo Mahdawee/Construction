@@ -18,7 +18,7 @@ import {
   type Actor,
 } from './guard';
 // The repair re-posts through the same routine a save uses, so the two can never disagree.
-import { postMovements } from './records';
+import { postMovements, postOpening } from './records';
 
 export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) {
   const projects = await visibleProjects(sql, user);
@@ -45,6 +45,7 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
     UNION ALL SELECT project_id,'revenue',currency,amount FROM revenue WHERE ${cond}
     UNION ALL SELECT project_id,'advance_'||source,currency,amount FROM advances WHERE ${cond}
     UNION ALL SELECT project_id,'equivalent',equivalent_currency,equivalent_amount FROM receipts WHERE equivalent_amount IS NOT NULL AND ${cond}
+    UNION ALL SELECT project_id,'credit',currency,amount FROM credits WHERE kind='credit' AND ${cond}
     UNION ALL SELECT l.project_id,'sarafi_balance',l.currency,l.debit-l.credit
       FROM ledger l JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id AND k.owner_type='sarafi'
       WHERE l.project_id=ANY($1::integer[]) AND l.approval_status='approved'${range('l.entry_date')}`;
@@ -372,6 +373,7 @@ export async function accountLedger(
     // the hand-written version had already drifted, rebuilding three of the five sources and losing a
     // sarafi's revenue and exchange rows — a repair that changed the balance it was meant to fix.
     await sql.query('DELETE FROM ledger WHERE project_id=$1', [p]);
+    // The opening balances of every party, which no document carries: they are the party's own row.
     for (const [key, statement] of [
       ['receipts', 'SELECT * FROM receipts WHERE project_id=$1 AND archived_at IS NULL'],
       ['expenses', 'SELECT * FROM expenses WHERE project_id=$1 AND archived_at IS NULL'],
@@ -388,6 +390,14 @@ export async function accountLedger(
       ['credits', 'SELECT * FROM credits WHERE project_id=$1 AND archived_at IS NULL'],
     ] as const)
       for (const row of await sql.query<Row>(statement, [p])) await postMovements(sql, user, key, row, p);
+    for (const [key, statement] of [
+      ['employees', 'SELECT * FROM employees WHERE project_id=$1 AND archived_at IS NULL'],
+      ['machinery', 'SELECT * FROM machinery WHERE project_id=$1 AND archived_at IS NULL'],
+      ['contracts', 'SELECT * FROM contracts WHERE project_id=$1 AND archived_at IS NULL'],
+      ['timesheets', 'SELECT * FROM timesheets WHERE project_id=$1 AND archived_at IS NULL'],
+    ] as const)
+      for (const row of await sql.query<Row>(statement, [p]))
+        await postOpening(sql, user, key, { ...row, account_id: row.account_id }, p);
     await audit(sql, user.id, 'generate', 'kahta', account, p, null, { rebuild: true });
   }
   // The statement walks back from the newest movement, a page at a time, exactly as the listings do:
@@ -529,8 +539,12 @@ export async function cashBook(sql: Sql, user: Actor, q: Row, max = 5000): Promi
   const base = ['l.project_id=$1', 'l.currency=$2', "l.approval_status='approved'"];
   // Each statement carries exactly the arguments it references: a prepared statement refuses a list
   // with a parameter it never uses, which is what made every request a 500.
+  // The window is closed at both ends: the opening figure is everything before `start`, and the lines
+  // are the days from `start` to `end` inclusive. The line query used to filter on `end` alone, so a
+  // sheet asked for one day listed every movement the book had ever held, carried a running balance
+  // from the beginning of time, and closed on the wrong figure.
   const openingArgs: unknown[] = [p, currency, start];
-  const lineArgs: unknown[] = [p, currency, end];
+  const lineArgs: unknown[] = [p, currency, start, end];
   const accountClause = (args: unknown[]) => (account ? ` AND l.account_id=${bind(args, account)}` : '');
   // What the book already held when the period opened. The opening figure is read from the ledger
   // before `start` and not from the documents: a receipt whose entry date is the first of the month
@@ -546,7 +560,7 @@ export async function cashBook(sql: Sql, user: Actor, q: Row, max = 5000): Promi
     `SELECT l.id,l.entry_date,l.account_id,k.name AS account,l.source,l.source_id,l.doc_no,
        COALESCE(l.description,'') AS description,l.debit,l.credit,(l.debit-l.credit) AS change
      FROM ledger l JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id
-     WHERE ${base.join(' AND ')}${accountClause(lineArgs)} AND l.entry_date<=$3
+     WHERE ${base.join(' AND ')}${accountClause(lineArgs)} AND l.entry_date>=$3 AND l.entry_date<=$4
      ORDER BY l.entry_date,l.id LIMIT ${Number(max) + 1}`,
     lineArgs,
   );

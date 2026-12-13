@@ -470,7 +470,9 @@ export const modules: Record<string, Module> = {
       num('quantity', 'مقدار', 'decimal'),
       text('unit', 'واحد'),
       num('unit_price', 'فی واحد'),
-      amount,
+      // Empty here, and the server fills it from «quantity × unit price» — the same arithmetic a
+      // contract's work line uses, so a credit for 40 bags at 380 is written as it is on the paper.
+      { ...amount, required: false },
       cash,
       area('notes', 'ملاحظات'),
     ],

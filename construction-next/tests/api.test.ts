@@ -653,6 +653,27 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         drawer.days.every((d: Row) => (d.rows as Row[]).every((r: Row) => r.account_id === center.id)),
         'a one-account book holds only that account',
       );
+      // A single day is a single day. The window used to be applied only at its `to` end, so asking for
+      // one day listed every movement the book had ever held and closed on a balance from the start of
+      // time — the sheet said «این روز» above a year of lines.
+      const day = book.days[0].date as string;
+      const oneDay = await json(
+        'GET',
+        `/api/reports/cashbook?project=${p1}&currency=AFN&from=${day}&to=${day}`,
+        200,
+        viewer,
+      );
+      assert.ok(
+        oneDay.days.every((d: Row) => d.date === day),
+        'a one-day book holds one day',
+      );
+      assert.equal(oneDay.opening, book.opening, 'its opening balance is the book before that day');
+      assert.equal(
+        BigInt(oneDay.closing),
+        BigInt(oneDay.opening) + BigInt(oneDay.debit) - BigInt(oneDay.credit),
+        'and it closes on its own arithmetic, not on the whole book',
+      );
+
       // An account nobody has moved money in is an empty book, not a broken one: a machine saved only
       // to name it gets an account with nothing in it yet.
       const quiet = await post('machinery', {
@@ -2331,6 +2352,206 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(BigInt(withoutReceipt.debit), BigInt(after.debit) - 900000n);
       assert.ok(advance.id);
     });
+
+    await t.test(
+      'a party starts at its opening balance, and the bill says which income it left',
+      async () => {
+        // The office registers a party *with* the balance it already held: two boxes on the party's own
+        // form, both currencies, editable for ever after. The row that carries them is the account's.
+        const worker = await post('employees', {
+          name: 'بشیر احمد',
+          position: 'کارگر',
+          hire_date: '2026-01-02',
+          salary: '900',
+          employment: 'permanent',
+          status: 'active',
+          opening_afn: '15000',
+          opening_usd: '200',
+        });
+        const opened = await json(
+          'GET',
+          `/api/accounts/ledger?project=${p1}&account=${worker.account_id}`,
+          200,
+          admin,
+        );
+        assert.deepEqual(
+          opened.rows.map((r: Row) => [r.source, r.currency, r.debit]),
+          [
+            ['opening', 'USD', '20000'],
+            ['opening', 'AFN', '1500000'],
+          ],
+          'the opening balance is the first row of the party account, in both currencies',
+        );
+        // Editing the form rewrites that row; a second save does not add a second opening balance.
+        const raised = await patch('employees', worker, { opening_afn: '20000' });
+        const again = await json(
+          'GET',
+          `/api/accounts/ledger?project=${p1}&account=${raised.account_id}`,
+          200,
+          admin,
+        );
+        assert.equal(
+          again.rows.filter((r: Row) => r.source === 'opening').length,
+          2,
+          'one row per currency, still',
+        );
+        assert.equal(again.totals.find((x: Row) => x.currency === 'AFN').balance, '2000000');
+
+        // A bill is paid from one of the two incomes, and each moves its own account.
+        const sarafi = await json('POST', '/api/data/sarafi', 201, admin, {
+          data: { name: 'صرافی دخل آزمون', kind: 'sarafi' },
+        });
+        await patch(
+          'projects',
+          { id: p1, version: (await json('GET', `/api/data/projects/${p1}`, 200, admin)).version },
+          { sarafi_id: sarafi.id },
+        );
+        const fromProject = await post('expenses', {
+          entry_date: date,
+          payer: 'دفتر ساحه',
+          category_id: 1,
+          amount: '100',
+          currency: 'AFN',
+          income_side: 'project',
+        });
+        const fromSarafi = await post('expenses', {
+          entry_date: date,
+          payer: 'دفتر ساحه',
+          category_id: 1,
+          amount: '50',
+          currency: 'AFN',
+          income_side: 'sarafi',
+        });
+        const projectSide = (
+          await json(
+            'GET',
+            `/api/accounts/ledger?project=${p1}&account=${fromProject.account_id}`,
+            200,
+            admin,
+          )
+        ).detail;
+        assert.equal(projectSide.owner_type, 'project', 'the project income paid the first bill');
+        const sarafiSide = (
+          await json(
+            'GET',
+            `/api/accounts/ledger?project=${p1}&account=${fromSarafi.account_id}`,
+            200,
+            admin,
+          )
+        ).detail;
+        assert.equal(sarafiSide.owner_type, 'sarafi', 'and the sarafi income paid the second');
+
+        // «معاشات» is reckoned from a scanned sheet, so it will not save without one — and it refuses
+        // to save when the month is missing too.
+        await json('POST', `/api/data/expenses?project=${p1}`, 400, admin, {
+          data: { entry_date: date, payer: 'دفتر ساحه', category_id: 6, amount: '10', description: 'معاش' },
+        });
+        const sheet = await post(
+          'timesheets',
+          {
+            party_type: 'employee',
+            party_name: 'بشیر احمد',
+            period: '2026-11',
+            total_days: '26',
+            total_hours: '0',
+            rate: '900',
+          },
+          admin,
+          p1,
+          { attachment: { name: 'attendance.png', base64: png.toString('base64') } },
+        );
+        assert.equal(sheet.account_id, worker.account_id, 'the sheet belongs to the party account');
+        const wage = await post('expenses', {
+          entry_date: date,
+          payer: 'دفتر ساحه',
+          receiver: 'بشیر احمد',
+          category_id: 6,
+          amount: '234',
+          pay_month: '2026-11',
+          timesheet_id: sheet.id,
+        });
+        assert.equal(wage.payee_account, worker.account_id, 'the wage settles into the worker own account');
+        // A bill moves money once it is approved, like every other bill.
+        await json('POST', `/api/expenses/${wage.id}/review?project=${p1}`, 200, admin, {
+          version: wage.version,
+          status: 'approved',
+        });
+        const settled = await json(
+          'GET',
+          `/api/accounts/ledger?project=${p1}&account=${worker.account_id}`,
+          200,
+          admin,
+        );
+        assert.ok(
+          settled.rows.some((r: Row) => r.source === 'expense' && r.debit === '23400'),
+          'the worker statement carries the wage, in hundredths',
+        );
+      },
+    );
+
+    await t.test(
+      'اجراأت: a supplier books credit, and the payment against it clears the same account',
+      async () => {
+        // The office takes fuel and cement on credit and pays weeks later. The credit raises what the
+        // project owes that party, the payment lowers it, and the party's own account carries both — so
+        // «how much do we owe the cement shop» is one statement, not a subtraction across two books.
+        const seller = await post('credits', {
+          entry_date: date,
+          party_name: 'سمنت فروشی نور',
+          kind: 'credit',
+          side: 'site',
+          description: '۴۰ بوری سمنت',
+          quantity: '40',
+          unit: 'بوری',
+          unit_price: '380',
+          currency: 'AFN',
+        });
+        assert.equal(seller.amount, '1520000', 'quantity × unit price makes the credit');
+        assert.ok(seller.account_id, 'the credit opened (or adopted) the party account');
+
+        const owed = async () =>
+          (
+            await json('GET', `/api/accounts/ledger?project=${p1}&account=${seller.account_id}`, 200, admin)
+          ).totals.find((t: Row) => t.currency === 'AFN');
+        const opened = await owed();
+        assert.equal(opened.balance, '-1520000', 'the party is owed 15,200 afghanis');
+
+        // The money paid against it moves the same account the other way, and a half payment leaves
+        // half the debt standing.
+        await post('credits', {
+          entry_date: date,
+          party_name: 'سمنت فروشی نور',
+          kind: 'payment',
+          amount: '760',
+          currency: 'AFN',
+        });
+        const after = await owed();
+        assert.equal(after.balance, '-1444000', 'the payment cleared part of the credit');
+
+        // The project's own account carries the mirror of both, so the cost is on the project too.
+        const project = await json('GET', `/api/data/accounts?project=${p1}&kind=P&limit=20`, 200, admin);
+        const own = project.rows.find((r: Row) => r.code === 'PR');
+        const ownRows = await json(
+          'GET',
+          `/api/accounts/ledger?project=${p1}&account=${own.id}`,
+          200,
+          admin,
+        );
+        assert.ok(
+          ownRows.rows.filter((r: Row) => r.source === 'credit').length >= 2,
+          'the project carries both rows of the credit book',
+        );
+        // Archiving either side takes its rows back out of both accounts.
+        await json('DELETE', `/api/data/credits/${seller.id}?project=${p1}`, 200, admin, {
+          version: (await json('GET', `/api/data/credits/${seller.id}?project=${p1}`, 200, admin)).version,
+        });
+        assert.equal(
+          (await owed()).balance,
+          '76000',
+          'the credit left the party account and the payment against it stands alone',
+        );
+      },
+    );
 
     await t.test('the next number is previewed and CSV/XLSX round-trip', async () => {
       const peek = (key: string, more = '') =>

@@ -79,11 +79,13 @@ test('the sample office covers every section, and the lists are long enough to p
     ['expenses', 'مصارف'],
     ['advances', 'پیش‌پرداخت‌ها'],
     ['revenue', 'عواید'],
-    ['exchange', 'صرافی'],
+    ['credits', 'اجراأت و جمع'],
+    ['timesheets', 'حاضری و کارکرد'],
+    // The currency desk and the machine logbook are retired from the interface. Their tables and the
+    // rows already in them still exist and must still be read by a repair, so they are not asserted as
+    // «sample sections» any more — a sample the office cannot open teaches nothing.
     ['contracts', 'قراردادها'],
-    ['settlements', 'تسویه‌ها'],
     ['machinery', 'ماشین‌آلات'],
-    ['machine_logs', 'لوگ‌بوک'],
     ['payroll', 'معاش'],
     ['projects', 'پروژه‌ها'],
     ['categories', 'دسته‌ها'],
@@ -104,7 +106,7 @@ test('the sample office covers every section, and the lists are long enough to p
   for (const table of [
     'receipts',
     'expenses',
-    'machine_logs',
+    'credits',
     'payroll',
     'advances',
     'revenue',

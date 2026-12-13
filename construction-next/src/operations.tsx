@@ -16,6 +16,7 @@ import { message, query, scopeValue, useRemote, type Row, type Scope, type Sessi
 import type { FlowTotal } from '../shared/finance';
 import { type Overview } from './dashboard';
 import { useI18n } from './i18n';
+import { DatePicker } from './datepicker';
 import { financeLines, financeReader } from '../shared/finance';
 import { DocumentHeading, Signatures } from './records';
 import { fileSize, useDownload } from './download';
@@ -423,7 +424,10 @@ export function CashBookPage({ project, session }: { project: Scope; session: Se
   const [from, setFrom] = useState(''),
     [to, setTo] = useState(''),
     [account, setAccount] = useState(''),
-    [currency, setCurrency] = useState('AFN');
+    [currency, setCurrency] = useState('AFN'),
+    // A day of its own: the office asked to read «today's movements, or any chosen day», and a
+    // day is one click that fills the window rather than two dates typed into it.
+    [day, setDay] = useState('');
   const merged = project === 'all' || project === null;
   const r = useRemote<Row>(
     !merged && project
@@ -464,14 +468,37 @@ export function CashBookPage({ project, session }: { project: Scope; session: Se
       </div>
       <div className="panel report-tools no-print">
         <div className="report-controls">
+          <DatePicker
+            label={t('ops.oneDay')}
+            value={day}
+            onChange={(v: string) => {
+              setDay(v);
+              // A chosen day *is* the window: the two poles become that day, and clearing it puts
+              // the window back to whatever it was before.
+              setFrom(v);
+              setTo(v);
+            }}
+          />
           <Dates
             from={from}
             to={to}
             onChange={(a, b) => {
               setFrom(a);
               setTo(b);
+              if (a !== b) setDay('');
             }}
           />
+          <button
+            className="btn"
+            onClick={() => {
+              const today = new Date().toISOString().slice(0, 10);
+              setDay(today);
+              setFrom(today);
+              setTo(today);
+            }}
+          >
+            <CalendarDays size={16} /> {t('ops.today')}
+          </button>
           <Lookup
             target="accounts"
             project={typeof project === 'number' ? project : null}

@@ -76,8 +76,9 @@ test('a year of an office ties out and the ledger repair is a no-op', { timeout:
       .reduce((sum, row) => sum + BigInt(row.total), 0n);
   assert.ok(total('receipt') > 0n && total('expense') > 0n);
   // What a sarafi's account holds is the money the office handed it less the money it paid out —
-  // and that is exactly the receipts that came from it, the revenue delivered to it, and both
-  // sides of every exchange. Anything else means a document is posted twice or not at all.
+  // and that is exactly the receipts that came from it, the revenue delivered to it, both sides of
+  // every exchange, and the bills it paid on the office's behalf («پرداخت از: دخل صرافی»).
+  // Anything else means a document is posted twice or not at all.
   const sarafiDrift = await db.query<Row>(
     `SELECT k.code,c.currency,
        COALESCE((SELECT SUM(l.debit-l.credit) FROM ledger l WHERE l.project_id=k.project_id
@@ -85,7 +86,8 @@ test('a year of an office ties out and the ledger repair is a no-op', { timeout:
        ((SELECT COALESCE(SUM(v.amount),0) FROM revenue v WHERE v.project_id=k.project_id AND v.sarafi_id=k.owner_id AND v.archived_at IS NULL AND v.currency=c.currency)
       + (SELECT COALESCE(SUM(x.from_amount),0) FROM exchange x WHERE x.project_id=k.project_id AND x.sarafi_id=k.owner_id AND x.archived_at IS NULL AND x.from_currency=c.currency)
       - (SELECT COALESCE(SUM(r.amount),0) FROM receipts r WHERE r.project_id=k.project_id AND r.sarafi_id=k.owner_id AND r.archived_at IS NULL AND r.currency=c.currency)
-      - (SELECT COALESCE(SUM(x.to_amount),0) FROM exchange x WHERE x.project_id=k.project_id AND x.sarafi_id=k.owner_id AND x.archived_at IS NULL AND x.to_currency=c.currency))::text AS documents
+      - (SELECT COALESCE(SUM(x.to_amount),0) FROM exchange x WHERE x.project_id=k.project_id AND x.sarafi_id=k.owner_id AND x.archived_at IS NULL AND x.to_currency=c.currency)
+      - (SELECT COALESCE(SUM(e.amount),0) FROM expenses e WHERE e.project_id=k.project_id AND e.account_id=k.id AND e.archived_at IS NULL AND e.currency=c.currency AND e.approval_status='approved'))::text AS documents
      FROM kahta k CROSS JOIN (SELECT 'AFN' AS currency UNION ALL SELECT 'USD') c
      WHERE k.owner_type='sarafi' AND k.archived_at IS NULL
        AND (EXISTS (SELECT 1 FROM revenue v WHERE v.project_id=k.project_id AND v.sarafi_id=k.owner_id AND v.archived_at IS NULL)

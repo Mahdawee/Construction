@@ -230,6 +230,8 @@ export function filter(
   // A payroll's month is a *key* — the slip is filed under the month it was made for — so it is
   // matched as a key, exactly the way it was stored.
   if (q.month && m.table === 'payroll') conditions.push(`t.pay_month=${bind(p, checkedMonthKey(q.month))}`);
+  // «حاضری و کارکرد» is filed under the month it covers, as a key — one sheet per party per month.
+  if (q.month && m.table === 'timesheets') conditions.push(`t.period=${bind(p, checkedMonthKey(q.month))}`);
   if (q.category && m.table === 'expenses') conditions.push(`t.category_id=${bind(p, id(q.category))}`);
   // A logbook month is a span of *days*: in a Jalali office «قوس» is 22 Nov – 21 Dec, and the report
   // for that machine already reads those days, so the listing beside it must too.
@@ -237,7 +239,7 @@ export function filter(
     const { start, end } = checkedMonth(q.month, calendar);
     conditions.push(`t.entry_date BETWEEN ${bind(p, start)} AND ${bind(p, end)}`);
   }
-  if (q.account && ['expenses', 'advances'].includes(m.table))
+  if (q.account && ['expenses', 'advances', 'credits', 'timesheets'].includes(m.table))
     conditions.push(`t.account_id=${bind(p, id(q.account))}`);
   // The book of parties is read by kind: «کارمندان» of the project is one list, the machines'
   // accounts another. It narrows the rows only, so the balance each row carries is still the
@@ -591,7 +593,7 @@ async function partyAccount(sql: Sql, pid: number, actor: number, name: string, 
  * falls back to the first sarafi the workspace has, and only then to the project's own desk, so a
  * bill can always be saved and a balance always read.
  */
-async function sarafiAccountOf(sql: Sql, actor: number, pid: number, named?: number | null) {
+export async function sarafiAccountOf(sql: Sql, actor: number, pid: number, named?: number | null) {
   let house = named ? Number(named) : null;
   if (!house) {
     const [row] = await sql.query<{ id: number }>(
@@ -1094,7 +1096,7 @@ const OPENING = new Set(['employees', 'machinery', 'contracts', 'sarafi', 'accou
  * currencies are kept apart exactly as the rest of the book keeps them. Saving the form again
  * rewrites the same row instead of adding a second one, which is what «editable later» means.
  */
-async function postOpening(sql: Sql, user: Actor, key: string, row: Row, pid: number) {
+export async function postOpening(sql: Sql, user: Actor, key: string, row: Row, pid: number) {
   const accountId = Number(row.account_id ?? 0);
   if (!accountId) return;
   // A contract's opening balance belongs to the party it was signed with; an employee's and a
@@ -1374,6 +1376,19 @@ export async function recordSave(
         fail(400, `برای «${category}» باید عکس حاضری یا لاگ‌بوک (سند کارکرد) ضمیمه یا انتخاب شود.`);
       if (needsSheet && !data.pay_month) fail(400, 'ماه کارکرد را برای این مصرف انتخاب کنید.');
       if (needsSheet && data.pay_month) checkedMonth(String(data.pay_month), calendar);
+      // A wage and a hire are paid *to a party of the project*: «معاشات» settles into the worker's own
+      // `S…` account and «کرایه وسایط» into the machine's `M…`, whether or not the receiver's account
+      // was picked — the name is the same name the party's file carries. Adopting it here is what
+      // makes the employee page's wage land on the employee's statement.
+      if (needsSheet && !data.payee_account && data.receiver) {
+        const kind = category === 'کرایه وسایط' ? 'M' : 'S';
+        const [house] = await sql.query<{ id: number }>(
+          'SELECT id FROM kahta WHERE project_id=$1 AND kind=$2 AND name=$3 AND archived_at IS NULL ORDER BY id LIMIT 1',
+          [pid, kind, String(data.receiver)],
+        );
+        data.payee_account =
+          house?.id ?? (await partyAccount(sql, pid!, user.id, String(data.receiver), kind));
+      }
       if (data.timesheet_id) {
         const [sheet] = await sql.query(
           'SELECT id FROM timesheets WHERE id=$1 AND project_id=$2 AND archived_at IS NULL',
@@ -1387,8 +1402,18 @@ export async function recordSave(
       if (!data.party_name) fail(400, 'نام طرف را وارد کنید.');
       data.side = ['center', 'site'].includes(String(data.side)) ? data.side : 'site';
       data.kind = ['credit', 'payment'].includes(String(data.kind)) ? data.kind : 'credit';
-      if (data.kind === 'credit' && data.amount == null && data.quantity != null && data.unit_price != null)
-        data.amount = maxAmount(roundDiv(BigInt(data.quantity) * BigInt(data.unit_price), 100n));
+      // A credit may be written as «how much of what, at what price»: the amount is then that
+      // product, computed here exactly as a contract's work line is, and stored the same way.
+      if (data.kind === 'credit') {
+        // The form sends the amount as typed; when it was left empty the product fills it. Both the
+        // count and the price are stored in hundredths, so the product is scaled back by 100.
+        const typed = String(data.amount ?? '')
+          .replace(/[^0-9.-]/g, '')
+          .trim();
+        const qty = BigInt(String(data.quantity ?? '0')),
+          price = BigInt(String(data.unit_price ?? '0'));
+        if (!typed && qty > 0n && price > 0n) data.amount = maxAmount(roundDiv(qty * price, 100n));
+      }
       positive(data.amount, 'مبلغ اجرا / تادیه');
       // The party is an account of the book, adopted by name if it already has one.
       data.account_id = await partyAccount(sql, pid!, user.id, String(data.party_name), 'C');

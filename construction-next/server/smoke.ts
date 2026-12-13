@@ -1,5 +1,6 @@
 import type { Row, Sql } from './db';
 import { houseAccount, projectAccountOf } from './ledger';
+import { sarafiAccountOf } from './records';
 import { hashPassword, type Actor } from './guard';
 import { postMovements } from './records';
 
@@ -175,6 +176,8 @@ export async function fillSmokeOffice(
     const centre = await houseAccount(sql, pid, 'center');
     const site = await houseAccount(sql, pid, 'site');
     const office = await houseAccount(sql, pid, 'internal');
+    // The sarafi's own account in this project: the second income a bill can be paid from.
+    const house = await sarafiAccountOf(sql, actor, pid);
 
     // ── People ────────────────────────────────────────────────────────────────────────────────
     // A person is an account of the project — there is no personnel file any more — so a worker is
@@ -261,11 +264,17 @@ export async function fillSmokeOffice(
       for (let k = 0; k < rnd.int(8, 14); k++) {
         const amount = String(rnd.int(2, 90) * 10_000);
         const date = dayIn(rnd.int(1, length));
-        const account = rnd.next() < 0.75 ? site : office;
+        // A bill is paid from one of the two incomes: the project's own account or the sarafi's.
+        // `pay_side` follows the income (the site pays its own bills, the centre pays through the
+        // house), and the account the ledger is credited out of is the income's. Both are written here
+        // exactly as a save writes them, so a scenario that loads a year of bills also loads the two
+        // kinds of income the rebuilt office bills against.
+        const fromSarafi = rnd.next() < 0.3;
+        const account = fromSarafi ? house : rnd.next() < 0.75 ? site : office;
         const waiting = rnd.next() < 0.18;
         const [row] = await sql.query<Row>(
-          `INSERT INTO expenses(project_id,doc_no,entry_date,payer,description,account_id,category_id,amount,currency,approval_status,reviewed_by,reviewed_at,created_by,pay_side)
-           VALUES($1,$2,$3,'دفتر ساحه',$4,$5,$6,$7,'AFN',$8,$9,$10,$11,'site') RETURNING *`,
+          `INSERT INTO expenses(project_id,doc_no,entry_date,payer,description,account_id,category_id,amount,currency,approval_status,reviewed_by,reviewed_at,created_by,pay_side,income_side)
+           VALUES($1,$2,$3,'دفتر ساحه',$4,$5,$6,$7,'AFN',$8,$9,$10,$11,$12,$13) RETURNING *`,
           [
             pid,
             nextOf('expenses'),
@@ -278,6 +287,8 @@ export async function fillSmokeOffice(
             waiting ? null : actor,
             waiting ? null : date + 'T09:00:00Z',
             actor,
+            fromSarafi ? 'center' : 'site',
+            fromSarafi ? 'sarafi' : 'project',
           ],
         );
         documents += 1;

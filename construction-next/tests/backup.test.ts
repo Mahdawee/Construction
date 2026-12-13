@@ -45,10 +45,16 @@ test(
           (await db2.query("SELECT SUM(amount) AS total FROM receipts WHERE currency='AFN'"))[0].total,
           total,
         );
-        assert.deepEqual((await db2.query("SELECT name,encode(bytes,'hex') AS hex FROM files"))[0], {
-          name: 'فایل.pdf',
-          hex: '255044462d',
-        });
+        // The restored archive holds every file, not only the one this test wrote: the sample office
+        // brings its attendance photograph too. So the file is looked up by the id the test gave it.
+        assert.deepEqual(
+          (
+            await db2.query(
+              "SELECT name,encode(bytes,'hex') AS hex FROM files WHERE id='68913a66-3cdd-4b9a-80ee-8923adbb02db'",
+            )
+          )[0],
+          { name: 'فایل.pdf', hex: '255044462d' },
+        );
         assert.equal((await db2.query('SELECT 1 FROM sessions')).length, 0);
         await db2.exec("UPDATE schema_migrations SET checksum='damaged' WHERE name='001_core.sql'");
         await assert.rejects(migrate(db2), /Applied migration changed/);
