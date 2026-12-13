@@ -11,7 +11,7 @@ import {
   NotebookPen,
   Plus,
   Scale,
-  Truck,
+  Wallet,
   type LucideIcon,
 } from 'lucide-react';
 import { canWrite, type Role } from '../shared/catalog';
@@ -266,10 +266,10 @@ const doors: ReportDoor[] = [
     tone: 'teal',
   },
   {
-    to: '/reports?tab=fuel',
-    icon: Truck,
-    title: 'ops.reportMachinery',
-    body: 'dashboard.doorMachinery',
+    to: '/m/accounts',
+    icon: Wallet,
+    title: 'nav.accounts',
+    body: 'dashboard.doorAccounts',
     tone: 'purple',
   },
   {

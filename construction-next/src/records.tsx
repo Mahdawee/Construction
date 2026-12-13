@@ -687,9 +687,6 @@ function RecordView({
         )}
         {kind === 'contracts' && row.party_type === 'kahta' && (
           <>
-            <Link className="btn" to={`/m/settlements?contract=${row.id}`} onClick={onClose}>
-              {t('records.workAndPaid')}
-            </Link>
             <Link className="btn primary" to={`/reports?tab=ledger&contract=${row.id}`} onClick={onClose}>
               {t('records.statement')}
             </Link>
@@ -697,13 +694,28 @@ function RecordView({
         )}
         {kind === 'machinery' && (
           <>
-            <Link className="btn" to={`/m/logbook?machine=${row.id}`} onClick={onClose}>
-              {t('records.logbook')}
+            {/* A machine's two money pages are launched from the machine itself: its own statement,
+                and the wage/hire slip that pays it. */}
+            <Link className="btn" to={`/m/accounts/${row.account_id}`} onClick={onClose}>
+              {t('records.statement')}
             </Link>
-            <Link className="btn primary" to={`/reports?tab=fuel&machine=${row.id}`} onClick={onClose}>
-              {t('records.fuelReport')}
+            <Link
+              className="btn primary"
+              to={`/m/payroll?party=${row.account_id}&partyName=${encodeURIComponent(String(row.name))}&partyType=machine`}
+              onClick={onClose}
+            >
+              {t('nav.payroll')}
             </Link>
           </>
+        )}
+        {kind === 'employees' && (
+          <Link
+            className="btn primary"
+            to={`/m/payroll?party=${row.account_id}&partyName=${encodeURIComponent(String(row.name))}&partyType=employee`}
+            onClick={onClose}
+          >
+            {t('nav.payroll')}
+          </Link>
         )}
         {/* Almost every document leaves the office on paper: the view of every section prints, and
             the sections that are real documents (a receipt, an expense, a payslip) also carry the
@@ -919,8 +931,9 @@ function AccountDialog({
     expense: tt('مصرف'),
     advance: tt('پیش‌پرداخت'),
     revenue: tt('عاید تسلیم‌شده'),
-    exchange: tt('تبدیل ارز در صرافی'),
     payroll: tt('معاش'),
+    credit: tt('اجرا / جمع'),
+    opening: tt('بیلانس اولیه'),
   };
   return (
     <Dialog title={`${row.code} · ${row.name}`} hint={t('records.kahtaHint')} onClose={onClose} wide>
@@ -1202,8 +1215,8 @@ function SarafiDialog({
                         <Link className="btn compact" to={`/m/receipts?account=${a.id}`} onClick={onClose}>
                           {t('nav.receipts')}
                         </Link>
-                        <Link className="btn compact" to={`/m/exchange?sarafi=${row.id}`} onClick={onClose}>
-                          {t('nav.exchange')}
+                        <Link className="btn compact" to={`/m/accounts/${a.id}`} onClick={onClose}>
+                          {t('records.statement')}
                         </Link>
                       </div>
                     </td>
@@ -1303,6 +1316,10 @@ export function Records({
     editId = params.get('edit'),
     party = params.get('party'),
     partyName = params.get('partyName') ?? '',
+    // Which kind of party the link names — a worker's file opens a worker's wage, a machine's a hire.
+    partyType = ['employee', 'machine'].includes(params.get('partyType') ?? '')
+      ? params.get('partyType')
+      : '',
     // The list reads exactly what the header's picker says — one project, or every project the
     // reader may open. There is no second scope switch on the page that could disagree with it.
     everyone = !m?.scope && project === 'all',
@@ -1752,10 +1769,10 @@ export function Records({
                 {kind === 'expenses' ? t('records.dateAndCategory') : t('records.dateFilter')}
               </button>
             )}
-            {(kind === 'payroll' || kind === 'logbook') && (
+            {(kind === 'payroll' || kind === 'timesheets') && (
               <DatePicker
                 mode="month"
-                label={kind === 'payroll' ? t('records.payrollMonth') : t('records.logbookMonth')}
+                label={kind === 'payroll' ? t('records.payrollMonth') : t('nav.timesheets')}
                 value={month}
                 onChange={setMonth}
               />
@@ -1765,11 +1782,7 @@ export function Records({
                 <FileText size={16} /> {t('records.statement')}
               </Link>
             )}
-            {kind === 'logbook' && (
-              <Link className="btn" to="/reports?tab=fuel">
-                <FileText size={16} /> {t('records.fuelReport')}
-              </Link>
-            )}
+
             {(account || contract || machine) && (
               <Link className="btn" to={`/m/${kind}`}>
                 {t('records.clearLink')}
@@ -2003,7 +2016,8 @@ export function Records({
                                 `/m/payroll?new=1` +
                                 (row.account_id
                                   ? `&party=${row.account_id}&partyName=${encodeURIComponent(String(row.name ?? ''))}`
-                                  : `&partyName=${encodeURIComponent(String(row.name ?? ''))}`)
+                                  : `&partyName=${encodeURIComponent(String(row.name ?? ''))}`) +
+                                `&partyType=employee`
                               }
                             >
                               <Coins size={16} /> {tt('ثبت معاش')}
@@ -2068,6 +2082,7 @@ export function Records({
             // a month's wage from the employee file is one save and no retyping of a name the page
             // already knows.
             ...(party ? { party_account: party, party_name: partyName } : {}),
+            ...(partyType ? { party_type: partyType } : {}),
           }}
           onClose={close}
           onSaved={saved}
@@ -2189,8 +2204,9 @@ export function AccountStatement({ project }: { project: Scope }) {
     expense: tt('مصرف'),
     advance: tt('پیش‌پرداخت'),
     revenue: tt('عاید تسلیم‌شده'),
-    exchange: tt('تبدیل ارز در صرافی'),
     payroll: tt('معاش'),
+    credit: tt('اجرا / جمع'),
+    opening: tt('بیلانس اولیه'),
   };
   const kindsOf = (row: Row) => {
     const own = accountKinds.find(([k]) => k === row.kind);

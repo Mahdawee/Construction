@@ -9,15 +9,13 @@ import {
   FileText,
   NotebookPen,
   Printer,
-  Truck,
 } from 'lucide-react';
-import { accountKinds, currencies, fieldFor, modules } from '../shared/catalog';
+import { accountKinds, currencies, modules } from '../shared/catalog';
 import { formatFixed } from '../shared/values';
 import { message, query, scopeValue, useRemote, type Row, type Scope, type Session } from './api';
 import type { FlowTotal } from '../shared/finance';
 import { type Overview } from './dashboard';
 import { useI18n } from './i18n';
-import { DatePicker } from './datepicker';
 import { financeLines, financeReader } from '../shared/finance';
 import { DocumentHeading, Signatures } from './records';
 import { fileSize, useDownload } from './download';
@@ -32,7 +30,6 @@ import {
   PageTitle,
   Select,
   dateNode,
-  monthNode,
   Dates,
 } from './ui';
 
@@ -328,7 +325,8 @@ function CashBook({ data }: { data: Row }) {
     expense: t('nav.expenses'),
     advance: t('nav.advances'),
     revenue: t('nav.revenue'),
-    exchange: t('nav.exchange'),
+    credit: t('nav.credits'),
+    opening: t('ops.openingRow'),
   };
   return (
     <div className="report-tables">
@@ -409,73 +407,6 @@ function CashBook({ data }: { data: Row }) {
         </table>
       </div>
       <Signatures names={[t('sign.accountant'), t('sign.manager')]} />
-    </div>
-  );
-}
-function Fuel({ data }: { data: Row }) {
-  const { t, tt } = useI18n();
-  const row = data.totals;
-  return (
-    <div className="report-tables">
-      <h3>
-        {data.detail.name} · <bdi>{data.detail.serial_no}</bdi>
-      </h3>
-      <div className="ministats">
-        {[
-          ['trips', t('ops.trips'), row.trips],
-          // The days the machine worked and the days it stood idle come from its logbook: a day with
-          // a trip is a worked day, and every other day of the window is an idle one.
-          ['worked', t('ops.workedDays'), row.worked_days ?? 0],
-          ['idle', t('ops.idleDays'), row.idle_days ?? 0],
-          ['added', t('ops.fuelAdded'), formatFixed(row.added, 2, true)],
-          ['used', t('ops.fuelUsed'), formatFixed(row.used, 2, true)],
-          ['balance', t('ops.fuelBalance'), formatFixed(BigInt(row.added) - BigInt(row.used), 2, true)],
-          [
-            'per-day',
-            t('ops.usedPerDay'),
-            row.used_per_day == null ? '—' : formatFixed(row.used_per_day, 2, true),
-          ],
-          ['hours', t('ops.workHours'), formatFixed(row.hours, 2, true)],
-          ['distance', t('ops.km'), formatFixed(row.distance, 2, true)],
-        ].map(([key, t, v]) => (
-          <div key={key}>
-            <small>{t}</small>
-            <strong className="number">{v}</strong>
-          </div>
-        ))}
-      </div>
-      <div className="table-scroll">
-        <table>
-          <thead>
-            <tr>
-              {/* The headings are read from each column's own field, not from a hand-kept list beside
-                  it: the list had six entries for five columns (the machine column is dropped, and
-                  `driver` is not in the record's columns at all), so «ساعت کار» sat over the driver's
-                  names and the last heading was missing — every column after the first was labelled
-                  with its neighbour's title. */}
-              {modules.logbook.columns
-                .filter((k) => k !== 'machine_id')
-                .map((k) => (
-                  <th key={k}>{tt(fieldFor(modules.logbook, k).label)}</th>
-                ))}
-            </tr>
-          </thead>
-          <tbody>
-            {data.rows.map((r: Row) => (
-              <tr key={r.id}>
-                {modules.logbook.columns
-                  .filter((k) => k !== 'machine_id')
-                  .map((k) => (
-                    <td key={k}>
-                      <Cell module={modules.logbook} name={k} row={r} />
-                    </td>
-                  ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <Signatures names={[t('sign.issuer'), t('sign.machinery'), t('sign.manager')]} />
     </div>
   );
 }
@@ -590,12 +521,10 @@ export function Reports({ project, session }: { project: Scope; session: Session
   const download = useDownload();
   const [saved_file, setSavedFile] = useState<{ name: string; bytes: number } | null>(null);
   const [fileError, setFileError] = useState('');
-  const tab = ['ledger', 'fuel', 'cashbook'].includes(params.get('tab') ?? '')
-    ? params.get('tab')!
-    : 'finance';
+  // The currency desk and the machine logbook are retired, so the report no longer offers their tabs:
+  // what is left is the project's own sheet, the day book and a contract's statement.
+  const tab = ['ledger', 'cashbook'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'finance';
   const [contract, setContract] = useState(params.get('contract') ?? ''),
-    [machine, setMachine] = useState(params.get('machine') ?? ''),
-    [month, setMonth] = useState(''),
     [from, setFrom] = useState(''),
     [to, setTo] = useState(''),
     [cashAccount, setCashAccount] = useState(''),
@@ -605,7 +534,6 @@ export function Reports({ project, session }: { project: Scope; session: Session
   // report that appeared was the previous subject's until the reader picked again. A contract and a
   // machine also belong to one project, so changing the header's picker has to drop them.
   useEffect(() => setContract(''), [tab, project]);
-  useEffect(() => setMachine(''), [tab, project]);
   // The report follows the header's picker. With one project it is that project's sheet; with
   // «همهٔ پروژه‌ها» it is the whole company — every figure summed and the paper naming the scope
   // instead of one site — so the report a reader opens is never a single project's numbers under a
@@ -614,8 +542,6 @@ export function Reports({ project, session }: { project: Scope; session: Session
   const filters = {
     project: scopeValue(project),
     contract: tab === 'ledger' ? contract : null,
-    machine: tab === 'fuel' ? machine : null,
-    month: tab === 'finance' ? null : month,
     from: tab === 'finance' || tab === 'cashbook' ? from : null,
     to: tab === 'finance' || tab === 'cashbook' ? to : null,
     account: tab === 'cashbook' && cashAccount ? cashAccount : null,
@@ -635,9 +561,7 @@ export function Reports({ project, session }: { project: Scope; session: Session
     path = `/api/reports/${tab}`;
   // A contract statement and a machine's logbook are one contract's and one machine's: they need a
   // single project, and in the merged view the picker above the sheet asks for one.
-  const ready =
-    (merged || !!project) &&
-    (tab === 'finance' || tab === 'cashbook' || (tab === 'ledger' ? !!contract : !!machine));
+  const ready = (merged || !!project) && (tab === 'finance' || tab === 'cashbook' || !!contract);
   const r = useRemote<Row>(ready ? path + qs : null);
   const current = session.projects.find((p) => p.id === project);
   const title =
@@ -718,9 +642,6 @@ export function Reports({ project, session }: { project: Scope; session: Session
               <button className={tab === 'ledger' ? 'on' : ''} onClick={() => setParams({ tab: 'ledger' })}>
                 <BookOpenCheck size={17} /> {t('ops.ledgerTab')}
               </button>
-              <button className={tab === 'fuel' ? 'on' : ''} onClick={() => setParams({ tab: 'fuel' })}>
-                <Truck size={17} /> {t('ops.machineryTab')}
-              </button>
             </div>
             <div className="report-controls">
               {tab === 'cashbook' ? (
@@ -761,17 +682,11 @@ export function Reports({ project, session }: { project: Scope; session: Session
                   {/* Both kinds of contract have a statement: the contractor's book of work and
                       payments, and the buyer's contract, whose money is the project's receipts. */}
                   <Lookup
-                    target={tab === 'ledger' ? 'contracts' : 'machinery'}
+                    target="contracts"
                     project={typeof project === 'number' ? project : null}
-                    label={tab === 'ledger' ? t('ops.contract') : t('ops.machine')}
-                    value={tab === 'ledger' ? contract : machine}
-                    onChange={tab === 'ledger' ? setContract : setMachine}
-                  />
-                  <DatePicker
-                    mode="month"
-                    label={t('ops.optionalMonth')}
-                    value={month}
-                    onChange={setMonth}
+                    label={t('ops.contract')}
+                    value={contract}
+                    onChange={setContract}
                   />
                 </>
               )}
@@ -798,16 +713,9 @@ export function Reports({ project, session }: { project: Scope; session: Session
                     {t('ops.sarafiParty')} {current.sarafi}
                   </p>
                 )}
-                {(tab === 'finance' || tab === 'cashbook' ? from || to : month) && (
+                {(from || to) && (
                   <p className="help">
-                    <CalendarDays size={15} /> {t('ops.range')}{' '}
-                    {tab !== 'finance' && tab !== 'cashbook' && month ? (
-                      monthNode(month)
-                    ) : (
-                      <>
-                        {dateNode(from)} — {dateNode(to)}
-                      </>
-                    )}
+                    <CalendarDays size={15} /> {t('ops.range')} {dateNode(from)} — {dateNode(to)}
                   </p>
                 )}
                 {r.data.truncated && <p className="help">{t('ops.rowsLimit')}</p>}
@@ -815,10 +723,8 @@ export function Reports({ project, session }: { project: Scope; session: Session
                   <Finance data={r.data as Overview} />
                 ) : tab === 'ledger' ? (
                   <Ledger data={r.data} />
-                ) : tab === 'cashbook' ? (
-                  <CashBook data={r.data} />
                 ) : (
-                  <Fuel data={r.data} />
+                  <CashBook data={r.data} />
                 )}
               </article>
             )

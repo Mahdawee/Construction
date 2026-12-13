@@ -2,17 +2,16 @@ import {
   BookOpen,
   Building2,
   ChartNoAxesCombined,
+  CalendarCheck,
   ClipboardCheck,
   ClipboardList,
   Coins,
-  Construction,
   FileText,
   FolderKanban,
   History,
   Landmark,
   LayoutGrid,
   Receipt,
-  Repeat,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
@@ -102,17 +101,13 @@ export const pages: Page[] = [
   page('/cashbook', 'everyone', 'work'),
   page('/m/receipts', 'books', 'money', 'receipts'),
   page('/m/expenses', 'books', 'money', 'expenses'),
-  page('/m/advances', 'books', 'money', 'advances'),
-  page('/m/settlements', 'books', 'money', 'settlements'),
+  // «اجراأت و جمع»: what a supplier or a party has done on credit, and the money paid against it.
+  page('/m/credits', 'books', 'money', 'credits'),
   page('/m/revenue', 'books', 'money', 'revenue'),
-  // «تبدیل ارز با صرافی» and the machine logbook are the head office's two desks in this group: the
-  // office converts the money it holds and keeps the machines' own day book. A project manager was
-  // shown both, and the office asked for a rail that stops there — his book is «حساب‌ها», not the
-  // currency desk. They are the super admin's pages, in the same rail, unmoved for him.
-  page('/m/exchange', 'admin', 'money', 'exchange'),
   page('/m/machinery', 'books', 'site', 'machinery'),
-  page('/m/logbook', 'admin', 'site', 'logbook'),
   page('/m/contracts', 'books', 'site', 'contracts'),
+  // «حاضری و کارکرد»: the scanned attendance sheet that a wage and a hire are counted from.
+  page('/m/timesheets', 'books', 'people', 'timesheets'),
   // The accounts book is a reading of the money the office holds with each party, so it belongs to
   // the books: a chairman who may read a receipt may read the balance it landed in, and print it.
   page('/m/accounts', 'books', 'people', 'accounts'),
@@ -237,13 +232,11 @@ const icons: Record<string, LucideIcon> = {
   '/cashbook': BookOpen,
   '/m/receipts': Wallet,
   '/m/expenses': Receipt,
-  '/m/advances': Coins,
-  '/m/settlements': ClipboardCheck,
+  '/m/credits': ClipboardCheck,
   '/m/revenue': Coins,
-  '/m/exchange': Repeat,
   '/m/machinery': Truck,
-  '/m/logbook': Construction,
   '/m/contracts': ClipboardCheck,
+  '/m/timesheets': CalendarCheck,
   '/m/accounts': Wallet,
   '/m/employees': UserRound,
   '/m/payroll': FileText,
@@ -265,13 +258,11 @@ export const titles: Record<string, Key> = {
   '/cashbook': 'nav.cashbook',
   '/m/receipts': 'nav.receipts',
   '/m/expenses': 'nav.expenses',
-  '/m/advances': 'nav.advances',
-  '/m/settlements': 'nav.settlements',
+  '/m/credits': 'nav.credits',
   '/m/revenue': 'nav.revenue',
-  '/m/exchange': 'nav.exchange',
   '/m/machinery': 'nav.machinery',
-  '/m/logbook': 'nav.logbook',
   '/m/contracts': 'nav.contracts',
+  '/m/timesheets': 'nav.timesheets',
 
   '/m/accounts': 'nav.accounts',
   '/m/employees': 'nav.employees',
@@ -317,9 +308,10 @@ export const registerPages: NavItem[] = [
   // details the office keeps about them, and the wage typed where the person is.
   ['/m/employees', 'nav.employees', 'nav.employees', UserRound],
   ['/m/machinery', 'nav.machinery', 'nav.machinery', Truck],
-  ['/m/advances', 'nav.advances', 'nav.advances', Coins],
   ['/m/contracts', 'nav.contracts', 'nav.contracts', ClipboardCheck],
   ['/m/payroll', 'nav.payroll', 'nav.payroll', FileText],
+  ['/m/timesheets', 'nav.timesheets', 'nav.timesheets', CalendarCheck],
+  ['/m/credits', 'nav.credits', 'nav.credits', ClipboardCheck],
 ];
 
 const _entry = (url: string, key: string, Icon: LucideIcon): NavItem => [
@@ -380,10 +372,10 @@ function managerRail(): NavGroup[] {
       entries: [_entry('/reports', 'reports', ChartNoAxesCombined)],
     },
     {
-      id: 'settlements',
-      label: 'nav.settlements',
+      id: 'credits',
+      label: 'nav.credits',
       icon: ClipboardCheck,
-      entries: [_entry('/m/settlements', 'settlements', ClipboardCheck)],
+      entries: [_entry('/m/credits', 'credits', ClipboardCheck)],
     },
     { id: 'revenue', label: 'nav.revenue', icon: Coins, entries: [_entry('/m/revenue', 'revenue', Coins)] },
   ];

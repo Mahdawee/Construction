@@ -72,7 +72,7 @@ test('the project manager has the seven things he asked for, first, in his own o
   // the six single pages. That is his own order; the rest of his project follows them.
   assert.deepEqual(
     rail.slice(0, 8).map((g) => g.id),
-    ['home', 'register', 'receipts', 'expenses', 'cashbook', 'reports', 'settlements', 'revenue'],
+    ['home', 'register', 'receipts', 'expenses', 'cashbook', 'reports', 'credits', 'revenue'],
   );
   // The register folder holds the sections that have a page today, and «حساب‌ها» leads them: it is
   // where every party those sections make becomes a balance; «کارمندان» sits beside it because the
@@ -81,7 +81,15 @@ test('the project manager has the seven things he asked for, first, in his own o
   // than pointed at a guess. «صرافی» left the folder: the currency houses are the head office's.
   assert.deepEqual(
     rail[1]!.entries.map(([url]) => url),
-    ['/m/accounts', '/m/employees', '/m/machinery', '/m/advances', '/m/contracts', '/m/payroll'],
+    [
+      '/m/accounts',
+      '/m/employees',
+      '/m/machinery',
+      '/m/contracts',
+      '/m/payroll',
+      '/m/timesheets',
+      '/m/credits',
+    ],
   );
   // A rail that opens quiet: only «ثبت» and the four areas below the seven are folders, and a
   // single page is never a folder of one. What is left is a menu that reads at a glance instead of
@@ -103,9 +111,9 @@ test('a project manager runs the whole project, and only the installation is not
   for (const url of [
     '/m/receipts',
     '/m/expenses',
-    '/m/advances',
-    '/m/settlements',
     '/m/revenue',
+    '/m/credits',
+    '/m/timesheets',
     '/m/contracts',
     '/m/machinery',
     '/m/accounts',
@@ -129,6 +137,8 @@ test('a project manager runs the whole project, and only the installation is not
     '/m/sarafi',
     '/m/exchange',
     '/m/logbook',
+    '/m/advances',
+    '/m/settlements',
   ])
     assert.equal(canOpen(url, 'project_manager'), false, `${url} is the office's, not a site's`);
   // And the rail agrees: no line he may not open, and no folder left empty by the four that went.
@@ -148,9 +158,9 @@ test('«ناظر» reads the money and the lists, and gets no page that writes',
     '/reports',
     '/m/receipts',
     '/m/expenses',
-    '/m/advances',
-    '/m/settlements',
     '/m/revenue',
+    '/m/credits',
+    '/m/timesheets',
     '/m/contracts',
     '/m/machinery',
     // The accounts book is money: the chairman reads a party's balance, its movements and its
@@ -173,6 +183,8 @@ test('«ناظر» reads the money and the lists, and gets no page that writes',
     '/m/sarafi',
     '/m/exchange',
     '/m/logbook',
+    '/m/advances',
+    '/m/settlements',
     '/users',
     '/audit',
     // An address under a page he *may* read is still only what that page says: a statement of one
