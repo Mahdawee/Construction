@@ -7,6 +7,7 @@ import type { HTTPMethods } from 'fastify';
 import { buildApp } from '../server/app';
 import { openDb, migrate, type Row } from '../server/db';
 import { initialize } from '../server/seed';
+import { modules } from '../shared/catalog';
 import { financeReader } from '../shared/finance';
 import { defaultPageSize, pageSizeOf, pageSizes } from '../shared/values';
 import { activeFixture } from './fixtures-license';
@@ -520,15 +521,17 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(monthlyMarked.machines[0].units, 1, 'a monthly hire is a month');
       assert.equal(monthlyMarked.machines[0].basis, 'calendar');
       // The same machine hired by the day is billed on the days of its window, not on a month's rent.
-      const dailyMachine = await patch('machinery', machine, {
-        rental_type: 'daily',
-        daily_rate: '10',
-      });
+      // A machine hired by the day is still a daily line on a contract — the contract page asks for the
+      // days of its window and prices them at the machine's daily rate. The machine's *card* keeps the
+      // monthly hire the office agreed (that is what the wage form reads); the daily figure a contract
+      // line uses is its own, seeded with the monthly hire divided over the days of a month.
+      const dailyMachine = await patch('machinery', machine, { rental_type: 'daily' });
       const daily = await post('contracts', { ...draft, title: 'کرایهٔ روزمزد' }, admin, p1, {
         machines: [{ machine_id: machine.id, start_date: '2026-11-01', end_date: '2026-11-30' }],
       });
       assert.equal(daily.machines[0].units, 30, 'thirty days of calendar');
-      assert.equal(daily.machines[0].total, '30000');
+      // 37.50 d 30 days of a 30-day month: the daily rate is the month's hire over the month's days.
+      assert.equal(daily.machines[0].total, '3750');
       assert.equal(daily.machines[0].basis, 'calendar');
       // The version moved with the patch above, so the next save names the row it now holds.
       await patch('machinery', dailyMachine, {
@@ -698,56 +701,74 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
     });
 
     await t.test('a wage is a document of the account, and its money moves both ways', async () => {
-      // The personnel file, the attendance grid and the leaves are gone: a worker is an account of
-      // the project, and what is paid to them is a wage slip that posts into that account. This is
-      // the whole chain — the slip, its arithmetic, its two ledger rows, and the correction of it.
+      // The wage form asks two questions: which worker (picked from «کارمندان»), and how many days he
+      // was present. The wage itself is the monthly wage recorded on his file — never typed twice — and
+      // the month's own length divides it. This is the whole chain: the file, the slip, its arithmetic,
+      // its two ledger rows, and the correction of it.
       const month = '2026-10';
+      const worker = await post('employees', {
+        name: 'فرید آزمون',
+        position: 'کارگر',
+        hire_date: '2026-01-05',
+        salary: '3100000',
+        status: 'active',
+      });
       const slip = await post('payroll', {
         party_type: 'employee',
-        party_name: 'فرید آزمون',
+        party_id: worker.id,
         pay_month: month,
-        basis: 'daily',
-        rate: '120000',
         days: '25',
       });
-      // A worker who had no account is given one by the slip itself: `S…`, named after them.
-      assert.ok(slip.party_account, 'the slip opened the party its account');
+      // The slip settles into the account the worker's own file opened.
+      assert.equal(slip.party_account, worker.account_id, 'the wage lands on the worker account');
       const account = await json(
         'GET',
-        `/api/accounts/ledger?project=${p1}&account=${slip.party_account}`,
+        `/api/accounts/ledger?project=${p1}&account=${worker.account_id}`,
         200,
         clerk,
       );
       assert.equal(account.detail.kind, 'S');
       assert.equal(account.detail.name, 'فرید آزمون');
-      // The wage: 120,000 a day for twenty-five days. Money is answered in the hundredths it is
-      // stored in, like every other figure on a document.
-      assert.equal(slip.gross, '300000000');
-      assert.equal(slip.net, '300000000');
+      // The wage: 3,100,000 a month for 25 of October's 31 days — 3,100,000 × 25 ÷ 31 = 2,500,000.
+      assert.equal(slip.wage, '310000000', 'the agreed monthly wage, as the file holds it');
+      assert.equal(slip.month_days, 31);
+      assert.equal(slip.gross, '250000000');
+      assert.equal(slip.net, '250000000');
       // Two rows: the party's account is debited, the project's own account pays.
       const wageRows = account.rows.filter((r: Row) => r.source === 'payroll');
       assert.equal(wageRows.length, 1);
-      assert.equal(wageRows[0].debit, '300000000');
+      assert.equal(wageRows[0].debit, '250000000');
       assert.equal(wageRows[0].entry_date, '2026-10-31', 'a wage is dated the last day of its month');
       // The project's own account carries the credit, so the book balances.
-      const project = (await json('GET', `/api/lookup/accounts?project=${p1}`, 200, admin)).find(
-        (a: Row) => a.kind === 'P' && a.code === 'PR',
+      const own = await json(
+        'GET',
+        `/api/accounts/ledger?project=${p1}&account=${(await json('GET', `/api/lookup/accounts?project=${p1}`, 200, admin)).find((a: Row) => a.kind === 'P' && a.code === 'PR').id}`,
+        200,
+        admin,
       );
-      const own = await json('GET', `/api/accounts/ledger?project=${p1}&account=${project.id}`, 200, admin);
       const paid = own.rows.find((r: Row) => r.source === 'payroll' && r.source_id === slip.id);
-      assert.equal(paid.credit, '300000000');
+      assert.equal(paid.credit, '250000000');
 
-      // A machine is paid in days *and* hours, at an hourly rate: 180 hours at 90 a hour.
+      // A machine is paid by the hours it ran: its month's hire over the standard 252 hours.
+      const machine = await post('machinery', {
+        name: 'لودر آزمون',
+        machine_type: 'لودر',
+        serial_no: 'TST-WAGE-1',
+        ownership: 'rented',
+        rental_type: 'monthly',
+        monthly_rate: '120000',
+        status: 'active',
+      });
       const machineWage = await post('payroll', {
         party_type: 'machine',
-        party_name: 'لودر آزمون',
+        party_id: machine.id,
         pay_month: month,
-        basis: 'hourly',
-        rate: '9000',
-        days: '22',
         hours: '180',
       });
-      assert.equal(machineWage.gross, '162000000');
+      // 120,000 ÷ 252 × 180 = 85,714.29 — the office's own reckoning of an hour, to the hundredth.
+      assert.equal(machineWage.gross, '8571429');
+      assert.equal(machineWage.standard_hours, '252');
+      assert.equal(machineWage.party_account, machine.account_id);
       assert.equal(
         (await json('GET', `/api/lookup/accounts?project=${p1}`, 200, admin)).some(
           (a: Row) => a.id === machineWage.party_account && a.kind === 'M',
@@ -755,67 +776,45 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         true,
         "a machine's wage lands in a machine account",
       );
+      // The five adjustment boxes are gone with the form that offered them: what is paid is the month,
+      // and the slip carries no figures to deduct from it.
+      assert.equal(machineWage.deductions, '0');
+      assert.equal(machineWage.tax, '0');
+      assert.equal(machineWage.additions, '0');
+      assert.equal(machineWage.topup, '0');
+      assert.equal(machineWage.base, '0');
 
-      // A fixed wage ignores days and hours: the base figure is the wage.
-      const fixed = await post('payroll', {
-        party_type: 'employee',
-        party_name: 'کارمند ثابت',
-        pay_month: month,
-        basis: 'fixed',
-        base: '4500',
-        days: '0',
+      // The wage is read from the file, never typed on the slip: a worker with no wage cannot be paid.
+      const unpaid = await post('employees', {
+        name: 'کارمند بی‌معاش',
+        position: 'کارگر',
+        hire_date: '2026-02-01',
+        status: 'active',
       });
-      assert.equal(fixed.gross, '450000');
-      // Deductions, tax, additions and the top-up are all applied, in that order of sign.
-      const adjusted = await patch('payroll', fixed, {
-        deductions: '500',
-        tax: '250',
-        additions: '100',
-        topup: '50',
+      await json('POST', `/api/data/payroll?project=${p1}`, 400, clerk, {
+        data: { party_type: 'employee', party_id: unpaid.id, pay_month: month, days: '10' },
       });
-      assert.equal(adjusted.net, '390000');
-      // A net that would go negative is refused: a wage is money owed, not a debt.
-      const overdraw = await send('PATCH', `/api/data/payroll/${fixed.id}?project=${p1}`, clerk, {
-        version: adjusted.version,
-        data: { deductions: '999999' },
-      });
-      assert.equal(overdraw.statusCode, 400, overdraw.body.slice(0, 300));
       // Days worked beyond the month's own days are refused, with a sentence.
       await json('POST', `/api/data/payroll?project=${p1}`, 400, clerk, {
-        data: {
-          party_type: 'employee',
-          party_name: 'کارمند روزهای زیاد',
-          pay_month: month,
-          basis: 'daily',
-          rate: '10',
-          days: '45',
-        },
+        data: { party_type: 'employee', party_id: worker.id, pay_month: '2026-09', days: '45' },
       });
-      // …and so is a basis that is not one the office offers.
+      // A party must be picked from the file: a typed name or a bare account is not a wage.
       await json('POST', `/api/data/payroll?project=${p1}`, 400, clerk, {
-        data: {
-          party_type: 'employee',
-          party_name: 'کارمند اساس نامعتبر',
-          pay_month: month,
-          basis: 'weekly',
-          rate: '10',
-        },
+        data: { party_type: 'employee', party_name: 'کسی که در فایل نیست', pay_month: month, days: '1' },
       });
-      // Saving the same party for the same month again is the same slip, not a second one: the
-      // account is found by name, and the unique key holds the month.
+      await json('POST', `/api/data/payroll?project=${p1}`, 400, clerk, {
+        data: { party_type: 'employee', party_id: 999999, pay_month: month, days: '1' },
+      });
+      // An edit of the days re-reckons the money from the same wage.
+      const halved = await patch('payroll', slip, { days: '10' });
+      assert.equal(halved.gross, '100000000', 'ten of thirty-one days is a third of the wage');
+      // The same worker, the same month, is the same slip: the unique key holds the month.
       await json('POST', `/api/data/payroll?project=${p1}`, 409, clerk, {
-        data: {
-          party_type: 'employee',
-          party_name: 'فرید آزمون',
-          pay_month: month,
-          basis: 'daily',
-          rate: '1000',
-          days: '1',
-        },
+        data: { party_type: 'employee', party_id: worker.id, pay_month: month, days: '1' },
       });
       // The slip is the manager's to write and the supervisor's to read.
       await json('POST', `/api/data/payroll?project=${p1}`, 403, viewer, {
-        data: { party_type: 'employee', party_name: 'کارمند ناظر', pay_month: month, rate: '1' },
+        data: { party_type: 'employee', party_id: worker.id, pay_month: month, days: '1' },
       });
       assert.ok((await list('payroll', viewer, p1, `&month=${month}`)).rows.length > 0);
 
@@ -930,8 +929,12 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         clerk,
       );
       assert.deepEqual(foreign, []);
-      // The old personnel picker is gone with its section: there is no `/api/lookup/employees`.
-      await json('GET', `/api/lookup/employees?project=${p1}&q=${term}`, 404, clerk);
+      // The wage form picks the worker from «کارمندان», so that list is a picker — and it names the
+      // row by the person's name and post, not by a bare name two men could share.
+      const staff = await json('GET', `/api/lookup/employees?project=${p1}`, 200, clerk);
+      assert.ok(Array.isArray(staff));
+      // A section that is not a picker on any form is still refused.
+      await json('GET', `/api/lookup/projects?project=${p1}&q=${term}`, 404, clerk);
     });
 
     await t.test('a page size above the cap is refused, and a month view needs its month', async () => {
@@ -1231,16 +1234,13 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
     });
 
     await t.test('an office month is the days its calendar says, and a wage is dated by them', async () => {
-      // The company's calendar decides which days a stored month key covers. It used to be checked
-      // through the attendance grid, which is gone; it is checked now through the two things that
-      // still read a month — the wage's day limit and the day a wage is posted on.
-      const machine = await post('machinery', {
-        name: 'لودر آزمون ماه',
-        machine_type: 'لودر',
-        serial_no: 'TST-JAL-1',
-        ownership: 'owned',
-        rental_type: 'daily',
-        daily_rate: '1200',
+      // The company's calendar decides which days a stored month key covers, and the wage form reads it
+      // twice: the days it lets a reader claim, and the day the slip is posted on.
+      const worker = await post('employees', {
+        name: 'کارمند آزمون ماه',
+        position: 'کارگر',
+        hire_date: '2026-01-10',
+        salary: '3100000',
         status: 'active',
       });
       const company = await json('GET', `/api/data/company`, 200, admin);
@@ -1254,36 +1254,28 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         // «قوس ۱۴۰۵» is 30 days (22 Nov – 21 Dec). Thirty days of work are accepted, thirty-one are
         // not: the month is not the 31 days of December the key sits in.
         const slip = await post('payroll', {
-          party_type: 'machine',
-          party_name: 'لودر آزمون ماه',
+          party_type: 'employee',
+          party_id: worker.id,
           pay_month: '2026-11',
-          basis: 'daily',
-          rate: '1200',
           days: '30',
         });
-        // Days are a count to the hundredth, stored like every other decimal figure: thirty days
-        // is `3000` in the column, and the wage is thirty times the daily rate.
+        // Days are a count to the hundredth, stored like every other decimal figure: thirty days is
+        // `3000` in the column, and the whole month's wage is paid for all thirty of them.
         assert.equal(slip.days, '3000');
+        assert.equal(slip.month_days, 30);
+        assert.equal(slip.gross, '310000000', 'every day of the month is the whole wage');
         await json('POST', `/api/data/payroll?project=${p1}`, 400, admin, {
-          data: {
-            party_type: 'machine',
-            party_name: 'لودر آزمون ماه',
-            pay_month: '2026-11',
-            basis: 'daily',
-            rate: '1200',
-            days: '31',
-          },
+          data: { party_type: 'employee', party_id: worker.id, pay_month: '2026-12', days: '31' },
         });
         // The wage is dated the last day of the *office* month, not of the Gregorian key: 21 Dec.
         const statement = await json(
           'GET',
-          `/api/accounts/ledger?project=${p1}&account=${slip.party_account}`,
+          `/api/accounts/ledger?project=${p1}&account=${worker.account_id}`,
           200,
           admin,
         );
         const posted = statement.rows.find((r: Row) => r.source === 'payroll');
         assert.equal(posted.entry_date, '2026-12-21', '«قوس» ends on 21 December');
-        assert.equal(slip.gross, ((BigInt(machine.daily_rate ?? '0') * 30n) / 1n).toString());
       } finally {
         // The rest of the suite reads Gregorian months; put the office back the way it was.
         const after = await json('GET', `/api/data/company`, 200, admin);
@@ -1676,22 +1668,25 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       'a worker is a file beside an account, and the wage is recorded from that file',
       async () => {
         // «کارمندان» is the personnel form of the same parties the accounts book balances: the post,
-        // the kind of employment, the hire date and the monthly wage. Saving it opens — or adopts — the
-        // person's `S…` account, and the same page records the month's wage without a second trip.
+        // the hire date and the monthly wage. Saving it opens — or adopts — the person's `S…` account,
+        // and the wage page records the month's wage from this file without retyping anything.
         const worker = await post('employees', {
           name: 'کارمند آزمون پرونده',
           father_name: 'محمد',
           position: 'بنا',
-          department: 'ساحه',
           identity_no: '1400-1234-5678',
-          employment: 'daily_wage',
           hire_date: '2026-03-01',
           salary: '18500',
           phone: '0777000111',
         });
         assert.equal(worker.name, 'کارمند آزمون پرونده');
-        assert.equal(worker.employment, 'daily_wage');
         assert.equal(worker.status, 'active');
+        // «بخش», «نوع استخدام» and «اجرت روزانه» are gone from the form: the office does not file a
+        // worker by department, and his wage is the one monthly figure the slip pays. The row keeps the
+        // columns (a file saved before this still reads them) and the form writes none of them.
+        const fields = modules.employees.fields.map((f) => f.key);
+        for (const gone of ['department', 'employment', 'daily_wage'])
+          assert.equal(fields.includes(gone), false, `the worker form no longer asks ${gone}`);
         // A money column is stored in the hundredths every amount uses: 18,500.00 is `1850000`.
         assert.equal(worker.salary, '1850000');
         // The account was made with the save, in the personnel series, and the file owns it.
@@ -1715,18 +1710,16 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           data: { name: 'بی‌تاریخ', hire_date: '2026-02-30' },
         });
         // The wage recorded from the person's own page lands in that same account: the form arrives with
-        // the party named, and the slip posts to it — one party, one balance.
+        // the worker's file picked, and the slip posts to the account that file opened — one party, one
+        // balance. The money is the wage above, for the share of October he was present.
         const wage = await post('payroll', {
           party_type: 'employee',
-          party_account: worker.account_id,
-          party_name: 'کارمند آزمون پرونده',
+          party_id: worker.id,
           pay_month: '2026-10',
-          basis: 'daily',
-          rate: '18500',
           days: '20',
         });
         assert.equal(wage.party_account, worker.account_id);
-        assert.equal(wage.net, '37000000');
+        assert.equal(wage.net, '1193548', '18,500 × 20 ÷ 31 days');
         const card = await json(
           'GET',
           `/api/accounts/ledger?project=${p1}&account=${worker.account_id}`,
@@ -1734,7 +1727,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           admin,
         );
         assert.ok(
-          card.rows.some((r: Row) => r.source === 'payroll' && r.debit === '37000000'),
+          card.rows.some((r: Row) => r.source === 'payroll' && r.debit === wage.gross),
           "the wage is a movement of the worker's own account",
         );
         // The supervisor reads the file and writes nothing in it.
@@ -1936,24 +1929,28 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
     await t.test(
       'a wage is recalculated from its own figures, and an edit of the days moves the money',
       async () => {
-        // The wage used to be rebuilt from the attendance grid, and the upsert kept an old day count
-        // so a day marked absent after the run never reached the money. There is no grid now: the
-        // slip carries its own days and hours, and the arithmetic is redone on every save — which is
-        // the same promise, made where the figures actually live.
+        // The slip's two figures are the party's agreed wage and the days he was present, and the
+        // arithmetic is redone on every save — so a day corrected after the save reaches the money,
+        // the ledger row and the account card in one go.
         const month = '2027-03';
+        const worker = await post('employees', {
+          name: 'کارمند معاش آزمون',
+          position: 'کارگر',
+          hire_date: '2026-06-01',
+          salary: '9300000',
+          status: 'active',
+        });
         const slip = await post('payroll', {
           party_type: 'employee',
-          party_name: 'کارمند معاش آزمون',
+          party_id: worker.id,
           pay_month: month,
-          basis: 'daily',
-          rate: '31000',
           days: '31',
         });
-        assert.equal(slip.gross, '96100000');
-        // A day less: the wage follows the figure that was typed, not the one it was saved with.
+        assert.equal(slip.gross, '930000000', 'all 31 days of March is the whole wage');
+        // A day less: the wage follows the days typed, not the ones it was saved with.
         const fewer = await patch('payroll', slip, { days: '30' });
-        assert.equal(fewer.gross, '93000000');
-        assert.equal(fewer.net, '93000000');
+        assert.equal(fewer.gross, '900000000', '30 of 31 days');
+        assert.equal(fewer.net, fewer.gross);
         // The ledger row follows the edit: the party's account is debited the new wage, once.
         const account = await json(
           'GET',
@@ -1963,18 +1960,35 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         );
         const rows = account.rows.filter((r: Row) => r.source === 'payroll' && r.source_id === slip.id);
         assert.equal(rows.length, 1, 'an edit rewrites the row, it does not add one');
-        assert.equal(rows[0].debit, '93000000');
-        assert.equal(BigInt(account.totals.find((t: Row) => t.currency === 'AFN').balance), 93000000n);
-        // An hourly wage reads the hours, not the days, however many of each are typed.
-        // 31,000 an hour for twelve hours is 372,000 — stored in hundredths like every figure.
-        const hourly = await patch('payroll', fewer, { basis: 'hourly', hours: '12' });
-        assert.equal(hourly.gross, '37200000');
-        // A fixed wage reads neither: the base is the wage, and the days are only information.
-        const fixed = await patch('payroll', hourly, { basis: 'fixed', base: '500000', days: '5' });
-        assert.equal(fixed.gross, '50000000');
+        assert.equal(rows[0].debit, '900000000');
+        assert.equal(BigInt(account.totals.find((t: Row) => t.currency === 'AFN').balance), 900000000n);
+        // A machine's slip reads its hours; a worker's slip reads its days. A patch to one does not
+        // invent the other.
+        const machine = await post('machinery', {
+          name: 'غلتک آزمون معاش',
+          machine_type: 'غلتک',
+          serial_no: 'TST-RE-1',
+          ownership: 'rented',
+          rental_type: 'monthly',
+          monthly_rate: '252000',
+          status: 'active',
+        });
+        const hire = await post('payroll', {
+          party_type: 'machine',
+          party_id: machine.id,
+          pay_month: month,
+          hours: '252',
+        });
+        assert.equal(hire.gross, '25200000', '252 hours at 1,000 an hour is the month’s hire');
+        const halfHours = await patch('payroll', hire, { hours: '126' });
+        assert.equal(halfHours.gross, '12600000');
+        assert.equal(halfHours.days, '0', 'a machine slip claims no days of its own');
         // Archiving a slip takes its money out of the account, and its row out of the list.
-        await json('DELETE', `/api/data/payroll/${fixed.id}?project=${p1}`, 200, admin, {
-          version: fixed.version,
+        await json('DELETE', `/api/data/payroll/${halfHours.id}?project=${p1}`, 200, admin, {
+          version: halfHours.version,
+        });
+        await json('DELETE', `/api/data/payroll/${fewer.id}?project=${p1}`, 200, admin, {
+          version: fewer.version,
         });
         const after = await json(
           'GET',
@@ -1985,6 +1999,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         assert.equal(
           after.rows.filter((r: Row) => r.source === 'payroll' && r.source_id === slip.id).length,
           0,
+          'the archived slip left the party account',
         );
       },
     );
@@ -2171,32 +2186,40 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       const accountAfter = (await ledgerFor(machine.account_id)).detail;
       assert.equal(accountAfter.name, 'لودر کوماتسو ۲', 'the account follows the name');
 
-      // A worker is an account `S…` in the book, made by the slip that pays them, and the slip posts
-      // into it. A machine's wage lands in the machine's own account the same way.
+      // A worker's file opens his account `S…` in the book, and the slip that pays him posts into it.
+      // A machine's hire lands in the machine's own account the same way.
+      const staff = await post('employees', {
+        name: 'نجیب‌الله کاظمی',
+        position: 'کارگر',
+        hire_date: '2026-02-01',
+        salary: '3100000',
+        status: 'active',
+      });
       const worker = await post('payroll', {
         party_type: 'employee',
-        party_name: 'نجیب‌الله کاظمی',
+        party_id: staff.id,
         pay_month: '2026-11',
-        basis: 'daily',
-        rate: '1000',
         days: '26',
       });
+      assert.equal(worker.party_account, staff.account_id);
       assert.equal((await ledgerFor(worker.party_account)).detail.kind, 'S');
-      // A thousand a day for twenty-six days is 26,000 — stored in hundredths like every amount.
-      assert.equal((await ledgerFor(worker.party_account)).rows[0].debit, '2600000');
+      // 3,100,000 for the 26 of November's 30 days he was present — stored in hundredths.
+      assert.equal(worker.gross, '268666667');
+      assert.equal((await ledgerFor(worker.party_account)).rows[0].debit, worker.gross);
+      await patch('machinery', renamed, { monthly_rate: '252000' });
+      // A machine keeps one account while its file is edited, so `renamed` is the row as the patch
+      // saw it, and the wage below is saved against that same record.
       const machineWage = await post('payroll', {
         party_type: 'machine',
-        party_name: 'لودر کوماتسو ۲',
+        party_id: machine.id,
         pay_month: '2026-11',
-        basis: 'hourly',
-        rate: '900',
-        days: '20',
         hours: '160',
       });
       // The machine already had `M…` from its own record, so the wage finds that account rather than
       // opening a second one: a party has one account, however many documents name it.
       assert.equal(machineWage.party_account, machine.account_id);
-      assert.equal(machineWage.gross, '14400000');
+      // 252,000 a month over 252 hours is 1,000 an hour, and 160 hours is 160,000.
+      assert.equal(machineWage.gross, '16000000');
 
       // A receipt lands in the account that was chosen; posting it twice is one row, not two.
       const receipt = await post('receipts', {
@@ -2356,17 +2379,16 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
     await t.test(
       'a party starts at its opening balance, and the bill says which income it left',
       async () => {
-        // The office registers a party *with* the balance it already held: two boxes on the party's own
-        // form, both currencies, editable for ever after. The row that carries them is the account's.
+        // The office registers a party *with* the balance it already held: one signed box on the
+        // party's own form, editable for ever after. The row that carries it is the account's.
+        // −1,500,000 means the office still owes this worker fifteen hundred afghanis.
         const worker = await post('employees', {
           name: 'بشیر احمد',
           position: 'کارگر',
           hire_date: '2026-01-02',
           salary: '900',
-          employment: 'permanent',
           status: 'active',
-          opening_afn: '15000',
-          opening_usd: '200',
+          opening_side: '-1500000',
         });
         const opened = await json(
           'GET',
@@ -2375,15 +2397,12 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           admin,
         );
         assert.deepEqual(
-          opened.rows.map((r: Row) => [r.source, r.currency, r.debit]),
-          [
-            ['opening', 'USD', '20000'],
-            ['opening', 'AFN', '1500000'],
-          ],
-          'the opening balance is the first row of the party account, in both currencies',
+          opened.rows.map((r: Row) => [r.source, r.currency, r.debit, r.credit]),
+          [['opening', 'AFN', '0', '150000000']],
+          'the opening balance is the first row of the party account, on the side the sign named',
         );
         // Editing the form rewrites that row; a second save does not add a second opening balance.
-        const raised = await patch('employees', worker, { opening_afn: '20000' });
+        const raised = await patch('employees', worker, { opening_side: '2000000' });
         const again = await json(
           'GET',
           `/api/accounts/ledger?project=${p1}&account=${raised.account_id}`,
@@ -2392,10 +2411,15 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         );
         assert.equal(
           again.rows.filter((r: Row) => r.source === 'opening').length,
-          2,
-          'one row per currency, still',
+          1,
+          'one opening row, rewritten',
         );
-        assert.equal(again.totals.find((x: Row) => x.currency === 'AFN').balance, '2000000');
+        assert.deepEqual(
+          [again.rows[0].debit, again.rows[0].credit],
+          ['200000000', '0'],
+          'a positive balance turns the row around',
+        );
+        assert.equal(again.totals.find((x: Row) => x.currency === 'AFN').balance, '200000000');
 
         // A bill is paid from one of the two incomes, and each moves its own account.
         const sarafi = await json('POST', '/api/data/sarafi', 201, admin, {
@@ -2441,49 +2465,23 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         ).detail;
         assert.equal(sarafiSide.owner_type, 'sarafi', 'and the sarafi income paid the second');
 
-        // «معاشات» is reckoned from a scanned sheet, so it will not save without one — and it refuses
-        // to save when the month is missing too.
-        await json('POST', `/api/data/expenses?project=${p1}`, 400, admin, {
-          data: { entry_date: date, payer: 'دفتر ساحه', category_id: 6, amount: '10', description: 'معاش' },
-        });
-        const sheet = await post(
-          'timesheets',
-          {
-            party_type: 'employee',
-            party_name: 'بشیر احمد',
-            period: '2026-11',
-            total_days: '26',
-            total_hours: '0',
-            rate: '900',
-          },
-          admin,
-          p1,
-          { attachment: { name: 'attendance.png', base64: png.toString('base64') } },
-        );
-        assert.equal(sheet.account_id, worker.account_id, 'the sheet belongs to the party account');
-        const wage = await post('expenses', {
-          entry_date: date,
-          payer: 'دفتر ساحه',
-          receiver: 'بشیر احمد',
-          category_id: 6,
-          amount: '234',
+        // «معاشات و کرایه ماشین‌ها» is its own verb now: one month, one party, the days he was
+        // present — and the slip posts the wage into the worker's own account.
+        const slip = await post('payroll', {
+          party_type: 'employee',
+          party_id: worker.id,
           pay_month: '2026-11',
-          timesheet_id: sheet.id,
+          days: '30',
         });
-        assert.equal(wage.payee_account, worker.account_id, 'the wage settles into the worker own account');
-        // A bill moves money once it is approved, like every other bill.
-        await json('POST', `/api/expenses/${wage.id}/review?project=${p1}`, 200, admin, {
-          version: wage.version,
-          status: 'approved',
-        });
+        assert.equal(slip.party_account, raised.account_id, 'the wage settles into the worker own account');
         const settled = await json(
           'GET',
-          `/api/accounts/ledger?project=${p1}&account=${worker.account_id}`,
+          `/api/accounts/ledger?project=${p1}&account=${raised.account_id}`,
           200,
           admin,
         );
         assert.ok(
-          settled.rows.some((r: Row) => r.source === 'expense' && r.debit === '23400'),
+          settled.rows.some((r: Row) => r.source === 'payroll' && r.debit === slip.gross),
           'the worker statement carries the wage, in hundredths',
         );
       },

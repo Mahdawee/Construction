@@ -3,6 +3,7 @@ import { accountKinds, canWrite, modules, type Field, type Module } from '../sha
 import { MAX_APP_NAME, appNameProblem, cleanAppName } from '../shared/brand';
 import { digits, inclusiveDays, parseFixed, roundDiv } from '../shared/values';
 import { hireTotals } from '../shared/hire';
+import { STANDARD_HOURS, hireForHours, wageForDays } from '../shared/payroll';
 import { officeMonth } from '../shared/months';
 import type { Calendar } from '../shared/months';
 import { bind, audit, type Sql, type Database, type Row } from './db';
@@ -58,13 +59,11 @@ export function refSpec(key: string): Module {
 /**
  * The words a picker's chosen row is shown by, read from the row itself.
  *
- * Most sections are named (`name`); a contract is its number and title, and a timesheet is «the
- * month — the party» — a sheet called `name` was the picker's one broken line when the sheet was
- * added, because the table has no such column.
+ * Most sections are named (`name`); a contract is its number and its title, which is how the office
+ * files one.
  */
 export function refLabel(f: Field): string {
   if (f.ref === 'contracts') return "concat(r.doc_no, ' · ', r.title)";
-  if (f.ref === 'timesheets') return "concat(r.period, ' · ', r.party_name)";
   return 'r.name';
 }
 const ints = (n: unknown, title: string) => id(n, title);
@@ -151,7 +150,10 @@ function readField(f: Field, v: unknown) {
       } catch {
         return fail(400, `${f.label}: عدد یا تعداد اعشار معتبر نیست.`);
       }
-      if (p < 0n || (f.type === 'int' && p > 999999n)) fail(400, `${f.label} خارج از محدودهٔ مجاز است.`);
+      // Only a *signed* box (the opening balance) reads a minus as an answer; every other figure is
+      // an amount, and a negative amount is a typing slip the save turns away.
+      if ((p < 0n && !f.signed) || (f.type === 'int' && p > 999999n))
+        fail(400, `${f.label} خارج از محدودهٔ مجاز است.`);
       return f.type === 'int' ? Number(p) : p.toString();
     }
     default: {
@@ -162,9 +164,13 @@ function readField(f: Field, v: unknown) {
   }
 }
 function aliases(m: Module) {
-  const inputs = [...m.fields];
+  // A key may appear in more than one box of a form: the wage form draws «کارمند» for a worker and
+  // «ماشین» for a machine, both writing `party_account`, and only one of them is on screen. The
+  // column is read once, so its label is looked up once too.
+  const seen = new Set<string>();
+  const inputs = m.fields.filter((f) => !seen.has(f.key) && seen.add(f.key));
   const parts = inputs
-    .filter((f) => f.type === 'ref')
+    .filter((f) => f.type === 'ref' && !f.derived)
     .map(
       (f) =>
         `(SELECT ${refLabel(f)} FROM ${refSpec(f.ref!).table} r WHERE r.id=t.${f.key}${refSpec(f.ref!).scope ? '' : ' AND r.project_id=t.project_id'}) AS ${f.key}_label`,
@@ -184,6 +190,17 @@ function aliases(m: Module) {
       `(SELECT e.id FROM employees e WHERE e.project_id=t.project_id AND e.account_id=t.id AND e.archived_at IS NULL ORDER BY e.id LIMIT 1) AS employee_id`,
     );
   if (m.attach) parts.push('(SELECT name FROM files f WHERE f.id=t.file_id) AS attachment_name');
+  // A wage names the party it pays, and the form opens that party's own file beside it — «کارمندان»
+  // for a worker, «ماشین‌آلات» for a machine — so the reader can see and correct the wage the slip is
+  // reckoned from. `party_edit` is that file's row, in whichever section the party belongs to.
+  // The form holds the *file* the party was picked from, so the slip hands that id back under the key
+  // the picker reads (`party_id`), and it edits an existing slip without hunting for the party again.
+  if (m.table === 'payroll')
+    parts.push(
+      "CASE t.party_type WHEN 'machine' THEN (SELECT m.id FROM machinery m WHERE m.project_id=t.project_id AND m.account_id=t.party_account AND m.archived_at IS NULL ORDER BY m.id LIMIT 1) ELSE (SELECT e.id FROM employees e WHERE e.project_id=t.project_id AND e.account_id=t.party_account AND e.archived_at IS NULL ORDER BY e.id LIMIT 1) END AS party_id",
+      // The picker shows the party by name; the slip already holds that name as it was written.
+      't.party_name AS party_id_label',
+    );
   return ['t.*', ...parts].join(', ');
 }
 export async function recordGet(sql: Sql, m: Module, rid: number, pid: number | null, lock = false) {
@@ -230,8 +247,6 @@ export function filter(
   // A payroll's month is a *key* — the slip is filed under the month it was made for — so it is
   // matched as a key, exactly the way it was stored.
   if (q.month && m.table === 'payroll') conditions.push(`t.pay_month=${bind(p, checkedMonthKey(q.month))}`);
-  // «حاضری و کارکرد» is filed under the month it covers, as a key — one sheet per party per month.
-  if (q.month && m.table === 'timesheets') conditions.push(`t.period=${bind(p, checkedMonthKey(q.month))}`);
   if (q.category && m.table === 'expenses') conditions.push(`t.category_id=${bind(p, id(q.category))}`);
   // A logbook month is a span of *days*: in a Jalali office «قوس» is 22 Nov – 21 Dec, and the report
   // for that machine already reads those days, so the listing beside it must too.
@@ -239,7 +254,7 @@ export function filter(
     const { start, end } = checkedMonth(q.month, calendar);
     conditions.push(`t.entry_date BETWEEN ${bind(p, start)} AND ${bind(p, end)}`);
   }
-  if (q.account && ['expenses', 'advances', 'credits', 'timesheets'].includes(m.table))
+  if (q.account && ['expenses', 'advances', 'credits'].includes(m.table))
     conditions.push(`t.account_id=${bind(p, id(q.account))}`);
   // The book of parties is read by kind: «کارمندان» of the project is one list, the machines'
   // accounts another. It narrows the rows only, so the balance each row carries is still the
@@ -463,7 +478,8 @@ export async function lookup(sql: Sql, user: Actor, key: string, q: Row) {
   // the project owns; now it can be any party — the worker paid, the machine hired, the sarafi — so
   // the picker searches the whole book, by code or by name, filtered by kind when the form asks.
   if (key === 'accounts') return accountPicker(sql, user, q);
-  if (!['contracts', 'machinery', 'categories', 'sarafi'].includes(key)) fail(404, 'فهرست در دسترس نیست.');
+  if (!['contracts', 'machinery', 'categories', 'sarafi', 'employees'].includes(key))
+    fail(404, 'فهرست در دسترس نیست.');
   const m = spec(key);
   // Reading the sarafi list is how a receipt, an exchange or a revenue names the house it was paid
   // through, so anyone allowed to write those forms has to be able to pick from it. Managing the
@@ -472,7 +488,16 @@ export async function lookup(sql: Sql, user: Actor, key: string, q: Row) {
   const p: unknown[] = [];
   const where = ['t.archived_at IS NULL'];
   if (!m.scope) where.push(`t.project_id=${bind(p, await projectAccess(sql, user, q.project))}`);
-  const label = key === 'contracts' ? "concat(t.doc_no, ' · ', t.title)" : 't.name';
+  // The words a picker shows are the words the office recognises: a contract is its number and title,
+  // a worker his name and post (two men can share a name), a machine its name and plate.
+  const label =
+    key === 'contracts'
+      ? "concat(t.doc_no, ' · ', t.title)"
+      : key === 'employees'
+        ? "concat(t.name, CASE WHEN t.position IS NULL THEN '' ELSE ' · ' || t.position END)"
+        : key === 'machinery'
+          ? "concat(t.name, CASE WHEN t.serial_no IS NULL THEN '' ELSE ' · ' || t.serial_no END)"
+          : 't.name';
   const term = searchTerm(q.q);
   if (term) where.push(`${label} ILIKE ${bind(p, term)}`);
   if (key === 'machinery') where.push("t.status<>'inactive'");
@@ -625,7 +650,7 @@ async function checkReferences(sql: Sql, m: Module, data: Row, previous: Row | n
   // Each reference is an independent lookup, so a form with four pickers checks them side by side
   // instead of waiting for four round trips before it can save.
   const checks = m.fields
-    .filter((f) => f.type === 'ref')
+    .filter((f) => f.type === 'ref' && !f.derived)
     .map((f) => ({ f, val: data[f.key] }))
     .filter(({ f, val }) => val && val !== previous?.[f.key])
     .map(async ({ f, val }) => {
@@ -676,7 +701,15 @@ async function saveMachines(
       end = row.end_date ? checkedDate(row.end_date) : null;
     if (start && end && end < start) fail(400, 'تاریخ ختم کرایه نمی‌تواند پیش از آغازش باشد.');
     const rental = (old?.rental_type ?? machine!.rental_type) as 'daily' | 'monthly';
-    const rate = old ? old.rate : rental === 'monthly' ? machine!.monthly_rate : machine!.daily_rate;
+    // The hire is one figure for a month, so that is what a monthly line reads. A contract line hired
+    // by the day is the same money by the day — the month's hire over a 30-day month — because the
+    // machine's card no longer carries a second, daily price. A line that already holds its own rate
+    // keeps it: the price agreed when the line was written never moves with the card.
+    const rate = old
+      ? old.rate
+      : rental === 'monthly'
+        ? machine!.monthly_rate
+        : machine!.daily_rate || roundDiv(BigInt(String(machine!.monthly_rate ?? 0)), 30n).toString();
     return { mid, start, end, rental, rate: rate == null ? null : String(rate), calendar };
   });
   // The hire of a line is its own window (see `shared/hire.ts`): the attendance grid that once
@@ -1086,7 +1119,7 @@ const POSTS = new Set(['receipts', 'expenses', 'advances', 'revenue', 'exchange'
  * offer the two boxes. The row they belong to is the *account*, so the posting is the account's, and
  * the document that names it only says how much it starts at.
  */
-const OPENING = new Set(['employees', 'machinery', 'contracts', 'sarafi', 'accounts', 'timesheets']);
+const OPENING = new Set(['employees', 'machinery', 'contracts', 'sarafi', 'accounts']);
 
 /**
  * The opening balance of a party, written as the first row of its account.
@@ -1102,8 +1135,19 @@ export async function postOpening(sql: Sql, user: Actor, key: string, row: Row, 
   // A contract's opening balance belongs to the party it was signed with; an employee's and a
   // machine's to their own account; a sarafi's to the house's account on this project.
   const account = key === 'sarafi' ? await sarafiAccountOf(sql, user.id, pid, Number(row.id)) : accountId;
-  const afn = BigInt(String(row.opening_afn ?? 0)),
-    usd = BigInt(String(row.opening_usd ?? 0));
+  // A party's file asks for **one signed figure** — «بدهکار + / بستانکار −» — because a balance is a
+  // side, not a sum: + means the office paid this party ahead and is owed, − means the office still
+  // owes the wage or the hire. Where the form still offers the two-currency pair (an account in the
+  // book, a sarafi's holding) that pair is the input instead. Both are read here, so a row saved
+  // either way posts exactly one opening balance per currency.
+  const signed = BigInt(String(row.opening_side ?? 0));
+  const amounts: [bigint, 'AFN' | 'USD'][] =
+    signed !== 0n
+      ? [[signed < 0n ? -signed : signed, 'AFN']]
+      : [
+          [BigInt(String(row.opening_afn ?? 0)), 'AFN'],
+          [BigInt(String(row.opening_usd ?? 0)), 'USD'],
+        ];
   const [projectAccount] = await Promise.all([projectAccountOf(sql, user.id, pid)]);
   const date =
     (key === 'employees' && row.hire_date) ||
@@ -1111,13 +1155,12 @@ export async function postOpening(sql: Sql, user: Actor, key: string, row: Row, 
     (key === 'machinery' && row.purchase_date) ||
     new Date().toISOString().slice(0, 10);
   const rows: Movement[] = [];
-  for (const [amount, currency] of [
-    [afn, 'AFN'],
-    [usd, 'USD'],
-  ] as const) {
+  for (const [amount, currency] of amounts) {
     if (amount <= 0n) continue;
-    // The party starts holding this money: a debit in its own account, and the matching credit in
-    // the project's, so the project's balance answers «what is out with the parties» on day one.
+    // The side decides the direction. A debit in the party's account says it holds our money (it was
+    // paid ahead, or it owes us); a credit says we hold its money (the wage is still unpaid). The
+    // project's own account carries the mirror, so the two books agree to the cent.
+    const debit = signed !== 0n ? signed > 0n : true;
     rows.push({
       project: pid,
       account,
@@ -1125,7 +1168,7 @@ export async function postOpening(sql: Sql, user: Actor, key: string, row: Row, 
       source: 'opening',
       sourceId: accountId,
       description: `بیلانس اولیه (${currency})`,
-      debit: amount,
+      ...(debit ? { debit: amount } : { credit: amount }),
       currency,
       actor: user.id,
     });
@@ -1137,12 +1180,28 @@ export async function postOpening(sql: Sql, user: Actor, key: string, row: Row, 
         source: 'opening',
         sourceId: accountId,
         description: `بیلانس اولیهٔ طرف (${currency})`,
-        credit: amount,
+        ...(debit ? { credit: amount } : { debit: amount }),
         currency,
         actor: user.id,
       });
   }
   await repost(sql, pid, 'opening', accountId, rows);
+}
+
+/**
+ * The row of the party's own file that a saved slip was written from.
+ *
+ * A slip keeps the party's *account* and the name it was paid under; the file is found again from the
+ * account, in the section that kind of party belongs to. It is what a patch that changes only the days
+ * needs, and what the page hands the form so its picker shows the party already chosen.
+ */
+async function payrollPartyRow(sql: Sql, slip: Row): Promise<number | null> {
+  const table = slip.party_type === 'machine' ? 'machinery' : 'employees';
+  const [row] = await sql.query<{ id: number }>(
+    `SELECT id FROM ${table} WHERE project_id=$1 AND account_id=$2 AND archived_at IS NULL ORDER BY id LIMIT 1`,
+    [Number(slip.project_id), Number(slip.party_account)],
+  );
+  return row?.id ?? null;
 }
 
 export async function recordSave(
@@ -1212,8 +1271,10 @@ export async function recordSave(
     for (const f of m.fields) {
       // A retired field is not on the form, so its column is never written from a save: the value a
       // document already holds stays exactly as it was, and the box that replaced it writes it (see
-      // `mirror` below). Keeping it out of the row also keeps it out of the UPDATE.
-      if (f.retired) continue;
+      // `mirror` below). Keeping it out of the row also keeps it out of the UPDATE. A derived box is
+      // skipped for the same reason from the other side: its value does not live in a column of this
+      // table — the wage form's picker names a row of the party's own file.
+      if (f.retired || f.derived) continue;
       data[f.key] = Object.hasOwn(input, f.key)
         ? readField(f, input[f.key])
         : before
@@ -1224,8 +1285,18 @@ export async function recordSave(
     // is a zero and never a NULL in a column that a balance is summed from.
     // (The same for the other money columns a form offers but does not require — a machine's contract
     // total, a commission, a daily wage.)
-    for (const f of ['opening_afn', 'opening_usd', 'contract_total', 'daily_wage', 'commission_rate'])
+    for (const f of [
+      'opening_afn',
+      'opening_usd',
+      'opening_side',
+      'contract_total',
+      'daily_wage',
+      'commission_rate',
+      'hire_months',
+    ])
       if (f in data && data[f] == null) data[f] = '0';
+    // The hire is at least one month: a machine is not let for none, and the column says so.
+    if ('hire_months' in data && data.hire_months === '0') data.hire_months = '1';
     // The one explanation box writes both columns. The value it holds is the box's own, so a document
     // whose text was in the retired column is carried into the one the office now sees — including
     // when the box comes back empty, which empties both on purpose.
@@ -1364,18 +1435,12 @@ export async function recordSave(
         fail(400, 'واحد پولی معادل را انتخاب کنید.');
       if (data.equivalent_amount != null && data.equivalent_currency === data.currency)
         fail(400, 'واحد پولی معادل باید با واحد پولی خود بل متفاوت باشد.');
-      // A wage and a hire are reckoned from a sheet, so the sheet must be here: the scanned timesheet
-      // / logbook / attendance sheet is required for «معاشات» and «کرایه وسایط», and the month it
-      // covers must be named in the bill.
+      // A wage and a hire used to be billed from this form against a scanned attendance sheet. They
+      // are written on «معاشات و کرایه ماشین‌ها» now, where the party is picked from the file and the
+      // money is computed from the month — so a bill in those two categories asks for no sheet and no
+      // month, and what is left of that rule is where the money lands.
       const category = await categoryName(sql, data.category_id);
       const needsSheet = ['معاشات', 'کرایه وسایط'].includes(category);
-      // The sheet may already be on file (`timesheet_id`): the office uploads one attendance sheet a
-      // month on «حاضری و کارکرد», and every wage of that month names it.
-      const attached = envelope.attachment != null || Boolean(before?.file_id);
-      if (needsSheet && !attached && !data.timesheet_id)
-        fail(400, `برای «${category}» باید عکس حاضری یا لاگ‌بوک (سند کارکرد) ضمیمه یا انتخاب شود.`);
-      if (needsSheet && !data.pay_month) fail(400, 'ماه کارکرد را برای این مصرف انتخاب کنید.');
-      if (needsSheet && data.pay_month) checkedMonth(String(data.pay_month), calendar);
       // A wage and a hire are paid *to a party of the project*: «معاشات» settles into the worker's own
       // `S…` account and «کرایه وسایط» into the machine's `M…`, whether or not the receiver's account
       // was picked — the name is the same name the party's file carries. Adopting it here is what
@@ -1388,13 +1453,6 @@ export async function recordSave(
         );
         data.payee_account =
           house?.id ?? (await partyAccount(sql, pid!, user.id, String(data.receiver), kind));
-      }
-      if (data.timesheet_id) {
-        const [sheet] = await sql.query(
-          'SELECT id FROM timesheets WHERE id=$1 AND project_id=$2 AND archived_at IS NULL',
-          [Number(data.timesheet_id), pid],
-        );
-        if (!sheet) fail(400, 'سند حاضری انتخاب‌شده معتبر نیست.');
       }
     }
     if (key === 'credits') {
@@ -1417,23 +1475,6 @@ export async function recordSave(
       positive(data.amount, 'مبلغ اجرا / تادیه');
       // The party is an account of the book, adopted by name if it already has one.
       data.account_id = await partyAccount(sql, pid!, user.id, String(data.party_name), 'C');
-    }
-    if (key === 'timesheets') {
-      data.party_type = data.party_type === 'machine' ? 'machine' : 'employee';
-      data.party_name = text(data.party_name, 180, 'نام طرف');
-      if (!data.party_name) fail(400, 'نام طرف را وارد کنید.');
-      data.period = String((data.period ?? before?.period) || '');
-      checkedMonth(data.period, calendar);
-      // The party's own account carries the sheet, so a wage reads the days from the same place the
-      // office uploaded them to.
-      data.account_id = await partyAccount(
-        sql,
-        pid!,
-        user.id,
-        String(data.party_name),
-        data.party_type === 'machine' ? 'M' : 'S',
-      );
-      if (envelope.attachment == null && !before?.file_id) fail(400, 'عکس حاضری یا لاگ‌بوک را ضمیمه کنید.');
     }
     if (key === 'revenue') {
       data.kind = data.kind === 'internal' ? 'internal' : 'invoice';
@@ -1532,84 +1573,95 @@ export async function recordSave(
     )
       fail(400, 'کیلومتر ورود نمی‌تواند از کیلومتر خروج کمتر باشد.');
     if (key === 'payroll') {
-      // A wage or a hire may name the attendance sheet it was counted from, and then the days and
-      // hours it holds are the sheet's — the office uploads one scan and the money follows it.
-      if (data.timesheet_id) {
-        const [sheet] = await sql.query<Row>(
-          'SELECT * FROM timesheets WHERE id=$1 AND project_id=$2 AND archived_at IS NULL',
-          [Number(data.timesheet_id), pid],
-        );
-        if (!sheet) fail(400, 'سند حاضری انتخاب‌شده معتبر نیست.');
-        data.days = String(sheet.total_days);
-        data.hours = String(sheet.total_hours);
-        if (Number(sheet.rate) > 0) data.rate = String(sheet.rate);
-        if (!data.party_name) data.party_name = String(sheet.party_name);
-      }
-      // A wage is paid to a party of the project — a worker in days, a machine in days *and* hours —
-      // and it posts into that party's own account. The party is found by name in the book: the
-      // account carries the name, so two wages for the same month find the same account and the same
-      // slip, and the slip is the document the account card shows.
+      // A slip is one party, one month, one figure. A worker is paid his month's wage for the days he
+      // was present; a machine its month's hire for the hours it ran. The party is *chosen from the
+      // file* — «کارمندان» for a worker, «ماشین‌آلات» for a machine — so the wage lands on the account
+      // that file opened and a slip can never invent a person the office does not have.
       data.pay_month = String((data.pay_month ?? before?.pay_month) || '');
-      checkedMonth(data.pay_month, calendar);
+      const { days: monthDays } = checkedMonth(data.pay_month, calendar);
       data.party_type ??= 'employee';
-      if (!['employee', 'machine'].includes(String(data.party_type)))
-        fail(400, 'نوعیت طرف معاش معتبر نیست.');
-      const kind = data.party_type === 'machine' ? 'M' : 'S';
-      // The slip names an account of the book; the name is what the slip said at the time, kept so
-      // an archived account still has a readable slip. When the office picked an account and typed no
-      // name, the account's own name is used; when it typed a name and picked nothing, that party's
-      // account is found (or opened) by name.
-      data.party_name = text(data.party_name, 180, 'نام طرف معاش');
-      if (data.party_account) {
-        const [party] = await sql.query('SELECT id,name FROM kahta WHERE id=$1 AND project_id=$2', [
-          data.party_account,
-          pid,
-        ]);
-        if (!party) fail(400, 'حساب طرف معاش در این پروژه معتبر نیست.');
-        data.party_name = String(data.party_name || party.name);
-      } else {
-        if (!data.party_name) fail(400, 'نام طرف معاش را وارد کنید.');
-        data.party_account = await partyAccount(sql, pid!, user.id, String(data.party_name), kind);
-      }
-      for (const f of ['days', 'hours', 'rate', 'base', 'deductions', 'additions', 'topup', 'tax'])
-        data[f] ??= '0';
-      // A count and a money figure are both stored as whole hundredths, and the form and the database
-      // agree on that. A figure typed as a decimal («26.5» days, «1200.50» a day) is read into the
-      // same units, so a save and an edit compute the same wage.
+      if (!['employee', 'machine'].includes(String(data.party_type))) fail(400, 'نوعیت معاش معتبر نیست.');
+      const isMachine = data.party_type === 'machine';
+      const wageForm = isMachine ? spec('machinery') : spec('employees');
+      // The picker names a row of the party's own file — a worker in «کارمندان», a machine in
+      // «ماشین‌آلات» — and that row is what says the wage, the account and the name.
+      // A patch that does not re-pick the party keeps the one the slip was written with: the form sends
+      // it every time, and an API caller changing only the days sends nothing.
+      const chosen = input.party_id ?? (before ? await payrollPartyRow(sql, before) : null);
+      const partyId = chosen == null || chosen === '' ? null : Number(chosen);
+      if (!partyId) fail(400, isMachine ? 'ماشین را انتخاب کنید.' : 'کارمند را انتخاب کنید.');
+      // A row of the file — and from it, the party's account, its name and the figure the office
+      // agreed. The file is what the office maintains; the slip only says which month and how much of
+      // it was worked.
+      const [party] = await sql.query<Row>(
+        `SELECT t.id, t.account_id, t.name${isMachine ? ', t.monthly_rate, t.hire_months' : ', t.salary'}
+       FROM ${wageForm.table} t
+      WHERE t.id=$1 AND t.project_id=$2 AND t.archived_at IS NULL`,
+        [partyId, pid],
+      );
+      if (!party) fail(400, isMachine ? 'ماشین در این پروژه معتبر نیست.' : 'این کارمند در این پروژه نیست.');
+      // A party saved before its account was linked (an import, an old row) is given one now, in the
+      // same series the file would have opened: the slip still settles into the party's own account.
+      data.party_account =
+        party.account_id ??
+        (await partyAccount(sql, pid!, user.id, String(party.name), isMachine ? 'M' : 'S'));
+      data.party_name = String(party.name).slice(0, 180);
+      // The agreed figure: a worker's monthly wage, a machine's monthly hire. It is read from the
+      // file, never typed on the slip, so the two can never disagree.
+      const wage = BigInt(String((isMachine ? party.monthly_rate : party.salary) ?? 0));
+      if (wage <= 0n)
+        fail(
+          400,
+          isMachine
+            ? 'برای این ماشین کرایهٔ ماهانه در کارت ماشین ثبت نشده است.'
+            : 'برای این کارمند معاش ماهانه در فایل او ثبت نشده است.',
+        );
+      // What was worked. A count is kept to the hundredth of a unit, like every other decimal figure
+      // in the book, and the reader may type it either way («26» or «25.5»).
       const unitsOf = (v: unknown) => {
-        const s = String(v ?? '0').trim();
-        if (/^-?\d+$/.test(s)) return BigInt(s);
+        const t = String(v ?? '0').trim();
+        if (/^-?\d+$/.test(t)) return BigInt(t);
         try {
-          return parseFixed(s, 2);
+          return parseFixed(t, 2);
         } catch {
           return fail(400, 'عدد یا تعداد اعشار معتبر نیست.');
         }
       };
-      const basis = String(data.basis ?? 'daily');
-      if (!['daily', 'hourly', 'fixed'].includes(basis)) fail(400, 'اساس محاسبهٔ معاش معتبر نیست.');
-      const { days: monthDays } = checkedMonth(String(data.pay_month), calendar);
-      // A rate is money (stored to the hundredth of a unit) and days and hours are counted to the
-      // hundredth of a day, so the product is scaled by the two decimals of the count: 120000 a day
-      // for 25 days is 3,000,000, which is `12000000 × 2500 / 100` in stored units.
-      const days = unitsOf(data.days),
-        hours = unitsOf(data.hours),
-        rate = unitsOf(data.rate);
-      if (days > BigInt(monthDays) * 100n) fail(400, 'روزهای کارکرد نباید از روزهای ماه بیشتر باشد.');
-      // The wage: `daily` and `hourly` multiply a rate by the days or the hours recorded, `fixed` is
-      // the base figure as typed.
-      const units = basis === 'hourly' ? hours : days;
-      const gross = basis === 'fixed' ? unitsOf(data.base) : roundDiv(rate * units, 100n);
+      // `data` holds what the form sent — and a money/count field arrives already read into the
+      // stored hundredths by `readField` — so the count is taken from there, not from `input`.
+      const worked = unitsOf(isMachine ? data.hours : data.days);
+      if (worked <= 0n) fail(400, isMachine ? 'ساعات کارکرد را بنویسید.' : 'روزهای حاضر را بنویسید.');
+      // A month cannot hold more days than it has, and a machine cannot run more hours than a month
+      // has in it — both are typos the form catches before the money is written.
+      if (!isMachine && worked > BigInt(monthDays) * 100n)
+        fail(400, 'روزهای حاضر نباید از روزهای ماه بیشتر باشد.');
+      const cappedHours = BigInt(monthDays) * 24n * 100n;
+      if (isMachine && worked > cappedHours) fail(400, 'ساعات کارکرد از ساعت‌های همین ماه بیشتر است.');
+      const gross = isMachine ? hireForHours(wage, worked) : wageForDays(wage, worked, monthDays);
       maxAmount(gross);
+      // The slip is the wage and nothing else: the five adjustment boxes the old form offered (base,
+      // deduction, tax, addition, top-up) were never filled, so what is paid is what the month came
+      // to. The columns stay in the schema for the slips already saved.
       data.gross = gross.toString();
-      const net =
-        gross -
-        unitsOf(data.deductions) -
-        unitsOf(data.tax) +
-        unitsOf(data.additions) +
-        unitsOf(data.topup);
-      if (net < 0n) fail(400, 'قابل پرداخت نمی‌تواند منفی باشد.');
-      data.net = net.toString();
-      data.basis = basis;
+      data.net = gross.toString();
+      data.base = '0';
+      data.deductions = '0';
+      data.additions = '0';
+      data.topup = '0';
+      data.tax = '0';
+      // What the figure was reckoned from, kept on the slip so a printed one still adds up.
+      data.wage = wage.toString();
+      data.rate = wage.toString();
+      data.month_days = monthDays;
+      data.standard_hours = isMachine ? STANDARD_HOURS : 0;
+      data.basis = isMachine ? 'hourly' : 'monthly';
+      if (isMachine) {
+        data.hours = worked.toString();
+        data.days = '0';
+      } else {
+        data.days = worked.toString();
+        data.hours = '0';
+      }
     }
     if (m.attach && envelope.attachment != null)
       data.file_id = await storeFile(sql, envelope.attachment, key === 'company');

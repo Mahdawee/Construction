@@ -2405,6 +2405,15 @@ body:has(.dialog[open]) {
   gap: 9px 12px;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
+/* A box the server works out — the wage the file carries, and what the month came to. It is shown so
+   the office can read the figure before it is saved, and it is not typed in: a filled, quiet field
+   says «this is a result» instead of looking like an empty question. */
+input.derived {
+  background: var(--canvas);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
 /* A three-column rhythm where there is room for it: the wide dialogs hold six short fields in two
    rows instead of three. */
 @media (min-width: 700px) {

@@ -80,13 +80,12 @@ test('the sample office covers every section, and the lists are long enough to p
     ['advances', 'پیش‌پرداخت‌ها'],
     ['revenue', 'عواید'],
     ['credits', 'اجراأت و جمع'],
-    ['timesheets', 'حاضری و کارکرد'],
-    // The currency desk and the machine logbook are retired from the interface. Their tables and the
-    // rows already in them still exist and must still be read by a repair, so they are not asserted as
-    // «sample sections» any more — a sample the office cannot open teaches nothing.
+    // The currency desk, the machine logbook and «حاضری و کارکرد» are gone from the interface. Their
+    // tables and the rows already in them still exist and must still be read by a repair, so they are
+    // not asserted as «sample sections» — a sample the office cannot open teaches nothing.
     ['contracts', 'قراردادها'],
     ['machinery', 'ماشین‌آلات'],
-    ['payroll', 'معاش'],
+    ['payroll', 'معاشات و کرایه ماشین‌ها'],
     ['projects', 'پروژه‌ها'],
     ['categories', 'دسته‌ها'],
     ['sarafi', 'صرافی'],
@@ -118,19 +117,19 @@ test('the sample office covers every section, and the lists are long enough to p
       `${table} is long enough to show a second page (has ${await count(db, table)})`,
     );
 
-  // The slips must be arithmetic the office can follow, not invented numbers: the wage is the rate of
-  // the reckoning the slip names — a day's rate for the days, an hour's rate for the hours, or the
-  // fixed base as it stands — and the net is that wage with the deductions and the tax taken and the
-  // additions and the top-up put back. The counts and the money are stored in hundredths alike, so the
-  // product is divided by a hundred.
+  // The slips must be arithmetic the office can follow, not invented numbers: the money is the figure
+  // the party's own file carries — a worker's monthly salary, a machine's monthly hire — divided over
+  // the month and multiplied by what was worked. A worker's month is the length of the month he was
+  // paid for; a machine's is the 252 hours the office counts in a month. The counts and the money are
+  // stored in hundredths alike, so the divisor carries the hundred too.
   const [wrongGross] = await db.query<{ n: number }>(
     `SELECT COUNT(*)::integer AS n FROM payroll
       WHERE gross <> CASE basis
-        WHEN 'fixed' THEN base
-        WHEN 'hourly' THEN round(rate * hours / 100.0)::bigint
-        ELSE round(rate * days / 100.0)::bigint END`,
+        WHEN 'monthly' THEN round(wage * days / (month_days * 100.0))::bigint
+        WHEN 'hourly' THEN round(wage * hours / (standard_hours * 100.0))::bigint
+        ELSE wage END`,
   );
-  assert.equal(wrongGross.n, 0, 'the gross is the rate of the slip times its own days or hours');
+  assert.equal(wrongGross.n, 0, 'the gross is the file’s figure prorated by the days or the hours');
   const [wrongNet] = await db.query<{ n: number }>(
     `SELECT COUNT(*)::integer AS n FROM payroll
       WHERE net <> gross - deductions - tax + additions + topup`,

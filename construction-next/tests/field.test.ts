@@ -198,7 +198,7 @@ test('one explanation box per form, and the retired column is never written blin
   // The save must not carry a retired field's old value into the row it is no longer shown on.
   assert.match(
     readFileSync(fileURLToPath(new URL('../server/records.ts', import.meta.url)), 'utf8'),
-    /if \(f\.retired\) continue;/,
+    /if \(f\.retired \|\| f\.derived\) continue;/,
     'a retired field is written from a save it was not shown on',
   );
 });

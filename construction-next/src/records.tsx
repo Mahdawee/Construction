@@ -195,6 +195,20 @@ function FieldInput({
     );
   const inputType = ['date', 'time', 'month'].includes(f.type) ? f.type : 'text';
   const num = ['money', 'decimal', 'rate', 'int'].includes(f.type);
+  // A box the server works out — the figure the slip was reckoned at, and what it came to — is shown,
+  // not asked for: the office reads the wage the file carries and the money the month came to, and a
+  // box it could type in would be a second place for the same figure to live.
+  if (f.derived)
+    return (
+      <input
+        aria-label={tt(f.label)}
+        dir="ltr"
+        readOnly
+        className="derived"
+        placeholder={t('records.auto')}
+        value={String(v ?? '')}
+      />
+    );
   return (
     <input
       aria-label={tt(f.label)}
@@ -287,16 +301,26 @@ function RecordEditor({
     const mirror = mirrorOf(key);
     set((d) => (mirror ? { ...d, [key]: v, [mirror]: v } : { ...d, [key]: v }));
   };
-  const show = (key: string) =>
-    // A retired field is not on the form: the office asked for one box, and the second one is written
-    // from the first.
-    !m.fields.find((f) => f.key === key)?.retired &&
-    (kind !== 'contracts' ||
-      (key === 'customer_id'
-        ? data.party_type === 'customer'
-        : key === 'account_id'
-          ? data.party_type === 'kahta'
-          : true));
+  /**
+   * The boxes this form actually draws, in order.
+   *
+   * Three rules narrow the module's list. A **retired** field is not offered: the office asked for one
+   * box and the second is written from the first. A field with a **`when`** is drawn only while the
+   * sibling it names holds one of those values — the wage form asks a worker for his days and a
+   * machine for its hours, never both. And a key that appears **twice** (the wage form's «کارمند» and
+   * «ماشین», both writing `party_id`) keeps only the definition whose condition holds, so the form
+   * shows one party box and the save reads one answer.
+   */
+  const visible: Field[] = [];
+  for (const f of m.fields) {
+    if (f.retired) continue;
+    if (f.when && !f.when.is.includes(String(data[f.when.key] ?? ''))) continue;
+    // One box per key: a key that appears twice («کارمند» and «ماشین», both writing `party_id`) keeps
+    // only the definition that is on screen, so the save reads the party the office actually chose.
+    const seen = visible.find((x) => x.key === f.key);
+    if (seen) visible.splice(visible.indexOf(seen), 1);
+    visible.push(f);
+  }
   let suggested = '';
   try {
     if (kind === 'receipts' && data.amount && data.exchange_rate)
@@ -346,77 +370,75 @@ function RecordEditor({
         <div className="dialog-body">
           {error && <ErrorBox text={error} />}
           <div className="form-grid">
-            {m.fields
-              .filter((f) => show(f.key))
-              .map((f) => {
-                // A date picker is a labelled field of its own, so a wrapping caption would nest two
-                // labels and the caption would be read (and drawn) twice; a checkbox carries its own
-                // words beside the box and needs no band above it. Everything else takes the shared
-                // caption.
-                const own = f.type === 'date' || f.type === 'month' || f.type === 'bool';
-                const showSuggestion =
-                  suggested &&
-                  ((kind === 'receipts' && f.key === 'equivalent_amount') ||
-                    (kind === 'settlements' && f.key === 'amount'));
-                // Two ways to name a party on a wage slip — pick the account, or type the name and let
-                // the slip open it — so the field says which one wins and what happens if it is left
-                // empty.
-                const partyHint = kind === 'payroll' && f.key === 'party_name';
-                // A checkbox is placed as itself: a caption band above a checkbox would print the
-                // field's name twice, once in bold and once beside the box.
-                if (f.type === 'bool')
-                  return (
-                    <FieldInput
-                      key={f.key}
-                      f={f}
-                      v={data[f.key]}
-                      row={row}
-                      project={project}
-                      change={(v) => valueChange(f.key, v)}
-                      auto={m.counter === f.key && !row}
-                    />
-                  );
+            {visible.map((f) => {
+              // A date picker is a labelled field of its own, so a wrapping caption would nest two
+              // labels and the caption would be read (and drawn) twice; a checkbox carries its own
+              // words beside the box and needs no band above it. Everything else takes the shared
+              // caption.
+              const own = f.type === 'date' || f.type === 'month' || f.type === 'bool';
+              const showSuggestion =
+                suggested &&
+                ((kind === 'receipts' && f.key === 'equivalent_amount') ||
+                  (kind === 'settlements' && f.key === 'amount'));
+              // Two ways to name a party on a wage slip — pick the account, or type the name and let
+              // the slip open it — so the field says which one wins and what happens if it is left
+              // empty.
+              const partyHint = kind === 'payroll' && f.key === 'party_name';
+              // A checkbox is placed as itself: a caption band above a checkbox would print the
+              // field's name twice, once in bold and once beside the box.
+              if (f.type === 'bool')
                 return (
-                  <FormField
+                  <FieldInput
                     key={f.key}
-                    // A date field draws its own caption over its own box; every other field takes
-                    // the shared one, so a row of mixed controls has one caption band.
-                    label={own ? undefined : tt(f.label)}
-                    required={f.required}
-                    wide={f.wide}
-                    hint={
-                      partyHint ? (
-                        t('records.partyAccountHint')
-                      ) : showSuggestion ? (
-                        <>
-                          {t('records.suggestion')} <bdi>{suggested}</bdi> · {t('records.suggestionHint')}{' '}
-                          <button
-                            type="button"
-                            className="text-btn"
-                            onClick={() => valueChange(f.key, suggested)}
-                          >
-                            {t('records.useAmount')}
-                          </button>
-                        </>
-                      ) : undefined
-                    }
-                  >
-                    <FieldInput
-                      f={f}
-                      v={data[f.key]}
-                      row={row}
-                      project={project}
-                      change={(v) => valueChange(f.key, v)}
-                      auto={m.counter === f.key && !row}
-                      nextHint={
-                        auto.field === f.key && auto.value
-                          ? t('records.nextNumber').replace('{n}', auto.value)
-                          : undefined
-                      }
-                    />
-                  </FormField>
+                    f={f}
+                    v={data[f.key]}
+                    row={row}
+                    project={project}
+                    change={(v) => valueChange(f.key, v)}
+                    auto={m.counter === f.key && !row}
+                  />
                 );
-              })}
+              return (
+                <FormField
+                  key={f.key}
+                  // A date field draws its own caption over its own box; every other field takes
+                  // the shared one, so a row of mixed controls has one caption band.
+                  label={own ? undefined : tt(f.label)}
+                  required={f.required}
+                  wide={f.wide}
+                  hint={
+                    partyHint ? (
+                      t('records.partyAccountHint')
+                    ) : showSuggestion ? (
+                      <>
+                        {t('records.suggestion')} <bdi>{suggested}</bdi> · {t('records.suggestionHint')}{' '}
+                        <button
+                          type="button"
+                          className="text-btn"
+                          onClick={() => valueChange(f.key, suggested)}
+                        >
+                          {t('records.useAmount')}
+                        </button>
+                      </>
+                    ) : undefined
+                  }
+                >
+                  <FieldInput
+                    f={f}
+                    v={data[f.key]}
+                    row={row}
+                    project={project}
+                    change={(v) => valueChange(f.key, v)}
+                    auto={m.counter === f.key && !row}
+                    nextHint={
+                      auto.field === f.key && auto.value
+                        ? t('records.nextNumber').replace('{n}', auto.value)
+                        : undefined
+                    }
+                  />
+                </FormField>
+              );
+            })}
             {kind === 'contracts' && data.party_type === 'kahta' && !data.account_id && (
               <FormField label={t('records.orNewParty')} labelFor="record-new-party" wide>
                 <input
@@ -701,7 +723,7 @@ function RecordView({
             </Link>
             <Link
               className="btn primary"
-              to={`/m/payroll?party=${row.account_id}&partyName=${encodeURIComponent(String(row.name))}&partyType=machine`}
+              to={`/m/payroll?new=1&party=${row.id}&partyType=machine`}
               onClick={onClose}
             >
               {t('nav.payroll')}
@@ -711,7 +733,7 @@ function RecordView({
         {kind === 'employees' && (
           <Link
             className="btn primary"
-            to={`/m/payroll?party=${row.account_id}&partyName=${encodeURIComponent(String(row.name))}&partyType=employee`}
+            to={`/m/payroll?new=1&party=${row.id}&partyType=employee`}
             onClick={onClose}
           >
             {t('nav.payroll')}
@@ -1315,7 +1337,6 @@ export function Records({
     // form instead of each writing its own copy of it.
     editId = params.get('edit'),
     party = params.get('party'),
-    partyName = params.get('partyName') ?? '',
     // Which kind of party the link names — a worker's file opens a worker's wage, a machine's a hire.
     partyType = ['employee', 'machine'].includes(params.get('partyType') ?? '')
       ? params.get('partyType')
@@ -1459,7 +1480,7 @@ export function Records({
     status: filter,
     kind: m?.listKinds ? kindFilter : null,
     ...dates,
-    month: ['payroll', 'timesheets'].includes(kind) ? month : null,
+    month: kind === 'payroll' ? month : null,
     account,
     contract,
     machine,
@@ -1545,7 +1566,6 @@ export function Records({
       updated.delete('new');
       updated.delete('edit');
       updated.delete('party');
-      updated.delete('partyName');
       setParams(updated, { replace: true });
     }
   };
@@ -1769,10 +1789,10 @@ export function Records({
                 {kind === 'expenses' ? t('records.dateAndCategory') : t('records.dateFilter')}
               </button>
             )}
-            {(kind === 'payroll' || kind === 'timesheets') && (
+            {kind === 'payroll' && (
               <DatePicker
                 mode="month"
-                label={kind === 'payroll' ? t('records.payrollMonth') : t('nav.timesheets')}
+                label={t('records.payrollMonth')}
                 value={month}
                 onChange={setMonth}
               />
@@ -2012,13 +2032,7 @@ export function Records({
                               // picker finds it by name even before this page is reloaded, so the link
                               // does not depend on the column being back yet.
                               title={tt('ثبت معاش این ماه')}
-                              to={
-                                `/m/payroll?new=1` +
-                                (row.account_id
-                                  ? `&party=${row.account_id}&partyName=${encodeURIComponent(String(row.name ?? ''))}`
-                                  : `&partyName=${encodeURIComponent(String(row.name ?? ''))}`) +
-                                `&partyType=employee`
-                              }
+                              to={`/m/payroll?new=1&party=${row.id}&partyType=employee`}
                             >
                               <Coins size={16} /> {tt('ثبت معاش')}
                             </Link>
@@ -2078,11 +2092,15 @@ export function Records({
             account_id: account,
             contract_id: contract,
             machine_id: machine,
-            // «معاش برای این کارمند»: the wage form arrives with the party already named, so recording
-            // a month's wage from the employee file is one save and no retyping of a name the page
-            // already knows.
-            ...(party ? { party_account: party, party_name: partyName } : {}),
+            // «معاش برای این کارمند»: the wage form arrives with the party already picked — the file
+            // row the link was on — so recording a month's wage from the employee's own page is one
+            // save and no retyping of a name the page already knows.
+            ...(party ? { party_id: party } : {}),
             ...(partyType ? { party_type: partyType } : {}),
+            // A wage opened from the month's list is for the month the list is showing: the office
+            // already chose it, and making it choose again is the one box most likely to be left on
+            // the wrong month.
+            ...(kind === 'payroll' ? { pay_month: month || currentMonthKey(officeCalendar) } : {}),
           }}
           onClose={close}
           onSaved={saved}

@@ -180,17 +180,9 @@ const MOVEMENT_LABEL: Record<string, string> = {
 };
 /** A document written by a machine, not a list to be filled from a sheet. */
 const importable = (key: string) =>
-  ![
-    'company',
-    'payroll',
-    'projects',
-    'sarafi',
-    'categories',
-    'contracts',
-    'accounts',
-    'timesheets',
-    'credits',
-  ].includes(key);
+  !['company', 'payroll', 'projects', 'sarafi', 'categories', 'contracts', 'accounts', 'credits'].includes(
+    key,
+  );
 /** One cell of a CSV, safe in Excel: no leading formula, no stray quote, no broken line. */
 function csvCell(cell: string) {
   const text = String(cell ?? '').replace(/[\r\n]+/g, ' ');

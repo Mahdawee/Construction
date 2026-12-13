@@ -81,15 +81,7 @@ test('the project manager has the seven things he asked for, first, in his own o
   // than pointed at a guess. «صرافی» left the folder: the currency houses are the head office's.
   assert.deepEqual(
     rail[1]!.entries.map(([url]) => url),
-    [
-      '/m/accounts',
-      '/m/employees',
-      '/m/machinery',
-      '/m/contracts',
-      '/m/payroll',
-      '/m/timesheets',
-      '/m/credits',
-    ],
+    ['/m/accounts', '/m/employees', '/m/machinery', '/m/contracts', '/m/payroll', '/m/credits'],
   );
   // A rail that opens quiet: only «ثبت» and the four areas below the seven are folders, and a
   // single page is never a folder of one. What is left is a menu that reads at a glance instead of
@@ -113,7 +105,6 @@ test('a project manager runs the whole project, and only the installation is not
     '/m/expenses',
     '/m/revenue',
     '/m/credits',
-    '/m/timesheets',
     '/m/contracts',
     '/m/machinery',
     '/m/accounts',
@@ -160,7 +151,6 @@ test('«ناظر» reads the money and the lists, and gets no page that writes',
     '/m/expenses',
     '/m/revenue',
     '/m/credits',
-    '/m/timesheets',
     '/m/contracts',
     '/m/machinery',
     // The accounts book is money: the chairman reads a party's balance, its movements and its

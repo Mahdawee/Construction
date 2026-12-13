@@ -394,7 +394,6 @@ export async function accountLedger(
       ['employees', 'SELECT * FROM employees WHERE project_id=$1 AND archived_at IS NULL'],
       ['machinery', 'SELECT * FROM machinery WHERE project_id=$1 AND archived_at IS NULL'],
       ['contracts', 'SELECT * FROM contracts WHERE project_id=$1 AND archived_at IS NULL'],
-      ['timesheets', 'SELECT * FROM timesheets WHERE project_id=$1 AND archived_at IS NULL'],
     ] as const)
       for (const row of await sql.query<Row>(statement, [p]))
         await postOpening(sql, user, key, { ...row, account_id: row.account_id }, p);

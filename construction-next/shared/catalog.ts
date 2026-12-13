@@ -103,6 +103,30 @@ export interface Field {
    */
   retired?: boolean;
   /**
+   * Show this box only while another box of the same form holds one of these values.
+   *
+   * The wage form asks two different questions — a worker is paid by the month, a machine by the
+   * hours it ran — so it draws the worker's boxes for a worker and the machine's for a machine
+   * instead of asking everything of everybody and leaving half of it blank.
+   */
+  when?: { key: string; is: readonly string[] };
+  /**
+   * A box whose value the server works out, not a column of the row.
+   *
+   * The wage form picks the *file* of the party it pays — a row of «کارمندان» or of «ماشین‌آلات» — and
+   * the server turns that into the party's account, its name and the money. The picker's value is a
+   * row somewhere else, so it is read by the save and never written as a column of the slip.
+   */
+  derived?: boolean;
+  /**
+   * A figure that may be written below zero.
+   *
+   * Every other money box is an amount — a wage, a price, a quantity — and a minus in front of it is
+   * a mistake the save refuses. The opening balance is not an amount but a *side*, so its sign is the
+   * answer: + the party owes, − the office owes. It is the one box the check below lets through.
+   */
+  signed?: boolean;
+  /**
    * Another column of the same row that the one form box writes as well.
    *
    * The kept box writes both columns, so what the office types there is found by the searches and the
@@ -147,8 +171,8 @@ export interface Module {
    * A page whose rows are *people*, and whose account is made for them: «کارمندان».
    *
    * The form asks for the personnel details the office actually keeps — the name, the father's name,
-   * the identity paper, the post, the department, the employment, the hire date, the monthly wage and
-   * how to reach them — and saving it opens (or adopts) the `S…` account of that person in «حساب‌ها»,
+   * the identity paper, the post, the hire date, the monthly wage and how to reach them — and saving
+   * it opens (or adopts) the `S…` account of that person in «حساب‌ها»,
    * so the wage and the advance land in one place. The account itself is never typed by hand.
    */
   party?: boolean;
@@ -185,15 +209,17 @@ const pick = (
   initial?: string,
   required = true,
 ): Field => ({ key, label, type: 'option', options, initial, required });
-const ref = (key: string, label: string, name: string, required = false, refFilter?: string): Field => ({
-  key,
-  label,
-  type: 'ref',
-  ref: name,
-  required,
-  refFilter,
-});
+const ref = (
+  key: string,
+  label: string,
+  name: string,
+  required = false,
+  refFilter?: string,
+  when?: Field['when'],
+): Field => ({ key, label, type: 'ref', ref: name, required, refFilter, when });
 const enabled = (label = 'فعال'): Field => ({ key: 'active', type: 'bool', label, initial: true });
+/** «this box belongs to a worker» — read against the row's own `party_type`. */
+const byType = (...is: string[]): Field['when'] => ({ key: 'party_type', is });
 const cash = pick('currency', 'واحد پولی', currencies, 'AFN');
 /**
  * What a party already owed or held when it was registered.
@@ -206,6 +232,17 @@ const cash = pick('currency', 'واحد پولی', currencies, 'AFN');
 const opening = (): Field[] => [
   num('opening_afn', 'بیلانس اولیه (افغانی)'),
   num('opening_usd', 'بیلانس اولیه (دالر)'),
+];
+/**
+ * The balance a party starts at, as one signed figure.
+ *
+ * The office's own reading: a balance is a *side*, not a sum. The worker whose account it is either
+ * owes the office (`debit`, the project paid him in advance) or the office owes him (`credit`, a wage
+ * not yet paid), and the same for a machine, a contractor or a sarafi house. One box, a sign, and
+ * the account opens with exactly that row — «۰» is «nothing either way».
+ */
+const openingSide = (): Field[] => [
+  { ...num('opening_side', 'بیلانس اولیه (بدهکار + / بستانکار −)'), signed: true },
 ];
 // One explanation box per form.
 //
@@ -324,12 +361,12 @@ export const modules: Record<string, Module> = {
       num('exchange_rate', 'نرخ تبدیل', 'rate'),
       pick('equivalent_currency', 'واحد پولی معادل', currencies, undefined, false),
       num('equivalent_amount', 'مبلغ معادل'),
-      // The month a wage or a hire belongs to, and the attendance sheet it was counted from. They are
-      // asked on every bill and *required* for «معاشات» and «کرایه وسایط» (the server says so).
-      { key: 'pay_month', label: 'ماه کارکرد (برای معاشات و کرایه)', type: 'month' },
-      ref('timesheet_id', 'سند حاضری / کارکرد', 'timesheets'),
+      // A wage and a hire are not billed from this form any more: they are written on «معاشات و کرایه
+      // ماشین‌ها», where the party is picked from the file and the money is computed from the month.
+      // The two boxes that said which month a bill belonged to are therefore gone with the section
+      // they were added for, and so is the slip's own copy of the scan.
       area('notes', 'ملاحظات'),
-      // One scan per bill: the paper receipt, or the timesheet a wage was computed from.
+      // One scan per bill: the paper receipt behind it.
     ],
     columns: [
       'doc_no',
@@ -479,38 +516,13 @@ export const modules: Record<string, Module> = {
     columns: ['doc_no', 'entry_date', 'party_name', 'kind', 'side', 'amount', 'currency'],
     search: ['doc_no', 'party_name', 'description', 'notes'],
   },
-  // The scanned attendance sheet or logbook of one party in one month, with the days and hours the
-  // office counted from it. It is what a wage («معاشات») and a hire («کرایه وسایط») are computed from
-  // — see `server/records.ts`, which reads the total from here when a wage names no days of its own.
-  timesheets: {
-    table: 'timesheets',
-    title: 'حاضری و کارکرد',
-    singular: 'حاضری / کارکرد',
-    hint: 'بارگذاری عکس حاضری یا لاگ‌بوک و ثبت روزها و ساعت‌های کارکرد همان ماه برای یک کارمند یا ماشین.',
-    date: 'period',
-    attach: true,
-    print: true,
-    fields: [
-      pick(
-        'party_type',
-        'نوعیت طرف',
-        [
-          ['employee', 'کارمند'],
-          ['machine', 'ماشین'],
-        ],
-        'employee',
-      ),
-      text('party_name', 'نام طرف', true),
-      { key: 'period', label: 'ماه کارکرد', type: 'month', required: true },
-      num('total_days', 'مجموع روزهای حاضر', 'decimal'),
-      num('total_hours', 'مجموع ساعت‌های کارکرد', 'decimal'),
-      num('rate', 'نرخ روز / ساعت'),
-      cash,
-      area('notes', 'ملاحظات'),
-    ],
-    columns: ['period', 'party_name', 'party_type', 'total_days', 'total_hours', 'rate'],
-    search: ['party_name', 'notes'],
-  },
+  // «حاضری و کارکرد» is gone.
+  //
+  // The office asked for the page to be deleted, not hidden: the wage is «from such a month, for these
+  // days present» and the hire is «for these hours», both typed on «معاشات و کرایه ماشین‌ها», and a
+  // second page that counted the same days was a second answer to one question. The `timesheets`
+  // table stays in the schema (`022_office_rebuild.sql`) because a bill saved before this may still
+  // name a sheet; nothing in the interface opens, lists, imports or reports one.
   // A currency deal with a sarafi: the office hands over one currency and receives the other. Both
   // sides move money, so the deal is posted twice — a credit in the account and a debit of the money
   // received — and the rate is kept as it was agreed that day.
@@ -586,7 +598,7 @@ export const modules: Record<string, Module> = {
       ),
       area('scope', 'شرح کار'),
       area('payment_terms', 'شرایط پرداخت'),
-      ...opening(),
+      ...openingSide(),
       notes,
     ],
     columns: ['doc_no', 'title', 'party_name', 'entry_date', 'amount', 'status'],
@@ -644,10 +656,12 @@ export const modules: Record<string, Module> = {
         'owned',
       ),
       text('owner', 'مالک / کرایه‌دهنده'),
-      pick('rental_type', 'نوعیت کرایه', rental, 'daily'),
-      num('daily_rate', 'نرخ روزانه'),
-      num('monthly_rate', 'نرخ ماهانه'),
-      num('contract_total', 'مبلغ کل قرارداد / کرایه'),
+      pick('rental_type', 'نوعیت کرایه', rental, 'monthly'),
+      // The hire the office agreed, and the months it was agreed for. The wage form reads the two and
+      // reckons the machine's hours against 252 hours of a month — a contract of 120,000 for a month
+      // pays 476 afghanis an hour, and a machine that ran 180 hours is owed 85,714.
+      num('monthly_rate', 'کرایهٔ ماهانه'),
+      num('hire_months', 'مدت (ماه)', 'int'),
       cash,
       pick(
         'status',
@@ -659,12 +673,11 @@ export const modules: Record<string, Module> = {
         ],
         'active',
       ),
-      // What the machine already owed or held when it was registered — the office asked for this on
-      // the party's own form, in both currencies, and for it to stay editable.
-      ...opening(),
+      // What the machine already owed or held when it was registered, as a side of the account.
+      ...openingSide(),
       notes,
     ],
-    columns: ['name', 'machine_type', 'serial_no', 'ownership', 'rental_type', 'daily_rate', 'status'],
+    columns: ['name', 'machine_type', 'serial_no', 'ownership', 'rental_type', 'monthly_rate', 'status'],
     search: ['name', 'machine_type', 'serial_no', 'model'],
   },
   logbook: {
@@ -727,7 +740,7 @@ export const modules: Record<string, Module> = {
     table: 'employees',
     title: 'کارمندان',
     singular: 'کارمند',
-    hint: 'معلومات کارمند — سمت، بخش، نوع استخدام، تاریخ استخدام و معاش ماهانه؛ حساب پرسونل او خودکار ساخته می‌شود.',
+    hint: 'معلومات کارمند — نام، سمت، تذکره، تاریخ استخدام و معاش ماهانه؛ حساب پرسونل او خودکار ساخته می‌شود.',
     date: 'hire_date',
     party: true,
     status: 'status',
@@ -736,21 +749,11 @@ export const modules: Record<string, Module> = {
       text('name', 'نام کامل', true),
       text('father_name', 'نام پدر'),
       text('position', 'سمت'),
-      text('department', 'بخش'),
       text('identity_no', 'نمبر تذکره'),
-      pick(
-        'employment',
-        'نوع استخدام',
-        [
-          ['permanent', 'دایمی'],
-          ['contract', 'قراردادی'],
-          ['daily_wage', 'روزمزد'],
-        ],
-        'permanent',
-      ),
       date('hire_date', 'تاریخ استخدام', true),
+      // The wage the office agreed with him, by the month. The monthly slip reads it and pays the
+      // share of the days he was present — see `wageOf` in `shared/payroll.ts`.
       num('salary', 'معاش ماهانه'),
-      num('daily_wage', 'اجرت روزانه'),
       text('phone', 'شماره تماس'),
       text('address', 'آدرس'),
       pick(
@@ -763,63 +766,56 @@ export const modules: Record<string, Module> = {
         ],
         'active',
       ),
-      ...opening(),
+      // Three boxes of the old form are gone: «بخش», «نوع استخدام» and «اجرت روزانه». The office does
+      // not file a worker by department, and a person's wage is one figure — the monthly one the
+      // slip pays — not a second daily rate that nothing read.
+      ...openingSide(),
       notes,
     ],
-    columns: ['name', 'position', 'department', 'employment', 'hire_date', 'salary', 'status'],
-    search: ['name', 'father_name', 'position', 'department', 'identity_no', 'phone'],
+    columns: ['name', 'position', 'hire_date', 'salary', 'status'],
+    search: ['name', 'father_name', 'position', 'identity_no', 'phone'],
   },
-  // معاش: a wage paid to a party of the project. It is a document of the accounts book, not a
-  // separate personnel page: the party is the account, the month is the period, and the slip posts
-  // into that account the way a receipt posts into the desk it names. A worker is paid in days, a
-  // machine in days *and* hours (a machine can run two shifts), and the money leaves the project's
-  // own account for theirs.
+  // «معاشات و کرایه ماشین‌ها»: one sheet, two parties, one month.
+  //
+  // A worker is paid his month: the wage the office agreed with him in his file, for the days he was
+  // present. A machine is paid its hours: the hire the office agreed in the machine's card, divided
+  // over the month's standard 252 hours (21 days × 12 hours) and multiplied by the hours it ran.
+  // Both are one row of one table, both post into the party's own account, and both are read on this
+  // one page — which is why the page has one name and the form has one «نوعیت» that swaps the boxes.
   payroll: {
     table: 'payroll',
-    title: 'معاشات',
-    singular: 'فیش معاش',
-    hint: 'پرداخت معاش ماهانه به کارمند (روز) یا ماشین‌ری (روز و ساعت)؛ با ثبت آن در حساب طرف.',
+    title: 'معاشات و کرایه ماشین‌ها',
+    singular: 'فیش معاش / کرایه',
+    hint: 'معاش یک کارمند برای روزهای حاضر، یا کرایهٔ یک ماشین برای ساعات کارکرد، در یک ماه — از حساب پروژه به حساب طرف.',
     print: true,
     date: 'pay_month',
     fields: [
       pick(
         'party_type',
-        'نوعیت طرف',
+        'نوعیت',
         [
           ['employee', 'کارمند'],
-          ['machine', 'ماشین‌ری'],
+          ['machine', 'ماشین'],
         ],
         'employee',
       ),
-      // The party is an account in «حساب‌ها», and the picker searches that book rather than asking the
-      // office to retype a name that is already in it. A party with no account yet is given one by
-      // this very document (`partyAccount` on the server), so an empty picker still works.
-      ref('party_account', 'حساب طرف', 'accounts'),
-      text('party_name', 'نام طرف (کارمند یا ماشین)'),
-      { key: 'pay_month', label: 'ماه معاش', type: 'month', required: true },
-      num('days', 'روزهای کارکرد', 'decimal'),
-      num('hours', 'ساعت‌های کارکرد', 'decimal'),
-      pick(
-        'basis',
-        'اساس محاسبه',
-        [
-          ['daily', 'روزانه'],
-          ['hourly', 'ساعتی'],
-          ['fixed', 'مبلغ ثابت'],
-        ],
-        'daily',
-      ),
-      num('rate', 'نرخ روز / ساعت'),
-      num('base', 'مبلغ پایه (ثابت)'),
-      num('deductions', 'کسر'),
-      num('tax', 'مالیه'),
-      num('additions', 'اضافه'),
-      num('topup', 'توپ‌اپ'),
-      num('gross', 'مجموع'),
-      num('net', 'قابل پرداخت'),
-      area('note', 'شرح / تفصیل'),
+      // The party is chosen from the list the section already holds — «کارمندان» for a worker, the
+      // machines of «ماشین‌آلات» for a machine — so the form can never invent a person the file does
+      // not have, and the wage lands on the account that file opened.
+      { ...ref('party_id', 'کارمند', 'employees', true, undefined, byType('employee')), derived: true },
+      { ...ref('party_id', 'ماشین', 'machinery', true, undefined, byType('machine')), derived: true },
+      { key: 'pay_month', label: 'ماه', type: 'month', required: true },
+      // One figure per kind, and it is the only one the office types: how many days the worker was
+      // present, or how many hours the machine ran. His wage, and the machine's hire, are already on
+      // their own files — asking for them again here would be a second place for one figure to live.
+      { ...num('days', 'روزهای حاضر', 'decimal'), when: byType('employee') },
+      { ...num('hours', 'ساعات کارکرد', 'decimal'), when: byType('machine') },
+      // What the slip came to. It is computed on save — a reader cannot type it — and it is what the
+      // two accounts move by.
+      { ...num('gross', 'مبلغ'), derived: true },
+      { key: 'note', label: 'شرح / تفصیل', type: 'area', wide: true },
     ],
-    columns: ['pay_month', 'party_name', 'party_type', 'days', 'hours', 'gross', 'net'],
+    columns: ['pay_month', 'party_name', 'party_type', 'days', 'hours', 'net'],
     search: ['party_name', 'note'],
   },
   projects: {
@@ -989,7 +985,8 @@ export const extraFields: Record<string, Field> = {
   balance_afn: num('balance_afn', 'مانده (AFN)'),
   balance_usd: num('balance_usd', 'مانده (USD)'),
   approval_status: pick('approval_status', 'وضعیت تأیید', approval),
-  pay_month: { key: 'pay_month', label: 'ماه معاش', type: 'month' },
+  pay_month: { key: 'pay_month', label: 'ماه', type: 'month' },
+  opening_side: { ...num('opening_side', 'بیلانس اولیه (بدهکار + / بستانکار −)'), signed: true },
   days: num('days', 'تعداد روز', 'int'),
   gross: num('gross', 'ناخالص'),
   net: num('net', 'خالص قابل پرداخت'),

@@ -135,7 +135,6 @@ export const fa = {
   'nav.employees': 'کارمندان',
   'nav.payroll': 'معاشات',
   'nav.credits': 'اجراأت و جمع',
-  'nav.timesheets': 'حاضری و کارکرد',
   'nav.settings': 'تنظیمات',
   'nav.projects': 'پروژه‌ها',
   'nav.users': 'کاربران',
@@ -236,7 +235,7 @@ export const fa = {
   'records.payrollEmptyHint':
     'با دکمهٔ بالا فیش معاش همین ماه را ثبت کنید؛ ماه را می‌توانید در همین صفحه عوض کنید.',
   'records.payrollRule':
-    'فیش معاش یک سند در حساب طرف است: نام طرف (کارمند یا ماشین‌ری) را بنویسید، اساس محاسبه را برگزینید — روزانه (نرخ × روزها) برای کارمند، ساعتی (نرخ × ساعت‌ها) یا روزانه برای ماشین‌ری — یا مبلغ ثابت را وارد کنید. با ثبت فیش، مبلغ در حساب همان طرف بدهکار و از حساب پروژه پرداخت می‌شود.',
+    'یک ماه، یک طرف، و یک عدد: کارمند را از فهرست «کارمندان» و ماشین را از «ماشین‌آلات» برگزینید؛ برای کارمند روزهای حاضر و برای ماشین ساعات کارکرد همان ماه را بنویسید. معاش کارمند همان معاش ماهانهٔ ثبت‌شده در فایل او است که به نسبت روزهای حاضر تقسیم می‌شود، و کرایهٔ ماشین همان کرایهٔ ماهانه (۲۵۲ ساعت) که به نسبت ساعات کارکرد تقسیم می‌شود. مبلغ در حساب همان طرف بدهکار و از حساب پروژه پرداخت می‌شود.',
   'records.edit': 'ویرایش',
   'records.new': 'ثبت',
   'records.allProjects': 'همهٔ پروژه‌ها (مدغم)',
@@ -983,7 +982,6 @@ export const ps: Dict = {
   'nav.employees': 'کارکوونکي',
   'nav.payroll': 'معاشونه',
   'nav.credits': 'اجراأت او جمع',
-  'nav.timesheets': 'حاضرۍ او کارکرد',
   'nav.settings': 'تنظیمات',
   'nav.projects': 'پروژې',
   'nav.users': 'کاروونکي',
@@ -1081,7 +1079,7 @@ export const ps: Dict = {
   'records.payrollEmptyHint':
     'د پورتې تڼۍ سره د همدې میاشتې معاش فیش ثبت کړئ؛ میاشت هم له همدې ځایه بدله کړئ.',
   'records.payrollRule':
-    'د معاش فیش په حساب کې یو سند دی: د طرف نوم (کارکوونکی یا ماشین) ولیکئ، د حساب بنسټ وټاکئ — ورځنی (نرخ × ورځې) د کارکوونکي لپاره، ساعتنی (نرخ × ساعتونه) یا ورځنی د ماشین لپاره — یا ثابت مبلغ ولیکئ. په ثبت سره مبلغ د همدې طرف په حساب کې ډیبټ او د پروژې له حسابه تادیه کېږي.',
+    'یوه میاشت، یو طرف، او یو عدد: کارکوونکی د «کارکوونکي» له لیسته او ماشین د «ماشینونو» له لیسته وټاکئ؛ د کارکوونکي لپاره د همدې میاشتې حاضرۍ ورځې او د ماشین لپاره کاري ساعتونه ولیکئ. د کارکوونکي معاش هغه میاشتنی معاش دی چې په فایل کې ثبت دی او د حاضرۍ ورځو له مخې وېشل کېږي، او د ماشین کرایه هغه میاشتنی کرایه (۲۵۲ ساعته) ده چې د کاري ساعتونو له مخې وېشل کېږي. مبلغ د همدې طرف په حساب کې ډیبټ او د پروژې له حسابه تادیه کېږي.',
   'records.edit': 'سمون',
   'records.new': 'ثبت',
   'records.allProjects': 'ټولې پروژې (یوځای)',
@@ -1805,7 +1803,6 @@ export const en: Dict = {
   'nav.employees': 'Employees',
   'nav.payroll': 'Payroll',
   'nav.credits': 'Work and credit',
-  'nav.timesheets': 'Attendance and work',
   'nav.settings': 'Settings',
   'nav.projects': 'Projects',
   'nav.users': 'Users',
@@ -1903,7 +1900,7 @@ export const en: Dict = {
   'records.payrollEmptyHint':
     'Use the button above to record this month’s wage slip; you can change the month on this page.',
   'records.payrollRule':
-    'A wage slip is a document in the party’s account: name the party (a worker or a machine), choose how it is worked out — daily (rate × days) for a worker, hourly (rate × hours) or daily for a machine — or type a fixed amount. Saving it debits that party’s account and pays it from the project’s own account.',
+    'One month, one party, one figure: pick the worker from «Employees» or the machine from «Machinery», then type the days the worker was present — or the hours the machine ran — in that month. A worker’s wage is the monthly salary on his own file, divided by the month’s days and multiplied by the days present; a machine’s hire is the monthly rate (252 hours) divided the same way by the hours it ran. Saving it debits that party’s account and pays it from the project’s own account.',
   'records.edit': 'Edit',
   'records.new': 'New',
   'records.allProjects': 'All projects (merged)',

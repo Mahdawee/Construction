@@ -369,6 +369,14 @@ const extra: Record<string, [string, string]> = {
   ],
   'دریافت اطلاعات ناموفق بود.': ['معلومات ترلاسه نه شول.', 'Could not load the data.'],
   'در حال ذخیره…': ['خوندي کېږي…', 'Saving…'],
+  'روزهای حاضر نباید از روزهای ماه بیشتر باشد.': [
+    'د حاضرۍ ورځې دې د میاشتې له ورځو ډېرې نه وي.',
+    'The days present cannot exceed the days of the month.',
+  ],
+  'ساعات کارکرد از ساعت‌های همین ماه بیشتر است.': [
+    'کاري ساعتونه د همدې میاشتې له ساعتونو ډېر دي.',
+    'The hours worked exceed the hours of this month.',
+  ],
   'فایل ناشناس': ['ناسم فایل', 'Unknown file'],
 };
 

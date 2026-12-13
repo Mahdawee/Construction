@@ -2,7 +2,6 @@ import {
   BookOpen,
   Building2,
   ChartNoAxesCombined,
-  CalendarCheck,
   ClipboardCheck,
   ClipboardList,
   Coins,
@@ -106,8 +105,6 @@ export const pages: Page[] = [
   page('/m/revenue', 'books', 'money', 'revenue'),
   page('/m/machinery', 'books', 'site', 'machinery'),
   page('/m/contracts', 'books', 'site', 'contracts'),
-  // «حاضری و کارکرد»: the scanned attendance sheet that a wage and a hire are counted from.
-  page('/m/timesheets', 'books', 'people', 'timesheets'),
   // The accounts book is a reading of the money the office holds with each party, so it belongs to
   // the books: a chairman who may read a receipt may read the balance it landed in, and print it.
   page('/m/accounts', 'books', 'people', 'accounts'),
@@ -236,7 +233,6 @@ const icons: Record<string, LucideIcon> = {
   '/m/revenue': Coins,
   '/m/machinery': Truck,
   '/m/contracts': ClipboardCheck,
-  '/m/timesheets': CalendarCheck,
   '/m/accounts': Wallet,
   '/m/employees': UserRound,
   '/m/payroll': FileText,
@@ -262,7 +258,6 @@ export const titles: Record<string, Key> = {
   '/m/revenue': 'nav.revenue',
   '/m/machinery': 'nav.machinery',
   '/m/contracts': 'nav.contracts',
-  '/m/timesheets': 'nav.timesheets',
 
   '/m/accounts': 'nav.accounts',
   '/m/employees': 'nav.employees',
@@ -310,7 +305,6 @@ export const registerPages: NavItem[] = [
   ['/m/machinery', 'nav.machinery', 'nav.machinery', Truck],
   ['/m/contracts', 'nav.contracts', 'nav.contracts', ClipboardCheck],
   ['/m/payroll', 'nav.payroll', 'nav.payroll', FileText],
-  ['/m/timesheets', 'nav.timesheets', 'nav.timesheets', CalendarCheck],
   ['/m/credits', 'nav.credits', 'nav.credits', ClipboardCheck],
 ];
 
