@@ -5,7 +5,7 @@ import { openDb, migrate } from '../server/db';
 import { initialize } from '../server/seed';
 
 // A cold page used to cost several sequential requests for one screen (the listing plus its
-// totals, the dashboard plus the setup guide, a lookup plus the row it already held). These are
+// totals, the dashboard's own figures, a lookup plus the row it already held). These are
 // the request counts the browser really makes now; the point is that none of them creeps back.
 test('a page load does not need more than one request per screen', { timeout: 60_000 }, async () => {
   const db = await openDb({ path: 'memory://' });
@@ -37,8 +37,8 @@ test('a page load does not need more than one request per screen', { timeout: 60
       return calls.length;
     };
 
-    // The dashboard: figures and the first-run guide in one reply.
-    assert.equal(await counts([`/api/overview?project=all&currency=AFN&setup=all`]), 1);
+    // The dashboard: its figures in one reply.
+    assert.equal(await counts([`/api/overview?project=all&currency=AFN`]), 1);
     // A listing: the page and its currency totals in one reply.
     assert.equal(await counts([`/api/data/receipts?project=${project}&totals=1`]), 1);
     // A reference picker: the search list and the chosen row in one reply.

@@ -1399,31 +1399,6 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       await json('POST', '/api/data/sarafi', 403, viewer, { data: { name: 'صرافی بدون اجازه' } });
     });
 
-    await t.test('first-run guide reads real progress and never borrows another project', async () => {
-      const p3 = (
-        await json('POST', '/api/data/projects', 201, admin, {
-          data: { name: 'کارگاه آزمایشی سوم', code: 'QA-03' },
-        })
-      ).id;
-      const empty = await json('GET', '/api/setup/progress?project=' + p3, 200, admin);
-      // A new project has no records, so its guide is genuinely at zero.
-      assert.deepEqual(
-        [empty.receipts, empty.expenses, empty.accounts, empty.people, empty.opening],
-        [0, 0, 0, 0, 0],
-      );
-      // Every record created above lives on project one, so its counters must move.
-      const busy = await json('GET', '/api/setup/progress?project=' + p1, 200, admin);
-      assert.ok(busy.accounts >= 1 && busy.people >= 1, 'project one counts its own records');
-      assert.ok(busy.receipts + busy.expenses > 0);
-      assert.equal(typeof busy.company, 'boolean', 'the company step is workspace-wide');
-      // The endpoint is read-only, requires a session, and honours project access.
-      await json('GET', '/api/setup/progress?project=' + p1, 401);
-      await json('GET', '/api/setup/progress?project=' + p3, 403, viewer);
-      const scoped = await json('GET', '/api/setup/progress?project=' + p1, 200, viewer);
-      assert.equal(scoped.projects, 1, 'the viewer only sees the project they were given');
-      assert.deepEqual({ ...scoped, projects: 0 }, { ...busy, projects: 0 });
-    });
-
     await t.test('a listing page brings its currency totals along', async () => {
       const plain = await list('expenses');
       assert.equal(plain.totals, undefined, 'the totals are opt-in, so exports stay lean');
@@ -2015,15 +1990,18 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       await json('GET', '/api/undo?before=x', 400, admin);
     });
 
-    await t.test('the dashboard carries the first-run guide in its own reply', async () => {
-      const plain = await json('GET', `/api/overview?project=${p1}`, 200, admin);
-      assert.equal(plain.setup, null, 'the guide is opt-in, so exports stay lean');
-      const combined = await json('GET', `/api/overview?project=${p1}&setup=all`, 200, admin);
-      assert.deepEqual(combined.setup, await json('GET', '/api/setup/progress', 200, admin));
-      // Everything else on the dashboard is untouched by carrying the guide along.
-      assert.deepEqual({ ...combined, setup: null }, plain);
-      await json('GET', `/api/overview?project=${p1}&setup=all`, 401);
-    });
+    await t.test(
+      'the dashboard is one reply, and the first-run guide it used to carry is gone',
+      async () => {
+        // The dashboard's checklist was replaced by the command deck, and the counters it read had no
+        // other caller: the endpoint went with the card, so a link to it is a link to nothing.
+        const plain = await json('GET', `/api/overview?project=${p1}`, 200, admin);
+        assert.equal('setup' in plain, false, 'the dashboard reply carries only the figures it draws');
+        assert.ok(Array.isArray(plain.projects) && typeof plain.pending === 'number');
+        await json('GET', '/api/setup/progress', 404, admin);
+        await json('GET', `/api/overview?project=${p1}`, 401);
+      },
+    );
 
     await t.test(
       'a cursor page reports the whole filter and the header bell counts what it opens',

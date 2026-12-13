@@ -95,10 +95,6 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
         ),
   ]);
   const visible = new Set(pids);
-  // The dashboard's first-run guide normally costs its own request. Asking for it here keeps the
-  // guide and the figures on the same snapshot, which is both one round trip shorter and free of
-  // the flicker where the guide briefly showed a step as missing.
-  const setup = q.setup ? await setupProgress(sql, user, { project: q.setup }) : null;
   // The paper report has one block the earlier figures could not fill: what each sarafi still owes or
   // holds, per currency. It is a signed balance over the sarafi's accounts in these projects.
   const sarafi = await sql.query(
@@ -112,7 +108,6 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
     [pids, from, to],
   );
   return {
-    setup,
     projects: projects.filter((p) => visible.has(p.id)),
     totals,
     chart: chart.reverse(),
@@ -302,46 +297,6 @@ export async function pendingReviews(sql: Sql, user: Actor, q: Row = {}) {
     [pids],
   );
   return { pending: row?.count ?? 0 };
-}
-
-/**
- * How far the workspace has been set up, for the first-run guide on the dashboard.
- * Every step is a plain existence check, so the guide can never claim more than the data shows.
- */
-export async function setupProgress(sql: Sql, user: Actor, q: Row = {}) {
-  const projects = await visibleProjects(sql, user);
-  // The guide sits on the dashboard, so it follows the same scope: one project when the workspace
-  // is narrowed to one, and everything the user may see otherwise.
-  const pids =
-    q.project && q.project !== 'all'
-      ? [await projectAccess(sql, user, q.project)]
-      : projects.map((p) => p.id);
-  // Every step is a count over the same project list, so they belong in one statement: PGlite runs
-  // statements one after another anyway, and the dashboard paid eight round trips for six numbers.
-  const [steps] = await sql.query<Record<string, number | boolean>>(
-    `SELECT
-      (SELECT COUNT(*) FROM kahta WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL AND kind<>'P')::integer AS accounts,
-      (SELECT COUNT(*) FROM receipts WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL)::integer AS receipts,
-      (SELECT COUNT(*) FROM expenses WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL)::integer AS expenses,
-      (SELECT COUNT(*) FROM kahta WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL AND kind='S')::integer AS people,
-      (SELECT COUNT(*) FROM contracts WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL)::integer AS contracts,
-      (SELECT COUNT(*) FROM machinery WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL)::integer AS machines,
-      (SELECT COUNT(*) FROM (SELECT project_id,account_id FROM advances WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL
-        UNION SELECT project_id,account_id FROM expenses WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL) t)::integer AS opening,
-      (SELECT btrim(COALESCE(name,'')) <> '' AND btrim(COALESCE(address,'')) <> '' FROM company WHERE id=1) AS company`,
-    [pids],
-  );
-  return {
-    projects: projects.length,
-    company: Boolean(steps?.company),
-    accounts: Number(steps?.accounts ?? 0),
-    people: Number(steps?.people ?? 0),
-    contracts: Number(steps?.contracts ?? 0),
-    machines: Number(steps?.machines ?? 0),
-    opening: Number(steps?.opening ?? 0),
-    receipts: Number(steps?.receipts ?? 0),
-    expenses: Number(steps?.expenses ?? 0),
-  };
 }
 
 /**

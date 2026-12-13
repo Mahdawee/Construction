@@ -4,48 +4,22 @@ import {
   Building2,
   CalendarDays,
   ChartNoAxesCombined,
-  Check,
-  ChevronDown,
-  Clock3,
-  ListChecks,
+  ClipboardCheck,
+  ClipboardList,
+  HandCoins,
   NotebookPen,
-  Plus,
+  Receipt,
   Scale,
+  Truck,
+  UserRound,
   Wallet,
   type LucideIcon,
 } from 'lucide-react';
-import { canWrite, type Role } from '../shared/catalog';
+import { canWrite, modules, type Role } from '../shared/catalog';
 import { today } from '../shared/values';
 import { query, scopeValue, useRemote, type Project, type Row, type Scope } from './api';
 import { ErrorBox, OnwardArrow, Select, dateNode } from './ui';
 import { useI18n, type Key } from './i18n';
-
-interface SetupProgress {
-  projects: number;
-  company: boolean;
-  accounts: number;
-  people: number;
-  contracts: number;
-  machines: number;
-  opening: number;
-  receipts: number;
-  expenses: number;
-}
-interface GuideStep {
-  title: Key;
-  body: Key;
-  action: Key;
-  to: string;
-  done: boolean;
-}
-const GUIDE_HIDDEN = 'bonyaad_guide_hidden';
-const hiddenGuide = () => {
-  try {
-    return localStorage.getItem(GUIDE_HIDDEN) === '1';
-  } catch {
-    return false;
-  }
-};
 
 export interface Overview {
   projects: Project[];
@@ -60,225 +34,118 @@ export interface Overview {
 }
 
 /**
- * The first-run guide. Each step ticks off on its own once the matching records really exist, so a
- * new office always knows the next step and a returning one never sees busywork. The whole card
- * disappears when everything is done, and can be dismissed by hand at any time.
- */
-function SetupGuide({ progress, role }: { progress: SetupProgress | null | undefined; role: Role }) {
-  const { t, n } = useI18n();
-  const [hidden, setHidden] = useState(hiddenGuide);
-  const [collapsed, setCollapsed] = useState(false);
-  const data = progress;
-  if (!data || hidden) return null;
-  // The company record is the administrator's page, so a bookkeeper's guide does not send them to a
-  // door that stays shut: the workspace they work in starts with accounts and projects.
-  const steps: GuideStep[] = [
-    ...(role === 'super_admin'
-      ? [
-          {
-            title: 'setup.step1.title',
-            body: 'setup.step1.body',
-            action: 'setup.step1.action',
-            to: '/m/company',
-            done: data.company,
-          } satisfies GuideStep,
-        ]
-      : []),
-    {
-      title: 'setup.step2.title',
-      body: 'setup.step2.body',
-      action: 'setup.step2.action',
-      to: '/m/kahta',
-      done: data.projects > 0 && data.accounts > 0,
-    },
-    {
-      title: 'setup.step3.title',
-      body: 'setup.step3.body',
-      action: 'setup.step3.action',
-      to: '/m/advances',
-      done: data.opening > 0,
-    },
-    {
-      title: 'setup.step4.title',
-      body: 'setup.step4.body',
-      action: 'setup.step4.action',
-      to: '/m/receipts',
-      done: data.receipts > 0,
-    },
-    {
-      title: 'setup.step5.title',
-      body: 'setup.step5.body',
-      action: 'setup.step5.action',
-      to: '/m/expenses',
-      done: data.expenses > 0,
-    },
-    {
-      title: 'setup.step6.title',
-      body: 'setup.step6.body',
-      action: 'setup.step6.action',
-      to: '/m/accounts',
-      done: data.people > 0,
-    },
-    {
-      title: 'setup.step7.title',
-      body: 'setup.step7.body',
-      action: 'setup.step7.action',
-      to: '/reports',
-      done: data.receipts > 0 && data.expenses > 0,
-    },
-  ];
-  const done = steps.filter((s) => s.done).length;
-  const nextIndex = steps.findIndex((s) => !s.done);
-  const next = steps[nextIndex];
-  const dismiss = () => {
-    try {
-      localStorage.setItem(GUIDE_HIDDEN, '1');
-    } catch {
-      /* A private window may refuse storage; hiding still works for this session. */
-    }
-    setHidden(true);
-  };
-  // A finished workspace keeps one quiet line instead of disappearing without a trace, so the
-  // office can still see that the setup is complete and put the card away for good.
-  if (done === steps.length)
-    return (
-      <section className="guide guide-complete no-print" aria-label={t('setup.title')}>
-        <span className="guide-icon">
-          <Check size={18} />
-        </span>
-        <div className="guide-copy">
-          <h2>{t('setup.completeTitle')}</h2>
-          <p>{t('setup.progress', { done: n(done), total: n(steps.length) })}</p>
-        </div>
-        <div className="row-actions">
-          <Link className="btn compact" to="/reports">
-            {t('setup.step7.action')}
-          </Link>
-          <button className="text-btn" onClick={dismiss}>
-            {t('setup.dismiss')}
-          </button>
-        </div>
-      </section>
-    );
-  return (
-    <section className={'guide' + (collapsed ? ' collapsed' : '')} aria-labelledby="guide-title">
-      <header className="guide-head">
-        <span className="guide-icon">
-          <ListChecks size={18} />
-        </span>
-        <div className="guide-copy">
-          <h2 id="guide-title">{t('setup.title')}</h2>
-          <p>{t('setup.progress', { done: n(done), total: n(steps.length) })}</p>
-        </div>
-        <div className="guide-meter" aria-hidden="true">
-          <i style={{ inlineSize: `${(done / steps.length) * 100}%` }} />
-        </div>
-        <div className="row-actions">
-          <button
-            className="btn compact"
-            aria-expanded={!collapsed}
-            onClick={() => setCollapsed((v) => !v)}
-          >
-            <ChevronDown size={15} className={'guide-chevron' + (collapsed ? ' flip' : '')} />
-            {collapsed ? t('setup.show') : t('setup.collapse')}
-          </button>
-        </div>
-      </header>
-      {!collapsed && (
-        <>
-          <ol className="guide-steps">
-            {steps.map((s, i) => (
-              <li
-                key={s.title}
-                className={s.done ? 'done' : i === nextIndex ? 'next' : 'todo'}
-                aria-current={i === nextIndex ? 'step' : undefined}
-              >
-                <span className="guide-mark" aria-hidden="true">
-                  {s.done ? <Check size={14} /> : <b>{n(i + 1)}</b>}
-                </span>
-                <div className="guide-step-copy">
-                  <strong>
-                    {t(s.title)}
-                    {s.done && <small className="guide-done-label">{t('setup.done')}</small>}
-                  </strong>
-                  <p>{t(s.body)}</p>
-                </div>
-                <Link className={'btn compact' + (i === nextIndex ? ' primary' : '')} to={s.to}>
-                  {t(s.action)}
-                </Link>
-              </li>
-            ))}
-          </ol>
-          <footer className="guide-foot">
-            <span>
-              {t('setup.next')}: <strong>{t(next.title)}</strong>
-            </span>
-            <button className="text-btn" onClick={dismiss}>
-              {t('setup.dismiss')}
-            </button>
-          </footer>
-        </>
-      )}
-    </section>
-  );
-}
-
-/**
- * The dashboard's answer: titles, not figures.
+ * A door on the dashboard's command deck.
  *
- * The office asked for a screen that *offers* the numbers rather than one that spends its height on
- * them — a bookkeeper reading this page in the morning wants to know which report to open, and a
- * dashboard that already printed the totals made the reports look like a second copy of itself. Each
- * card is a door: the title names the report, and opening it shows the report's own arithmetic with
- * its own filters, so the figure a reader acts on is always the one whose rows are on screen.
- *
- * The card carries no amount at all. Not even a teaser: a total on a door is a number without its
- * rows, and the office would have to open the report anyway to see what it was made of.
+ * `to` is where the card goes; `newTo` is the same section *with its form open*, which is the whole
+ * point of the deck: the office asked for quick access to «ثبت», not to a list it then has to look
+ * for a button in. A section with no form of its own (a report, the day book) has no `newTo` and the
+ * card is one door.
  */
-interface ReportDoor {
+interface QuickAction {
+  key: string;
   to: string;
+  newTo?: string;
   icon: LucideIcon;
   title: Key;
-  body: Key;
+  body: string;
   tone: string;
 }
 
-const doors: ReportDoor[] = [
+/**
+ * The nine things the office does, in the order it does them.
+ *
+ * The first four are the daily paper of a site — a receipt, a bill, the people, the machines — and
+ * they carry a second door that opens the form straight away. The last five are how the month is
+ * read and closed: the day book, the reports, the settlements, the revenue, the accounts. Each one
+ * borrows its words from the section itself (`modules[kind].hint`), so a card can never describe a
+ * page differently from the page it opens.
+ */
+const quick: QuickAction[] = [
   {
-    to: '/reports?tab=finance',
-    icon: ChartNoAxesCombined,
-    title: 'ops.reportFinance',
-    body: 'dashboard.doorFinance',
-    tone: 'blue',
-  },
-  {
-    to: '/reports?tab=cashbook',
-    icon: NotebookPen,
-    title: 'ops.reportCashbook',
-    body: 'dashboard.doorCashbook',
+    key: 'receipts',
+    to: '/m/receipts',
+    newTo: '/m/receipts?new=1',
+    icon: Wallet,
+    title: 'nav.receipts',
+    body: modules.receipts.hint,
     tone: 'green',
   },
   {
-    to: '/reports?tab=ledger',
-    icon: Scale,
-    title: 'ops.reportLedger',
-    body: 'dashboard.doorLedger',
-    tone: 'teal',
+    key: 'expenses',
+    to: '/m/expenses',
+    newTo: '/m/expenses?new=1',
+    icon: Receipt,
+    title: 'nav.expenses',
+    body: modules.expenses.hint,
+    tone: 'amber',
   },
   {
+    key: 'accounts',
     to: '/m/accounts',
     icon: Wallet,
     title: 'nav.accounts',
-    body: 'dashboard.doorAccounts',
+    body: modules.accounts.hint,
     tone: 'purple',
   },
   {
-    to: '/m/expenses?status=pending',
-    icon: Clock3,
-    title: 'dashboard.pending',
-    body: 'dashboard.doorPending',
-    tone: 'amber',
+    key: 'employees',
+    to: '/m/employees',
+    newTo: '/m/employees?new=1',
+    icon: UserRound,
+    title: 'nav.employees',
+    body: modules.employees.hint,
+    tone: 'blue',
   },
+  {
+    key: 'machinery',
+    to: '/m/machinery',
+    newTo: '/m/machinery?new=1',
+    icon: Truck,
+    title: 'nav.machinery',
+    body: modules.machinery.hint,
+    tone: 'teal',
+  },
+  {
+    key: 'cashbook',
+    to: '/cashbook',
+    icon: NotebookPen,
+    title: 'nav.cashbook',
+    body: 'dashboard.doorCashbook',
+    tone: 'steel',
+  },
+  {
+    key: 'reports',
+    to: '/reports',
+    icon: ChartNoAxesCombined,
+    title: 'nav.reports',
+    body: 'dashboard.doorFinance',
+    tone: 'navy',
+  },
+  {
+    key: 'credits',
+    to: '/m/credits',
+    newTo: '/m/credits?new=1',
+    icon: ClipboardCheck,
+    title: 'nav.credits',
+    body: modules.credits.hint,
+    tone: 'violet',
+  },
+  {
+    key: 'revenue',
+    to: '/m/revenue',
+    newTo: '/m/revenue?new=1',
+    icon: HandCoins,
+    title: 'nav.revenue',
+    body: modules.revenue.hint,
+    tone: 'olive',
+  },
+];
+
+/** The reports the deck's last card offers, in the order the reports page tabs them. */
+const reportTabs: { to: string; icon: LucideIcon; title: Key; tone: string }[] = [
+  { to: '/reports?tab=finance', icon: ChartNoAxesCombined, title: 'ops.reportFinance', tone: 'blue' },
+  { to: '/reports?tab=cashbook', icon: NotebookPen, title: 'ops.reportCashbook', tone: 'green' },
+  { to: '/reports?tab=ledger', icon: Scale, title: 'ops.reportLedger', tone: 'teal' },
 ];
 
 export function Dashboard({
@@ -293,58 +160,36 @@ export function Dashboard({
   projects: Project[];
   role: Role;
 }) {
-  const i18n = useI18n();
-  const { t } = i18n;
+  const { t, tt } = useI18n();
   const [refresh, setRefresh] = useState(0);
-  // The guide is the only thing this page still reads: its counters are what a brand-new office
-  // needs, and they are the one place a figure belongs on the dashboard (a step is done or it is
-  // not). A workspace that has put the guide away pays for nothing.
+  // A document belongs to one project. The deck's forms are drawn only when the workspace is narrowed
+  // to one — the same rule the header's receipt button keeps — so a card never opens a form that
+  // cannot say which site it files under. Records may only be written by the roles that write.
+  const writes = canWrite(role);
+  const one = typeof project === 'number' ? project : null;
   const merged = project === 'all' || project === null;
-  const wantsGuide = !hiddenGuide();
-  const { data, error } = useRemote<SetupProgress>(
-    wantsGuide && typeof project === 'number'
-      ? '/api/setup/progress' + query({ project: scopeValue(project) })
-      : null,
+  // The one figure the deck carries: the bills waiting for approval, drawn as a line under the deck
+  // that opens the list it counts. Every card is a door; this is the only number on the page, and it
+  // is the one that asks to be acted on.
+  const { data, error } = useRemote<{ pending: number }>(
+    one ? '/api/overview' + query({ project: scopeValue(project) }) : null,
     refresh,
   );
   return (
     <main className="page dashboard">
-      <section className="hero">
-        <div className="hero-content">
-          <div className="hero-tag">
-            <i /> {t('app.tagline')}
-          </div>
-          <h1>{t('dashboard.title')}</h1>
-          <p>{t('dashboard.subtitle')}</p>
-        </div>
-        <div className="hero-actions no-print">
-          <span className="hero-date">
-            <CalendarDays size={15} />
-            {dateNode(today())}
-          </span>
-          {/* A receipt belongs to one project, so the button is shown only when one is chosen. */}
-          {canWrite(role) &&
-            (typeof project === 'number' ? (
-              <Link to="/m/receipts?new=1" className="btn gold">
-                <Plus size={18} /> {t('dashboard.newReceipt')}
-              </Link>
-            ) : (
-              <span className="hero-note" title={t('common.needsProjectHint')}>
-                {t('common.needsProject')}
-              </span>
-            ))}
-        </div>
-      </section>
-      <SetupGuide progress={data} role={role} />
-      <section aria-label={t('dashboard.overview')}>
+      <section aria-label={t('dashboard.quickAccess')}>
         <div className="section-head">
           <div>
-            <h2>{t('dashboard.overview')}</h2>
-            <p>{t('dashboard.overviewHint')}</p>
+            <h1 className="page-h1">{t('dashboard.title')}</h1>
+            <p>{t('dashboard.quickHint')}</p>
           </div>
           <div className="row-actions">
-            {/* The same answer the header holds, and changing it here changes it there: one scope
-                with two views of it, so the report a card opens covers the projects named above. */}
+            <span className="deck-date">
+              <CalendarDays size={15} />
+              {dateNode(today())}
+            </span>
+            {/* Changing the scope here changes it in the header too: one answer to «which project»,
+                so the form a card opens files under the project named above it. */}
             <div className="period">
               <Building2 size={16} />
               <Select
@@ -362,29 +207,76 @@ export function Dashboard({
           </div>
         </div>
         {error && <ErrorBox text={error} onRetry={() => setRefresh((v) => v + 1)} />}
-        <p className="scope-caption" role="status">
-          {t('dashboard.scopeCaption')}{' '}
-          <strong>
-            {merged
-              ? t('dashboard.allProjects')
-              : (projects.find((p) => p.id === project)?.name ?? t('top.noProject'))}
-          </strong>
-        </p>
-        <div className="doors">
-          {doors.map(({ to, icon: Icon, title, body, tone }) => (
-            <Link className="door" key={to} to={to}>
-              <span className={'metric-icon ' + tone}>
-                <Icon size={21} />
+        {!one && (
+          <p className="deck-note" role="status">
+            {t('dashboard.pickProjectForForms')}{' '}
+            <strong>
+              {merged
+                ? t('dashboard.allProjects')
+                : (projects.find((p) => p.id === project)?.name ?? t('top.noProject'))}
+            </strong>
+          </p>
+        )}
+        <div className="deck">
+          {quick.map(({ key, to, newTo, icon: Icon, title, body, tone }) => {
+            // The form door is drawn only where a form exists and the reader may fill it.
+            const form = writes && one && newTo ? newTo : null;
+            return (
+              <article className={'deck-card tone-' + tone} key={key}>
+                <Link className="deck-main" to={to}>
+                  <span className="deck-icon">
+                    <Icon size={20} />
+                  </span>
+                  <strong>{t(title)}</strong>
+                  <span className="deck-body">{tt(body)}</span>
+                  <span className="deck-go">
+                    {t('dashboard.openSection')} <OnwardArrow />
+                  </span>
+                </Link>
+                {form && (
+                  <Link
+                    className="deck-add"
+                    to={form}
+                    aria-label={`${t('dashboard.newRecord')}: ${t(title)}`}
+                  >
+                    <span aria-hidden="true">+</span>
+                    {t('dashboard.newRecord')}
+                  </Link>
+                )}
+              </article>
+            );
+          })}
+          <article className="deck-card tone-slate deck-reports">
+            <div className="deck-main">
+              <span className="deck-icon">
+                <Scale size={20} />
               </span>
-              <strong>{t(title)}</strong>
-              <span className="door-body">{t(body)}</span>
-              <span className="door-go">
-                {t('dashboard.openReport')} <OnwardArrow />
-              </span>
-            </Link>
-          ))}
+              <strong>{t('dashboard.overview')}</strong>
+              <span className="deck-body">{t('dashboard.overviewHint')}</span>
+            </div>
+            <ul className="deck-links">
+              {reportTabs.map(({ to, icon: Icon, title, tone }) => (
+                <li key={to}>
+                  <Link to={to}>
+                    <span className={'metric-icon ' + tone}>
+                      <Icon size={15} />
+                    </span>
+                    {t(title)}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </article>
         </div>
       </section>
+      {data && data.pending > 0 && (
+        <p className="deck-pending no-print">
+          <ClipboardList size={16} />
+          <Link to="/m/expenses?status=pending">
+            {t('dashboard.pendingBills', { n: String(data.pending) })}
+          </Link>
+        </p>
+      )}
     </main>
   );
 }

@@ -305,7 +305,9 @@ export const registerPages: NavItem[] = [
   ['/m/machinery', 'nav.machinery', 'nav.machinery', Truck],
   ['/m/contracts', 'nav.contracts', 'nav.contracts', ClipboardCheck],
   ['/m/payroll', 'nav.payroll', 'nav.payroll', FileText],
-  ['/m/credits', 'nav.credits', 'nav.credits', ClipboardCheck],
+  // «اجراأت و جمع» is *not* here: it is one of the seven daily lines below, and a page that appears
+  // twice in one rail makes the reader wonder which door is the real one. «ثبت» holds the sections a
+  // document is *filed* in; a page that also owns a line of its own keeps that line.
 ];
 
 const _entry = (url: string, key: string, Icon: LucideIcon): NavItem => [

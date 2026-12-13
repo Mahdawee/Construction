@@ -51,6 +51,12 @@
   --chip-violet-ink: #6c508d;
   --chip-amber-ink: #89571b;
   --chip-grey-ink: #3f6b76;
+  --chip-slate: #eef1f5;
+  --chip-navy: #e8eefa;
+  --chip-olive: #eef5e4;
+  --chip-slate-ink: #43566b;
+  --chip-navy-ink: #234a7a;
+  --chip-olive-ink: #4a6320;
   /* A field's placeholder is read before anything is typed into it, so it is held above the 4.5:1
      floor rather than at the browser's very light default. */
   --placeholder: #5a6b7b;
@@ -134,6 +140,12 @@
   --chip-violet-ink: #6c508d;
   --chip-amber-ink: #89571b;
   --chip-grey-ink: #3f6b76;
+  --chip-slate: #e3e9f1;
+  --chip-navy: #dde7fa;
+  --chip-olive: #e4efd4;
+  --chip-slate-ink: #43566b;
+  --chip-navy-ink: #234a7a;
+  --chip-olive-ink: #4a6320;
   --placeholder: #46596b;
   --mark-red: #a8505a;
   --on-accent: #ffffff;
@@ -237,6 +249,12 @@
   --chip-amber: #2e2314;
   --chip-grey: #1c242c;
   --chip-teal: #122724;
+  --chip-slate: #1d2630;
+  --chip-navy: #182540;
+  --chip-olive: #1f2a19;
+  --chip-slate-ink: #a9bfd4;
+  --chip-navy-ink: #9dbce8;
+  --chip-olive-ink: #b6d18f;
   /* A filled button on a dark canvas: the accent is a bright tint here, so white text on it would
      sit at 2:1. The button keeps the dark ink the palette is built around. */
   --on-accent: #08131a;
@@ -1188,8 +1206,7 @@ input[type='search']::-webkit-search-cancel-button {
   margin: 2px 0 19px;
   flex-wrap: wrap;
 }
-.page-title h1,
-.hero h1 {
+.page-title h1 {
   font-size: clamp(25px, 2.5vw, 36px);
   font-weight: 850;
   line-height: 1.22;
@@ -1207,80 +1224,6 @@ input[type='search']::-webkit-search-cancel-button {
   color: var(--teal);
   font-weight: 800;
   font-size: 11px;
-}
-.hero {
-  position: relative;
-  isolation: isolate;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 14px;
-  overflow: hidden;
-  min-height: 152px;
-  border-radius: 16px;
-  padding: 22px clamp(18px, 2.35vw, 34px);
-  margin-bottom: 23px;
-  background: linear-gradient(110deg, #162a41 8%, #1a3e52 57%, #1a534f 100%);
-  color: #fff;
-  box-shadow: 0 9px 23px #18364b15;
-}
-.hero::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: url('/blueprint.svg') left center / auto 155% no-repeat;
-  opacity: 0.72;
-  pointer-events: none;
-}
-.hero h1 {
-  font-size: clamp(27px, 3vw, 42px);
-  margin: 8px 0 7px;
-}
-.hero p {
-  color: #d4e4ed;
-  font-size: 13px;
-}
-.hero-tag,
-.hero-date {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 4px 9px;
-  border: 1px solid #ffffff24;
-  border-radius: 6px;
-  background: #ffffff10;
-  color: #e4f1f0;
-  font-size: 10.5px;
-  font-weight: 650;
-}
-.hero-tag i {
-  inline-size: 6px;
-  block-size: 6px;
-  border-radius: 50%;
-  background: #96cfb6;
-}
-.hero-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 9px;
-}
-.hero-date {
-  background: #13263ac9;
-}
-/* The line that takes the place of «رسید پول جدید» while the whole company is in view: it is an
-   instruction, not a button, so it is drawn as a quiet chip rather than something to click. */
-.hero-note {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 12px;
-  border: 1px dashed rgba(255, 255, 255, 0.35);
-  border-radius: 999px;
-  color: rgba(255, 255, 255, 0.86);
-  font-size: 12px;
 }
 .section-head {
   display: flex;
@@ -1386,70 +1329,226 @@ select:disabled {
   color: var(--muted);
   cursor: not-allowed;
 }
-/* The dashboard's doors: one card per report, no figure on any of them.
-   A reader who wants a number opens the report that owns it, so the number is never separated from
-   the rows it was added up from. The card is a link, so the whole tile is the target — a phone taps
-   the middle of it, not a chevron in a corner. */
-.doors {
+/* The dashboard's command deck.
+   Nine sections the office opens every day, each as one card: the icon and name of the section, one
+   line saying what it is, and — where a section has a form — a second door that opens that form
+   straight away. The card is a link, so the whole tile is the target; the «+» is a door of its own,
+   kept out of the title's link so a tap on it does not do the other thing. */
+.deck {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(232px, 1fr));
   gap: 13px;
-  margin-bottom: 16px;
 }
-.door {
+.deck-card {
+  --deck-tone: var(--chip-blue-ink);
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 16px;
   min-inline-size: 0;
+  overflow: hidden;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
-  color: inherit;
-  text-decoration: none;
   transition:
     border-color 0.15s ease,
+    box-shadow 0.15s ease,
     transform 0.15s ease;
 }
-.door:hover,
-.door:focus-visible {
-  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+/* A hairline of the section's own colour along the top edge: the deck is read by colour before it is
+   read by word once the office knows which card is which. */
+.deck-card::before {
+  content: '';
+  block-size: 3px;
+  background: linear-gradient(90deg, var(--deck-tone), transparent 92%);
 }
-.door:hover {
+.deck-card:hover,
+.deck-card:focus-within {
+  border-color: color-mix(in srgb, var(--deck-tone) 42%, var(--line));
+}
+.deck-card:hover {
   transform: translateY(-1px);
 }
-.door strong {
-  font-size: 1.02rem;
-  line-height: 1.5;
+.deck-main {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 15px 15px 12px;
+  min-inline-size: 0;
+  color: inherit;
+  text-decoration: none;
+  flex: 1;
 }
-.door-body {
+.deck-icon {
+  display: grid;
+  place-items: center;
+  inline-size: 38px;
+  block-size: 38px;
+  border-radius: 11px;
+  color: var(--deck-tone);
+  background: color-mix(in srgb, var(--deck-tone) 12%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--deck-tone) 18%, transparent);
+}
+.deck-main strong {
+  font-size: 1.03rem;
+  line-height: 1.45;
+}
+.deck-body {
   color: var(--muted);
-  font-size: 0.86rem;
-  line-height: 1.75;
-  /* Two lines and then a stop, so four cards keep one height even when one sentence is longer. */
+  font-size: 0.85rem;
+  line-height: 1.7;
   display: -webkit-box;
-  -webkit-line-clamp: 3;
+  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.door-go {
+.deck-go {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   margin-top: auto;
-  padding-top: 6px;
+  padding-top: 4px;
   color: var(--accent);
-  font-size: 0.83rem;
-  font-weight: 600;
+  font-size: 0.82rem;
+  font-weight: 650;
 }
-@media (max-width: 640px) {
-  .doors {
+/* The form's own door: a strip along the bottom of the card, so it reads as «and here is the pen»
+   rather than as a second title. */
+.deck-add {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 15px;
+  border-top: 1px solid var(--line);
+  color: var(--deck-tone);
+  background: color-mix(in srgb, var(--deck-tone) 5%, var(--surface));
+  font-size: 0.84rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+.deck-add span {
+  display: grid;
+  place-items: center;
+  inline-size: 20px;
+  block-size: 20px;
+  border-radius: 6px;
+  color: var(--surface);
+  background: var(--deck-tone);
+  font-size: 15px;
+  line-height: 1;
+}
+.deck-add:hover,
+.deck-add:focus-visible {
+  background: color-mix(in srgb, var(--deck-tone) 13%, var(--surface));
+}
+.deck-card.tone-green {
+  --deck-tone: var(--chip-green-ink);
+}
+.deck-card.tone-amber {
+  --deck-tone: var(--chip-amber-ink);
+}
+.deck-card.tone-purple {
+  --deck-tone: var(--chip-violet-ink);
+}
+.deck-card.tone-blue {
+  --deck-tone: var(--chip-blue-ink);
+}
+.deck-card.tone-teal {
+  --deck-tone: var(--chip-green-ink);
+}
+.deck-card.tone-steel {
+  --deck-tone: var(--chip-grey-ink);
+}
+.deck-card.tone-navy {
+  --deck-tone: var(--chip-navy-ink);
+}
+.deck-card.tone-violet {
+  --deck-tone: var(--chip-violet-ink);
+}
+.deck-card.tone-olive {
+  --deck-tone: var(--chip-olive-ink);
+}
+.deck-card.tone-slate {
+  --deck-tone: var(--chip-slate-ink);
+}
+/* The last card is not a section but the reading of them: three reports in one tile, each a line. */
+.deck-reports .deck-links {
+  list-style: none;
+  margin: 0;
+  padding: 0 8px 8px;
+  display: grid;
+  gap: 2px;
+}
+.deck-links a {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 7px;
+  border-radius: 8px;
+  color: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+.deck-links a:hover,
+.deck-links a:focus-visible {
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+.deck-links .metric-icon {
+  inline-size: 26px;
+  block-size: 26px;
+  border-radius: 7px;
+}
+.deck-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 650;
+}
+/* One instruction line, drawn only while the whole company is in view: a form needs one project. */
+.deck-note {
+  margin: -4px 0 14px;
+  padding: 9px 13px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 30%, var(--line));
+  border-radius: 10px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--accent) 4%, var(--surface));
+  font-size: 12px;
+}
+.deck-note strong {
+  color: var(--ink);
+}
+.deck-pending {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 0;
+  color: var(--warn-ink);
+  font-size: 12.5px;
+  font-weight: 650;
+}
+.deck-pending a {
+  color: inherit;
+}
+.page-h1 {
+  font-size: clamp(22px, 2.2vw, 30px);
+  font-weight: 850;
+  line-height: 1.25;
+  margin: 0 0 4px;
+}
+@media (max-width: 620px) {
+  .deck {
     grid-template-columns: 1fr;
   }
 }
 @media print {
-  .doors {
+  .deck,
+  .deck-note,
+  .deck-pending {
     display: none;
   }
 }
@@ -3391,29 +3490,6 @@ pre {
   .bell {
     inline-size: 32px;
   }
-  .hero {
-    margin-bottom: 16px;
-    min-height: 155px;
-    padding: 16px;
-    gap: 11px;
-  }
-  .hero::before {
-    opacity: 0.4;
-  }
-  .hero-actions {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    width: 100%;
-  }
-  .hero p {
-    font-size: 12px;
-  }
-  .hero-date,
-  .hero-tag {
-    font-size: 10px;
-  }
   .metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -4597,202 +4673,6 @@ td .date-stack {
   transform: none;
 }
 
-/* First-run guide: a quiet, self-updating checklist that sits between the banner and the numbers.
-   It borrows the dashboard's own card shell so it never reads like a separate product. */
-.guide {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0;
-  margin-bottom: 18px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  box-shadow: var(--shadow);
-  overflow: hidden;
-}
-.guide-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 11px;
-  padding: 14px 16px;
-  border-bottom: 1px solid var(--line);
-  background: linear-gradient(
-    100deg,
-    color-mix(in srgb, var(--accent) 7%, var(--surface)),
-    var(--surface) 62%
-  );
-}
-.guide.collapsed .guide-head {
-  border-bottom: 0;
-}
-.guide-icon {
-  display: grid;
-  place-items: center;
-  flex: none;
-  inline-size: 34px;
-  block-size: 34px;
-  border-radius: 9px;
-  color: var(--accent-ink);
-  background: var(--accent-soft);
-}
-.guide-copy {
-  min-inline-size: 0;
-  flex: 1 1 220px;
-}
-.guide-copy h2 {
-  font-size: 14.5px;
-  line-height: 1.35;
-}
-.guide-copy p {
-  margin: 2px 0 0;
-  color: var(--muted);
-  font-size: 11.5px;
-}
-.guide-meter {
-  flex: 1 1 120px;
-  max-inline-size: 210px;
-  min-inline-size: 76px;
-  block-size: 5px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--line) 80%, var(--canvas));
-  overflow: hidden;
-}
-.guide-meter i {
-  display: block;
-  block-size: 100%;
-  border-radius: inherit;
-  background: var(--accent);
-  transition: inline-size 0.35s ease;
-}
-.guide-chevron {
-  transition: transform 0.2s ease;
-}
-.guide-chevron.flip {
-  transform: rotate(180deg);
-}
-.guide-steps {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-}
-.guide-steps li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 11px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--line);
-}
-.guide-steps li:last-child {
-  border-bottom: 0;
-}
-.guide-steps li.next {
-  background: color-mix(in srgb, var(--accent) 4%, var(--surface));
-}
-.guide-steps li.done .guide-step-copy strong {
-  color: var(--muted);
-}
-.guide-mark {
-  display: grid;
-  place-items: center;
-  flex: none;
-  inline-size: 25px;
-  block-size: 25px;
-  margin-block-start: 1px;
-  border-radius: 50%;
-  border: 1px solid var(--line);
-  background: color-mix(in srgb, var(--canvas) 70%, var(--surface));
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 800;
-}
-.guide-mark b {
-  font-weight: inherit;
-}
-.guide-steps li.done .guide-mark {
-  color: #fff;
-  border-color: var(--accent);
-  background: var(--accent);
-}
-.guide-steps li.next .guide-mark {
-  color: var(--accent);
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-.guide-step-copy {
-  flex: 1 1 240px;
-  min-inline-size: 0;
-}
-.guide-step-copy strong {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 7px;
-  font-size: 12.5px;
-  line-height: 1.4;
-}
-.guide-step-copy p {
-  margin: 2px 0 0;
-  color: var(--muted);
-  font-size: 11.5px;
-  line-height: 1.55;
-  max-inline-size: 74ch;
-}
-.guide-done-label {
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  font-size: 9.5px;
-  font-weight: 750;
-}
-.guide-steps .btn {
-  margin-inline-start: auto;
-  align-self: center;
-  flex: none;
-}
-.guide-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 16px;
-  border-top: 1px solid var(--line);
-  background: color-mix(in srgb, var(--canvas) 45%, var(--surface));
-  color: var(--muted);
-  font-size: 11px;
-}
-.guide-foot strong {
-  color: var(--ink);
-}
-.guide-complete {
-  align-items: center;
-  gap: 11px;
-  padding: 12px 16px;
-  grid-auto-flow: column;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-}
-.guide-complete .guide-icon {
-  color: #fff;
-  background: var(--accent);
-}
-@media (max-width: 640px) {
-  .guide-steps .btn {
-    margin-inline-start: 36px;
-  }
-  .guide-complete {
-    grid-auto-flow: row;
-    grid-template-columns: auto minmax(0, 1fr);
-  }
-  .guide-complete .row-actions {
-    grid-column: 1 / -1;
-    justify-content: flex-start;
-  }
-}
-
 /* Chart interaction: a hovered column lifts its bars and shows a floating readout, the way the
    reference dashboards do it, without shipping a charting library. */
 .trend {
@@ -5424,12 +5304,11 @@ td .date-stack {
   border-radius: 3px;
   background: #4a6b7e;
 }
-/* The faint equivalent date is meant to be quiet, not unreadable. Inside the dark hero and the
-   printed heading it inherits the panel's muted colour, which on a deep navy panel falls under 2:1,
-   so those two places set their own readable tint. */
-.hero .date-alt,
-.hero-date .date-alt {
-  color: #b9d2df;
+/* The faint equivalent date is meant to be quiet, not unreadable. In the printed heading and the
+   deck's date chip it inherits the muted colour, so both set their own readable tint: on a deep navy
+   panel the light theme's muted grey falls under 2:1. */
+.deck-date .date-alt {
+  color: var(--muted);
   opacity: 1;
 }
 

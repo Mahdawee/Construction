@@ -91,7 +91,6 @@ import {
   fuelReport,
   overview,
   pendingReviews,
-  setupProgress,
 } from './reports';
 
 const params = (req: FastifyRequest) => req.params as Record<string, string>;
@@ -1227,10 +1226,6 @@ export async function buildApp(db: Database, opts: AppOptions) {
   app.get('/api/pending-reviews', async (req) => {
     const u = await actor(req);
     return pendingReviews(db, u, query(req));
-  });
-  app.get('/api/setup/progress', async (req) => {
-    const u = await actor(req);
-    return setupProgress(db, u, query(req));
   });
   // The account page: every movement of one which account, and a repair that recomputes its balance
   // from the documents.

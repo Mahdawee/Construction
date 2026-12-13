@@ -54,7 +54,9 @@ test('RTL browser flows, XLSX/print, and no cached accounting data', { timeout: 
       assert.equal(res.status(), code, await res.text());
       return res.json();
     };
-    await page.getByRole('link', { name: 'ثبت رسید جدید' }).click();
+    // The dashboard is a deck of the nine daily sections, and the receipt card carries the form's own
+    // door: the link names the section it files in, so the reader knows which form is opening.
+    await page.getByRole('link', { name: 'ثبت جدید: رسیدات پول' }).click();
     const receipt = page.getByRole('dialog', { name: 'ثبت رسید پول' });
     await receipt.waitFor();
     // A receipt now also names who received the money and which account holds it: the paper trail

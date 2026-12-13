@@ -81,8 +81,13 @@ test('the project manager has the seven things he asked for, first, in his own o
   // than pointed at a guess. «صرافی» left the folder: the currency houses are the head office's.
   assert.deepEqual(
     rail[1]!.entries.map(([url]) => url),
-    ['/m/accounts', '/m/employees', '/m/machinery', '/m/contracts', '/m/payroll', '/m/credits'],
+    ['/m/accounts', '/m/employees', '/m/machinery', '/m/contracts', '/m/payroll'],
   );
+  // «اجراأت و جمع» is one of the seven lines below, so it is not in the folder as well: the office
+  // reported the same page twice in one rail, and a menu with two doors to one room is a menu that
+  // makes the reader choose at random.
+  const seen = rail.flatMap((g) => g.entries.map(([url]) => url));
+  assert.equal(new Set(seen).size, seen.length, 'no page is offered twice in one rail');
   // A rail that opens quiet: only «ثبت» and the four areas below the seven are folders, and a
   // single page is never a folder of one. What is left is a menu that reads at a glance instead of
   // eighteen lines to scroll.
@@ -95,6 +100,11 @@ test('the project manager has the seven things he asked for, first, in his own o
     2,
     'the register folder and the one quiet area',
   );
+  // And a rail for every other role keeps the same promise.
+  for (const role of roles) {
+    const urls = railFor(role).flatMap((g) => g.entries.map(([url]) => url));
+    assert.equal(new Set(urls).size, urls.length, `${role} is offered a page twice`);
+  }
 });
 
 test('a project manager runs the whole project, and only the installation is not his', () => {
