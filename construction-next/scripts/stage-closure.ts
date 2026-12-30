@@ -8,6 +8,33 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 /** Runtime assets that are not reached through an `import` statement. */
 export const STAGE_EXTRAS = ['dist', 'server/migrations'];
 
+/**
+ * The Android app's embedded setup page (`tauri.android.conf.json` names this folder as
+ * `frontendDist`). The window stays on it until the clerk has entered the office's server address;
+ * because `tauri build` embeds the whole folder, the page and every asset it links (`style`,
+ * `script src`, `img`, and the Vazirmatn font) must be in it — a missing font would be a silent
+ * fallback, a missing file a broken setup screen.
+ */
+export const ANDROID_PAGE = 'src-tauri/mobile-static';
+
+function referencedAssets(html: string): string[] {
+  const found = new Set<string>();
+  for (const match of html.matchAll(/(?:src|href)="([^"#?:]+)"/g)) found.add(match[1]);
+  // `url('vazirmatn-arabic.woff2')` inside the style block: the same folder's font, relative to the
+  // page, is what Tauri serves it from.
+  for (const match of html.matchAll(/url\(\s*['"]?([^'")#?:]+)['"]?\s*\)/g)) found.add(match[1]);
+  return [...found].filter((name) => !/^[a-z]+:/i.test(name) && !name.startsWith('/'));
+}
+
+/** The setup page plus every file it references, as repo-relative POSIX paths. */
+export async function mobilePageFiles(root: string): Promise<string[]> {
+  const base = resolve(root);
+  const page = 'index.html';
+  const html = await readFile(join(base, ANDROID_PAGE, page), 'utf8');
+  const files = [page, ...referencedAssets(html)];
+  return files.sort().map((file) => `${ANDROID_PAGE}/${file}`);
+}
+
 const extensions = ['', '.ts', '.tsx', '.mts', '.js', '.mjs', '/index.ts', '/index.tsx'];
 
 async function isFile(path: string) {

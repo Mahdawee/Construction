@@ -2,8 +2,7 @@
 
 اپ اندروید همان پوستهٔ Rust و همان رابط وب ویندوز است، با یک تفاوت: پنجره به‌جای سرویس محلی یا
 یک پنجرهٔ دسکتاپ، **وب‌ویو خودِ اکتیویتی اندروید** است. برنامه هیچ داده‌ای روی گوشی نگه نمی‌دارد؛
-تنها به همان سرور HTTPS شرکت وصل می‌شود و ناوبری را به همان origin می‌بندد
-(`src-tauri/src/lib.rs`).
+تنها به سرور HTTPS شرکت وصل می‌شود و ناوبری را به همان origin می‌بندد (`src-tauri/src/lib.rs`).
 
 ## چه چیزی در مخزن است و چه چیزی نه
 
@@ -13,21 +12,28 @@
 - **در مخزن نیست:** `src-tauri/gen/` (پروژهٔ تولیدشدهٔ Gradle)، `src-tauri/target/` و هر
   کلید/رمز. هر بار CI پروژه را از نو می‌سازد.
 
-## آدرس سرور
+## آدرس سرور (روی گوشی وارد می‌شود)
 
-اپ باید بداند به کدام سرور وصل شود. `tauri.conf.json` عمداً آدرسی ندارد؛ همان‌طور که بستهٔ
-ویندوزی سرور مشترک آدرس را از `CONSTRUCTION_URL` می‌گیرد، Android هم از همان متغیر می‌گیرد و
-آن را به شکل `build.frontendDist` به CLI می‌دهد:
+APK آدرس سرور را در خود ندارد: یک APK برای همهٔ دفترها ساخته می‌شود و هر دفتر آدرس خودش را
+دارد. پس APK یک **صفحهٔ محلی کوچک** (`src-tauri/mobile-static/`) با خود می‌آورد که
+`tauri.android.conf.json` آن را به‌عنوان `frontendDist` معرفی می‌کند. بار اول که برنامه باز
+می‌شود، اگر آدرسی ذخیره نشده باشد، همین صفحه دیده می‌شود: کاربر آدرس HTTPS شرکت را وارد می‌کند،
+آدرس در پوشهٔ تنظیمات برنامه روی گوشی ذخیره می‌شود و پنجره به همان سرور می‌رود. از آن به بعد
+هر بار برنامه مستقیم روی سرور شرکت باز می‌شود و صفحهٔ تنظیمات دیگر دیده نمی‌شود.
+
+- آدرس باید `https://` باشد، فقط ریشهٔ دامنه (بدون مسیر، `?`، `#`، نام کاربری یا رمز). همین قاعده
+  در `src-tauri/src/mobile_setup.rs` بررسی می‌شود و پیام خطا فارسی است.
+- ناوبری به دو origin بسته است: صفحهٔ محلی خود برنامه (`http://tauri.localhost`) و origin آدرسی
+  که ذخیره شده. بازکردن سایت دیگر رد می‌شود.
+- برای عوض‌کردن آدرس بعد از نصب، دادهٔ برنامه را از تنظیمات اندروید پاک کنید (یا برنامه را دوباره
+  نصب کنید) تا صفحهٔ آدرس دوباره بیاید.
+- **`CONSTRUCTION_URL` دیگر برای ساخت APK لازم نیست** و کار CI بدون آن هم سبز می‌شود. اگر
+  می‌خواهید APK از پیش به یک سرور وصل باشد (برای یک دفتر مشخص)، همان `--config` را به CLI بدهید:
 
 ```sh
-CONSTRUCTION_URL=https://construction.example.com
 npx tauri android build --apk --split-per-abi --ci \
-  --config "{\"build\":{\"frontendDist\":\"$CONSTRUCTION_URL\"}}"
+  --config '{"build":{"frontendDist":"https://construction.example.com"}}'
 ```
-
-آدرس باید HTTPS، در ریشهٔ دامنه و بدون query یا نام کاربری باشد. در GitHub یک **Variable**
-(یا Secret) به نام `CONSTRUCTION_URL` در Settings → Secrets and variables → Actions تنظیم کنید.
-بدون آن، کار CI پیش از ساخت با پیام روشن رد می‌شود.
 
 ## پیش‌نیازها (همان چیزی که CI نصب می‌کند)
 
@@ -106,15 +112,17 @@ base64 -w0 bonyaad-release.jks > bonyaad-release.jks.b64   # محتوا را د�
 
 `.github/workflows/android.yml` روی `ubuntu-latest`:
 
-1. بررسی `CONSTRUCTION_URL`.
-2. Node 22، JDK 25 (temurin)، Rust با چهار هدف اندروید، کش Cargo.
-3. نصب SDK/NDK با `sdkmanager` (نام پلتفرم API 37 از `--list` خوانده می‌شود) و تنظیم
+1. Node 22، JDK 25 (temurin)، Rust با چهار هدف اندروید، کش Cargo.
+2. نصب SDK/NDK با `sdkmanager` (نام پلتفرم API 37 از `--list` خوانده می‌شود) و تنظیم
    `NDK_HOME`.
-4. `npm ci`.
-5. `npx tauri android init --ci --skip-targets-install`.
-6. آماده‌سازی امضا (بخش بالا).
-7. `npx tauri android build --apk --split-per-abi --target aarch64 --target x86_64`.
-8. جمع‌کردن APKها و بارگذاری به نام `bonyaad-construction-android`.
+3. `npm ci`.
+4. `npx tauri android init --ci --skip-targets-install` (بدون `--config`: صفحهٔ محلی و
+   `tauri.android.conf.json` خودشان آدرس را تعیین می‌کنند).
+5. آماده‌سازی امضا (بخش بالا).
+6. `npx tauri android build --apk --split-per-abi --target aarch64 --target x86_64`.
+7. جمع‌کردن APKها و بارگذاری به نام `bonyaad-construction-android`.
+
+هیچ متغیر `CONSTRUCTION_URL` یا Secretی برای ساخت لازم نیست؛ APK بدون آن هم ساخته می‌شود.
 
 ## بررسی در این محیط
 

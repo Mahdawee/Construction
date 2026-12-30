@@ -62,7 +62,9 @@ export async function buildInto(
   if (runtime.missing.length)
     throw new Error(`Runtime modules missing from node_modules: ${runtime.missing.join(', ')}`);
   console.log(
-    `Bundled ${runtime.packages.length} runtime packages (${(runtime.bytes / 1e6).toFixed(1)} MB, offline).`,
+    `Bundled ${runtime.packages.length} runtime packages (${(runtime.bytes / 1e6).toFixed(1)} MB offline` +
+      (runtime.prunedBytes ? `, ${(runtime.prunedBytes / 1e6).toFixed(1)} MB pruned` : '') +
+      ').',
   );
   // The Windows launcher expects node.exe; a Linux/macOS preflight uses the same name.
   await cp(process.execPath, join(dir, 'runtime', process.platform === 'win32' ? 'node.exe' : 'node'));

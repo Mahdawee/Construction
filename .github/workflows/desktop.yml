@@ -79,8 +79,9 @@ jobs:
       # its output become a `::error::` annotation and a job-summary section, so the reason is
       # readable from the run's check-run and the run page — never only inside the raw log.
       #
-      # The local office installer: the default offline WebView2 installer and the bundled Node
-      # runtime are downloaded once on the runner. It needs the checked-in publisher.pem.
+      # The local office installer: the bundled Node runtime is taken from the runner, and the
+      # installer carries the small WebView2 mode by default (Windows 10/11 already have the
+      # runtime, so the install downloads nothing). It needs the checked-in publisher.pem.
       - name: Build the local installer
         shell: bash
         env:

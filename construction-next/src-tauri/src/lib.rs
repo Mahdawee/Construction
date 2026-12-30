@@ -12,11 +12,13 @@
 //! The desktop binary lives in `main.rs` and calls [`run`].
 
 use std::io::{Error, ErrorKind};
-use tauri::utils::config::{FrontendDist, WebviewUrl};
+#[cfg(not(mobile))]
+use tauri::utils::config::FrontendDist;
+use tauri::utils::config::WebviewUrl;
 #[cfg(desktop)]
 use tauri::webview::NewWindowResponse;
-// `manage` and `try_state` live on this trait, and only the local Windows feature calls them.
-#[cfg(all(feature = "local-installation", windows))]
+// `manage`/`try_state` are used by the phone's setup state and by the local Windows backend.
+#[cfg(any(mobile, all(feature = "local-installation", windows)))]
 use tauri::Manager;
 use tauri::WebviewWindowBuilder;
 
@@ -24,9 +26,42 @@ use tauri::WebviewWindowBuilder;
 compile_error!("The local installer builds only on Windows.");
 #[cfg(all(feature = "local-installation", windows))]
 mod standalone;
+#[cfg(mobile)]
+mod mobile_setup;
+
+/// The phone's setup page asks which server this phone belongs to. Both commands live here in the
+/// crate root so `generate_handler!` resolves them without a module prefix; `mobile_setup` holds the
+/// rules, the file and the navigation pin. They exist only on the phone: the Windows app never
+/// shows the setup page and has no business letting a page pick a server.
+#[cfg(mobile)]
+#[tauri::command]
+fn current_server_url(app: tauri::AppHandle) -> Option<String> {
+    mobile_setup::read_saved(&app)
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+fn save_server_url(app: tauri::AppHandle, url: String) -> Result<String, String> {
+    let parsed = mobile_setup::store(&app, &url)?;
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| "پنجرهٔ برنامه در دسترس نیست.".to_string())?;
+    window
+        .navigate(parsed.clone())
+        .map_err(|e| format!("اتصال به سرور ممکن نشد: {e}"))?;
+    Ok(parsed.to_string())
+}
 
 fn launch() -> tauri::Result<()> {
-    let app = tauri::Builder::default()
+    // The phone's two setup commands are registered only there; the desktop app registers none.
+    #[cfg(mobile)]
+    let builder = tauri::Builder::default().invoke_handler(tauri::generate_handler![
+        current_server_url,
+        save_server_url
+    ]);
+    #[cfg(not(mobile))]
+    let builder = tauri::Builder::default();
+    let app = builder
         .setup(|app| {
             // The shell builds its one window itself: that is what lets it point the window at a
             // local service and pin it to one origin. On Android the same builder claims the
@@ -43,23 +78,47 @@ fn launch() -> tauri::Result<()> {
                     window.url = WebviewUrl::External(url);
                     backend
                 };
-                // The origin the window is born on — `http://127.0.0.1:<port>` for the local fork
-                // and the office's `https://…` server for the shared desktop and phone clients.
-                #[cfg(not(all(feature = "local-installation", windows)))]
-                let _ = &mut window;
-                let origin = match &window.url {
-                    #[cfg(all(feature = "local-installation", windows))]
-                    WebviewUrl::External(url)
-                        if url.scheme() == "http" && url.host_str() == Some("127.0.0.1") =>
-                    {
-                        url.origin()
+                // The phone: the window opens on the saved server, or on the bundled setup page
+                // when no address has been entered yet. The pin then allows the setup page's own
+                // origin plus the saved server, so a clerk can change the address without the pin
+                // rejecting it.
+                #[cfg(mobile)]
+                let phone_pin = {
+                    let (saved, allowed) = mobile_setup::start(app.handle());
+                    if let Some(url) = saved {
+                        window.url = WebviewUrl::External(url);
                     }
-                    WebviewUrl::External(url) if url.scheme() == "https" => url.origin(),
-                    // The phone's configuration names the office's server as `frontendDist` and
-                    // leaves the window on the app's own page (`index.html`); that page is served by
-                    // the same server, so its origin is the one to pin.
-                    WebviewUrl::App(_) => match &app.config().build.frontend_dist {
-                        Some(FrontendDist::Url(url)) if url.scheme() == "https" => url.origin(),
+                    let pin = allowed.clone();
+                    app.manage(allowed);
+                    pin
+                };
+                // The origin the window is born on — `http://127.0.0.1:<port>` for the local fork
+                // and the office's `https://…` server for the shared desktop client.
+                #[cfg(not(mobile))]
+                let origin = {
+                    #[cfg(not(all(feature = "local-installation", windows)))]
+                    let _ = &mut window;
+                    match &window.url {
+                        #[cfg(all(feature = "local-installation", windows))]
+                        WebviewUrl::External(url)
+                            if url.scheme() == "http" && url.host_str() == Some("127.0.0.1") =>
+                        {
+                            url.origin()
+                        }
+                        WebviewUrl::External(url) if url.scheme() == "https" => url.origin(),
+                        // The desktop app's configuration names the office's server as
+                        // `frontendDist`; the window's own URL is the same server, so its origin is
+                        // the one to pin.
+                        WebviewUrl::App(_) => match &app.config().build.frontend_dist {
+                            Some(FrontendDist::Url(url)) if url.scheme() == "https" => url.origin(),
+                            _ => {
+                                return Err(Error::new(
+                                    ErrorKind::InvalidInput,
+                                    "Invalid application origin",
+                                )
+                                .into());
+                            }
+                        },
                         _ => {
                             return Err(Error::new(
                                 ErrorKind::InvalidInput,
@@ -67,15 +126,13 @@ fn launch() -> tauri::Result<()> {
                             )
                             .into());
                         }
-                    },
-                    _ => {
-                        return Err(
-                            Error::new(ErrorKind::InvalidInput, "Invalid application origin").into(),
-                        );
                     }
                 };
-                let builder = WebviewWindowBuilder::from_config(app.handle(), &window)?
-                    .on_navigation(move |next| next.origin() == origin);
+                let builder = WebviewWindowBuilder::from_config(app.handle(), &window)?;
+                #[cfg(mobile)]
+                let builder = builder.on_navigation(move |next| mobile_setup::allows(&phone_pin, next));
+                #[cfg(not(mobile))]
+                let builder = builder.on_navigation(move |next| next.origin() == origin);
                 #[cfg(desktop)]
                 let builder = builder.on_new_window(|_, _| NewWindowResponse::Deny);
                 builder.build()?;

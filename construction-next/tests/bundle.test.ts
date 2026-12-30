@@ -111,6 +111,51 @@ test(
   },
 );
 
+test('the staged node_modules drops only what Node cannot load, and keeps pg_trgm and esbuild', async () => {
+  // Regression: the installer was 338 MB partly because the runtime copy carried source maps,
+  // typings, test suites and exceljs' browser bundle — files Node never reads. The rules below are
+  // what got pruned; the exceptions are the things that must survive a trim.
+  const { prunedReason } = await import('../scripts/offline-runtime');
+  assert.equal(prunedReason('lib/doc/workbook.js', 'exceljs'), null, 'exceljs lib/doc is code');
+  assert.equal(prunedReason('dist/exceljs.min.js', 'exceljs'), 'unused folder dist');
+  assert.equal(prunedReason('test/server.js', 'fastify'), 'root folder test');
+  assert.equal(prunedReason('lib/test/helper.js', 'fastify'), null, 'only a root test folder is dead');
+  assert.equal(prunedReason('dist/pglite.wasm.map', '@electric-sql/pglite'), 'source map');
+  assert.equal(prunedReason('index.d.ts', 'fastify'), 'type declarations');
+  assert.equal(prunedReason('README.md', 'fastify'), 'documentation');
+  assert.equal(prunedReason('dist/fs/nodefs.js', '@electric-sql/pglite'), null);
+  assert.equal(prunedReason('dist/pg_trgm.tar.gz', '@electric-sql/pglite'), null);
+  assert.equal(prunedReason('dist/pgcrypto.tar.gz', '@electric-sql/pglite'), 'unused Postgres extension');
+  assert.equal(prunedReason('bin/esbuild', 'esbuild'), 'duplicate esbuild binary');
+  assert.equal(prunedReason('lib/main.js', 'esbuild'), null);
+
+  // The real copy: the staged tree keeps the entry points and the wasm the server boots from.
+  const { esbuildPlatformPkg } = await import('../scripts/bundler-cache');
+  const esbuildBinary = `${esbuildPlatformPkg()}/bin/esbuild${process.platform === 'win32' ? '.exe' : ''}`;
+  const dir = await mkdtemp(join(tmpdir(), 'bonyaad-rt-prune-'));
+  try {
+    const report = await copyRuntimeModules(join(root, 'node_modules'), join(dir, 'node_modules'));
+    assert.deepEqual(report.missing, []);
+    assert.ok(report.prunedBytes > 0, 'the copy must have pruned something');
+    for (const kept of [
+      'exceljs/lib/exceljs.nodejs.js',
+      'esbuild/lib/main.js',
+      esbuildBinary,
+      '@electric-sql/pglite/dist/fs/nodefs.js',
+      '@electric-sql/pglite/dist/pglite.wasm',
+      '@electric-sql/pglite/dist/pg_trgm.tar.gz',
+    ]) {
+      const path = join(dir, 'node_modules', ...kept.split('/'));
+      assert.ok(existsSync(path), `${kept} must be kept`);
+    }
+    assert.ok(!existsSync(join(dir, 'node_modules', 'exceljs', 'dist')), 'exceljs dist is dead');
+    assert.ok(!existsSync(join(dir, 'node_modules', 'esbuild', 'bin', 'esbuild')));
+    assert.ok(!existsSync(join(dir, 'node_modules', 'fastify', 'test')));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('an empty folder fails the preflight before any process is started', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'bonyaad-bundle-empty-'));
   try {

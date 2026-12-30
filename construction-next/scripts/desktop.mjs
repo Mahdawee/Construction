@@ -94,18 +94,18 @@ try {
           '--shared',
           '--arm64',
           '--offline-webview',
-          '--online-webview',
+          '--embed-webview',
           '--fixed-runtime',
           '--offline',
         ].includes(a),
     ) ||
     (args.includes('--local') && args.includes('--shared')) ||
-    (args.includes('--offline-webview') && args.includes('--online-webview')) ||
+    (args.includes('--offline-webview') && args.includes('--embed-webview')) ||
     (args.includes('--fixed-runtime') &&
-      (args.includes('--offline-webview') || args.includes('--online-webview')))
+      (args.includes('--offline-webview') || args.includes('--embed-webview')))
   )
     throw new Error(
-      'Usage: npm run desktop:build -- [--local|--shared] [--arm64] [--check [--run]] [--offline-webview|--online-webview|--fixed-runtime] [--offline]',
+      'Usage: npm run desktop:build -- [--local|--shared] [--arm64] [--check [--run]] [--offline-webview|--embed-webview|--fixed-runtime] [--offline]',
     );
   const check = args.includes('--check'),
     local = args.includes('--local');
@@ -129,21 +129,26 @@ try {
       ? https(process.env.LICENSE_RENEWAL_URL, '/v1/lease', 'LICENSE_RENEWAL_URL')
       : undefined;
   const remoteUrl = local ? undefined : https(process.env.CONSTRUCTION_URL, '/', 'CONSTRUCTION_URL');
-  // Three ways to answer «which WebView2 does the installer bring»:
+  // Four ways to answer «which WebView2 does the installer bring». The default is
+  // `downloadBootstrapper`: the offline installer is a second copy of Windows' own browser engine
+  // (~250–280 MB today) and alone made the package ~338 MB, while Windows 10 (2018+) and Windows
+  // 11 already ship WebView2 — Tauri's installer checks the registry first and downloads nothing
+  // when the runtime is there, so the customer still installs without internet.
   //
-  // - offlineInstaller (the default for --local): Tauri downloads Microsoft's ~127 MB standalone
-  //   installer on the first build and caches it. On a machine that cannot resolve
-  //   `go.microsoft.com`/`msedge.sf.dl.delivery.mp.microsoft.com` this is exactly where a build dies
-  //   with `io: No such host is known. (os error 11001)` — after Rust has already compiled.
-  // - downloadBootstrapper: nothing is downloaded at build time; the *customer's* machine downloads
-  //   the runtime when it installs. That is the fastest way past that error when the target PC has
-  //   internet.
-  // - fixedRuntime: the operator unzips Microsoft's fixed-version runtime into
-  //   `src-tauri/webview2-fixed/`; nothing is downloaded at build time and nothing at install time.
-  //   The one that works on a build machine with no route out *and* a customer with no internet.
+  // - downloadBootstrapper (the default, also in tauri.conf.json): nothing is downloaded at build
+  //   time. If the runtime is absent the installer fetches the ~2 MB bootstrapper and runs it;
+  //   that needs internet, so it is not for an air-gapped PC *without* WebView2.
+  // - embedBootstrapper (`--embed-webview`): the ~2 MB bootstrapper sits inside the setup.exe, so
+  //   the install needs no network even for that download — but the *build* fetches the 2 MB stub
+  //   once from Microsoft.
+  // - offlineInstaller (`--offline-webview`): bundles Microsoft's ~250–280 MB standalone installer
+  //   into the setup.exe; the only mode that works on a customer PC with no internet *and* no
+  //   WebView2 at all. Tauri downloads it on the first build (~127 MB then, larger now) and caches
+  //   it; on a machine without DNS this is where `os error 11001` arrives — after Rust compiled.
+  // - fixedRuntime (`--fixed-runtime`): the operator unzips Microsoft's fixed-version runtime into
+  //   `src-tauri/webview2-fixed/`; nothing downloaded at build or install time.
   const fixed = args.includes('--fixed-runtime'),
-    offlineWebview =
-      !fixed && (args.includes('--offline-webview') || (local && !args.includes('--online-webview')));
+    offlineWebview = !fixed && args.includes('--offline-webview');
   let webview = base.bundle.windows.webviewInstallMode;
   if (fixed) {
     const runtime = await fixedRuntimeStatus(cwd);
@@ -159,28 +164,34 @@ try {
       );
     webview = { type: 'fixedRuntime', path: fixedRuntimeDirectory(cwd) };
   } else if (offlineWebview) webview = { type: 'offlineInstaller', silent: true };
+  else if (args.includes('--embed-webview')) webview = { type: 'embedBootstrapper', silent: true };
+  else webview = { type: 'downloadBootstrapper', silent: true };
 
-  // Tauri downloads NSIS and (for the offline WebView2 installer) the runtime once per machine.
-  // --offline refuses a build whose cache is incomplete instead of failing after the compile.
-  if (!check && offlineWebview) {
+  // Tauri downloads NSIS once per machine, and the WebView2 offline installer only for the
+  // --offline-webview build. --offline refuses a build whose cache is incomplete instead of failing
+  // after the compile. In the default mode nothing else is downloaded at build time.
+  if (!check && (offlineWebview || args.includes('--offline'))) {
     const tools = await toolsetStatus(cwd, { arch: arm ? 'arm64' : 'x64', cacheRoot: defaultCacheRoot() });
-    if (!tools.complete)
+    const missing = [
+      !tools.nsis && 'NSIS',
+      offlineWebview && !tools.webview2 && 'WebView2 offline installer',
+    ].filter(Boolean);
+    if (missing.length)
       console.warn(
-        `Warning: the Tauri tool cache is incomplete (${[!tools.nsis && 'NSIS', !tools.webview2 && 'WebView2 offline installer'].filter(Boolean).join(', ')} missing in ${tools.directory ?? 'an unknown folder'}). The first build on this machine needs a network for those files; docs/windows.md explains how to copy them from a machine that has built before.`,
+        `Warning: the Tauri tool cache is incomplete (${missing.join(', ')} missing in ${tools.directory ?? 'an unknown folder'}). The first build on this machine needs a network for those files; docs/windows.md explains how to copy them from a machine that has built before.`,
       );
   }
   if (!check && args.includes('--offline')) {
     const tools = await toolsetStatus(cwd, { arch: arm ? 'arm64' : 'x64', cacheRoot: defaultCacheRoot() });
-    if (!tools.complete)
+    const missing = [
+      !tools.nsis && 'NSIS missing',
+      offlineWebview && !tools.webview2 && 'WebView2 offline installer missing',
+    ].filter(Boolean);
+    if (missing.length)
       throw new Error(
-        `--offline was requested but the Tauri tool cache is not ready: ${[
-          !tools.nsis && 'NSIS missing',
-          !tools.webview2 && 'WebView2 offline installer missing',
-        ]
-          .filter(Boolean)
-          .join(
-            ', ',
-          )} in ${tools.directory ?? 'an unknown folder'}. Copy that folder from a machine that has built once (docs/windows.md).`,
+        `--offline was requested but the Tauri tool cache is not ready: ${missing.join(
+          ', ',
+        )} in ${tools.directory ?? 'an unknown folder'}. Copy that folder from a machine that has built once (docs/windows.md).`,
       );
   }
   if (local) {

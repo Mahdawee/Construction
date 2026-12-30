@@ -20,7 +20,10 @@
         "devtools": false
       }
     ],
-    "security": { "capabilities": [], "csp": "default-src 'none'; base-uri 'none'; object-src 'none'" }
+    "security": {
+      "capabilities": [],
+      "csp": "default-src 'none'; base-uri 'none'; object-src 'none'; font-src 'self'"
+    }
   },
   "bundle": {
     "active": true,

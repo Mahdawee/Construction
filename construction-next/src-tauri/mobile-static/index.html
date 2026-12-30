@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="fa-AF" dir="rtl">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#101f2e" />
+    <title>بنیاد — آدرس سرور شرکت</title>
+    <style>
+      /* Same tokens as src/style.css so this page looks like the rest of Bonyaad. */
+      @font-face {
+        font-family: 'Vazirmatn Variable';
+        src: url('vazirmatn-arabic.woff2') format('woff2');
+        font-weight: 100 900;
+        font-display: swap;
+      }
+      :root {
+        font-family: 'Vazirmatn Variable', Tahoma, Arial, sans-serif;
+        font-size: 15px;
+        --ink: #152535;
+        --muted: #5b6c7c;
+        --line: #e3e9ef;
+        --surface: #ffffff;
+        --canvas: #f4f7f9;
+        --nav: #101f2e;
+        --nav-ink: #e6eef4;
+        --teal: #0f6a5c;
+        --teal-dark: #0b544a;
+        --radius: 14px;
+        --radius-sm: 10px;
+        --danger: #a5303b;
+        --danger-soft: #fdeef0;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        background: var(--canvas);
+        color: var(--ink);
+        display: flex;
+        flex-direction: column;
+      }
+      header {
+        background: var(--nav);
+        color: var(--nav-ink);
+        padding: 1.15rem 1.25rem;
+      }
+      header h1 { margin: 0; font-size: 1.35rem; font-weight: 700; }
+      header p { margin: 0.35rem 0 0; font-size: 0.9rem; color: #b9c8d5; }
+      main { flex: 1; padding: 1.25rem; display: flex; flex-direction: column; gap: 1rem; }
+      form {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: 1.25rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.9rem;
+      }
+      label { font-weight: 600; font-size: 0.95rem; }
+      .hint { color: var(--muted); font-size: 0.85rem; line-height: 1.7; margin: 0; }
+      input {
+        width: 100%;
+        font: inherit;
+        padding: 0.75rem 0.9rem;
+        border: 1px solid var(--line);
+        border-radius: var(--radius-sm);
+        direction: ltr;
+        text-align: left;
+      }
+      input:focus { outline: 2px solid var(--teal); outline-offset: 1px; }
+      button {
+        font: inherit;
+        font-weight: 700;
+        padding: 0.8rem 1rem;
+        border: 0;
+        border-radius: var(--radius-sm);
+        background: var(--teal);
+        color: #fff;
+        cursor: pointer;
+      }
+      button:active { background: var(--teal-dark); }
+      button:disabled { opacity: 0.6; cursor: default; }
+      #message {
+        display: none;
+        padding: 0.8rem 0.9rem;
+        border-radius: var(--radius-sm);
+        font-size: 0.9rem;
+        line-height: 1.7;
+      }
+      #message.error { display: block; background: var(--danger-soft); color: var(--danger); }
+      #message.ok { display: block; background: #e9f5f1; color: var(--teal-dark); }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>بنیاد — آدرس سرور شرکت</h1>
+      <p>نسخهٔ اندروید فقط به سرور شرکت وصل می‌شود.</p>
+    </header>
+    <main>
+      <form id="form" novalidate>
+        <label for="url">آدرس سرور شرکت</label>
+        <input
+          id="url"
+          name="url"
+          type="url"
+          inputmode="url"
+          autocomplete="url"
+          spellcheck="false"
+          placeholder="https://construction.example.com"
+          required
+        />
+        <p class="hint">
+          آدرس باید با <code>https://</code> شروع شود و فقط ریشهٔ دامنه باشد — بدون مسیر، پرسش یا
+          نام کاربری. این آدرس را از مدیر سامانه بگیرید.
+        </p>
+        <button id="save" type="submit">ذخیره و اتصال</button>
+        <div id="message" role="status" aria-live="polite"></div>
+      </form>
+    </main>
+    <script>
+      // The page is bundled inside the APK (tauri.conf.json → build.frontendDist). It talks to the
+      // Rust shell only through window.__TAURI_INTERNALS__.invoke, which Tauri injects into every
+      // local page; no plugin commands and no capabilities are involved, so this keep working with
+      // `app.security.capabilities: []`.
+      (function () {
+        const form = document.getElementById('form');
+        const field = document.getElementById('url');
+        const button = document.getElementById('save');
+        const message = document.getElementById('message');
+        function say(text, kind) {
+          message.textContent = text;
+          message.className = kind || '';
+        }
+        const invoke = (cmd, payload) =>
+          window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke
+            ? window.__TAURI_INTERNALS__.invoke(cmd, payload)
+            : Promise.reject(new Error('پوستهٔ برنامه در دسترس نیست'));
+
+        // A saved address is shown again so the clerk can see and correct it.
+        invoke('current_server_url', {})
+          .then(function (saved) {
+            if (typeof saved === 'string' && saved) field.value = saved;
+          })
+          .catch(function () {});
+
+        form.addEventListener('submit', function (event) {
+          event.preventDefault();
+          const raw = (field.value || '').trim();
+          if (!raw) {
+            say('آدرس سرور را وارد کنید.', 'error');
+            field.focus();
+            return;
+          }
+          button.disabled = true;
+          say('در حال بررسی آدرس…', '');
+          // The Rust side validates and stores the address, then navigates the window to it. On
+          // success this promise resolves with the address (the page is replaced by the office's
+          // site); on failure it rejects with the Persian message to show.
+          invoke('save_server_url', { url: raw })
+            .then(function () {
+              say('آدرس ذخیره شد. در حال اتصال به سرور…', 'ok');
+            })
+            .catch(function (error) {
+              button.disabled = false;
+              const text =
+                typeof error === 'string'
+                  ? error
+                  : (error && error.message) || 'ذخیرهٔ آدرس ممکن نشد.';
+              say(text, 'error');
+            });
+        });
+      })();
+    </script>
+  </body>
+</html>

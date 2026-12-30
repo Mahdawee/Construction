@@ -1,5 +1,9 @@
 # The Android app: the same Rust shell (`src-tauri/src/lib.rs`) and the same web interface, opened in
-# the activity's own webview on the office's HTTPS server (`CONSTRUCTION_URL`).
+# the activity's own webview.
+#
+# The APK carries the shell plus a small local setup page: on first launch the clerk enters the
+# office's HTTPS address, it is saved on the device and the window opens on it from then on. That is
+# why no `CONSTRUCTION_URL` is needed to build the APK — the same APK works for every office.
 #
 # The Android project itself is not in Git: Tauri generates it (`tauri android init`) into
 # `src-tauri/gen/android/`, which is ignored, so every run generates a fresh one. The build recipe
@@ -22,12 +26,7 @@ on:
     paths:
       - 'construction-next/src-tauri/**'
       - '.github/workflows/android.yml'
-  workflow_dispatch:
-    inputs:
-      server_url:
-        description: 'HTTPS root of the office server (e.g. https://construction.example.com). Overrides the CONSTRUCTION_URL variable for this run.'
-        required: false
-        type: string
+  workflow_dispatch: {}
 
 permissions:
   contents: read
@@ -44,10 +43,6 @@ jobs:
         working-directory: construction-next
     timeout-minutes: 120
     env:
-      # The office's HTTPS server: the app's only origin. Taken from the manual "Run workflow" box
-      # when it is filled, otherwise from the CONSTRUCTION_URL repository variable (or secret).
-      # A build without any of them has nowhere to open and is refused in the first step.
-      CONSTRUCTION_URL: ${{ inputs.server_url || vars.CONSTRUCTION_URL || secrets.CONSTRUCTION_URL }}
       # Release signing. Leave all four unset and the APK is signed with a throwaway debug key so
       # the artifact installs; set them and the same build is signed for release. Never committed.
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -56,18 +51,6 @@ jobs:
       ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
-
-      - name: Check the server address
-        run: |
-          if [ -z "$CONSTRUCTION_URL" ]; then
-            echo "::error::Set the CONSTRUCTION_URL repository variable (or secret) — or fill the 'server_url' box when running this workflow manually — with the office's HTTPS root, for example https://construction.example.com"
-            exit 1
-          fi
-          case "$CONSTRUCTION_URL" in
-            https://*.*/*|https://*/) echo "::error::CONSTRUCTION_URL must be an HTTPS root with no path, query or credentials"; exit 1 ;;
-            https://*) ;;
-            *) echo "::error::CONSTRUCTION_URL must start with https://"; exit 1 ;;
-          esac
 
       - uses: actions/setup-node@v4
         with:
@@ -119,9 +102,7 @@ jobs:
       - run: npm ci
 
       - name: Generate the Android project
-        run: npx tauri android init --ci --skip-targets-install --config "$CONFIG"
-        env:
-          CONFIG: '{"build":{"frontendDist":"${{ env.CONSTRUCTION_URL }}"}}'
+        run: npx tauri android init --ci --skip-targets-install
 
       # The template has no signing block. One is added here from the environment: the CI keystore
       # when its secrets are set, otherwise a fresh debug keystore so the artifact installs. Nothing
@@ -197,17 +178,17 @@ jobs:
           print(f"Patched {path}: the release build type is signed from the environment")
           PY
 
-      # `frontendDist` is the office's server, so there is no local frontend build: the APK carries
-      # only the Rust shell and the native libraries, one APK per ABI built here.
+      # No local frontend build: `tauri.android.conf.json` names the bundled `mobile-static/` page
+      # as `frontendDist`, so the APK carries the Rust shell, the setup page and the native
+      # libraries — one APK per ABI built here.
       # The build runs through the shared wrapper: on failure its last lines become a `::error::`
       # annotation and a job-summary section, so the reason is readable from the run's check-run
       # and the run page.
       - name: Build the release APK
         env:
-          CONFIG: '{"build":{"frontendDist":"${{ env.CONSTRUCTION_URL }}"}}'
           CI_STEP_TITLE: Android release APK
           CI_LOG_LINES: 40
-        run: bash ../.github/scripts/run-with-log.sh npx tauri android build --apk --split-per-abi --target aarch64 --target x86_64 --ci --config "$CONFIG"
+        run: bash ../.github/scripts/run-with-log.sh npx tauri android build --apk --split-per-abi --target aarch64 --target x86_64 --ci
 
       - name: Collect the artifacts
         run: |

@@ -5,10 +5,12 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // Tauri's bundler keeps the tools it downloads in a cache: NSIS (to build the setup.exe), the
-// nsis_tauri_utils plugin, and — for `offlineInstaller` — the ~127 MB Microsoft WebView2 offline
-// installer. They are fetched once on a machine that has never built and reused afterwards, so a
-// build with a warm cache needs no network at all. Knowing where they are is what lets an operator
-// copy that cache to an air-gapped build machine instead of discovering the gap after the compile.
+// nsis_tauri_utils plugin, and — only for `--offline-webview` — the ~250–280 MB Microsoft WebView2
+// offline installer. They are fetched once on a machine that has never built and reused afterwards,
+// so a build with a warm cache needs no network at all. The default `downloadBootstrapper` mode
+// needs nothing beyond NSIS: the ~2 MB bootstrapper is fetched by the customer's installer only if
+// the PC has no WebView2. Knowing where the cache is lets an operator copy it to an air-gapped
+// build machine instead of discovering the gap after the compile.
 
 /** `bundle.useLocalToolsDir: true` moves the cache here; otherwise it is under the user cache. */
 export function toolsDirectory(
@@ -208,7 +210,8 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const cacheRoot = defaultCacheRoot();
   // `--webview2 <file>` and `--nsis <folder>` are the offline answers: they copy what Tauri would
   // have downloaded into the cache it reads, so a build on a machine with no route to Microsoft or
-  // GitHub needs no network at all.
+  // GitHub needs no network at all. The WebView2 file is only needed by `--offline-webview`; the
+  // default installer mode downloads no WebView2 at build time.
   const webview2 = value('--webview2'),
     nsis = value('--nsis');
   if (webview2) console.log(`WebView2: ${await seedWebview2(cwd, webview2, { arch, cacheRoot })}`);
@@ -222,15 +225,17 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const file = (value: string | null) => (value ? `present: ${value}` : 'missing');
     console.log(`Cache:    ${status.directory}`);
     console.log(`NSIS:     ${status.nsis ? 'present' : 'missing'}`);
-    console.log(`WebView2: ${file(status.webview2)}`);
+    console.log(`WebView2: ${file(status.webview2)} (only --offline-webview needs it)`);
     console.log(
       `Fixed runtime: ${fixed ? `present: ${fixed.arch}, ${fixed.version}` : 'missing (only needed for the --fixed-runtime build)'}`,
     );
+    // The default build needs NSIS and nothing else from the cache; `--offline-webview` additionally
+    // needs the WebView2 standalone installer.
     console.log(
-      status.complete
-        ? 'The bundle can be built without a network.'
-        : 'The first build on this machine downloads the missing tools (needs a network once); see docs/windows.md. To skip that download: npm run desktop:tools -- --webview2 <file> and npm run desktop:tools -- --nsis <folder>.',
+      status.nsis
+        ? `The default bundle can be built without a network.${status.complete ? ' The --offline-webview bundle can too.' : ' For --offline-webview, seed the WebView2 installer first.'}`
+        : 'The first build on this machine downloads the missing tools (needs a network once); see docs/windows.md. To skip that download: npm run desktop:tools -- --nsis <folder> (and --webview2 <file> if you build --offline-webview).',
     );
-    if (args.includes('--check') && !status.complete) process.exitCode = 1;
+    if (args.includes('--check') && !status.nsis) process.exitCode = 1;
   }
 }

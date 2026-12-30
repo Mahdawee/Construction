@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 // The Windows installer build once died at its very last step with
 // `io: No such host is known. (os error 11001)`: Tauri wanted to download NSIS and the WebView2
@@ -72,4 +73,37 @@ test('a fixed WebView2 runtime is read from its folder name, never guessed', asy
   // The folder the cab extracts is named after the version and the architecture; without that name
   // the build cannot know which machine it is packaging for.
   assert.deepEqual(await fixedRuntimeStatus(root), { arch: null, version: 'unknown' });
+});
+
+test('the local installer brings the small WebView2 mode by default, and the offline one on request', async () => {
+  // The 338 MB installer came from `offlineInstaller` being the --local default: it embedded a
+  // second copy of Windows' own browser engine. The checked-in default is `downloadBootstrapper`
+  // (Tauri's installer checks the registry and downloads nothing when WebView2 is already there),
+  // and the offline mode stays reachable behind `--offline-webview` for a PC with neither
+  // internet nor WebView2.
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  const config = JSON.parse(await readFile(join(root, 'src-tauri/tauri.conf.json'), 'utf8')) as {
+    bundle: { windows: { webviewInstallMode: { type: string; silent?: boolean } } };
+  };
+  assert.equal(
+    config.bundle.windows.webviewInstallMode.type,
+    'downloadBootstrapper',
+    'the checked-in installer config must not embed the full WebView2 installer',
+  );
+  const script = await readFile(join(root, 'scripts/desktop.mjs'), 'utf8');
+  // The three explicit choices all exist and select distinct modes.
+  for (const [flag, mode] of [
+    ['--offline-webview', 'offlineInstaller'],
+    ['--embed-webview', 'embedBootstrapper'],
+    ['--fixed-runtime', 'fixedRuntime'],
+  ] as const) {
+    assert.ok(script.includes(`'${flag}'`), `${flag} must be accepted`);
+    assert.ok(
+      script.includes(`type: '${mode}'`) || script.includes(`type: '${mode}', path:`),
+      `${flag} must select ${mode}`,
+    );
+  }
+  // `--online-webview` was the old escape hatch out of the heavy default; with the default flipped it
+  // has no meaning and must not linger as a silently ignored flag.
+  assert.ok(!script.includes('--online-webview'));
 });

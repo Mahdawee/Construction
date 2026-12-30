@@ -1,0 +1,15 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "build": { "frontendDist": "mobile-static" },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "بنیاد — مدیریت مالی پروژه",
+        "url": "index.html",
+        "create": false,
+        "devtools": false
+      }
+    ]
+  }
+}
