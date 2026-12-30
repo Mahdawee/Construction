@@ -117,3 +117,12 @@ test('the phone keeps navigation pinned and only accepts an HTTPS root address',
   assert.match(shell, /mobile_setup::start\(app\.handle\(\)\)/);
   assert.match(shell, /on_navigation\(move \|next\| mobile_setup::allows\(&phone_pin, next\)\)/);
 });
+
+test('the Android Gradle project can find the Tauri CLI as an npm script', async () => {
+  // Tauri's generated Gradle project (buildSrc/.../BuildTask.kt) invokes the CLI for the Rust build
+  // as `npm run -- tauri android android-studio-script ...`. Without a `tauri` script in
+  // package.json that step dies with `npm error Missing script: "tauri"` after the whole Gradle
+  // project has been generated and configured.
+  const pkg = JSON.parse(await text('package.json')) as { scripts: Record<string, string> };
+  assert.equal(pkg.scripts.tauri, 'tauri');
+});
