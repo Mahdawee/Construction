@@ -88,7 +88,7 @@ test('the sample office covers every section, and the lists are long enough to p
     ['payroll', 'معاشات و کرایه ماشین‌ها'],
     ['projects', 'پروژه‌ها'],
     ['categories', 'دسته‌ها'],
-    ['sarafi', 'صرافی'],
+    ['sarafi', 'تمویل‌کننده'],
   ];
   for (const [table, label] of sections)
     assert.ok(await count(db, table), `${label} (${table}) has sample rows`);

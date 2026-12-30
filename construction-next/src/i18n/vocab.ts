@@ -367,6 +367,27 @@ export const PS_VOCAB: Record<string, string> = {
   دالری: 'ډالري',
   'نوعیت پرداخت‌گیرنده': 'د تادیه‌اخیستونکي ډول',
   'نوعیت دریافت‌کننده': 'د ترلاسه کوونکي ډول',
+  // «صرافی» became «تمویل‌کننده»: the funder is not only a currency house — a bank, a company or a
+  // person who puts money in the project is one too. The old labels stay below for the printed
+  // documents already saved with them; the new spelling carries the same meaning in Pashto.
+  'فرستنده (تمویل‌کننده / منبع)': 'لېږدونکی (تمویل کوونکی / سرچینه)',
+  'حساب تمویل‌کننده': 'د تمویل کوونکي حساب',
+  'دخل تمویل‌کننده': 'د تمویل کوونکي عاید',
+  'حساب تمویل‌کننده (تحویل‌شده به)': 'د تمویل کوونکي حساب (سپارل شوی)',
+  'تحویل به تمویل‌کننده': 'تمویل کوونکي ته سپارل',
+  تمویل‌کننده: 'تمویل کوونکی',
+  'نام تمویل‌کننده / فروشنده': 'د تمویل کوونکي / پلورونکي نوم',
+  'پول تسلیم‌شده به تمویل‌کننده': 'تمویل کوونکي ته سپارل شوې پیسې',
+  'بیلانس تمویل‌کننده‌گان': 'د تمویل کوونکو بیلانس',
+  'تبدیل ارز با تمویل‌کننده': 'له تمویل کوونکي سره د اسعارو تبادله',
+  'معاملهٔ تمویل‌کننده': 'د تمویل کوونکي معامله',
+  'حساب‌های تمویل‌کننده‌گان': 'د تمویل کوونکو حسابونه',
+  'هر تمویل‌کننده — صرافی، بانک، شرکت یا شخص — با کد، نام، مشخصات و بیلانس حساب خودش؛ بیلانس نشان می‌دهد چقدر پول نزد او است.':
+    'هر تمویل کوونکی — صرافي، بانک، شرکت یا شخص — د خپل کد، نوم، مشخصاتو او د حساب بیلانس سره؛ بیلانس ښیي چې څومره پیسې ترې سره دي.',
+  'دادن یک ارز و گرفتن ارز دیگر با حساب تمویل‌کننده؛ بیلانس آن از همین معامله‌ها به‌دست می‌آید.':
+    'یو اسعار ورکول او بل اسعار اخیستل د تمویل کوونکي له حسابه سره؛ بیلانس یې هم له همدې معاملو څخه لاس ته راځي.',
+  'هر بل با کتگوری، گیرنده و اینکه از دخل پروژه یا دخل تمویل‌کننده پرداخت شده ثبت می‌شود؛ اسناد و عکس بل هم به آن ضمیمه می‌شود.':
+    'هر بل د کټګورۍ، ترلاسه کوونکي او دې سره ثبتېږي چې د پروژې له عایده یا د تمویل کوونکي له عایده ورکړل شوی؛ د بل اسناد او عکسونه هم ورسره ضمیمه کېږي.',
 };
 
 export const EN_VOCAB: Record<string, string> = {
@@ -742,4 +763,23 @@ export const EN_VOCAB: Record<string, string> = {
   دالری: 'US dollar',
   'نوعیت پرداخت‌گیرنده': 'Payee kind',
   'نوعیت دریافت‌کننده': 'Receiver kind',
+  // «صرافی» became «تمویل‌کننده» — a funder: a currency house, a bank, a company or a person.
+  'فرستنده (تمویل‌کننده / منبع)': 'Sender (funder / source)',
+  'حساب تمویل‌کننده': 'Funder account',
+  'دخل تمویل‌کننده': "Funder's income",
+  'حساب تمویل‌کننده (تحویل‌شده به)': 'Funder account (delivered to)',
+  'تحویل به تمویل‌کننده': 'Handed to the funder',
+  تمویل‌کننده: 'Funder',
+  'نام تمویل‌کننده / فروشنده': 'Funder / vendor name',
+  'پول تسلیم‌شده به تمویل‌کننده': 'Money handed to the funder',
+  'بیلانس تمویل‌کننده‌گان': 'Funders’ balances',
+  'تبدیل ارز با تمویل‌کننده': 'Currency exchange with the funder',
+  'معاملهٔ تمویل‌کننده': 'Funder deal',
+  'حساب‌های تمویل‌کننده‌گان': 'Funder accounts',
+  'هر تمویل‌کننده — صرافی، بانک، شرکت یا شخص — با کد، نام، مشخصات و بیلانس حساب خودش؛ بیلانس نشان می‌دهد چقدر پول نزد او است.':
+    'Every funder — a currency house, a bank, a company or a person — with its own code, name, details and account balance; the balance shows how much money it holds.',
+  'دادن یک ارز و گرفتن ارز دیگر با حساب تمویل‌کننده؛ بیلانس آن از همین معامله‌ها به‌دست می‌آید.':
+    'Giving one currency and taking another with a funder account; its balance comes from these very deals.',
+  'هر بل با کتگوری، گیرنده و اینکه از دخل پروژه یا دخل تمویل‌کننده پرداخت شده ثبت می‌شود؛ اسناد و عکس بل هم به آن ضمیمه می‌شود.':
+    'Every bill is recorded with its category, the receiver, and whether it was paid from the project’s income or the funder’s income; the bill’s documents and photos are attached too.',
 };

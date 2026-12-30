@@ -58,7 +58,7 @@ export const accountKinds = [
   ['C', 'قراردادی'],
   ['V', 'فروشنده'],
   ['U', 'مشتری'],
-  ['X', 'صرافی'],
+  ['X', 'تمویل‌کننده'],
   ['H', 'واسطهٔ کرایه'],
 ] as const;
 export const marks = [
@@ -182,6 +182,14 @@ export interface Module {
    * is set, and the filter is the module's own column.
    */
   listKinds?: boolean;
+  /**
+   * A section whose listing shows a balance per row in both currencies.
+   *
+   * «حساب‌ها» reads it from the account itself (`readOnly`); a funder's list reads the balance the
+   * funder holds across every project, so the bookkeeper sees who is owed and who holds money
+   * before opening a single card.
+   */
+  balance?: boolean;
 }
 const text = (key: string, label: string, required = false): Field => ({
   key,
@@ -297,10 +305,10 @@ export const modules: Record<string, Module> = {
       doc,
       date('entry_date', 'تاریخ حصول', true),
       date('reported_on', 'تاریخ گزارش واتساپ'),
-      text('sender', 'فرستنده (صرافی / منبع)', true),
+      text('sender', 'فرستنده (تمویل‌کننده / منبع)', true),
       text('receiver', 'گیرنده', true),
       house,
-      ref('sarafi_id', 'شرکت صرافی', 'sarafi'),
+      ref('sarafi_id', 'حساب تمویل‌کننده', 'sarafi'),
       text('transfer_no', 'نمبر حواله'),
       text('province', 'محل اخذ / ولایت'),
       text('purpose', 'هدف مصرف'),
@@ -319,7 +327,7 @@ export const modules: Record<string, Module> = {
     table: 'expenses',
     title: 'مصارف',
     singular: 'مصرف',
-    hint: 'هر بل با کتگوری، گیرنده و اینکه از دخل پروژه یا دخل صرافی پرداخت شده ثبت می‌شود.',
+    hint: 'هر بل با کتگوری، گیرنده و اینکه از دخل پروژه یا دخل تمویل‌کننده پرداخت شده ثبت می‌شود؛ اسناد و عکس بل هم به آن ضمیمه می‌شود.',
     date: 'entry_date',
     status: 'approval_status',
     counter: 'doc_no',
@@ -346,7 +354,7 @@ export const modules: Record<string, Module> = {
         'پرداخت از',
         [
           ['project', 'دخل پروژه'],
-          ['sarafi', 'دخل صرافی'],
+          ['sarafi', 'دخل تمویل‌کننده'],
         ],
         'project',
       ),
@@ -420,7 +428,7 @@ export const modules: Record<string, Module> = {
     table: 'revenue',
     title: 'عواید',
     singular: 'عاید',
-    hint: 'بل عواید و فروش داخلی (تریلر، جغل، رگ، کرش)؛ پول آن به صرافی تحویل یا نقد دریافت می‌شود.',
+    hint: 'بل عواید و فروش داخلی (تریلر، جغل، رگ، کرش)؛ پول آن به حساب تمویل‌کننده تحویل یا نقد دریافت می‌شود.',
     date: 'entry_date',
     counter: 'doc_no',
     print: true,
@@ -444,12 +452,12 @@ export const modules: Record<string, Module> = {
       ref('customer_account', 'حساب مشتری / خریدار', 'accounts'),
       text('submitter', 'تسلیم‌دهنده', true),
       text('receiver', 'تسلیم‌گیرنده', true),
-      ref('sarafi_id', 'شرکت صرافی (تحویل‌شده به)', 'sarafi'),
+      ref('sarafi_id', 'حساب تمویل‌کننده (تحویل‌شده به)', 'sarafi'),
       pick(
         'delivery',
         'طرز تسلیمی',
         [
-          ['sarafi', 'تحویل به صرافی'],
+          ['sarafi', 'تحویل به تمویل‌کننده'],
           ['cash', 'نقد'],
           ['credit', 'قرض (بعداً)'],
         ],
@@ -528,13 +536,13 @@ export const modules: Record<string, Module> = {
   // received — and the rate is kept as it was agreed that day.
   exchange: {
     table: 'exchange',
-    title: 'تبدیل ارز با صرافی',
-    singular: 'معاملهٔ صرافی',
-    hint: 'دادن یک ارز و گرفتن ارز دیگر با صرافی؛ بیلانس صرافی از همین معامله‌ها به‌دست می‌آید.',
+    title: 'تبدیل ارز با تمویل‌کننده',
+    singular: 'معاملهٔ تمویل‌کننده',
+    hint: 'دادن یک ارز و گرفتن ارز دیگر با حساب تمویل‌کننده؛ بیلانس آن از همین معامله‌ها به‌دست می‌آید.',
     date: 'entry_date',
     fields: [
       entry,
-      ref('sarafi_id', 'شرکت صرافی', 'sarafi', true),
+      ref('sarafi_id', 'حساب تمویل‌کننده', 'sarafi', true),
       ref('account_id', 'حساب (منبع پول)', 'accounts', true),
       num('from_amount', 'مبلغ داده‌شده', 'money', true),
       pick('from_currency', 'واحد پولی داده‌شده', currencies, 'AFN'),
@@ -712,7 +720,7 @@ export const modules: Record<string, Module> = {
     table: 'kahta',
     title: 'حساب‌ها',
     singular: 'حساب',
-    hint: 'حساب هر طرف پروژه — کارمند، ماشین‌ری، قراردادی، صرافی، واسطه — با بیلانس و همهٔ رفت‌وآمدها.',
+    hint: 'حساب هر طرف پروژه — کارمند، ماشین‌ری، قراردادی، تمویل‌کننده، واسطه — با بیلانس و همهٔ رفت‌وآمدها.',
     // The book is read, never typed: a party's account is opened by the document that names it (see
     // `accounts` in the catalogue's `readOnly`), and this page is where its balance is explained.
     print: true,
@@ -822,7 +830,7 @@ export const modules: Record<string, Module> = {
     table: 'projects',
     title: 'پروژه‌ها',
     singular: 'پروژه',
-    hint: 'پروژه‌های شرکت و صرافی، موقعیت و وضعیت آن‌ها.',
+    hint: 'پروژه‌های شرکت و حساب تمویل‌کننده، موقعیت و وضعیت آن‌ها.',
     // A manager opens the project he works in and names new ones; the list is the workspace's, not
     // one project's, so it is a desk page rather than a project page.
     scope: 'desk',
@@ -831,7 +839,7 @@ export const modules: Record<string, Module> = {
       text('name', 'نام پروژه', true),
       text('code', 'کد پروژه'),
       text('location', 'موقعیت'),
-      ref('sarafi_id', 'شرکت صرافی', 'sarafi'),
+      ref('sarafi_id', 'حساب تمویل‌کننده', 'sarafi'),
       date('start_date', 'تاریخ آغاز'),
       date('end_date', 'تاریخ ختم'),
       pick(
@@ -862,9 +870,9 @@ export const modules: Record<string, Module> = {
   },
   sarafi: {
     table: 'sarafi',
-    title: 'شرکت‌های صرافی',
-    singular: 'شرکت صرافی',
-    hint: 'نام، مشخصات و حساب هر صرافی یا فروشنده؛ بیلانس حساب نشان می‌دهد چقدر پول نزد او است.',
+    title: 'حساب‌های تمویل‌کننده‌گان',
+    singular: 'حساب تمویل‌کننده',
+    hint: 'هر تمویل‌کننده — صرافی، بانک، شرکت یا شخص — با کد، نام، مشخصات و بیلانس حساب خودش؛ بیلانس نشان می‌دهد چقدر پول نزد او است.',
     // «تأمین‌کننده» is a line of the project manager's register: whoever signs with a house records
     // it, and the manager does sign. A page he is shown and then refused for would be the menu lying.
     scope: 'desk',
@@ -876,13 +884,13 @@ export const modules: Record<string, Module> = {
         'kind',
         'نوع',
         [
-          ['sarafi', 'صرافی'],
+          ['sarafi', 'تمویل‌کننده'],
           ['vendor', 'فروشنده'],
         ],
         'sarafi',
       ),
       text('code', 'کد'),
-      text('name', 'نام صرافی / فروشنده', true),
+      text('name', 'نام تمویل‌کننده / فروشنده', true),
       text('contact', 'شخص رابط'),
       text('phone', 'شماره تماس'),
       text('address', 'آدرس'),
@@ -895,8 +903,13 @@ export const modules: Record<string, Module> = {
       ...opening(),
       notes,
     ],
+    // The funder is found by its own code, its name, and the details the office typed about it: the
+    // person to call, a phone, the licence or address and a note. A clerk with a paper in hand
+    // searches by whatever is written on the paper.
     columns: ['code', 'name', 'contact', 'phone', 'active'],
-    search: ['name', 'contact', 'phone', 'identity_no', 'code'],
+    search: ['code', 'name', 'contact', 'phone', 'identity_no', 'address', 'email', 'notes'],
+    /** The listing carries each funder's own standing balance in both currencies. */
+    balance: true,
   },
   company: {
     table: 'company',
@@ -937,7 +950,7 @@ export const extraFields: Record<string, Field> = {
     'پرداخت از',
     [
       ['project', 'دخل پروژه'],
-      ['sarafi', 'دخل صرافی'],
+      ['sarafi', 'دخل تمویل‌کننده'],
     ],
     'project',
   ),
@@ -947,7 +960,7 @@ export const extraFields: Record<string, Field> = {
     'delivery',
     'طرز تسلیمی',
     [
-      ['sarafi', 'تحویل به صرافی'],
+      ['sarafi', 'تحویل به تمویل‌کننده'],
       ['cash', 'نقد'],
       ['credit', 'قرض (بعداً)'],
     ],
@@ -965,7 +978,7 @@ export const extraFields: Record<string, Field> = {
   rate: num('rate', 'نرخ'),
   payee: text('payee', 'دریافت‌کننده (شخص یا بخش)'),
   account_code: text('account_code', 'کود حساب (صفحهٔ حساب)'),
-  sarafi_id: ref('sarafi_id', 'شرکت صرافی', 'sarafi'),
+  sarafi_id: ref('sarafi_id', 'حساب تمویل‌کننده', 'sarafi'),
   pay_side: pick(
     'pay_side',
     'پرداخت از',

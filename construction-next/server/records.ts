@@ -25,6 +25,7 @@ import {
   writer,
   type Actor,
 } from './guard';
+import { saveScans, scansOf } from './scans';
 import {
   ensureAccount,
   houseAccount,
@@ -189,7 +190,24 @@ function aliases(m: Module) {
       // the row says where it is edited.
       `(SELECT e.id FROM employees e WHERE e.project_id=t.project_id AND e.account_id=t.id AND e.archived_at IS NULL ORDER BY e.id LIMIT 1) AS employee_id`,
     );
+  // A funder holds an account in every project it deals with; the list shows the funder's own
+  // standing balance across all of them, in both currencies, so the bookkeeper sees who holds the
+  // office's money before opening a single card. The same figure the detail card reads (`fullRecord`),
+  // summed over the projects.
+  if (m.table === 'sarafi')
+    parts.push(
+      `(SELECT COALESCE(SUM(l.debit-l.credit),0) FROM ledger l JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id
+        WHERE k.owner_type='sarafi' AND k.owner_id=t.id AND k.archived_at IS NULL AND l.currency='AFN' AND l.approval_status='approved')::text AS afn`,
+      `(SELECT COALESCE(SUM(l.debit-l.credit),0) FROM ledger l JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id
+        WHERE k.owner_type='sarafi' AND k.owner_id=t.id AND k.archived_at IS NULL AND l.currency='USD' AND l.approval_status='approved')::text AS usd`,
+      `(SELECT COUNT(*)::integer FROM kahta k WHERE k.owner_type='sarafi' AND k.owner_id=t.id AND k.archived_at IS NULL) AS account_count`,
+    );
   if (m.attach) parts.push('(SELECT name FROM files f WHERE f.id=t.file_id) AS attachment_name');
+  // A bill's papers: how many scans it carries, so the list can say «۲ سند» without a second request.
+  if (m.table === 'expenses')
+    parts.push(
+      `(SELECT COUNT(*)::integer FROM expense_scans s WHERE s.project_id=t.project_id AND s.expense_id=t.id) AS scan_count`,
+    );
   // A wage names the party it pays, and the form opens that party's own file beside it — «کارمندان»
   // for a worker, «ماشین‌آلات» for a machine — so the reader can see and correct the wage the slip is
   // reckoned from. `party_edit` is that file's row, in whichever section the party belongs to.
@@ -497,9 +515,18 @@ export async function lookup(sql: Sql, user: Actor, key: string, q: Row) {
         ? "concat(t.name, CASE WHEN t.position IS NULL THEN '' ELSE ' · ' || t.position END)"
         : key === 'machinery'
           ? "concat(t.name, CASE WHEN t.serial_no IS NULL THEN '' ELSE ' · ' || t.serial_no END)"
-          : 't.name';
+          : key === 'sarafi'
+            ? // A funder is named by its code, its name and how to reach it: the pipe shows both so a
+              // picker reads like the register, and the search below covers every column.
+              "concat(COALESCE(NULLIF(t.code,''), ''), CASE WHEN t.code IS NULL OR t.code='' THEN '' ELSE ' · ' END, t.name)"
+            : 't.name';
   const term = searchTerm(q.q);
-  if (term) where.push(`${label} ILIKE ${bind(p, term)}`);
+  if (term)
+    where.push(
+      key === 'sarafi'
+        ? `(coalesce(t.code,'') || chr(31) || coalesce(t.name,'') || chr(31) || coalesce(t.contact,'') || chr(31) || coalesce(t.phone,'') || chr(31) || coalesce(t.identity_no,'') || chr(31) || coalesce(t.address,'') || chr(31) || coalesce(t.email,'')) ILIKE ${bind(p, term)}`
+        : `${label} ILIKE ${bind(p, term)}`,
+    );
   if (key === 'machinery') where.push("t.status<>'inactive'");
   const filt = q.filter as keyof typeof lookupRules;
   if (filt === 'contractor' && key === 'contracts') where.push(lookupRules[filt]);
@@ -536,6 +563,17 @@ export async function peekCounter(
   m: Module,
   data: Row,
 ): Promise<{ field: string; value: string } | null> {
+  // A funder's code lives in a company-wide sequence, so it is peeked even when no project is
+  // selected — the register is not one site's.
+  if (m.counter === 'code' && m.table === 'sarafi') {
+    const supplied = data.code;
+    if (supplied) return { field: 'code', value: String(supplied) };
+    const [seq] = await sql.query<{ last_value: string; is_called: boolean }>(
+      'SELECT last_value::text, is_called FROM sarafi_code_seq',
+    );
+    const nextValue = seq ? BigInt(seq.last_value) + (seq.is_called ? 1n : 0n) : 1n;
+    return { field: 'code', value: `T${nextValue}` };
+  }
   if (pid === null) return null;
   if (m.counter === 'doc_no' || m.counter === 'code') {
     const supplied = data[m.counter];
@@ -757,10 +795,10 @@ async function saveMachines(
 }
 export async function fullRecord(sql: Sql, m: Module, rid: number, pid: number | null) {
   const row = await recordGet(sql, m, rid, pid);
-  // A sarafi lives outside any one project but keeps an account in each, so its detail carries the
-  // name of every account it holds and the standing balance per currency. That is what makes the
-  // page a management screen for the sarafi rather than a second copy of its name.
-  if (m.table === 'sarafi')
+  // A funder lives outside any one project but keeps an account in each, so its detail carries the
+  // name of every account it holds and the standing balance per currency. The same figures the list
+  // sums into one row, here per project; the card and the printed statement read them.
+  if (m.table === 'sarafi') {
     row.accounts = await sql.query(
       `SELECT k.id, k.code, k.project_id, p.name AS project_label,
               COALESCE(SUM(l.debit - l.credit) FILTER (WHERE l.currency='AFN'), 0)::text AS afn,
@@ -773,11 +811,20 @@ export async function fullRecord(sql: Sql, m: Module, rid: number, pid: number |
         ORDER BY p.name NULLS LAST, k.code`,
       [rid],
     );
+    // The funder's own balance: every project's account added together, per currency. A funder
+    // reads as one figure on its card and one row in the list; the projects below break it down.
+    row.afn = row.accounts.reduce((sum: bigint, a: Row) => sum + BigInt(a.afn ?? 0), 0n).toString();
+    row.usd = row.accounts.reduce((sum: bigint, a: Row) => sum + BigInt(a.usd ?? 0), 0n).toString();
+  }
   if (m.table === 'contracts')
     row.machines = await sql.query(
       'SELECT a.*,m.name AS machine_label FROM contract_machines a JOIN machinery m ON m.id=a.machine_id WHERE a.contract_id=$1 AND a.project_id=$2 ORDER BY m.name,m.id',
       [rid, pid],
     );
+  // The scans of a bill travel with its detail, so the card, the printed sheet and the edit form all
+  // read one list. A bill saved before the scan table existed already had its single attachment
+  // copied into it by migration 024.
+  if (m.table === 'expenses' && pid !== null) row.scans = await scansOf(sql, pid, rid);
   return row;
 }
 
@@ -828,7 +875,7 @@ export async function postMovements(
         source: 'receipt',
         sourceId,
         docNo: row.doc_no,
-        description: `رسید پول از صرافی — ${row.description ?? ''}`.trim(),
+        description: `رسید پول از تمویل‌کننده — ${row.description ?? ''}`.trim(),
         credit: row.amount,
         currency: row.currency,
         actor: user.id,
@@ -1344,6 +1391,19 @@ export async function recordSave(
     if (data.start_date && data.end_date) span(data.start_date, data.end_date);
     if (m.counter === 'doc_no' && (!before || data.doc_no !== before.doc_no))
       data.doc_no = await allocate(sql, pid!, key, data.doc_no);
+    // The funder register is company-wide and its code is its own identifier: a new funder with no
+    // code typed gets the next `T…` from the sequence, and a code the office did type is kept as
+    // written (trimmed) so an older register's codes are never renumbered.
+    if (key === 'sarafi') {
+      const supplied = data.code ? text(data.code, 60, 'کد') : null;
+      if (supplied) data.code = supplied;
+      else if (!before || !before.code) {
+        const [seq] = await sql.query<{ value: string }>(
+          "SELECT nextval('sarafi_code_seq')::text AS value",
+        );
+        data.code = `T${seq?.value ?? '1'}`;
+      }
+    }
     if (key === 'receipts') {
       // Money always lands in an account. When the office picked one the receipt keeps it; otherwise
       // it lands in the centre's own account, so a receipt is never an orphan amount.
@@ -1691,6 +1751,11 @@ export async function recordSave(
     }
     // The record now has an id, so its account can be linked (and named after it) in the same
     // transaction. Renaming a machine renames its account; the balance stays where it is.
+    // A bill's papers: the form sends the set it wants the bill to carry — the scans it kept and
+    // the ones it added — and the same transaction replaces the set, so a refused save leaves
+    // neither half-written rows nor orphaned bytes.
+    if (key === 'expenses' && pid !== null && envelope.scans != null)
+      await saveScans(sql, user, pid, current.id, envelope.scans);
     if (owner && pid !== null) {
       // The form may already name the account (a worker paid from their own «همکار» account), so the
       // saved row decides, not only the row that existed before.

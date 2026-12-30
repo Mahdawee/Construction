@@ -66,6 +66,7 @@ import {
   writer,
   type Actor,
 } from './guard';
+import { scanFile, scanSummary } from './scans';
 import {
   filter,
   fullRecord,
@@ -173,7 +174,7 @@ const MOVEMENT_LABEL: Record<string, string> = {
   expense: 'مصرف',
   advance: 'پیش‌پرداخت',
   revenue: 'عاید',
-  exchange: 'تبدیل ارز در صرافی',
+  exchange: 'تبدیل ارز با تمویل‌کننده',
   credit: 'اجرا / جمع',
   opening: 'بیلانس اولیه',
 };
@@ -1287,6 +1288,31 @@ export async function buildApp(db: Database, opts: AppOptions) {
         `${key === 'company' ? 'inline' : 'attachment'}; filename*=UTF-8''${quoteName(f.name)}`,
       )
       .send(Buffer.from(f.bytes));
+  });
+  // The scans of a purchase bill: one scan's bytes, and the office's standing weight of them.
+  // A scan is read in the same scope as the bill it belongs to — one project, which the reader may
+  // open — so a photo of a bill is never a way to read a project that is not theirs.
+  app.get('/api/scans/:id/file', async (req, res) => {
+    const u = await actor(req),
+      q = query(req),
+      scoped = oneProject(
+        await scope(db, u, spec('expenses'), q.project),
+        'برای دیدن سند مصرف، یک پروژه انتخاب کنید.',
+      );
+    if (scoped === null) fail(400, 'برای دیدن سند مصرف، یک پروژه انتخاب کنید.');
+    const bill = id(q.expense, 'مصرف');
+    await recordGet(db, spec('expenses'), bill, scoped);
+    const f = await scanFile(db, scoped!, bill, id(params(req).id, 'سند مصرف'));
+    // A PDF is shown in the browser's viewer; a photograph is shown inline too. The bytes are what
+    // the office filed, so the download name is the one it gave them.
+    return res
+      .type(f.mime)
+      .header('Content-Disposition', `inline; filename*=UTF-8''${quoteName(f.name)}`)
+      .send(Buffer.from(f.bytes));
+  });
+  app.get('/api/scans/summary', async (req) => {
+    await actor(req);
+    return scanSummary(db);
   });
   const exportLimit = { config: { rateLimit: { max: 12, timeWindow: '1 minute' } } };
   app.get('/api/export/:key', exportLimit, async (req, res) => {

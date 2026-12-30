@@ -24,6 +24,7 @@ import {
   Wrench,
   Type,
   Database,
+  Paperclip,
   FlaskConical,
   Trash2,
   Download,
@@ -206,6 +207,18 @@ function Backups({ session }: { session: Session }) {
   const [inspected, setInspected] = useState<Row | null>(null);
   const [password, setPassword] = useState('');
   const [queued, setQueued] = useState<{ safety: string } | null>(null);
+  // The papers filed with the bills are the one part of the backup that grows with every photograph,
+  // so its standing weight is read beside the backups themselves. It is the same figure the upload
+  // rule enforces (`server/scans.ts`), so what the card says and what the form refuses are one story.
+  const scans = useRemote<{
+    count: number;
+    bytes: string;
+    largest: number;
+    bills: number;
+    perBill: number;
+    maxFile: number;
+    maxFiles: number;
+  }>(session.user?.role === 'super_admin' ? '/api/scans/summary' : null, rev);
   if (session.user?.role !== 'super_admin') return null;
   const size = (bytes: number) =>
     bytes >= 1024 * 1024
@@ -365,6 +378,33 @@ function Backups({ session }: { session: Session }) {
           <small className="muted">
             {t(all ? 'backup.countAll' : 'backup.count').replace('{n}', n(r.data?.files.length ?? 0))}
           </small>
+
+          {/* The weight of the bill documents: how many, how heavy, and the two ceilings the form obeys.
+          A quiet footer row under the backup list rather than a card of its own — it answers the
+          question «what is actually inside these backups» without competing with the list. */}
+          {scans.data && (
+            <div className="scan-weight">
+              <Paperclip size={16} />
+              <div>
+                <strong>{t('backup.scans')}</strong>
+                <small>
+                  {scans.data.count === 0
+                    ? t('backup.scansNone')
+                    : `${t('backup.scansCount')
+                        .replace('{count}', n(scans.data.count))
+                        .replace('{bills}', n(scans.data.bills))} — ${t('backup.scansWeight')
+                        .replace('{size}', size(Number(scans.data.bytes)))
+                        .replace('{largest}', size(scans.data.largest))}`}
+                </small>
+                <small className="muted">
+                  {t('backup.scansLimit')
+                    .replace('{max}', size(scans.data.maxFile))
+                    .replace('{per}', size(scans.data.perBill))}
+                </small>
+              </div>
+            </div>
+          )}
+          <p className="muted scan-hint">{t('backup.scansHint')}</p>
         </>
       )}
       {restoring && (

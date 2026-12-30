@@ -1062,6 +1062,8 @@ const SAMPLE_TABLES = [
   'contracts',
   'revenue',
   'advances',
+  // A bill's scans point at the bill and at `files`, so they are emptied before both.
+  'expense_scans',
   'expenses',
   'receipts',
   'machinery',

@@ -255,13 +255,32 @@ const types = {
   doc: 'application/msword',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
 } as const;
-export async function storeFile(db: Sql, upload: unknown, logo: boolean) {
+export interface StoredUpload {
+  id: string;
+  name: string;
+  mime: string;
+  /** The size of the decoded file in bytes. */
+  size: number;
+}
+/**
+ * Check an uploaded file and keep its bytes in `files`.
+ *
+ * One path for every upload — a logo, a contract's paper, a bill's scan — so the allowed types and
+ * the size ceiling are enforced in one place. `maxBytes` is the caller's ceiling; the magic-byte
+ * check still decides whether the bytes match the name, which is what keeps an HTML file from
+ * entering the store under a .png name.
+ */
+export async function storeUpload(
+  db: Sql,
+  upload: unknown,
+  options: { maxBytes: number; imagesOnly?: boolean },
+): Promise<StoredUpload> {
   const body = obj(upload);
   const filename = (text(body.name, 180, 'نام فایل') ?? '').replace(/[\\/\r\n]/g, '_');
   const ext = filename.split('.').at(-1)?.toLowerCase() as keyof typeof types;
   const b64 = body.base64;
-  const max = (logo ? 2 : 8) * 1024 * 1024;
-  if (!Object.hasOwn(types, ext) || (logo && !types[ext].startsWith('image/')))
+  const max = options.maxBytes;
+  if (!Object.hasOwn(types, ext) || (options.imagesOnly && !types[ext].startsWith('image/')))
     fail(400, 'نوع فایل مجاز نیست.');
   if (typeof b64 !== 'string' || b64.length > Math.ceil(max / 3) * 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b64))
     fail(400, 'فایل نامعتبر است یا حجم آن بیش‌ازحد مجاز است.');
@@ -284,5 +303,12 @@ export async function storeFile(db: Sql, upload: unknown, logo: boolean) {
     types[ext],
     b64,
   ]);
-  return fileId;
+  return { id: fileId, name: filename, mime: types[ext], size: b.length };
+}
+export async function storeFile(db: Sql, upload: unknown, logo: boolean) {
+  const stored = await storeUpload(db, upload, {
+    maxBytes: (logo ? 2 : 8) * 1024 * 1024,
+    imagesOnly: logo,
+  });
+  return stored.id;
 }

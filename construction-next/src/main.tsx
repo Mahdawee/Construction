@@ -21,7 +21,7 @@ import { LicenseBoundary, FirstAdmin } from './activation';
 import { PreferencesProvider, usePrefs } from './prefs';
 import { BrandProvider } from './brand';
 import { useI18n } from './i18n';
-import { canOpen } from './nav';
+import { canOpen, homeFor } from './nav';
 
 // The dashboard is the first screen almost every visit needs, so it ships with the shell. The
 // record forms, the reports, the settings and the user manager are big and rarely opened together,
@@ -90,6 +90,13 @@ function Guarded({
 }) {
   const { pathname } = useLocation();
   const { t } = useI18n();
+  // The workspace's front door is the dashboard for the roles that read it. The project manager has
+  // no dashboard — the office asked for that — so `/` is a redirect to the first page he records at,
+  // never a «یافت نشد» card. `homeFor` reads that address from his own rail.
+  if (pathname === '/') {
+    const home = homeFor(role);
+    if (home !== '/') return <Navigate to={home} replace />;
+  }
   if (canOpen(pathname, role)) return <>{children}</>;
   return (
     <main className="page">

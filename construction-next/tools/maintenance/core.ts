@@ -35,6 +35,7 @@ const tables = [
   'deleted_records',
   'employees',
   'exchange',
+  'expense_scans',
   'expenses',
   'files',
   'kahta',

@@ -15,12 +15,12 @@ export const financeLines = [
   ['advance_internal', 'پرداخت به کهاته از منابع داخلی'],
   ['advance', 'مجموع پیش‌پرداخت‌ها'],
   ['equivalent', 'مبالغ معادل ثبت‌شده در رسید'],
-  ['revenue', 'پول تسلیم‌شده به صرافی'],
+  ['revenue', 'پول تسلیم‌شده به تمویل‌کننده'],
   // Goods taken on credit and wages reckoned from a sheet: cost the project owes, not money it paid.
   // Both sit above the balance and neither is subtracted from it — the cash never moved.
   ['credit', 'اجراأت (قرضِ طرف‌ها)'],
   ['opening', 'بیلانس اولیه (بدهی ثبت‌شده)'],
-  ['sarafi', 'بیلانس صرافی'],
+  ['sarafi', 'بیلانس تمویل‌کننده‌گان'],
 ] as const;
 export function financeReader(rows: FlowTotal[]) {
   const values = new Map<string, bigint>();
@@ -33,7 +33,7 @@ export function financeReader(rows: FlowTotal[]) {
   return (kind: string, currency: Currency, project?: number) => {
     const sum = (k: string) => values.get(`${project ?? 'all'}:${k}:${currency}`) ?? 0n;
     if (kind === 'balance') return sum('receipt') - sum('expense');
-    // Read from the sarafi's own account, never from two document totals: a currency deal moves money
+    // Read from the funders' own accounts, never from two document totals: a currency deal moves money
     // on both sides, and only the ledger knows the whole picture.
     if (kind === 'sarafi') return sum('sarafi_balance');
     if (kind === 'advance') return sum('advance_site') + sum('advance_center') + sum('advance_internal');

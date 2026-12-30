@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { canWrite, type Role } from '../shared/catalog';
-import { canOpen, pages, railFor, subPageUrls } from '../src/nav';
+import { canOpen, homeFor, pages, railFor, subPageUrls } from '../src/nav';
 import { fa, ps, en } from '../src/i18n/messages';
 
 /**
@@ -68,19 +68,29 @@ test('a page no role may open is not in the rail, and a page in the rail is a re
 
 test('the project manager has the seven things he asked for, first, in his own order', () => {
   const rail = railFor('project_manager');
-  // The dashboard first, then «ثبت» — the folder holding the sections he records in — and after it
-  // the six single pages. That is his own order; the rest of his project follows them.
+  // No dashboard for him: the office asked that the manager's rail open at «ثبت» — the folder
+  // holding the sections he records in — and after it the six single pages. That is his own order;
+  // the rest of his project follows them. `/` is a redirect to the first of those pages (`homeFor`).
   assert.deepEqual(
-    rail.slice(0, 8).map((g) => g.id),
-    ['home', 'register', 'receipts', 'expenses', 'cashbook', 'reports', 'credits', 'revenue'],
+    rail.slice(0, 7).map((g) => g.id),
+    ['register', 'receipts', 'expenses', 'cashbook', 'reports', 'credits', 'revenue'],
   );
+  assert.equal(
+    rail.some((g) => g.id === 'home'),
+    false,
+    'the manager has no dashboard line',
+  );
+  assert.equal(canOpen('/', 'project_manager'), false, 'the dashboard is not his page');
+  assert.equal(homeFor('project_manager'), '/m/receipts', 'he lands on the first page he records at');
+  assert.equal(homeFor('super_admin'), '/');
+  assert.equal(homeFor('viewer'), '/');
   // The register folder holds the sections that have a page today, and «حساب‌ها» leads them: it is
   // where every party those sections make becomes a balance; «کارمندان» sits beside it because the
   // people are the same parties, described; and «معاشات» closes them because a wage is paid to one of
   // those parties. «کرایه» is a section the office deliberately does not have, so it is absent rather
   // than pointed at a guess. «صرافی» left the folder: the currency houses are the head office's.
   assert.deepEqual(
-    rail[1]!.entries.map(([url]) => url),
+    rail[0]!.entries.map(([url]) => url),
     ['/m/accounts', '/m/employees', '/m/machinery', '/m/contracts', '/m/payroll'],
   );
   // «اجراأت و جمع» is one of the seven lines below, so it is not in the folder as well: the office
@@ -92,7 +102,7 @@ test('the project manager has the seven things he asked for, first, in his own o
   // single page is never a folder of one. What is left is a menu that reads at a glance instead of
   // eighteen lines to scroll.
   assert.ok(
-    rail.slice(2, 8).every((g) => g.entries.length === 1),
+    rail.slice(1, 7).every((g) => g.entries.length === 1),
     'each of the six daily pages is a line of its own',
   );
   assert.equal(
@@ -208,10 +218,15 @@ test('«ناظر» reads the money and the lists, and gets no page that writes',
       );
 });
 
-test('every role keeps the pages it shares: the dashboard, the reports and the day book', () => {
+test('every role keeps the pages it shares: the reports and the day book', () => {
+  // The dashboard is the office's reading page: the super admin and «ناظر» open it, and the project
+  // manager does not (his `/` redirects — see `homeFor`).
   for (const role of roles) {
-    for (const url of ['/', '/reports', '/profile', '/settings', '/license'])
-      assert.ok(canOpen(url, role), `${role} must still open ${url}`);
+    const shared =
+      role === 'project_manager'
+        ? ['/reports', '/profile', '/settings', '/license']
+        : ['/', '/reports', '/profile', '/settings', '/license'];
+    for (const url of shared) assert.ok(canOpen(url, role), `${role} must still open ${url}`);
   }
   // The day book is a reading of the ledger, so every role that reads the books may open it: it is a
   // line in the manager's rail and a tab of the reports for everyone else.

@@ -61,7 +61,7 @@ test('RTL browser flows, XLSX/print, and no cached accounting data', { timeout: 
     await receipt.waitFor();
     // A receipt now also names who received the money and which account holds it: the paper trail
     // needs both sides, and every amount belongs to a kahta.
-    await receipt.getByLabel('فرستنده (صرافی / منبع)', { exact: true }).fill('رسید آزمایش مرورگر');
+    await receipt.getByLabel('فرستنده (تمویل‌کننده / منبع)', { exact: true }).fill('رسید آزمایش مرورگر');
     await receipt.getByLabel('گیرنده', { exact: true }).fill('دفتر مرکزی');
     await receipt.getByLabel('حساب کهاته (محل ثبت پول)', { exact: true }).fill('دفتر');
     await receipt.locator('.picker-list button').first().click();
@@ -169,7 +169,7 @@ test('RTL browser flows, XLSX/print, and no cached accounting data', { timeout: 
     await expenseRow.getByText('در انتظار تأیید', { exact: true }).waitFor();
     await page.locator('.side-nav').getByRole('link', { name: 'راپورها', exact: true }).click();
     await page.getByRole('heading', { name: 'راپور مالی پروژه', exact: true }).waitFor();
-    assert.ok(await page.getByText('طرف صرافی: صرافی اعتبار', { exact: true }).isVisible());
+    assert.ok(await page.getByText('طرف تمویل‌کننده: صرافی اعتبار', { exact: true }).isVisible());
     await page.getByRole('button', { name: 'دفتر قراردادی' }).click();
     // The reply picker is one searchable field now: open it and choose the contract from the list.
     await page.getByLabel('قرارداد', { exact: true }).click();

@@ -34,6 +34,7 @@ import {
 } from '../shared/catalog';
 import { currentMonthKey } from '../shared/months';
 import { digits, formatFixed, parseFixed, roundDiv, today } from '../shared/values';
+import { SCAN_MAX_BYTES, SCANS_PER_BILL, SCANS_PER_BILL_BYTES } from '../shared/scans';
 import {
   api,
   message,
@@ -110,6 +111,62 @@ async function attachment(file: File) {
   });
   return { name: file.name, base64 };
 }
+/**
+ * A photographed bill, made small enough to keep.
+ *
+ * The office files a bill with its photographs and the supplier's invoice, and a modern phone photo
+ * is 4–8 MB. A year of those would turn the backup into a problem, so a picture is redrawn onto a
+ * canvas at a readable size for a sheet of paper — 1800px on its long edge, falling further if the
+ * file is still heavy — and re-encoded as a JPEG before it is sent. A PDF, a small picture, or a
+ * browser that cannot draw the file is sent as it arrived, and the server's own ceiling refuses what
+ * is still too large with a sentence rather than a crash.
+ */
+export const SCAN_EDGE = 1800;
+export const SCAN_TARGET_BYTES = 2.4 * 1024 * 1024;
+async function scanPayload(file: File) {
+  const plain = await attachment(file);
+  const drawable = /^image\/(png|jpeg)$/i.test(file.type) || /\.(png|jpe?g)$/i.test(file.name);
+  if (!drawable || file.size <= SCAN_TARGET_BYTES || typeof document === 'undefined') return plain;
+  try {
+    const url = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('draw'));
+        el.src = url;
+      });
+      let edge = SCAN_EDGE;
+      let dataUrl = '';
+      for (let pass = 0; pass < 4; pass++) {
+        const scale = Math.min(1, edge / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+        const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale)),
+          h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return plain;
+        // A transparent PNG would turn black on a JPEG, so the sheet behind it is white.
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        dataUrl = canvas.toDataURL('image/jpeg', pass < 2 ? 0.82 : 0.68);
+        const bytes = Math.floor((dataUrl.length - dataUrl.indexOf(',') - 1) * 0.75);
+        if (bytes <= SCAN_TARGET_BYTES) break;
+        edge = Math.round(edge * 0.78);
+      }
+      const base = (file.name || 'scan').replace(/\.[^.]+$/, '');
+      return { name: `${base}.jpg`, base64: dataUrl.slice(dataUrl.indexOf(',') + 1) };
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  } catch {
+    return plain;
+  }
+}
+type KeptScan = { id: number; name: string; mime: string; size_bytes: number; file_id: string };
+type FreshScan = { key: string; name: string; base64: string; size: number };
 function FieldInput({
   f,
   v,
@@ -263,6 +320,21 @@ function RecordEditor({
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
   const [machines, setMachines] = useState<Row[]>(row?.machines ?? []);
+  // A purchase bill's papers. Kept scans are the ones the bill already carries and the office left in
+  // the list; fresh ones are read in this visit and sent as base64. A kept scan removed from the list
+  // is dropped with its bytes when the bill is saved (`saveScans` in `server/scans.ts`).
+  const scansAllowed = kind === 'expenses';
+  const [keptScans, setKeptScans] = useState<KeptScan[]>(() =>
+    (row?.scans ?? []).map((x: Row) => ({
+      id: Number(x.id),
+      name: String(x.name ?? ''),
+      mime: String(x.mime ?? ''),
+      size_bytes: Number(x.size_bytes ?? 0),
+      file_id: String(x.file_id ?? ''),
+    })),
+  );
+  const [newScans, setNewScans] = useState<FreshScan[]>([]);
+  const [scanBusy, setScanBusy] = useState(false);
   // What the number will be if this form is saved now (`107`, `C4`). Shown in the empty field, and
   // re-read whenever the choice that decides it changes — the account kind picks the series, the
   // project picks the counter. A new form never invents a number: the server hands it over.
@@ -346,6 +418,12 @@ function RecordEditor({
         attachment: file ? await attachment(file) : undefined,
         removeAttachment: removeFile,
         machines: kind === 'contracts' ? machines : undefined,
+        scans: scansAllowed
+          ? [
+              ...keptScans.map((x) => ({ id: x.id, name: x.name })),
+              ...newScans.map((x) => ({ name: x.name, base64: x.base64 })),
+            ]
+          : undefined,
       };
       await api(
         `/api/data/${kind}${row ? '/' + row.id : ''}` + query({ project }),
@@ -538,6 +616,134 @@ function RecordEditor({
               )}
             </div>
           )}
+          {scansAllowed && (
+            <div className="embedded-panel scan-panel">
+              <div className="panel-title">
+                <Paperclip size={18} />
+                <h3>{t('records.scans')}</h3>
+              </div>
+              <p className="help">{t('records.scansHint')}</p>
+              <div className="scan-add">
+                <label className="btn">
+                  <Plus size={17} /> {t('records.scansAdd')}
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/png,image/jpeg,.png,.jpg,.jpeg,application/pdf,.pdf"
+                    aria-label={t('records.scansAdd')}
+                    disabled={scanBusy}
+                    onChange={(e) => {
+                      const picked = [...(e.target.files ?? [])];
+                      e.currentTarget.value = '';
+                      if (!picked.length) return;
+                      setScanBusy(true);
+                      void (async () => {
+                        try {
+                          const room = SCANS_PER_BILL - keptScans.length - newScans.length;
+                          // What the bill already weighs: the scans it kept plus those added in this
+                          // visit. The server refuses a set over the ceiling; reading it here says
+                          // which file was left out before the office fills the rest of the form.
+                          let weight =
+                            keptScans.reduce((sum, x) => sum + x.size_bytes, 0) +
+                            newScans.reduce((sum, x) => sum + x.size, 0);
+                          const accepted: FreshScan[] = [];
+                          let tooHeavy = false,
+                            tooLarge = false;
+                          for (const [i, f] of picked.slice(0, Math.max(0, room)).entries()) {
+                            if (!/\.(png|jpe?g|pdf)$/i.test(f.name)) continue;
+                            const sent = await scanPayload(f);
+                            const size = Math.floor(sent.base64.length * 0.75);
+                            if (size > SCAN_MAX_BYTES) {
+                              tooLarge = true;
+                              continue;
+                            }
+                            if (weight + size > SCANS_PER_BILL_BYTES) {
+                              tooHeavy = true;
+                              continue;
+                            }
+                            weight += size;
+                            accepted.push({
+                              key: `${Date.now()}-${i}-${f.name}`,
+                              name: sent.name,
+                              base64: sent.base64,
+                              size,
+                            });
+                          }
+                          setNewScans((old) => [...old, ...accepted]);
+                          setError(
+                            picked.length > room
+                              ? t('records.scansTooMany')
+                              : tooLarge
+                                ? t('records.scanTooLarge')
+                                : tooHeavy
+                                  ? t('records.scansTooHeavy')
+                                  : '',
+                          );
+                        } finally {
+                          setScanBusy(false);
+                        }
+                      })();
+                    }}
+                  />
+                </label>
+                <small className="help">
+                  {t('records.scansLimit')
+                    .replace('{n}', String(SCANS_PER_BILL))
+                    .replace('{mb}', String(Math.round(SCANS_PER_BILL_BYTES / (1024 * 1024))))}
+                </small>
+              </div>
+              {keptScans.length + newScans.length > 0 && (
+                <ul className="scan-list">
+                  {keptScans.map((x) => (
+                    <li key={'k' + x.id}>
+                      <FileText size={16} />
+                      <span className="scan-name">{x.name}</span>
+                      <small>{fileSize(x.size_bytes, t('common.kb'), t('common.mb'))}</small>
+                      {row && (
+                        <a
+                          className="btn compact"
+                          href={`/api/scans/${x.id}/file` + query({ project, expense: row.id })}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {t('records.view')}
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label={t('records.scanRemove')}
+                        title={t('records.scanRemove')}
+                        onClick={() => setKeptScans((old) => old.filter((y) => y.id !== x.id))}
+                      >
+                        <X size={16} />
+                      </button>
+                    </li>
+                  ))}
+                  {newScans.map((x) => (
+                    <li key={x.key}>
+                      <FileText size={16} />
+                      <span className="scan-name">{x.name}</span>
+                      <small>{fileSize(x.size, t('common.kb'), t('common.mb'))}</small>
+                      <Badge value="ok" label={t('records.scanNew')} />
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label={t('records.scanRemove')}
+                        title={t('records.scanRemove')}
+                        onClick={() => setNewScans((old) => old.filter((y) => y.key !== x.key))}
+                      >
+                        <X size={16} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {!keptScans.length && !newScans.length && (
+                <small className="muted">{t('records.scansNone')}</small>
+              )}
+            </div>
+          )}
         </div>
         <div className="dialog-foot">
           <button type="button" className="btn" onClick={onClose}>
@@ -707,6 +913,22 @@ function RecordView({
             <Paperclip size={17} /> {row.attachment_name}
           </a>
         )}
+        {/* The papers filed with a bill: each one opens in the browser's own viewer — a photograph
+            inline, a PDF in the PDF viewer — so the office checks the sheet behind the number
+            without downloading it first. */}
+        {kind === 'expenses' &&
+          (row.scans ?? []).map((x: Row) => (
+            <a
+              key={'scan' + String(x.id)}
+              className="btn"
+              href={`/api/scans/${x.id}/file` + query({ project, expense: row.id })}
+              target="_blank"
+              rel="noreferrer"
+              title={String(x.name ?? '')}
+            >
+              <Paperclip size={17} /> {String(x.name ?? t('records.scans'))}
+            </a>
+          ))}
         {kind === 'contracts' && row.party_type === 'kahta' && (
           <>
             <Link className="btn primary" to={`/reports?tab=ledger&contract=${row.id}`} onClick={onClose}>
@@ -1150,9 +1372,13 @@ function whereEdited(row: Row) {
 }
 
 /**
- * The card of one sarafi: who it is, how to reach it, and — the part the office actually needs —
- * the account it holds in every project with its standing balance in both currencies. Editing is
- * one button away and reuses the normal record form, so there is only one place a sarafi is typed.
+ * The card of one funder: who it is, how to reach it, and — the part the office actually needs —
+ * the account it holds in every project with its standing balance in both currencies, summed into
+ * one figure at the top. Editing is one button away and reuses the normal record form, so there is
+ * only one place a funder is typed.
+ *
+ * The card prints: it is the sheet the office hands a funder or files beside its own papers, so it
+ * carries a document heading and a signature line, and the print rule shows only this sheet.
  */
 function SarafiDialog({
   row,
@@ -1172,19 +1398,29 @@ function SarafiDialog({
   const r = useRemote<Row>(`/api/data/sarafi/${row.id}`);
   const [copied, setCopied] = useState('');
   const accounts: Row[] = r.data?.accounts ?? [];
+  // The funder's own standing balance across every project: the sum the row carries in the list,
+  // read here from the card's own accounts so the figure and the breakdown below cannot disagree.
+  const totalAfn = accounts.reduce((sum: bigint, a: Row) => sum + BigInt(a.afn ?? 0), 0n);
+  const totalUsd = accounts.reduce((sum: bigint, a: Row) => sum + BigInt(a.usd ?? 0), 0n);
   const details: [string, unknown][] = [
-    [tt('نوع'), row.kind === 'vendor' ? tt('فروشنده') : tt('صرافی')],
+    [tt('نوع'), row.kind === 'vendor' ? tt('فروشنده') : tt('تمویل‌کننده')],
     [tt('کد'), row.code],
     [tt('شخص رابط'), row.contact],
     [tt('شماره تماس'), row.phone],
     [tt('آدرس'), row.address],
     [tt('نمبر جواز / تذکره'), row.identity_no],
     [tt('ایمیل'), row.email],
+    [tt('کمیشن (فیصد × ۱۰۰)'), row.commission_rate],
     [tt('ملاحظات'), row.notes],
   ];
   return (
-    <Dialog title={row.name} hint={tt('شرکت صرافی')} onClose={onClose} wide>
-      <div className="dialog-body stack">
+    <Dialog title={row.name} hint={tt('حساب تمویل‌کننده')} onClose={onClose} wide>
+      {/* The print wrapper: the print rule shows the `.print-sheet` of a page and hides the listing
+          underneath it, so the statement prints alone on its page rather than over a list of funders. */}
+      <div className="dialog-body stack print-sheet">
+        <div className="print-only">
+          <DocumentHeading title={t('records.funderStatement')} company={session.company} />
+        </div>
         <dl className="fact-grid">
           {details.map(([label, value]) => (
             <div key={label}>
@@ -1199,7 +1435,21 @@ function SarafiDialog({
             </dd>
           </div>
         </dl>
-        <h3 className="section-head">{t('records.sarafiAccounts')}</h3>
+        <div className="funder-total">
+          <div>
+            <span>{tt('بیلانس تمویل‌کننده‌گان')} · AFN</span>
+            <strong className={totalAfn < 0n ? 'negative' : ''}>
+              <Money value={totalAfn.toString()} currency="AFN" />
+            </strong>
+          </div>
+          <div>
+            <span>{tt('بیلانس تمویل‌کننده‌گان')} · USD</span>
+            <strong className={totalUsd < 0n ? 'negative' : ''}>
+              <Money value={totalUsd.toString()} currency="USD" />
+            </strong>
+          </div>
+        </div>
+        <h3 className="section-head">{t('records.funderAccounts')}</h3>
         {r.loading ? (
           <Loading />
         ) : r.error ? (
@@ -1213,7 +1463,7 @@ function SarafiDialog({
                   <th>{tt('حساب کهاته')}</th>
                   <th>{tt('بیلانس (AFN)')}</th>
                   <th>{tt('بیلانس (USD)')}</th>
-                  <th>{tt('عملیات')}</th>
+                  <th className="no-print">{tt('عملیات')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -1229,16 +1479,13 @@ function SarafiDialog({
                     <td>
                       <Money value={a.usd} currency="USD" />
                     </td>
-                    <td>
+                    <td className="no-print">
                       <div className="row-actions small-actions">
-                        <Link className="btn compact" to={`/m/kahta?account=${a.id}`} onClick={onClose}>
+                        <Link className="btn compact" to={`/m/accounts/${a.id}`} onClick={onClose}>
                           {t('records.statement')}
                         </Link>
                         <Link className="btn compact" to={`/m/receipts?account=${a.id}`} onClick={onClose}>
                           {t('nav.receipts')}
-                        </Link>
-                        <Link className="btn compact" to={`/m/accounts/${a.id}`} onClick={onClose}>
-                          {t('records.statement')}
                         </Link>
                       </div>
                     </td>
@@ -1250,13 +1497,14 @@ function SarafiDialog({
         ) : (
           <Empty title={t('records.sarafiNoAccount')} description={t('records.sarafiNoAccountHint')} />
         )}
-        <div className="dialog-foot">
+        <Signatures names={[t('sign.issuer'), t('sign.approver')]} />
+        <div className="dialog-foot no-print">
           {copied && <span className="good">{copied}</span>}
           <button
             type="button"
             className="btn"
             onClick={() => {
-              const text = [row.name, row.contact, row.phone].filter(Boolean).join(' · ');
+              const text = [row.code, row.name, row.contact, row.phone].filter(Boolean).join(' · ');
               void navigator.clipboard
                 ?.writeText(text)
                 .then(() => setCopied(t('records.copied')))
@@ -1264,6 +1512,9 @@ function SarafiDialog({
             }}
           >
             <Copy size={16} /> {t('records.copyContact')}
+          </button>
+          <button type="button" className="btn" onClick={() => window.print()}>
+            <Printer size={16} /> {t('records.printPdf')}
           </button>
           {project ? null : <span className="muted">{i18n.n(accounts.length)}</span>}
           <button
@@ -1923,7 +2174,7 @@ export function Records({
                         stands at, in each currency. The list carried the code, the name and the kind
                         and left the balance to the card, so a bookkeeper had to open every row to
                         find the one they were looking for. */}
-                    {m.readOnly && <th>{tt('بیلانس')}</th>}
+                    {(m.readOnly || m.balance) && <th>{tt('بیلانس')}</th>}
                     <th>{tt('عملیات')}</th>
                   </tr>
                 </thead>
@@ -1940,7 +2191,7 @@ export function Records({
                           <Cell module={m} name={k} row={row} />
                         </td>
                       ))}
-                      {m.readOnly && (
+                      {(m.readOnly || m.balance) && (
                         <td>
                           <div className="balance-pair">
                             <Money value={row.afn} currency="AFN" />
@@ -1950,6 +2201,16 @@ export function Records({
                       )}
                       <td>
                         <div className="row-actions small-actions">
+                          {kind === 'expenses' && Number(row.scan_count) > 0 && (
+                            <span
+                              className="scan-count"
+                              title={t('records.scans')}
+                              aria-label={`${t('records.scans')}: ${i18n.n(Number(row.scan_count))}`}
+                            >
+                              <Paperclip size={14} />
+                              {i18n.n(Number(row.scan_count))}
+                            </span>
+                          )}
                           <button
                             className="icon-btn"
                             aria-label={t('records.view')}

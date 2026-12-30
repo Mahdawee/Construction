@@ -435,7 +435,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(report.worksheets.length, 3);
       const reportRow = report.worksheets[0]
         .getRows(1, report.worksheets[0].rowCount)
-        ?.find((r) => r.getCell(2).value === 'بیلانس صرافی');
+        ?.find((r) => r.getCell(2).value === 'بیلانس تمویل‌کننده‌گان');
       assert.equal(reportRow?.getCell(4).value, 0);
       await json('DELETE', `/api/data/expenses/${approved.id}?project=${p1}`, 200, manager, {
         version: approved.version,
@@ -1752,7 +1752,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       // Fill the example row the way the guide describes: a plain number of currency units.
       const row = sheet.getRow(2);
       row.getCell(at('تاریخ حصول')).value = '2026-02-02';
-      row.getCell(at('فرستنده (صرافی / منبع)')).value = 'دفتر کابل';
+      row.getCell(at('فرستنده (تمویل‌کننده / منبع)')).value = 'دفتر کابل';
       row.getCell(at('گیرنده')).value = 'دفتر مرکزی';
       row.getCell(at('مبلغ')).value = 1600; // ۱۶۰۰ افغانی, as line ۵ of the guide now says
       row.getCell(at('واحد پولی')).value = 'افغانی';
@@ -1768,7 +1768,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       only.addRow(headers);
       // Only the columns this test fills: a reference column left as the template's placeholder would
       // be read as a name, and the receipt would be refused for naming nothing.
-      const keep = ['تاریخ حصول', 'فرستنده (صرافی / منبع)', 'گیرنده', 'مبلغ', 'واحد پولی'];
+      const keep = ['تاریخ حصول', 'فرستنده (تمویل‌کننده / منبع)', 'گیرنده', 'مبلغ', 'واحد پولی'];
       headers.forEach((name, i) => {
         only.getRow(2).getCell(i + 1).value = keep.includes(name)
           ? (row.getCell(i + 1).value ?? null)
@@ -2698,7 +2698,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       const dated = new ExcelJS.Workbook(),
         datedSheet = dated.addWorksheet('داده‌ها');
       datedSheet
-        .addRow(['نمبر سند', 'تاریخ حصول', 'فرستنده (صرافی / منبع)', 'گیرنده', 'مبلغ', 'واحد پولی'])
+        .addRow(['نمبر سند', 'تاریخ حصول', 'فرستنده (تمویل‌کننده / منبع)', 'گیرنده', 'مبلغ', 'واحد پولی'])
         .commit();
       for (const [index, sender] of ['فرستندهٔ تاریخ‌دار', 'فرستندهٔ دوم'].entries())
         datedSheet

@@ -77,7 +77,7 @@ test('a year of an office ties out and the ledger repair is a no-op', { timeout:
   assert.ok(total('receipt') > 0n && total('expense') > 0n);
   // What a sarafi's account holds is the money the office handed it less the money it paid out —
   // and that is exactly the receipts that came from it, the revenue delivered to it, both sides of
-  // every exchange, and the bills it paid on the office's behalf («پرداخت از: دخل صرافی»).
+  // every exchange, and the bills it paid on the office's behalf («پرداخت از: دخل تمویل‌کننده»).
   // Anything else means a document is posted twice or not at all.
   const sarafiDrift = await db.query<Row>(
     `SELECT k.code,c.currency,

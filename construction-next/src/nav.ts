@@ -193,10 +193,27 @@ export function audiencesOf(url: string): Audience[] {
 /** May this role open this page? A page is open when the role is in *one* of its audiences. An
  *  address no page claims is «no»: an unknown route is not a page this role may see. */
 export function canOpen(url: string, role: Role): boolean {
+  // The project manager has no dashboard of his own: the workspace front door (`/`) redirects him to
+  // the first page he records in, so `/` is not a page for him — see `homeFor`.
+  if (url === '/' && role === 'project_manager') return false;
   const wanted = audiencesOf(url);
   if (!wanted.length) return false;
   const mine = roleAudiences[role] ?? [];
   return wanted.some((a) => mine.includes(a));
+}
+
+/**
+ * The page a role lands on when it asks for the workspace's front door.
+ *
+ * The super admin and «ناظر» read the dashboard; the project manager does not have one. His day
+ * starts at the first page he records in — the first single line of his rail after the register
+ * folder, which is «رسیدات پول» — so `/` is a redirect to that page rather than a screen he has no
+ * use for. The address is derived from the rail, so a reordered rail moves the landing with it.
+ */
+export function homeFor(role: Role): string {
+  if (role !== 'project_manager') return '/';
+  const daily = railFor(role).find((g) => g.entries.length === 1 && g.entries[0]![0] !== '/');
+  return daily?.entries[0]![0] ?? '/m/receipts';
 }
 
 /**
@@ -318,9 +335,9 @@ const _entry = (url: string, key: string, Icon: LucideIcon): NavItem => [
 ];
 
 /**
- * The manager's rail, in his own order: his seven lines first, then the pages he is responsible for.
+ * The manager's rail, in his own order: his lines first, then the pages he is responsible for.
  *
- * The seven are what the office asked for — ثبت, رسیدات, مصارف, روزنامچه, راپورها, تسویه, عواید —
+ * The lines are what the office asked for — ثبت, رسیدات, مصارف, روزنامچه, راپورها, تسویه, عواید —
  * and they come first because they are his day. Everything below them is the rest of his project,
  * which he may open and does open: the accounts book, the machines, the payslips, the currency desk,
  * and the settings he owns as the person running the site — the company card he prints on his
@@ -333,15 +350,11 @@ const _entry = (url: string, key: string, Icon: LucideIcon): NavItem => [
 function managerRail(): NavGroup[] {
   // The seven, drawn as their own lines rather than as folders: each one is a page he opens every
   // day, and a folder holding a single link is a click that buys nothing.
+  // The dashboard is not his: it is the office's financial overview, and the office asked that a
+  // project manager never have it. His day opens at «ثبت» and the daily lines below it; `/` is
+  // redirected to `homeFor('project_manager')` (`src/main.tsx`), so the address he lands on is a
+  // page he actually works in rather than one he has no use for.
   const daily: NavGroup[] = [
-    // The dashboard is where he lands and where the project's state is read at a glance, so it is
-    // the first line — not a line hidden inside a folder called «other sections».
-    {
-      id: 'home',
-      label: 'nav.dashboard',
-      icon: LayoutGrid,
-      entries: [_entry('/', 'dashboard', LayoutGrid)],
-    },
     { id: 'register', label: 'nav.group.register', icon: ClipboardList, entries: registerPages },
     {
       id: 'receipts',

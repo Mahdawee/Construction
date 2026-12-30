@@ -153,7 +153,7 @@ const psMessages: Record<string, string> = {
   'ردیف حذف‌شده دیگر در جدول نیست؛ از نسخهٔ پشتیبان بازیابی کنید.':
     'حذف شوې کرښه نوره په جدول کې نشته؛ له بیک‌اپ څخه یې بېرته راوګرځوه.',
   'رمز عبور شما درست نیست.': 'ستاسو پاسورډ سم نه دی.',
-  'شرکت صرافی معتبر نیست.': 'د صرافي شرکت معتبر نه دی.',
+  'حساب تمویل‌کننده معتبر نیست.': 'د تمویل کوونکي حساب معتبر نه دی.',
   'شناسهٔ سابقه معتبر نیست.': 'د تاریخچې پېژند معتبر نه دی.',
   'عنوان ستون‌ها با قالب این بخش نمی‌خواند؛ نخست خروجی اکسل بگیرید.':
     'د کالمونو سرلیکونه د دې برخې قالب سره نه ځي؛ لومړی ایکسل وباسئ.',
@@ -169,6 +169,12 @@ const psMessages: Record<string, string> = {
   'واحد پولی معادل باید با واحد پولی خود رسید متفاوت باشد.':
     'د معادل پیسې واحد دې د رسید له پیسې واحد څخه بېل وي.',
   'پشتیبان‌گیری فقط در نصب محلی در دسترس است.': 'بیک‌اپ یوازې په محلي نصب کې شتون لري.',
+  // A purchase bill's own papers: the `expense_scans` table and its upload rules (server/scans.ts).
+  'برای دیدن سند مصرف، یک پروژه انتخاب کنید.': 'د مصرف سند د لیدو لپاره یوه پروژه وټاکه.',
+  'یک سند مصرف دو بار فرستاده شده است.': 'یو د مصرف سند دوه ځله لېږل شوی دی.',
+  'نوع سند مصرف باید عکس (PNG، JPG) یا PDF باشد.': 'د مصرف سند ډول دې عکس (PNG، JPG) یا PDF وي.',
+  'نوع سند مصرف باید عکس یا PDF باشد.': 'د مصرف سند ډول دې عکس یا PDF وي.',
+  'سند مصرف یافت نشد.': 'د مصرف سند ونه موندل شو.',
   'یک خانه دو بار فرستاده شده است.': 'یوه خانه دوه ځله لېږل شوې ده.',
 };
 
@@ -323,7 +329,7 @@ const enMessages: Record<string, string> = {
   'ردیف حذف‌شده دیگر در جدول نیست؛ از نسخهٔ پشتیبان بازیابی کنید.':
     'The deleted row is no longer in the table; restore it from a backup.',
   'رمز عبور شما درست نیست.': 'Your password is not correct.',
-  'شرکت صرافی معتبر نیست.': 'That exchange company is not valid.',
+  'حساب تمویل‌کننده معتبر نیست.': 'That funding account is not valid.',
   'شناسهٔ سابقه معتبر نیست.': 'That history id is not valid.',
   'عنوان ستون‌ها با قالب این بخش نمی‌خواند؛ نخست خروجی اکسل بگیرید.':
     "The column headers do not match this section's template; export Excel first.",
@@ -341,6 +347,12 @@ const enMessages: Record<string, string> = {
     "The equivalent currency must differ from the receipt's own currency.",
   'پشتیبان‌گیری فقط در نصب محلی در دسترس است.': 'Backups are only available in a local installation.',
   'یک خانه دو بار فرستاده شده است.': 'One cell was sent twice.',
+  // A purchase bill's own papers (server/scans.ts).
+  'برای دیدن سند مصرف، یک پروژه انتخاب کنید.': 'Choose a project to view a bill scan.',
+  'یک سند مصرف دو بار فرستاده شده است.': 'The same bill scan was sent twice.',
+  'نوع سند مصرف باید عکس (PNG، JPG) یا PDF باشد.': 'A bill scan must be an image (PNG, JPG) or a PDF.',
+  'نوع سند مصرف باید عکس یا PDF باشد.': 'A bill scan must be an image or a PDF.',
+  'سند مصرف یافت نشد.': 'The bill scan was not found.',
 };
 
 /** Extra sentences the error handler and licence gate emit outside `fail(…)`. */
@@ -451,6 +463,19 @@ const framePatterns: [RegExp, [string, string]][] = [
     [
       '$1 کرښه: $2 د سند نمبر تش پرېږدئ چې پخپله وشمېرل شي.',
       'Row $1: $2 leave the document number empty so it is counted automatically.',
+    ],
+  ],
+  // A bill may carry only so many scans, and only so much weight. The numbers are interpolated from
+  // the shared limits, so the frames match any number and read the same in every language.
+  [
+    /^یک مصرف حداکثر (\d+) سند می‌تواند داشته باشد\.$/,
+    ['یو مصرف ډېر څه $1 سندونه کولی شي.', 'One bill may carry at most $1 scans.'],
+  ],
+  [
+    /^مجموع اسناد یک مصرف نباید از (\d+) مگابایت بیشتر باشد\.$/,
+    [
+      'د یوه مصرف د اسنادو ټول دې له $1 میګابایټو ډېر نه وي.',
+      'The scans of one bill may not exceed $1 MB in total.',
     ],
   ],
   // The plain «row N: reason» form comes last: it matches anything, so the frames above must be
