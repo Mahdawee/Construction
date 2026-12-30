@@ -60,11 +60,12 @@ jobs:
 
       # The template's Gradle wrapper is 9.6, which needs JDK 25 (the same version Tauri's own
       # Android CI uses); Rust must have the four Android targets.
+      # No `cache: gradle` here: the Gradle files do not exist in Git (the Android project is
+      # generated later by `tauri android init`), so setup-java would fail looking for them.
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 25
-          cache: gradle
 
       - name: Rust toolchain
         uses: dtolnay/rust-toolchain@stable
