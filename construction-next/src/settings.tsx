@@ -35,6 +35,7 @@ import { useI18n, type Key } from './i18n';
 import { ACCENTS, LANGS, THEMES, TIMEZONES, type Lang, type Preferences } from './i18n/preferences';
 import { Dialog, Empty, ErrorBox, FormField, Loading, PageTitle, PasswordField, Select } from './ui';
 import { api, message, useRemote, type Row, type Session } from './api';
+import { fileSize } from './download';
 
 function Segmented<T extends string | number>({
   value,
@@ -220,10 +221,9 @@ function Backups({ session }: { session: Session }) {
     maxFiles: number;
   }>(session.user?.role === 'super_admin' ? '/api/scans/summary' : null, rev);
   if (session.user?.role !== 'super_admin') return null;
-  const size = (bytes: number) =>
-    bytes >= 1024 * 1024
-      ? `${(bytes / 1024 / 1024).toFixed(1)} ${t('common.mb')}`
-      : `${Math.max(1, Math.round(bytes / 1024))} ${t('common.kb')}`;
+  // The same reader the download lines use, so a size is written the same way on both pages and in
+  // whole units everywhere.
+  const size = (bytes: number) => fileSize(bytes, t('common.kb'), t('common.mb'));
   const backupNow = async () => {
     setBusy(true);
     setError('');

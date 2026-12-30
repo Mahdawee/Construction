@@ -387,8 +387,8 @@ export function Shell({
             {/* One project control for the whole workspace. «همهٔ پروژه‌ها» is a reading scope —
                 the figures are the sum of every project the reader may open and each row keeps its
                 own project — while a single project is what every form, receipt and report works on.
-                The hint beside the name says which of the three answers is in force, so a figure is
-                never read as "this site" when it is the whole company. */}
+                The chosen name says which of the two answers is in force: «همهٔ پروژه‌ها» is itself
+                the merged reading, so no second line under the picker is needed to repeat it. */}
             <div className={`project-picker${merged ? ' merged' : ''}`} title={t('top.scopeHint')}>
               <MapPin size={16} />
               <Select
@@ -406,16 +406,6 @@ export function Shell({
                   ...session.projects.map((p): [string, string] => [String(p.id), p.name]),
                 ]}
               />
-              <small className="scope-hint">
-                {/* With a single project «همهٔ پروژه‌ها» and that project are the same figures; the
-                    hint must say "this project" rather than "every project", or the reader looks
-                    for the missing option and doubts the numbers. */}
-                {!session.projects.length
-                  ? t('top.mergedHint')
-                  : merged && session.projects.length > 1
-                    ? t('top.mergedHint')
-                    : t('top.oneHint')}
-              </small>
             </div>
             <button
               className="icon-btn bell"

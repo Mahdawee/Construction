@@ -650,9 +650,12 @@ export const modules: Record<string, Module> = {
     status: 'status',
     attach: file,
     fields: [
+      // The name is the one thing a machine is known by. Its *type* and its plate/serial are optional:
+      // a company that owns one loader has no plate to type, and demanding one made the office invent
+      // a serial to save the card.
       text('name', 'نام ماشین', true),
-      text('machine_type', 'نوع ماشین', true),
-      text('serial_no', 'پلیت / سریال', true),
+      text('machine_type', 'نوع ماشین'),
+      text('serial_no', 'پلیت / سریال'),
       text('model', 'مودل'),
       pick(
         'ownership',
@@ -804,6 +807,7 @@ export const modules: Record<string, Module> = {
         [
           ['employee', 'کارمند'],
           ['machine', 'ماشین'],
+          ['rented_vehicle', 'موتر های کرایه‌ای'],
         ],
         'employee',
       ),
@@ -812,12 +816,21 @@ export const modules: Record<string, Module> = {
       // not have, and the wage lands on the account that file opened.
       { ...ref('party_id', 'کارمند', 'employees', true, undefined, byType('employee')), derived: true },
       { ...ref('party_id', 'ماشین', 'machinery', true, undefined, byType('machine')), derived: true },
+      // A rented vehicle is a machine row too — a truck the office hired — so its slip reads the same
+      // card for the monthly hire and the same hours.
+      {
+        ...ref('party_id', 'موتر کرایه‌ای', 'machinery', true, undefined, byType('rented_vehicle')),
+        derived: true,
+      },
       { key: 'pay_month', label: 'ماه', type: 'month', required: true },
       // One figure per kind, and it is the only one the office types: how many days the worker was
       // present, or how many hours the machine ran. His wage, and the machine's hire, are already on
       // their own files — asking for them again here would be a second place for one figure to live.
       { ...num('days', 'روزهای حاضر', 'decimal'), when: byType('employee') },
-      { ...num('hours', 'ساعات کارکرد', 'decimal'), when: byType('machine') },
+      {
+        ...num('hours', 'ساعات کارکرد', 'decimal'),
+        when: byType('machine', 'rented_vehicle'),
+      },
       // What the slip came to. It is computed on save — a reader cannot type it — and it is what the
       // two accounts move by.
       { ...num('gross', 'مبلغ'), derived: true },

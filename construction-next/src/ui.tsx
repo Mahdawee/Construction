@@ -26,7 +26,7 @@ import {
   X,
 } from 'lucide-react';
 import { officeMonth } from '../shared/months';
-import { formatFixed, pageSizes } from '../shared/values';
+import { formatFixed, formatWhole, pageSizes, wholeUnits } from '../shared/values';
 import { DatePicker } from './datepicker';
 import { useI18n } from './i18n';
 import { fieldFor, type Module } from '../shared/catalog';
@@ -277,10 +277,14 @@ export function Empty({
  * minus sign and the locale's digits cannot hide it.
  */
 export function Money({ value, currency }: { value: unknown; currency?: string }) {
-  const negative = value != null && BigInt(String(value)) < 0n;
+  // The office reads whole numbers: the stored hundredths stay exact, the screen shows the rounded
+  // unit. The sign is read from the same rounded figure the screen prints, so a tiny negative that
+  // rounds to zero is not drawn as «−0».
+  const units = value == null ? 0n : wholeUnits(value, 2);
+  const negative = units < 0n;
   return (
     <span className={'number money' + (negative ? ' negative' : '')} dir="ltr">
-      <span>{value == null ? '—' : formatFixed(value, 2, true)}</span>
+      <span>{value == null ? '—' : formatWhole(value, 2, true)}</span>
       {currency && value != null && <small>{currency}</small>}
     </span>
   );
@@ -380,10 +384,16 @@ export function Cell({ module: m, name, row }: { module: Module; name: string; r
     return (
       <Money value={v} currency={name === 'equivalent_amount' ? row.equivalent_currency : row.currency} />
     );
-  if (f.type === 'decimal' || f.type === 'rate')
+  if (f.type === 'rate')
     return (
       <span className="number" dir="ltr">
-        {formatFixed(v, f.type === 'rate' ? 4 : 2, true)}
+        {formatFixed(v, 4, true)}
+      </span>
+    );
+  if (f.type === 'decimal')
+    return (
+      <span className="number" dir="ltr">
+        {formatWhole(v, 2, true)}
       </span>
     );
   if (f.type === 'date') return <DateNode date={v} />;

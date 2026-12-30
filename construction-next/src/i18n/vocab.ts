@@ -388,6 +388,8 @@ export const PS_VOCAB: Record<string, string> = {
     'یو اسعار ورکول او بل اسعار اخیستل د تمویل کوونکي له حسابه سره؛ بیلانس یې هم له همدې معاملو څخه لاس ته راځي.',
   'هر بل با کتگوری، گیرنده و اینکه از دخل پروژه یا دخل تمویل‌کننده پرداخت شده ثبت می‌شود؛ اسناد و عکس بل هم به آن ضمیمه می‌شود.':
     'هر بل د کټګورۍ، ترلاسه کوونکي او دې سره ثبتېږي چې د پروژې له عایده یا د تمویل کوونکي له عایده ورکړل شوی؛ د بل اسناد او عکسونه هم ورسره ضمیمه کېږي.',
+  'موتر های کرایه‌ای': 'کرایي موټرونه',
+  'موتر کرایه‌ای': 'کرایي موټر',
 };
 
 export const EN_VOCAB: Record<string, string> = {
@@ -782,4 +784,6 @@ export const EN_VOCAB: Record<string, string> = {
     'Giving one currency and taking another with a funder account; its balance comes from these very deals.',
   'هر بل با کتگوری، گیرنده و اینکه از دخل پروژه یا دخل تمویل‌کننده پرداخت شده ثبت می‌شود؛ اسناد و عکس بل هم به آن ضمیمه می‌شود.':
     'Every bill is recorded with its category, the receiver, and whether it was paid from the project’s income or the funder’s income; the bill’s documents and photos are attached too.',
+  'موتر های کرایه‌ای': 'Rented vehicles',
+  'موتر کرایه‌ای': 'Rented vehicle',
 };

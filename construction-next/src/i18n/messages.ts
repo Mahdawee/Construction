@@ -124,8 +124,6 @@ export const fa = {
   'top.projectScope': 'محدودهٔ پروژه',
   'top.scopeHint': 'هر رقم راپور، فهرست و فورم به همین انتخاب مربوط است.',
   'top.allProjects': 'همهٔ پروژه‌ها',
-  'top.mergedHint': 'مدغم — جمع تمام پروژه‌ها',
-  'top.oneHint': 'یک پروژه',
   'top.currentProject': 'پروژهٔ جاری',
   'top.noProject': 'بدون پروژه',
   'top.toggleNav': 'کوچک یا بزرگ کردن منو',
@@ -205,7 +203,8 @@ export const fa = {
   'records.payrollEmptyHint':
     'با دکمهٔ بالا فیش معاش همین ماه را ثبت کنید؛ ماه را می‌توانید در همین صفحه عوض کنید.',
   'records.payrollRule':
-    'یک ماه، یک طرف، و یک عدد: کارمند را از فهرست «کارمندان» و ماشین را از «ماشین‌آلات» برگزینید؛ برای کارمند روزهای حاضر و برای ماشین ساعات کارکرد همان ماه را بنویسید. معاش کارمند همان معاش ماهانهٔ ثبت‌شده در فایل او است که به نسبت روزهای حاضر تقسیم می‌شود، و کرایهٔ ماشین همان کرایهٔ ماهانه (۲۵۲ ساعت) که به نسبت ساعات کارکرد تقسیم می‌شود. مبلغ در حساب همان طرف بدهکار و از حساب پروژه پرداخت می‌شود.',
+    'یک ماه، یک طرف، و یک عدد: کارمند را از فهرست «کارمندان» و ماشین یا موتر کرایه‌ای را از «ماشین‌آلات» برگزینید؛ برای کارمند روزهای حاضر و برای ماشین و موتر کرایه‌ای ساعات کارکرد همان ماه را بنویسید. معاش کارمند همان معاش ماهانهٔ ثبت‌شده در فایل او است که به نسبت روزهای حاضر تقسیم می‌شود، و کرایهٔ ماشین و موتر کرایه‌ای همان کرایهٔ ماهانه (۲۵۲ ساعت) که به نسبت ساعات کارکرد تقسیم می‌شود. مبلغ در حساب همان طرف بدهکار و از حساب پروژه پرداخت می‌شود. معاش ماه‌های آینده ثبت نمی‌شود.',
+  'records.futureMonth': 'این ماه هنوز نرسیده است؛ معاش را برای ماه جاری یا ماه‌های گذشته ثبت کنید.',
   'records.edit': 'ویرایش',
   'records.new': 'ثبت',
   'records.allProjects': 'همهٔ پروژه‌ها (مدغم)',
@@ -961,8 +960,6 @@ export const ps: Dict = {
   'top.projectScope': 'د پروژې حد',
   'top.scopeHint': 'هر راپور، لیست او فورم دې ټاکنې ته اړه لري.',
   'top.allProjects': 'ټول پروژې',
-  'top.mergedHint': 'یوځای — د ټولو پروژو مجموعه',
-  'top.oneHint': 'یوه پروژه',
   'top.currentProject': 'اوسنی پروژه',
   'top.noProject': 'پروژه نشته',
   'top.toggleNav': 'مینو کوچنۍ یا لویه کړه',
@@ -1039,7 +1036,8 @@ export const ps: Dict = {
   'records.payrollEmptyHint':
     'د پورتې تڼۍ سره د همدې میاشتې معاش فیش ثبت کړئ؛ میاشت هم له همدې ځایه بدله کړئ.',
   'records.payrollRule':
-    'یوه میاشت، یو طرف، او یو عدد: کارکوونکی د «کارکوونکي» له لیسته او ماشین د «ماشینونو» له لیسته وټاکئ؛ د کارکوونکي لپاره د همدې میاشتې حاضرۍ ورځې او د ماشین لپاره کاري ساعتونه ولیکئ. د کارکوونکي معاش هغه میاشتنی معاش دی چې په فایل کې ثبت دی او د حاضرۍ ورځو له مخې وېشل کېږي، او د ماشین کرایه هغه میاشتنی کرایه (۲۵۲ ساعته) ده چې د کاري ساعتونو له مخې وېشل کېږي. مبلغ د همدې طرف په حساب کې ډیبټ او د پروژې له حسابه تادیه کېږي.',
+    'یوه میاشت، یو طرف، او یو عدد: کارکوونکی د «کارکوونکي» له لیسته او ماشین یا کرایي موټر د «ماشینونو» له لیسته وټاکئ؛ د کارکوونکي لپاره د همدې میاشتې حاضرۍ ورځې او د ماشین او کرایي موټر لپاره کاري ساعتونه ولیکئ. د کارکوونکي معاش هغه میاشتنی معاش دی چې په فایل کې ثبت دی او د حاضرۍ ورځو له مخې وېشل کېږي، او د ماشین او کرایي موټر کرایه هغه میاشتنی کرایه (۲۵۲ ساعته) ده چې د کاري ساعتونو له مخې وېشل کېږي. مبلغ د همدې طرف په حساب کې ډیبټ او د پروژې له حسابه تادیه کېږي. د راتلونکو میاشتو معاش نه ثبتېږي.',
+  'records.futureMonth': 'دا میاشت لا نه ده رسېدلې؛ معاش دې د اوسنۍ یا تېرو میاشتو لپاره ثبت شي.',
   'records.edit': 'سمون',
   'records.new': 'ثبت',
   'records.allProjects': 'ټولې پروژې (یوځای)',
@@ -1766,8 +1764,6 @@ export const en: Dict = {
   'top.projectScope': 'Project scope',
   'top.scopeHint': 'Every report, list and form follows this choice.',
   'top.allProjects': 'All projects',
-  'top.mergedHint': 'Merged — the whole company',
-  'top.oneHint': 'One project',
   'top.currentProject': 'Current project',
   'top.noProject': 'No project',
   'top.toggleNav': 'Collapse or expand the menu',
@@ -1844,7 +1840,9 @@ export const en: Dict = {
   'records.payrollEmptyHint':
     'Use the button above to record this month’s wage slip; you can change the month on this page.',
   'records.payrollRule':
-    'One month, one party, one figure: pick the worker from «Employees» or the machine from «Machinery», then type the days the worker was present — or the hours the machine ran — in that month. A worker’s wage is the monthly salary on his own file, divided by the month’s days and multiplied by the days present; a machine’s hire is the monthly rate (252 hours) divided the same way by the hours it ran. Saving it debits that party’s account and pays it from the project’s own account.',
+    'One month, one party, one figure: pick the worker from «Employees» or the machine (or rented vehicle) from «Machinery», then type the days the worker was present — or the hours the machine ran — in that month. A worker’s wage is the monthly salary on his own file, divided by the month’s days and multiplied by the days present; a machine’s or rented vehicle’s hire is the monthly rate (252 hours) divided the same way by the hours it ran. Saving it debits that party’s account and pays it from the project’s own account. A future month’s wage cannot be recorded.',
+  'records.futureMonth':
+    'That month has not arrived yet; record the wage for the current month or a past one.',
   'records.edit': 'Edit',
   'records.new': 'New',
   'records.allProjects': 'All projects (merged)',

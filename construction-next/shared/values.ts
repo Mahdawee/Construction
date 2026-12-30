@@ -40,6 +40,34 @@ export function roundDiv(n: bigint, d: bigint): bigint {
   return n < 0n ? -roundDiv(-n, d) : (n + d / 2n) / d;
 }
 /**
+ * A stored figure counted in whole units of its own scale.
+ *
+ * The office reads figures as whole numbers: a stored 46677878 hundredths is «466,779», not
+ * «466,778.78». The rounding is symmetric (half away from zero, the same rule as `roundDiv`), and
+ * it happens only on the way to the screen — the column keeps its exact hundredths, the statement
+ * still adds up to the stored figure, and the edit form offers the exact value back so opening a
+ * record never rewrites its precision.
+ */
+export function wholeUnits(value: unknown, places = 2) {
+  // A figure is stored as a whole number of its own smallest unit (hundredths for money and counts,
+  // ten-thousandths for a rate). A count read out of a `numeric` column arrives as `2500.00`; the
+  // decimal text is read exactly, never through floating point, and rounded once to whole units.
+  const text = String(value ?? '0').trim() || '0';
+  const match = /^([+-]?)(\d+)(?:\.(\d+))?$/.exec(text);
+  if (!match) return 0n;
+  const sign = match[1] === '-' ? -1n : 1n;
+  const frac = match[3] ?? '';
+  const numerator = BigInt(match[2]) * scale(frac.length) + BigInt(frac || '0');
+  if (numerator === 0n) return 0n;
+  return sign * roundDiv(numerator, scale(frac.length + places));
+}
+export function formatWhole(value: unknown, places = 2, grouped = false) {
+  const units = wholeUnits(value, places);
+  const a = units < 0n ? -units : units;
+  const head = String(a);
+  return (units < 0n ? '−' : '') + (grouped ? head.replace(/\B(?=(\d{3})+(?!\d))/g, ',') : head);
+}
+/**
  * The page sizes a listing offers, smallest first, and the cap the server accepts.
  *
  * One number served every list: the records pages, the user list and the activity log each asked

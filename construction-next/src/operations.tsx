@@ -11,7 +11,7 @@ import {
   Printer,
 } from 'lucide-react';
 import { accountKinds, currencies, modules } from '../shared/catalog';
-import { formatFixed } from '../shared/values';
+import { formatWhole } from '../shared/values';
 import { message, query, scopeValue, useRemote, type Row, type Scope, type Session } from './api';
 import type { FlowTotal } from '../shared/finance';
 import { type Overview } from './dashboard';
@@ -290,7 +290,7 @@ function Ledger({ data }: { data: Row }) {
                     a document from before is printed as it was written. */}
                 <td>{r.description || r.notes || '—'}</td>
                 <td>
-                  {r.quantity == null ? '—' : formatFixed(r.quantity, 2, true)} {r.unit ?? ''}
+                  {r.quantity == null ? '—' : formatWhole(r.quantity, 2, true)} {r.unit ?? ''}
                 </td>
                 <td>
                   <Money value={r.unit_price} currency={r.currency} />

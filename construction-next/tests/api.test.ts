@@ -9,7 +9,8 @@ import { openDb, migrate, type Row } from '../server/db';
 import { initialize } from '../server/seed';
 import { modules } from '../shared/catalog';
 import { financeReader } from '../shared/finance';
-import { defaultPageSize, pageSizeOf, pageSizes } from '../shared/values';
+import { currentMonthKey } from '../shared/months';
+import { defaultPageSize, pageSizeOf, pageSizes, today } from '../shared/values';
 import { activeFixture } from './fixtures-license';
 
 const password = 'only-for-synthetic-tests-2026';
@@ -1907,7 +1908,10 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         // The slip's two figures are the party's agreed wage and the days he was present, and the
         // arithmetic is redone on every save — so a day corrected after the save reaches the money,
         // the ledger row and the account card in one go.
-        const month = '2027-03';
+        //
+        // The month is a past one: a slip cannot be written for a month the office has not reached,
+        // and a test pinned to a future month would start failing the day the calendar caught up.
+        const month = '2026-03';
         const worker = await post('employees', {
           name: 'کارمند معاش آزمون',
           position: 'کارگر',
@@ -1976,6 +1980,121 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           0,
           'the archived slip left the party account',
         );
+      },
+    );
+
+    await t.test(
+      'a rented vehicle is paid like a machine, and a month has one live slip per party',
+      async () => {
+        // A rented vehicle («موتر های کرایه‌ای») is a truck the office hired: its card is a machine
+        // row, so its slip reads that row the way a machine's does — the monthly hire over 252 hours.
+        const truck = await post('machinery', {
+          name: 'موتر کرایه‌ای آزمون',
+          machine_type: 'موتر باربری',
+          ownership: 'rented',
+          rental_type: 'monthly',
+          monthly_rate: '252000',
+          status: 'active',
+        });
+        const slip = await post('payroll', {
+          party_type: 'rented_vehicle',
+          party_id: truck.id,
+          pay_month: '2026-04',
+          hours: '126',
+        });
+        assert.equal(slip.party_account, truck.account_id);
+        assert.equal(slip.gross, '12600000', 'a rented truck is paid by the hours it ran');
+        const card = await json(
+          'GET',
+          `/api/accounts/ledger?project=${p1}&account=${slip.party_account}`,
+          200,
+          admin,
+        );
+        assert.equal(card.detail.kind, 'M');
+
+        // The form's party picker reads the truck back from that account, and names it `type · name`
+        // — the same label the machine picker shows.
+        const listed = await list('payroll');
+        const row = listed.rows.find((r: Row) => r.id === slip.id);
+        assert.equal(row.party_id, truck.id);
+        assert.equal(row.party_id_label, 'موتر باربری · موتر کرایه‌ای آزمون');
+        // And the picker a slip is written from shows the same words as the saved row.
+        const picker = await json('GET', `/api/lookup/machinery?project=${p1}`, 200, admin);
+        assert.ok(picker.some((r: Row) => r.label === 'موتر باربری · موتر کرایه‌ای آزمون'));
+
+        // A second live slip for the same party and month is refused with a sentence about the slip
+        // itself — not the generic «این کد، نمبر یا نام قبلاً ثبت شده است.» that pointed at nothing.
+        const twice = await send('POST', `/api/data/payroll?project=${p1}`, admin, {
+          data: {
+            party_type: 'rented_vehicle',
+            party_id: truck.id,
+            pay_month: '2026-04',
+            hours: '10',
+          },
+        });
+        assert.equal(twice.statusCode, 409, twice.body);
+        assert.match(String(twice.json().error), /فیش معاش ثبت شده است/);
+
+        // Archiving the first slip frees the month: the partial unique index counts live slips only,
+        // so the same party can be written again for the month it was first filed for.
+        await json('DELETE', `/api/data/payroll/${slip.id}?project=${p1}`, 200, admin, {
+          version: slip.version,
+        });
+        const again = await post('payroll', {
+          party_type: 'rented_vehicle',
+          party_id: truck.id,
+          pay_month: '2026-04',
+          hours: '252',
+        });
+        assert.equal(again.gross, '25200000');
+        assert.notEqual(again.id, slip.id);
+
+        // A month the office has not reached yet is refused: money nobody has earned yet.
+        for (const future of ['2099-01', '2099-12'])
+          await json('POST', `/api/data/payroll?project=${p1}`, 400, admin, {
+            party_type: 'rented_vehicle',
+            party_id: truck.id,
+            pay_month: future,
+            hours: '1',
+          });
+        // The current month is the edge: it is allowed, because the office is in it.
+        const now = await post('payroll', {
+          party_type: 'employee',
+          party_id: (
+            await post('employees', {
+              name: 'کارمند ماه جاری آزمون',
+              position: 'کارگر',
+              hire_date: '2026-01-01',
+              salary: '3000000',
+              status: 'active',
+            })
+          ).id,
+          pay_month: currentMonthKey('gregorian', today()),
+          days: '1',
+        });
+        assert.equal(now.party_type, 'employee');
+
+        // A machine saved without a type or plate is still a machine: the card is optional now, and
+        // its label is the bare name — no stray « · » in front of nothing.
+        const bare = await post('machinery', {
+          name: 'ماشین بی‌پلیت',
+          ownership: 'owned',
+          rental_type: 'monthly',
+          monthly_rate: '252000',
+          status: 'active',
+        });
+        assert.equal(bare.machine_type, null);
+        assert.equal(bare.serial_no, null);
+        assert.ok((await list('machinery')).rows.some((r: Row) => r.id === bare.id));
+        // Its slip is labelled by the bare name: a `type · name` label with no type has no separator.
+        const bareSlip = await post('payroll', {
+          party_type: 'machine',
+          party_id: bare.id,
+          pay_month: '2026-04',
+          hours: '10',
+        });
+        const bareRow = (await list('payroll')).rows.find((r: Row) => r.id === bareSlip.id);
+        assert.equal(bareRow.party_id_label, 'ماشین بی‌پلیت');
       },
     );
 
@@ -2588,11 +2707,22 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         });
       assert.deepEqual(await upload(book), { imported: 1 });
       assert.ok((await list('machinery')).rows.some((r: Row) => r.name === 'تراکتور وارد‌شده'));
+      // A machine's type and plate are optional now: a machine with no type is saved and known by its
+      // name, and its card reads just the name — no stray separator in front of nothing.
+      const untyped = await post('machinery', {
+        name: 'ماشین بی‌نوع',
+        ownership: 'owned',
+        rental_type: 'daily',
+        status: 'active',
+      });
+      assert.equal(untyped.machine_type, null);
+      assert.equal(untyped.serial_no, null);
+      // A sheet with a real fault still writes nothing — the whole file is refused, not just the row.
       const broken = new ExcelJS.Workbook(),
         brokenSheet = broken.addWorksheet('داده‌ها');
       brokenSheet.addRow(machineryHead);
       brokenSheet.addRow(['درست', 'لودر', 'OK-1', 'ملکیت شرکت', 'روزانه', 'فعال', 'AFN']);
-      brokenSheet.addRow(['بی‌نوع', '', 'OK-2', 'ملکیت شرکت', 'روزانه', 'فعال', 'AFN']);
+      brokenSheet.addRow(['بد', 'لودر', 'BAD-2', 'نامعلوم', 'روزانه', 'فعال', 'AFN']);
       await json('POST', '/api/import/machinery', 400, admin, {
         project: p1,
         file: Buffer.from(await broken.xlsx.writeBuffer()).toString('base64'),

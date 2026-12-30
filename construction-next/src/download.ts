@@ -73,10 +73,15 @@ export async function fetchFile(url: string): Promise<Downloaded> {
   return { name, bytes: blob.size };
 }
 
-/** The size in a line the office can read: kilobytes for a sheet, megabytes for an archive. */
+/**
+ * The size in a line the office can read: kilobytes for a sheet, megabytes for an archive.
+ *
+ * Both are whole numbers — the office reads «۲ MB», not «۲.۳ MB», and every figure on a screen in
+ * this programme follows the same rule. A file under a megabyte never rounds down to «0 KB».
+ */
 export const fileSize = (bytes: number, kb: string, mb: string) =>
   bytes >= 1024 * 1024
-    ? `${(bytes / 1024 / 1024).toFixed(1)} ${mb}`
+    ? `${Math.max(1, Math.round(bytes / 1024 / 1024))} ${mb}`
     : `${Math.max(1, Math.round(bytes / 1024))} ${kb}`;
 
 /** The state a button needs while its file is being made. */

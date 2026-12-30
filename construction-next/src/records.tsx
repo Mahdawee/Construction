@@ -32,8 +32,8 @@ import {
   type Module,
   type Role,
 } from '../shared/catalog';
-import { currentMonthKey } from '../shared/months';
-import { digits, formatFixed, parseFixed, roundDiv, today } from '../shared/values';
+import { currentMonthKey, type Calendar } from '../shared/months';
+import { digits, formatFixed, formatWhole, parseFixed, roundDiv, today } from '../shared/values';
 import { SCAN_MAX_BYTES, SCANS_PER_BILL, SCANS_PER_BILL_BYTES } from '../shared/scans';
 import {
   api,
@@ -300,6 +300,7 @@ function RecordEditor({
   project,
   projectName,
   prefill,
+  calendar,
   onClose,
   onSaved,
 }: {
@@ -308,6 +309,9 @@ function RecordEditor({
   project: number | null;
   projectName?: string;
   prefill: Row;
+  // The office calendar, so the wage's month can be checked against the month the office is in —
+  // the server refuses a future month, and the form says so before the save is sent.
+  calendar: Calendar;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -315,6 +319,10 @@ function RecordEditor({
   const [requestId] = useState(() => globalThis.crypto?.randomUUID?.());
   const m = modules[kind];
   const [data, set] = useState<Record<string, FormValue>>(() => defaultForm(m, row, prefill));
+  // A wage is written for a month the office has reached. The server refuses a future month; the
+  // form warns on the month box itself, so the mistake is caught before the save is even sent.
+  const futureMonth =
+    kind === 'payroll' && !!data.pay_month && String(data.pay_month) > currentMonthKey(calendar);
   const [file, setFile] = useState<File | null>(null),
     [removeFile, setRemove] = useState(false),
     [busy, setBusy] = useState(false),
@@ -395,12 +403,16 @@ function RecordEditor({
   }
   let suggested = '';
   try {
+    // The same reckoning the server does (both in stored hundredths), then written the way every
+    // figure on the screen is written: in whole units. The suggestion is what the box will hold if
+    // the office accepts it, so the two must be the same kind of number.
     if (kind === 'receipts' && data.amount && data.exchange_rate)
-      suggested = formatFixed(
+      suggested = formatWhole(
         roundDiv(parseFixed(data.amount) * parseFixed(data.exchange_rate, 4), 10000n),
+        2,
       );
     if (kind === 'settlements' && data.kind === 'work' && data.quantity && data.unit_price)
-      suggested = formatFixed(roundDiv(parseFixed(data.quantity) * parseFixed(data.unit_price), 100n));
+      suggested = formatWhole(roundDiv(parseFixed(data.quantity) * parseFixed(data.unit_price), 100n), 2);
   } catch {
     /* The server validates incomplete input. */
   }
@@ -485,7 +497,9 @@ function RecordEditor({
                   required={f.required}
                   wide={f.wide}
                   hint={
-                    partyHint ? (
+                    kind === 'payroll' && f.key === 'pay_month' && futureMonth ? (
+                      t('records.futureMonth')
+                    ) : partyHint ? (
                       t('records.partyAccountHint')
                     ) : showSuggestion ? (
                       <>
@@ -1410,7 +1424,15 @@ function SarafiDialog({
     [tt('آدرس'), row.address],
     [tt('نمبر جواز / تذکره'), row.identity_no],
     [tt('ایمیل'), row.email],
-    [tt('کمیشن (فیصد × ۱۰۰)'), row.commission_rate],
+    // A rate is not money: it is a figure with its own scale (stored ×10,000), and the card prints it
+    // the way the list and the form print it — the raw stored integer (`25000`) it printed before was
+    // neither the rate the office typed nor a figure it could read.
+    [
+      tt('کمیشن (فیصد × ۱۰۰)'),
+      row.commission_rate == null || row.commission_rate === ''
+        ? ''
+        : formatFixed(row.commission_rate, 4, true),
+    ],
     [tt('ملاحظات'), row.notes],
   ];
   return (
@@ -1588,8 +1610,9 @@ export function Records({
     // form instead of each writing its own copy of it.
     editId = params.get('edit'),
     party = params.get('party'),
-    // Which kind of party the link names — a worker's file opens a worker's wage, a machine's a hire.
-    partyType = ['employee', 'machine'].includes(params.get('partyType') ?? '')
+    // Which kind of party the link names — a worker's file opens a worker's wage, a machine's (or a
+    // rented vehicle's) a hire.
+    partyType = ['employee', 'machine', 'rented_vehicle'].includes(params.get('partyType') ?? '')
       ? params.get('partyType')
       : '',
     // The list reads exactly what the header's picker says — one project, or every project the
@@ -2349,6 +2372,7 @@ export function Records({
           projectName={
             m.scope ? undefined : session.projects.find((p) => p.id === (modal.project ?? picked))?.name
           }
+          calendar={officeCalendar}
           prefill={{
             account_id: account,
             contract_id: contract,

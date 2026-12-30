@@ -969,24 +969,11 @@ input[type='search']::-webkit-search-cancel-button {
 .period .select-caret {
   display: none;
 }
-/* The scope the picker is on, worded under the name: «یک پروژه» or «مدغم — جمع تمام پروژه‌ها».
-   It is the one place that answers "are these figures this site or the company", so it stays on
-   the desktop bar and folds away on a phone, where the name alone has to fit. */
-.project-picker .scope-hint {
-  display: none;
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 600;
-  white-space: nowrap;
-}
 .project-picker.merged {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
   background: color-mix(in srgb, var(--accent) 10%, var(--surface));
 }
 @media (min-width: 1180px) {
-  .project-picker .scope-hint {
-    display: inline;
-  }
   .project-picker {
     max-inline-size: min(360px, 40vw);
   }

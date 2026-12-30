@@ -4,6 +4,7 @@ import { financeReader } from '../shared/finance';
 import {
   dateLabel,
   formatFixed,
+  formatWhole,
   inclusiveDays,
   isDate,
   monthRange,
@@ -25,6 +26,24 @@ test('fixed-point amounts, Persian/Arabic digits, and symmetric rounding', () =>
   assert.equal(roundDiv(-105n, 10n), -11n);
   for (const value of ['1,2.30', '0.001', '12345678901234567', '1e8', 'NaN', '-'])
     assert.throws(() => parseFixed(value));
+});
+
+test('a figure shown on the screen is a whole number; the stored one keeps its hundredths', () => {
+  // «اعداد در همه جای برنامه رند باشد»: 466,778.78 is read as 466,779. The stored value is still the
+  // exact 46_677_878 hundredths — rounding happens only on the way to the screen.
+  assert.equal(formatWhole(46677878, 2, true), '466,779');
+  assert.equal(formatWhole(46677878, 2), '466779');
+  assert.equal(formatWhole(46677840, 2, true), '466,778', 'below the half it rounds down');
+  assert.equal(formatWhole(-46677878, 2, true), '−466,779', 'a negative rounds away from zero');
+  assert.equal(formatWhole('-495780000', 2, true), '−4,957,800');
+  assert.equal(formatWhole('0', 2, true), '0');
+  // A count that comes back from the database as `2500.00` for its integer reads as a count, not as
+  // a decimal string: the trailing zeros are dropped before it is rounded.
+  assert.equal(formatWhole('2500.00', 2, true), '25');
+  assert.equal(formatWhole(252000000, 4, true), '25,200', 'a rate has four places of its own');
+  // The exact formatter is untouched: it is what the edit form offers back and what a hand-kept
+  // decimal is exported as.
+  assert.equal(formatFixed(46677878, 2, true), '466,778.78');
 });
 
 test('date-only validation, Kabul date display, and inclusive rental/leave spans', () => {

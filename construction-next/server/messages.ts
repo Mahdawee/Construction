@@ -176,6 +176,16 @@ const psMessages: Record<string, string> = {
   'نوع سند مصرف باید عکس یا PDF باشد.': 'د مصرف سند ډول دې عکس یا PDF وي.',
   'سند مصرف یافت نشد.': 'د مصرف سند ونه موندل شو.',
   'یک خانه دو بار فرستاده شده است.': 'یوه خانه دوه ځله لېږل شوې ده.',
+  // A wage slip written for a month the office has not reached, and a second slip for a party and
+  // month that already has one (server/records.ts — the payroll block).
+  'معاش ماه‌های آینده را نمی‌توان ثبت کرد؛ ماه جاری یا ماه‌های گذشته را انتخاب کنید.':
+    'د راتلونکو میاشتو معاش نه شي ثبت کېدلی؛ اوسنۍ میاشت یا تېرې میاشتې وټاکئ.',
+  'برای این طرف در این ماه فیش معاش ثبت شده است؛ همان فیش را ویرایش کنید.':
+    'د دې طرف لپاره په دې میاشت کې د معاش فیش ثبت شوی دی؛ هماغه فیش سم کړئ.',
+  'موتر کرایه‌ای را انتخاب کنید.': 'کرایي موټر وټاکئ.',
+  'موتر کرایه‌ای در این پروژه معتبر نیست.': 'کرایي موټر په دې پروژه کې معتبر نه دی.',
+  'برای این موتر کرایه‌ای کرایهٔ ماهانه در کارت آن ثبت نشده است.':
+    'د دې کرایي موټر لپاره میاشتنی کرایه په کارت کې نه ده ثبت شوې.',
 };
 
 const enMessages: Record<string, string> = {
@@ -353,6 +363,14 @@ const enMessages: Record<string, string> = {
   'نوع سند مصرف باید عکس (PNG، JPG) یا PDF باشد.': 'A bill scan must be an image (PNG, JPG) or a PDF.',
   'نوع سند مصرف باید عکس یا PDF باشد.': 'A bill scan must be an image or a PDF.',
   'سند مصرف یافت نشد.': 'The bill scan was not found.',
+  'معاش ماه‌های آینده را نمی‌توان ثبت کرد؛ ماه جاری یا ماه‌های گذشته را انتخاب کنید.':
+    'A wage cannot be recorded for a future month; choose the current month or a past one.',
+  'برای این طرف در این ماه فیش معاش ثبت شده است؛ همان فیش را ویرایش کنید.':
+    'This party already has a wage slip for this month; edit that slip instead.',
+  'موتر کرایه‌ای را انتخاب کنید.': 'Choose the rented vehicle.',
+  'موتر کرایه‌ای در این پروژه معتبر نیست.': 'That rented vehicle is not in this project.',
+  'برای این موتر کرایه‌ای کرایهٔ ماهانه در کارت آن ثبت نشده است.':
+    'No monthly hire is recorded on this rented vehicle’s own card.',
 };
 
 /** Extra sentences the error handler and licence gate emit outside `fail(…)`. */

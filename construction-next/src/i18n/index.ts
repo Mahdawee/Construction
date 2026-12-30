@@ -11,8 +11,8 @@ export interface I18n {
   t: Translate;
   lang: Lang;
   prefs: Preferences;
-  /** Number with the chosen numerals and grouping. */
-  n: (value: number | bigint, options?: { decimals?: number; grouping?: boolean }) => string;
+  /** Whole number with the chosen numerals and grouping — every figure the office reads is whole. */
+  n: (value: number | bigint, options?: { grouping?: boolean }) => string;
   /** Short date: `1404/08/27` or `27 Nov 2026`, matching the chosen calendar. */
   date: (value: unknown) => string;
   /** Date + time with the chosen clock, time zone and numerals. */
@@ -112,11 +112,13 @@ export function createI18n(prefs: Preferences, app?: string | null): I18n {
   const native = prefs.digits === 'native' && prefs.lang !== 'en';
   const digits = (s: string) => (native ? nativeDigits(s) : s);
 
+  // Every figure the programme prints is a whole number: the office reads «۴۶۶٬۷۷۹», not
+  // «۴۶۶٬۷۷۸٫۷۸». A fractional value reaching this formatter is rounded to its unit rather than
+  // printed with a decimal, so no screen, counter or badge can disagree with the rule.
   const n: I18n['n'] = (value, options) => {
-    const decimals = options?.decimals ?? 0;
-    const text = Number(value).toLocaleString('en-US', {
-      minimumFractionDigits: decimals,
-      maximumFractionDigits: decimals,
+    const whole = Math.round(Number(value));
+    const text = (Number.isFinite(whole) ? whole : 0).toLocaleString('en-US', {
+      maximumFractionDigits: 0,
       useGrouping: options?.grouping ?? true,
     });
     return digits(text.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 1632)));

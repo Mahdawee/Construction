@@ -467,7 +467,7 @@ export async function fillSmokeOffice(
           const [row] = await sql.query<Row>(
             `INSERT INTO payroll(project_id,party_type,party_name,party_account,pay_month,days,basis,rate,gross,net,currency,created_by)
              VALUES($1,'employee',$2,$3,$4,$5,'daily',$6,$7,$7,'AFN',$8)
-             ON CONFLICT (project_id,party_type,party_account,pay_month) DO NOTHING RETURNING *`,
+             ON CONFLICT (project_id,party_type,party_account,pay_month) WHERE archived_at IS NULL DO NOTHING RETURNING *`,
             [pid, worker.name, worker.account, month, worker.days * 100, worker.rate, gross, actor],
           );
           if (row) await postMovements(sql, user, 'payroll', row, pid);
@@ -480,7 +480,7 @@ export async function fillSmokeOffice(
           const [row] = await sql.query<Row>(
             `INSERT INTO payroll(project_id,party_type,party_name,party_account,pay_month,days,hours,basis,rate,gross,net,currency,created_by)
              VALUES($1,'machine','ماشین‌ری '||$2,$3,$4,2600,$5,'hourly',$6,$7,$7,'AFN',$8)
-             ON CONFLICT (project_id,party_type,party_account,pay_month) DO NOTHING RETURNING *`,
+             ON CONFLICT (project_id,party_type,party_account,pay_month) WHERE archived_at IS NULL DO NOTHING RETURNING *`,
             [pid, String(machine.id), machine.account, month, hours * 100, hourly, gross, actor],
           );
           if (row) await postMovements(sql, user, 'payroll', row, pid);
