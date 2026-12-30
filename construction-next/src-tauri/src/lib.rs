@@ -15,6 +15,9 @@ use std::io::{Error, ErrorKind};
 use tauri::utils::config::{FrontendDist, WebviewUrl};
 #[cfg(desktop)]
 use tauri::webview::NewWindowResponse;
+// `manage` and `try_state` live on this trait, and only the local Windows feature calls them.
+#[cfg(all(feature = "local-installation", windows))]
+use tauri::Manager;
 use tauri::WebviewWindowBuilder;
 
 #[cfg(all(feature = "local-installation", not(windows)))]
