@@ -45,7 +45,7 @@ const FILES = [
   'public/manifest.webmanifest',
   'src-tauri/tauri.conf.json',
   'src-tauri/desktop-static/index.html',
-  'src-tauri/src/main.rs',
+  'src-tauri/src/lib.rs',
   'src-tauri/Cargo.toml',
   'tools/license/ui.html',
   'tools/maintenance/ui.html',

@@ -171,6 +171,22 @@ npm run desktop:build -- --local --check         # بستهٔ محلی (نیاز
 
 تنظیمات نهایی JSON را چاپ می‌کند و روی هر سیستم‌عاملی اجرا می‌شود؛ چیزی کامپایل یا نصب نمی‌شود. ساخت واقعی فقط روی ویندوز انجام می‌شود و اسکریپت روی Linux/macOS عمداً خطا می‌دهد.
 
+## ساخت خودکار در CI
+
+`.github/workflows/desktop.yml` همین دو بسته را روی `windows-latest` می‌سازد:
+
+- **بستهٔ دفتر محلی**: `npm ci` سپس `npm run desktop:build -- --local`. همیشه ساخته می‌شود و
+  `publisher.pem` مخزن را می‌خواند. خروجی به نام `bonyaad-construction-local-windows` بارگذاری
+  می‌شود (`src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe`).
+- **بستهٔ سرور مشترک**: `npm run desktop:build -- --shared`، فقط اگر Secret‌های مخزن
+  `CONSTRUCTION_URL` (آدرس HTTPS در ریشهٔ دامنه) و اختیاری `LICENSE_RENEWAL_URL` تنظیم شده
+  باشند. بدون آن، این گام رد می‌شود تا مخزن‌هایی که آن سرور را ندارند شکست نخورند.
+
+قالب Rust همان است که در ساخت محلی مصرف می‌شود، با این تفاوت که `rustup target add
+x86_64-pc-windows-msvc` و کش Cargo روی runner انجام می‌شود. فایل `.github/workflows/ci.yml`
+آزمون‌ها و `npm run build` را روی `ubuntu-latest` اجرا می‌کند؛ `android.yml` اپ اندروید را
+می‌سازد که جزئیاتش در [راهنمای اندروید](android.md) است.
+
 ## قبل از توزیع
 
 1. روی ویندوز مقصد بسته را بسازید و `Cargo.lock` همان ساخت را نگه دارید.

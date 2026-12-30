@@ -1,0 +1,95 @@
+# The Windows installer (NSIS) of the desktop shell.
+#
+# `--local` builds the single-office installer (the PGlite database on the office's own computer).
+# It is always built. The shared installer — the desktop window pointing at the office's own HTTPS
+# server — is built as well when the repository has a CONSTRUCTION_URL secret (https root, no path).
+# The build recipe and every flag it accepts are in construction-next/docs/windows.md.
+name: Desktop installer
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths:
+      - 'construction-next/src-tauri/**'
+      - 'construction-next/scripts/**'
+      - 'construction-next/server/**'
+      - 'construction-next/shared/**'
+      - 'construction-next/src/**'
+      - 'construction-next/public/**'
+      - 'construction-next/package.json'
+      - 'construction-next/package-lock.json'
+      - 'construction-next/publisher.pem'
+      - '.github/workflows/desktop.yml'
+  pull_request:
+    paths:
+      - 'construction-next/src-tauri/**'
+      - 'construction-next/scripts/**'
+      - 'construction-next/package.json'
+      - 'construction-next/package-lock.json'
+      - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: construction-next
+    timeout-minutes: 90
+    env:
+      # Both are optional: an empty CONSTRUCTION_URL skips the shared build, an empty renewal URL
+      # writes an empty install config (a licence installed by file needs no renewal endpoint).
+      CONSTRUCTION_URL: ${{ secrets.CONSTRUCTION_URL }}
+      LICENSE_RENEWAL_URL: ${{ secrets.LICENSE_RENEWAL_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          architecture: x64
+          cache: npm
+          cache-dependency-path: construction-next/package-lock.json
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: construction-next/src-tauri -> target
+
+      - run: npm ci
+
+      # The local office installer: the default offline WebView2 installer and the bundled Node
+      # runtime are downloaded once on the runner. It needs the checked-in publisher.pem.
+      - name: Build the local installer
+        run: npm run desktop:build -- --local
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bonyaad-construction-local-windows
+          path: construction-next/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          if-no-files-found: error
+
+      # The shared installer: one product name, the office's own HTTPS server as the window's only
+      # origin. Skipped without the secret, so a fork never fails on a step it cannot run.
+      - name: Build the shared installer
+        if: env.CONSTRUCTION_URL != ''
+        run: npm run desktop:build -- --shared
+
+      - uses: actions/upload-artifact@v4
+        if: env.CONSTRUCTION_URL != ''
+        with:
+          name: bonyaad-construction-shared-windows
+          path: construction-next/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          if-no-files-found: error

@@ -47,6 +47,7 @@ npm run preview:demo
 - [راهنمای کار روزمره](docs/workflow.md)
 - [فرمول‌ها و چک‌لیست تطبیق با PHP و اکسل](docs/accounting.md)
 - [ساخت نصب‌کنندهٔ ویندوز](docs/windows.md)
+- [ساخت اپ اندروید](docs/android.md)
 - [توقف و اجرای دوبارهٔ دیتابیس](docs/database.md)
 - [پیشنهادها برای بهتر شدن برنامه](docs/improvements.md)
 - [آزمون شبیه‌سازی یک‌ساله و باگ‌های پیدا‌شده](docs/simulation.md)
