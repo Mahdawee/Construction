@@ -23,6 +23,11 @@ on:
       - 'construction-next/src-tauri/**'
       - '.github/workflows/android.yml'
   workflow_dispatch:
+    inputs:
+      server_url:
+        description: 'HTTPS root of the office server (e.g. https://construction.example.com). Overrides the CONSTRUCTION_URL variable for this run.'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -39,9 +44,10 @@ jobs:
         working-directory: construction-next
     timeout-minutes: 120
     env:
-      # The office's HTTPS server: the app's only origin. A repository variable or secret of this
-      # name is required — a build without it has nowhere to open.
-      CONSTRUCTION_URL: ${{ vars.CONSTRUCTION_URL || secrets.CONSTRUCTION_URL }}
+      # The office's HTTPS server: the app's only origin. Taken from the manual "Run workflow" box
+      # when it is filled, otherwise from the CONSTRUCTION_URL repository variable (or secret).
+      # A build without any of them has nowhere to open and is refused in the first step.
+      CONSTRUCTION_URL: ${{ inputs.server_url || vars.CONSTRUCTION_URL || secrets.CONSTRUCTION_URL }}
       # Release signing. Leave all four unset and the APK is signed with a throwaway debug key so
       # the artifact installs; set them and the same build is signed for release. Never committed.
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -54,7 +60,7 @@ jobs:
       - name: Check the server address
         run: |
           if [ -z "$CONSTRUCTION_URL" ]; then
-            echo "::error::Set the CONSTRUCTION_URL repository variable (or secret) to the office's HTTPS root, for example https://construction.example.com"
+            echo "::error::Set the CONSTRUCTION_URL repository variable (or secret) — or fill the 'server_url' box when running this workflow manually — with the office's HTTPS root, for example https://construction.example.com"
             exit 1
           fi
           case "$CONSTRUCTION_URL" in

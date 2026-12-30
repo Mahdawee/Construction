@@ -29,6 +29,11 @@ on:
       - 'construction-next/package-lock.json'
       - '.github/workflows/desktop.yml'
   workflow_dispatch:
+    inputs:
+      server_url:
+        description: 'HTTPS root of the office server; fills CONSTRUCTION_URL for this run (the shared installer is skipped when it is empty).'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -47,7 +52,7 @@ jobs:
     env:
       # Both are optional: an empty CONSTRUCTION_URL skips the shared build, an empty renewal URL
       # writes an empty install config (a licence installed by file needs no renewal endpoint).
-      CONSTRUCTION_URL: ${{ secrets.CONSTRUCTION_URL }}
+      CONSTRUCTION_URL: ${{ inputs.server_url || secrets.CONSTRUCTION_URL }}
       LICENSE_RENEWAL_URL: ${{ secrets.LICENSE_RENEWAL_URL }}
     steps:
       - uses: actions/checkout@v4
