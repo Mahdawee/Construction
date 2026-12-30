@@ -193,10 +193,15 @@ jobs:
 
       # `frontendDist` is the office's server, so there is no local frontend build: the APK carries
       # only the Rust shell and the native libraries, one APK per ABI built here.
+      # The build runs through the shared wrapper: on failure its last lines become a `::error::`
+      # annotation and a job-summary section, so the reason is readable from the run's check-run
+      # and the run page.
       - name: Build the release APK
-        run: npx tauri android build --apk --split-per-abi --target aarch64 --target x86_64 --ci --config "$CONFIG"
         env:
           CONFIG: '{"build":{"frontendDist":"${{ env.CONSTRUCTION_URL }}"}}'
+          CI_STEP_TITLE: Android release APK
+          CI_LOG_LINES: 40
+        run: bash ../.github/scripts/run-with-log.sh npx tauri android build --apk --split-per-abi --target aarch64 --target x86_64 --ci --config "$CONFIG"
 
       - name: Collect the artifacts
         run: |

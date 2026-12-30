@@ -1,5 +1,5 @@
-import { lstat, readFile, realpath } from 'node:fs/promises';
-import { join, relative, resolve, sep, isAbsolute } from 'node:path';
+import { lstat, readFile } from 'node:fs/promises';
+import { dirname, join, relative, resolve, sep, isAbsolute } from 'node:path';
 import type { Sql } from './db';
 import { UUID } from './license/crypto';
 import { clearStaleLock, writePrivate } from './private-files';
@@ -22,10 +22,30 @@ export function inside(dir: string, path: string) {
   const sub = relative(key(dir), key(path));
   return !sub || (!isAbsolute(sub) && sub !== '..' && !sub.startsWith('..' + sep));
 }
+/**
+ * True when `path` or any folder above it is a symbolic link or junction.
+ *
+ * The check walks the ancestors and asks the filesystem (`lstat`) about each one. It deliberately
+ * does not compare `realpath(path)` with `path`: on Windows a plain folder can have two valid
+ * names (`C:\Users\RUNNER~1\…` is the 8.3 form of `runneradmin`), and `realpath` expands the short
+ * name, so the comparison reported a normal temporary folder — GitHub's Windows runner's own
+ * `TEMP` — as a link and failed the installer's preflight. A real link still makes `lstat` say so,
+ * at whatever depth it sits.
+ */
+export async function linksAbove(path: string) {
+  let current = resolve(path);
+  for (;;) {
+    const info = await optionalStat(current);
+    if (info?.isSymbolicLink()) return current;
+    const parent = dirname(current);
+    if (parent === current) return null;
+    current = parent;
+  }
+}
 export async function existingFolder(path: string) {
   const abs = resolve(path),
     info = await optionalStat(abs);
-  if (!info?.isDirectory() || key(await realpath(abs)) !== key(abs))
+  if (!info?.isDirectory() || (await linksAbove(abs)) !== null)
     throw new Error('Folder not found, or a symbolic link/junction was selected.');
   return abs;
 }

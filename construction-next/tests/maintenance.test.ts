@@ -245,3 +245,40 @@ test('the tool finds and resets the installed app through LOCALAPPDATA without a
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('the preflight accepts a plain folder that Windows names two ways and refuses a real link', async () => {
+  // GitHub's Windows runner sets TEMP to the 8.3 short path `C:\Users\RUNNER~1\AppData\Local\Temp`.
+  // `realpath` expands RUNNER~1 to runneradmin, so comparing the two spellings refused a normal
+  // temporary folder — and the installer's live preflight, which makes its data folder under
+  // os.tmpdir(), died right after staging the bundle. Plain folders must be accepted; a link is a
+  // different matter and is still refused, wherever it sits above the folder.
+  const { existingFolder, linksAbove } = await import('../server/embedded-site');
+  const parent = await mkdtemp(join(tmpdir(), 'bonyaad-short-name-'));
+  try {
+    const plain = join(parent, 'RUNNER~1', 'AppData', 'Local', 'Temp', 'bonyaad-preflight-X');
+    await mkdir(join(plain, 'data'), { recursive: true });
+    assert.equal(await existingFolder(plain), plain);
+    assert.equal(await linksAbove(plain), null);
+    // Same folder with a trailing separator and an un-normalised parent: still the same folder.
+    const untidy =
+      join(parent, 'RUNNER~1', 'AppData', 'Local', 'Temp', '..', 'Temp', 'bonyaad-preflight-X') + '/';
+    assert.equal(await existingFolder(untidy), plain);
+
+    if (process.platform !== 'win32') {
+      await symlink(parent, join(parent, 'alias'), 'dir');
+      const throughLink = join(
+        parent,
+        'alias',
+        'RUNNER~1',
+        'AppData',
+        'Local',
+        'Temp',
+        'bonyaad-preflight-X',
+      );
+      assert.equal(await linksAbove(throughLink), join(parent, 'alias'));
+      await assert.rejects(existingFolder(throughLink), /symbolic link/);
+    }
+  } finally {
+    await rm(parent, { recursive: true, force: true });
+  }
+});

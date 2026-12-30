@@ -70,10 +70,29 @@ jobs:
 
       - run: npm ci
 
+      # Every build step runs through .github/scripts/run-with-log.sh: if it fails, the last lines of
+      # its output become a `::error::` annotation and a job-summary section, so the reason is
+      # readable from the run's check-run and the run page — never only inside the raw log.
+      #
       # The local office installer: the default offline WebView2 installer and the bundled Node
       # runtime are downloaded once on the runner. It needs the checked-in publisher.pem.
       - name: Build the local installer
-        run: npm run desktop:build -- --local
+        shell: bash
+        env:
+          CI_STEP_TITLE: Local installer
+        run: bash ../.github/scripts/run-with-log.sh npm run desktop:build -- --local
+
+      - name: Report the local installer
+        shell: bash
+        run: |
+          shopt -s nullglob
+          exe=(src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe)
+          for f in "${exe[@]}"; do
+            echo "Built: $(basename "$f") ($(du -h "$f" | cut -f1))"
+          done
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            { echo "### Local installer"; echo; for f in "${exe[@]}"; do echo "- \`$(basename "$f")\` — $(du -h "$f" | cut -f1)"; done; } >>"$GITHUB_STEP_SUMMARY"
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
@@ -85,7 +104,20 @@ jobs:
       # origin. Skipped without the secret, so a fork never fails on a step it cannot run.
       - name: Build the shared installer
         if: env.CONSTRUCTION_URL != ''
-        run: npm run desktop:build -- --shared
+        shell: bash
+        env:
+          CI_STEP_TITLE: Shared installer
+        run: bash ../.github/scripts/run-with-log.sh npm run desktop:build -- --shared
+
+      - name: Report the shared installer
+        if: env.CONSTRUCTION_URL != ''
+        shell: bash
+        run: |
+          shopt -s nullglob
+          exe=(src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe)
+          for f in "${exe[@]}"; do
+            echo "Built: $(basename "$f") ($(du -h "$f" | cut -f1))"
+          done
 
       - uses: actions/upload-artifact@v4
         if: env.CONSTRUCTION_URL != ''
