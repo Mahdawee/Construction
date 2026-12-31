@@ -43,12 +43,16 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
   const cond = `project_id=ANY($1::integer[]) AND archived_at IS NULL${dateFilter}`;
   const union = `SELECT project_id,'receipt' AS kind,currency,amount FROM receipts WHERE ${cond}
     UNION ALL SELECT project_id,'receipt_'||source_kind,currency,amount FROM receipts WHERE ${cond}
+    UNION ALL SELECT r.project_id,'receipt_other',r.currency,r.amount FROM receipts r
+      WHERE r.project_id=ANY($1::integer[]) AND r.archived_at IS NULL${range('r.entry_date')}
+        AND NOT EXISTS (SELECT 1 FROM kahta k WHERE k.project_id=r.project_id AND k.id=r.account_id
+          AND (k.owner_type='project' OR (k.kind='P' AND k.owner_type IS NULL)))
     UNION ALL SELECT project_id,'expense',currency,amount FROM expenses WHERE approval_status='approved' AND ${cond}
     UNION ALL SELECT project_id,'revenue',currency,amount FROM revenue WHERE ${cond}
     UNION ALL SELECT project_id,'advance_'||source,currency,amount FROM advances WHERE ${cond}
     UNION ALL SELECT project_id,'equivalent',equivalent_currency,equivalent_amount FROM receipts WHERE equivalent_amount IS NOT NULL AND ${cond}
     UNION ALL SELECT project_id,'credit',currency,amount FROM credits WHERE kind='credit' AND ${cond}
-    UNION ALL SELECT l.project_id,'sarafi_balance',l.currency,l.debit-l.credit
+    UNION ALL SELECT l.project_id,'sarafi_balance',l.currency,l.credit-l.debit
       FROM ledger l JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id AND k.owner_type='sarafi'
       WHERE l.project_id=ANY($1::integer[]) AND l.approval_status='approved'${range('l.entry_date')}`;
   const currency = q.currency === 'USD' ? 'USD' : 'AFN';
@@ -100,7 +104,7 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
   // The paper report has one block the earlier figures could not fill: what each sarafi still owes or
   // holds, per currency. It is a signed balance over the sarafi's accounts in these projects.
   const sarafi = await sql.query(
-    `SELECT s.id,s.name,l.currency,SUM(l.debit-l.credit) AS balance
+    `SELECT s.id,s.name,l.currency,SUM(l.credit-l.debit) AS balance
      FROM ledger l
      JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id AND k.owner_type='sarafi'
      JOIN sarafi s ON s.id=k.owner_id
@@ -439,14 +443,14 @@ export async function accountLedger(
     pageSize = bind(pageArgs, size + 1);
   const rows = await sql.query(
     `SELECT l.id,l.entry_date,l.source,l.source_id,l.doc_no,l.description,l.debit,l.credit,l.currency,l.approval_status,
-       SUM(l.debit-l.credit) OVER (PARTITION BY l.currency ORDER BY l.entry_date,l.id) AS running
+       SUM(l.credit-l.debit) OVER (PARTITION BY l.currency ORDER BY l.entry_date,l.id) AS running
      FROM ledger l WHERE ${where.join(' AND ')}
      ORDER BY ${order} LIMIT ${pageSize}`,
     pageArgs,
   );
   const [totals] = await Promise.all([
     sql.query(
-      `SELECT currency,SUM(debit) AS debit,SUM(credit) AS credit,SUM(debit-credit) AS balance
+      `SELECT currency,SUM(debit) AS debit,SUM(credit) AS credit,SUM(credit-debit) AS balance
      FROM ledger WHERE project_id=$1 AND account_id=$2 AND approval_status='approved' GROUP BY currency ORDER BY currency`,
       [p, account],
     ),
@@ -521,7 +525,7 @@ export async function cashBook(sql: Sql, user: Actor, q: Row, max = 5000): Promi
   // before `start` and not from the documents: a receipt whose entry date is the first of the month
   // is part of the period, and everything earlier is the opening balance, whichever section made it.
   const [opening] = await sql.query<{ balance: string }>(
-    `SELECT COALESCE(SUM(l.debit-l.credit),0) AS balance FROM ledger l
+    `SELECT COALESCE(SUM(l.credit-l.debit),0) AS balance FROM ledger l
       WHERE ${base.join(' AND ')}${accountClause(openingArgs)} AND l.entry_date<$3`,
     openingArgs,
   );
@@ -529,7 +533,7 @@ export async function cashBook(sql: Sql, user: Actor, q: Row, max = 5000): Promi
   // read. A day's own total is worked out below from its lines rather than by a second query.
   const lines = await sql.query<Row>(
     `SELECT l.id,l.entry_date,l.account_id,k.name AS account,l.source,l.source_id,l.doc_no,
-       COALESCE(l.description,'') AS description,l.debit,l.credit,(l.debit-l.credit) AS change
+       COALESCE(l.description,'') AS description,l.debit,l.credit,(l.credit-l.debit) AS change
      FROM ledger l JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id
      WHERE ${base.join(' AND ')}${accountClause(lineArgs)} AND l.entry_date>=$3 AND l.entry_date<=$4
      ORDER BY l.entry_date,l.id LIMIT ${Number(max) + 1}`,

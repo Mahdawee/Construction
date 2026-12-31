@@ -4,7 +4,7 @@
 // by the Dari text itself, and anything missing falls back to Dari — readable, never broken.
 
 export const PS_VOCAB: Record<string, string> = {
-  'بیلانس اولیه (بدهکار + / بستانکار −)': 'لومړنی بیلانس (ډیبټ + / کرېډټ −)',
+  'بیلانس اولیه (خارج + / داخل −)': 'لومړنی بیلانس (وتل + / ننوتل −)',
   نوعیت: 'ډول',
   ماه: 'میاشت',
   'روزهای حاضر': 'د حاضرۍ ورځې',
@@ -94,6 +94,8 @@ export const PS_VOCAB: Record<string, string> = {
   'رفت (بستانکار)': 'ولاړ (بستانکار)',
   بیلانس: 'بیانس',
   'بیلانس تا این تاریخ': 'تر دې نېټې بیانس',
+  'بیلانس تا این تاریخ (خارج + / داخل −)': 'تر دې نېټې بیانس (وتل + / ننوتل −)',
+  'بیلانس (خارج + / داخل −)': 'بیلانس (وتل + / ننوتل −)',
   آمد: 'راغلی',
   رفت: 'ولاړ',
   'تبدیل ارز در صرافی': 'په صرافي کې د اسعارو تبادله',
@@ -411,6 +413,7 @@ export const PS_VOCAB: Record<string, string> = {
   تمویل‌کننده: 'تمویل کوونکی',
   'رسیدات از تمویل‌کنندگان': 'د تمویل کوونکو له لوري رسیدات',
   'رسیدات از عواید': 'د عوایدو له لوري رسیدات',
+  'رسیدات به حساب‌های دیگر (در مصارف)': 'نورو حسابونو ته رسیدات (په مصارفو کې)',
   'پول تسلیم‌شده به تمویل‌کننده': 'تمویل کوونکي ته سپارل شوې پیسې',
   'بیلانس تمویل‌کننده‌گان': 'د تمویل کوونکو بیلانس',
   'تبدیل ارز با تمویل‌کننده': 'له تمویل کوونکي سره د اسعارو تبادله',
@@ -426,7 +429,7 @@ export const PS_VOCAB: Record<string, string> = {
 };
 
 export const EN_VOCAB: Record<string, string> = {
-  'بیلانس اولیه (بدهکار + / بستانکار −)': 'Opening balance (debit + / credit −)',
+  'بیلانس اولیه (خارج + / داخل −)': 'Opening balance (out + / in −)',
   نوعیت: 'Kind',
   ماه: 'Month',
   'روزهای حاضر': 'Days present',
@@ -516,6 +519,8 @@ export const EN_VOCAB: Record<string, string> = {
   'رفت (بستانکار)': 'Out (credit)',
   بیلانس: 'Balance',
   'بیلانس تا این تاریخ': 'Balance to date',
+  'بیلانس تا این تاریخ (خارج + / داخل −)': 'Balance to date (out + / in −)',
+  'بیلانس (خارج + / داخل −)': 'Balance (out + / in −)',
   آمد: 'In',
   رفت: 'Out',
   'تبدیل ارز در صرافی': 'Exchange at the sarafi',
@@ -840,6 +845,7 @@ export const EN_VOCAB: Record<string, string> = {
   تمویل‌کننده: 'Funder',
   'رسیدات از تمویل‌کنندگان': 'Receipts from funders',
   'رسیدات از عواید': 'Receipts from revenue',
+  'رسیدات به حساب‌های دیگر (در مصارف)': 'Receipts into other accounts (counted as expenses)',
   'پول تسلیم‌شده به تمویل‌کننده': 'Money handed to the funder',
   'بیلانس تمویل‌کننده‌گان': 'Funders’ balances',
   'تبدیل ارز با تمویل‌کننده': 'Currency exchange with the funder',

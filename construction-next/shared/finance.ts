@@ -13,6 +13,10 @@ export const financeLines = [
   ['receipt_funder', 'رسیدات از تمویل‌کنندگان'],
   ['receipt_revenue', 'رسیدات از عواید'],
   ['receipt', 'پول حصول‌شده (رسیدات)'],
+  // A receipt whose «حساب گیرنده» is not one of the project's own accounts (its own account or one of
+  // its desks) is money that never entered the project's book: it sits in that other account and is
+  // spent from there, so it counts with the expenses and not with the project's own money.
+  ['receipt_other', 'رسیدات به حساب‌های دیگر (در مصارف)'],
   ['expense', 'مصارف تأییدشده'],
   ['balance', 'پول باقیماندهٔ پروژه'],
   ['advance_center', 'پرداخت به کهاته از مرکز'],
@@ -37,11 +41,16 @@ export function financeReader(rows: FlowTotal[]) {
   }
   return (kind: string, currency: Currency, project?: number) => {
     const sum = (k: string) => values.get(`${project ?? 'all'}:${k}:${currency}`) ?? 0n;
-    if (kind === 'balance') return sum('receipt') - sum('expense');
+    // The project's own money: what was received minus what was spent, and a receipt that landed in
+    // another account is spending as well — it left the project's book the moment it arrived there.
+    if (kind === 'balance') return sum('receipt') - sum('expense') - sum('receipt_other');
     // Read from the funders' own accounts, never from two document totals: a currency deal moves money
     // on both sides, and only the ledger knows the whole picture.
     if (kind === 'sarafi') return sum('sarafi_balance');
     if (kind === 'advance') return sum('advance_site') + sum('advance_center') + sum('advance_internal');
+    // The expense line counts every bill, and beside it the money that landed in another account —
+    // read as one «مصارف» figure, exactly as the office asked: «تمام شان در جمله مصارف می‌روند».
+    if (kind === 'expense') return sum('expense') + sum('receipt_other');
     return sum(kind);
   };
 }

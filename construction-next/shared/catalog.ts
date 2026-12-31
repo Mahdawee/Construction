@@ -102,6 +102,18 @@ export interface Field {
    */
   retired?: boolean;
   /**
+   * A retired column nothing writes: no live box mirrors it.
+   *
+   * «ملاحظات» was replaced by «شرح / تفصیل», so the one live box writes both columns and a mirror
+   * field names the second one. The boxes retired after that — the receipt's source, revenue kind,
+   * invoice number and side, the bill's «پرداخت از», the revenue's delivery and customer account —
+   * were asked by the office to be *taken off the form*, and no box stands in their place. Their
+   * columns keep the value a row already holds (the default fills a new row), and a save never
+   * writes over them. `frozen` says exactly that, so the mirror contract stays strict where it still
+   * applies.
+   */
+  frozen?: boolean;
+  /**
    * Show this box only while another box of the same form holds one of these values.
    *
    * The wage form asks two different questions — a worker is paid by the month, a machine by the
@@ -243,13 +255,14 @@ const opening = (): Field[] => [
 /**
  * The balance a party starts at, as one signed figure.
  *
- * The office's own reading: a balance is a *side*, not a sum. The worker whose account it is either
- * owes the office (`debit`, the project paid him in advance) or the office owes him (`credit`, a wage
- * not yet paid), and the same for a machine, a contractor or a sarafi house. One box, a sign, and
- * the account opens with exactly that row — «۰» is «nothing either way».
+ * The office's own reading, under its one sign rule: money leaving the account is positive and
+ * money arriving is negative. The worker whose account it is either paid the office (`+`, money out
+ * of his account) or the office paid him (`−`, money into his account), and the same for a machine,
+ * a contractor or a sarafi house. One box, a sign, and the account opens with exactly that row —
+ * «۰» is «nothing either way».
  */
 const openingSide = (): Field[] => [
-  { ...num('opening_side', 'بیلانس اولیه (بدهکار + / بستانکار −)'), signed: true },
+  { ...num('opening_side', 'بیلانس اولیه (خارج + / داخل −)'), signed: true },
 ];
 // One explanation box per form.
 //
@@ -298,23 +311,31 @@ export const modules: Record<string, Module> = {
     table: 'receipts',
     title: 'رسیدات پول',
     singular: 'رسید پول',
-    hint: 'ثبت پول رسیده به پروژه: یا از یک تمویل‌کننده (که بیلانس او را حرکت می‌دهد) یا از عواید پروژه (بل عواید/انوایس یا فروش داخلی).',
+    hint: 'ثبت پول رسیده از یک تمویل‌کننده: حساب تمویل‌کننده جمع می‌شود و پول در حسابی که برگزیده می‌شود می‌نشیند (پیش‌فرض حساب پروژه).',
     date: 'entry_date',
     counter: 'doc_no',
     print: true,
     fields: [
       doc,
       date('entry_date', 'تاریخ حصول', true),
-      pick(
-        'source_kind',
-        'منبع رسید',
-        [
-          ['funder', 'تمویل‌کننده'],
-          ['revenue', 'عواید'],
-        ],
-        'funder',
-        false,
-      ),
+      // «عواید» as a receipt source is hidden for now: every receipt is money a funder put in. The
+      // three columns of the other source (`source_kind`, `revenue_kind`, `invoice_no`) stay in the
+      // catalogue as retired fields — their labels stay translated, a receipt saved earlier keeps
+      // its words, and the form never offers the choice.
+      {
+        ...pick(
+          'source_kind',
+          'منبع رسید',
+          [
+            ['funder', 'تمویل‌کننده'],
+            ['revenue', 'عواید'],
+          ],
+          'funder',
+          false,
+        ),
+        retired: true,
+        frozen: true,
+      },
       {
         ...pick(
           'revenue_kind',
@@ -326,9 +347,10 @@ export const modules: Record<string, Module> = {
           'invoice',
           false,
         ),
-        when: { key: 'source_kind', is: ['revenue'] },
+        retired: true,
+        frozen: true,
       },
-      { ...text('invoice_no', 'نمبر بل عواید'), when: { key: 'source_kind', is: ['revenue'] } },
+      { ...text('invoice_no', 'نمبر بل عواید'), retired: true, frozen: true },
       date('reported_on', 'تاریخ گزارش واتساپ'),
       text('sender', 'فرستنده / پرداخت‌کننده', true),
       // «گیرنده» is the account that receives the money (picked from the book, or created on the
@@ -340,20 +362,26 @@ export const modules: Record<string, Module> = {
       // account. Either way the receipt's own currency and amount stay what was received and spent.
       text('receiver', 'گیرنده', false),
       ref('account_id', 'حساب گیرنده', 'accounts'),
-      // Where the money was received: at the site (ساحه) or at the centre (مرکز). The settlement sheet
-      // splits what a party took into these two halves, and until now a receipt had no way of saying
-      // which half it belonged to — every receipt was silently counted as site money.
-      pick(
-        'side',
-        'از مرکز یا ساحه',
-        [
-          ['site', 'ساحه'],
-          ['center', 'مرکز'],
-        ],
-        'site',
-        false,
-      ),
-      { ...ref('sarafi_id', 'حساب تمویل‌کننده', 'sarafi'), when: { key: 'source_kind', is: ['funder'] } },
+      // «از مرکز یا ساحه» is retired from the receipt form for now; the column keeps its reading
+      // (`site`) and the settlement sheet still splits money by it.
+      {
+        ...pick(
+          'side',
+          'از مرکز یا ساحه',
+          [
+            ['site', 'ساحه'],
+            ['center', 'مرکز'],
+          ],
+          'site',
+          false,
+        ),
+        retired: true,
+        frozen: true,
+      },
+      // Every receipt comes from a funder now: the funder's account is the box that says whose
+      // balance the money moved. Left empty, the receipt only enters the accounting book (a paper
+      // whose funder is not registered yet).
+      ref('sarafi_id', 'حساب تمویل‌کننده', 'sarafi'),
       text('transfer_no', 'نمبر حواله'),
       text('province', 'محل اخذ / ولایت'),
       text('purpose', 'هدف مصرف'),
@@ -365,24 +393,14 @@ export const modules: Record<string, Module> = {
       { ...desc, mirror: 'notes' },
       mirrored(),
     ],
-    columns: [
-      'doc_no',
-      'entry_date',
-      'source_kind',
-      'account_id',
-      'side',
-      'sender',
-      'receiver',
-      'amount',
-      'equivalent_amount',
-    ],
+    columns: ['doc_no', 'entry_date', 'account_id', 'sender', 'receiver', 'amount', 'equivalent_amount'],
     search: ['doc_no', 'sender', 'receiver', 'transfer_no', 'description', 'invoice_no'],
   },
   expenses: {
     table: 'expenses',
     title: 'مصارف',
     singular: 'مصرف',
-    hint: 'هر بل با کتگوری، گیرنده و اینکه از دخل پروژه یا دخل تمویل‌کننده پرداخت شده ثبت می‌شود؛ اسناد و عکس بل هم به آن ضمیمه می‌شود.',
+    hint: 'هر بل با کتگوری، گیرنده و حساب پروژه‌ای که آن را پرداخت ثبت می‌شود؛ اسناد و عکس بل هم به آن ضمیمه می‌شود.',
     date: 'entry_date',
     status: 'approval_status',
     counter: 'doc_no',
@@ -402,19 +420,11 @@ export const modules: Record<string, Module> = {
       ref('payee_account', 'حساب گیرنده (طرف حساب‌ها)', 'accounts'),
       text('via', 'بدست / از طریق'),
       text('bill_no', 'نمبر بل'),
-      // Which income the bill was paid from. The project's own account or the sarafi's — the two
-      // places the office holds money, and the two it reads a balance from.
-      pick(
-        'income_side',
-        'پرداخت از',
-        [
-          ['project', 'دخل پروژه'],
-          ['sarafi', 'دخل تمویل‌کننده'],
-        ],
-        'project',
-      ),
-      // Which drawer of that income paid, when the office knows it — «دفتر مرکزی»، «دفتر ساحه»، a
-      // vendor's account. Left empty, the project's own account pays the bill.
+      // «پرداخت از» is gone: a bill is paid out of the project's own account (its desk, or the
+      // project account itself) and never out of a funder's. The funder's balance moves only by a
+      // receipt from it, money returned to it, or a currency deal made with it.
+      // Which drawer of the project's own book paid, when the office knows it — «دفتر مرکزی»،
+      // «دفتر ساحه». Left empty, the project's own account pays the bill.
       ref('account_id', 'حساب پرداخت‌کننده (اختیاری)', 'accounts'),
       ref('category_id', 'کتگوری', 'categories', true),
       amount,
@@ -501,22 +511,27 @@ export const modules: Record<string, Module> = {
       text('title', 'عنوان'),
       text('source_description', 'از درک'),
       text('invoice_no', 'نمبر بل عواید'),
-      // The party who owes the money. Picking an account settles the income into that party's book;
-      // typing no account leaves it a name on the paper, which is how a walk-in buyer is recorded.
-      ref('customer_account', 'حساب مشتری / خریدار', 'accounts'),
+      // «حساب مشتری / خریدار» and «طرز تسلیمی» are retired from this form for now: the income is
+      // delivered to the funder named below, and the buyer's account is not asked for. The columns
+      // stay (a row saved earlier keeps its answers) and the labels stay translated.
+      { ...ref('customer_account', 'حساب مشتری / خریدار', 'accounts'), retired: true, frozen: true },
       text('submitter', 'تسلیم‌دهنده', true),
       text('receiver', 'تسلیم‌گیرنده', true),
       ref('sarafi_id', 'حساب تمویل‌کننده (تحویل‌شده به)', 'sarafi'),
-      pick(
-        'delivery',
-        'طرز تسلیمی',
-        [
-          ['sarafi', 'تحویل به تمویل‌کننده'],
-          ['cash', 'نقد'],
-          ['credit', 'قرض (بعداً)'],
-        ],
-        'sarafi',
-      ),
+      {
+        ...pick(
+          'delivery',
+          'طرز تسلیمی',
+          [
+            ['sarafi', 'تحویل به تمویل‌کننده'],
+            ['cash', 'نقد'],
+            ['credit', 'قرض (بعداً)'],
+          ],
+          'sarafi',
+        ),
+        retired: true,
+        frozen: true,
+      },
       text('location', 'موقعیت'),
       amount,
       cash,
@@ -525,7 +540,7 @@ export const modules: Record<string, Module> = {
       area('description', 'تفصیل'),
       area('notes', 'ملاحظات'),
     ],
-    columns: ['doc_no', 'entry_date', 'kind', 'title', 'customer_account', 'amount', 'delivery'],
+    columns: ['doc_no', 'entry_date', 'kind', 'title', 'amount', 'currency'],
     search: ['doc_no', 'title', 'invoice_no', 'submitter', 'receiver', 'description'],
   },
   // «اجراأت / جمع» — what a supplier or a party has done on credit, and the money paid against it.
@@ -1103,7 +1118,7 @@ export const extraFields: Record<string, Field> = {
   balance_usd: num('balance_usd', 'مانده (USD)'),
   approval_status: pick('approval_status', 'وضعیت تأیید', approval),
   pay_month: { key: 'pay_month', label: 'ماه', type: 'month' },
-  opening_side: { ...num('opening_side', 'بیلانس اولیه (بدهکار + / بستانکار −)'), signed: true },
+  opening_side: { ...num('opening_side', 'بیلانس اولیه (خارج + / داخل −)'), signed: true },
   days: num('days', 'تعداد روز', 'int'),
   gross: num('gross', 'ناخالص'),
   net: num('net', 'خالص قابل پرداخت'),

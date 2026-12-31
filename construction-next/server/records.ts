@@ -193,8 +193,8 @@ function aliases(m: Module) {
   // count are unaffected by how many movements the account holds.
   if (m.table === 'kahta')
     parts.push(
-      `(SELECT COALESCE(SUM(l.debit-l.credit),0) FROM ledger l WHERE l.project_id=t.project_id AND l.account_id=t.id AND l.currency='AFN' AND l.approval_status='approved')::text AS afn`,
-      `(SELECT COALESCE(SUM(l.debit-l.credit),0) FROM ledger l WHERE l.project_id=t.project_id AND l.account_id=t.id AND l.currency='USD' AND l.approval_status='approved')::text AS usd`,
+      `(SELECT COALESCE(SUM(l.credit-l.debit),0) FROM ledger l WHERE l.project_id=t.project_id AND l.account_id=t.id AND l.currency='AFN' AND l.approval_status='approved')::text AS afn`,
+      `(SELECT COALESCE(SUM(l.credit-l.debit),0) FROM ledger l WHERE l.project_id=t.project_id AND l.account_id=t.id AND l.currency='USD' AND l.approval_status='approved')::text AS usd`,
       // Which form edits this account: the employee file when the party is a person on the staff, the
       // account form itself when it is a party the office added by hand. The page does not guess —
       // the row says where it is edited.
@@ -206,9 +206,9 @@ function aliases(m: Module) {
   // summed over the projects.
   if (m.table === 'sarafi')
     parts.push(
-      `(SELECT COALESCE(SUM(l.debit-l.credit),0) FROM ledger l JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id
+      `(SELECT COALESCE(SUM(l.credit-l.debit),0) FROM ledger l JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id
         WHERE k.owner_type='sarafi' AND k.owner_id=t.id AND k.archived_at IS NULL AND l.currency='AFN' AND l.approval_status='approved')::text AS afn`,
-      `(SELECT COALESCE(SUM(l.debit-l.credit),0) FROM ledger l JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id
+      `(SELECT COALESCE(SUM(l.credit-l.debit),0) FROM ledger l JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id
         WHERE k.owner_type='sarafi' AND k.owner_id=t.id AND k.archived_at IS NULL AND l.currency='USD' AND l.approval_status='approved')::text AS usd`,
       `(SELECT COUNT(*)::integer FROM kahta k WHERE k.owner_type='sarafi' AND k.owner_id=t.id AND k.archived_at IS NULL) AS account_count`,
     );
@@ -385,8 +385,8 @@ async function accountPicker(sql: Sql, user: Actor, q: Row) {
   }
   const rows = await sql.query(
     `SELECT k.id, k.code, k.kind, k.name,
-            COALESCE(SUM(l.debit-l.credit) FILTER (WHERE l.currency='AFN'),0)::text AS afn,
-            COALESCE(SUM(l.debit-l.credit) FILTER (WHERE l.currency='USD'),0)::text AS usd
+            COALESCE(SUM(l.credit-l.debit) FILTER (WHERE l.currency='AFN'),0)::text AS afn,
+            COALESCE(SUM(l.credit-l.debit) FILTER (WHERE l.currency='USD'),0)::text AS usd
        FROM kahta k LEFT JOIN ledger l ON l.project_id=k.project_id AND l.account_id=k.id
       WHERE ${where.join(' AND ')}
       GROUP BY k.id, k.code, k.kind, k.name
@@ -821,8 +821,8 @@ export async function fullRecord(sql: Sql, m: Module, rid: number, pid: number |
   if (m.table === 'sarafi') {
     row.accounts = await sql.query(
       `SELECT k.id, k.code, k.project_id, p.name AS project_label,
-              COALESCE(SUM(l.debit - l.credit) FILTER (WHERE l.currency='AFN'), 0)::text AS afn,
-              COALESCE(SUM(l.debit - l.credit) FILTER (WHERE l.currency='USD'), 0)::text AS usd
+              COALESCE(SUM(l.credit - l.debit) FILTER (WHERE l.currency='AFN'), 0)::text AS afn,
+              COALESCE(SUM(l.credit - l.debit) FILTER (WHERE l.currency='USD'), 0)::text AS usd
          FROM kahta k
          LEFT JOIN projects p ON p.id = k.project_id
          LEFT JOIN ledger l ON l.account_id = k.id AND l.project_id = k.project_id
@@ -884,9 +884,10 @@ export async function postMovements(
       },
     ];
     // A funder's own account answers the paper question «چه مقدار از تمویل‌کننده حصول شد؟»: every
-    // receipt whose source is a funder is money that funder paid out, so it is a credit in that
-    // account. A receipt whose source is «عواید» is the project's own income and never touches a
-    // funder's balance — that is the whole difference between the two sources.
+    // receipt is money that funder paid out, so it is a credit in that account — and under the
+    // office's one sign rule (money leaving an account is positive) the funder's balance rises by
+    // the amount while the receiver's falls. A receipt saved earlier under the retired «عواید»
+    // source never touched a funder's balance, and this keeps that reading for it.
     //
     // When the receipt carries a currency equivalent (the sarafi booked 1,000 USD for the 60,000 AFN
     // it handed over), the funder's account is credited with **that equivalent in its own currency**
@@ -926,8 +927,9 @@ export async function postMovements(
     await repost(sql, pid, 'receipt', sourceId, rows);
   }
   if (key === 'expenses' && row.account_id) {
-    // A bill leaves one of the two incomes the office holds: the project's own account, or the
-    // sarafi's. `income_side` says which, and the money is credited out of that account.
+    // A bill is always paid out of the project's own book: «پرداخت از» is gone, and a funder's
+    // account is never credited with a bill. A row saved earlier under the retired `income_side`
+    // «دخل تمویل‌کننده» still reads its own account, so nothing already booked changes.
     const paidFrom =
       row.income_side === 'sarafi' ? await sarafiAccountOf(sql, user.id, pid) : row.account_id;
     const rows: Movement[] = [
@@ -1211,9 +1213,8 @@ export async function postOpening(sql: Sql, user: Actor, key: string, row: Row, 
   // A contract's opening balance belongs to the party it was signed with; an employee's and a
   // machine's to their own account; a sarafi's to the house's account on this project.
   const account = key === 'sarafi' ? await sarafiAccountOf(sql, user.id, pid, Number(row.id)) : accountId;
-  // A party's file asks for **one signed figure** — «بدهکار + / بستانکار −» — because a balance is a
-  // side, not a sum: + means the office paid this party ahead and is owed, − means the office still
-  // owes the wage or the hire. Where the form still offers the two-currency pair (an account in the
+  // A party's file asks for **one signed figure** — «خارج + / داخل −» — read by the office's one sign
+  // rule: + means money left this party's account, − means money arrived in it. Where the form still offers the two-currency pair (an account in the
   // book, a sarafi's holding) that pair is the input instead. Both are read here, so a row saved
   // either way posts exactly one opening balance per currency.
   const signed = BigInt(String(row.opening_side ?? 0));
@@ -1233,10 +1234,11 @@ export async function postOpening(sql: Sql, user: Actor, key: string, row: Row, 
   const rows: Movement[] = [];
   for (const [amount, currency] of amounts) {
     if (amount <= 0n) continue;
-    // The side decides the direction. A debit in the party's account says it holds our money (it was
-    // paid ahead, or it owes us); a credit says we hold its money (the wage is still unpaid). The
-    // project's own account carries the mirror, so the two books agree to the cent.
-    const debit = signed !== 0n ? signed > 0n : true;
+    // The side decides the direction, read by the office's one sign rule: money leaving the account
+    // is positive (a credit in the account's own book), money arriving is negative. The project's
+    // own account carries the mirror, so the two books agree to the cent.
+    const credit = signed !== 0n ? signed > 0n : false;
+    const debit = !credit;
     rows.push({
       project: pid,
       account,
@@ -1497,31 +1499,14 @@ export async function recordSave(
       // ledger row instead of being told.
       if (data.equivalent_amount != null && data.equivalent_currency === data.currency)
         fail(400, 'واحد پولی معادل باید با واحد پولی خود رسید متفاوت باشد.');
-      // A receipt came from one of the office's two sources, and the source decides what the money
-      // means:
-      //   • «تمویل‌کننده» — a funder paid it. The receipt must name that funder's account, because
-      //     the funder's own balance moves with the money it paid out.
-      //   • «عواید» — the project earned it (a bill/انوایس payment, or an internal sale). It is the
-      //     project's income, so it must say which kind, and it never carries a funder: naming one
-      //     would credit a funder's account with money that funder never paid.
-      // A caller that sends no source at all is an older sheet, an importer or an old client: the
-      // source is read the same way the migration read it for the rows already stored — a receipt
-      // that names a funder came from that funder, one that names none is the project's own income.
-      // The form always sends its source, so a clerk's save can never be guessed this way.
-      if (before ? input.source_kind === undefined : !Object.hasOwn(input, 'source_kind'))
-        data.source_kind = data.sarafi_id ? 'funder' : 'revenue';
-      data.source_kind = data.source_kind ?? before?.source_kind ?? 'funder';
-      if (!['funder', 'revenue'].includes(String(data.source_kind))) fail(400, 'منبع رسید معتبر نیست.');
-      if (data.source_kind === 'funder') {
-        if (!data.sarafi_id) fail(400, 'حساب تمویل‌کننده را انتخاب کنید.');
-        data.revenue_kind = null;
-        data.invoice_no = null;
-      } else {
-        data.revenue_kind = data.revenue_kind ?? before?.revenue_kind ?? 'invoice';
-        if (!['invoice', 'internal'].includes(String(data.revenue_kind)))
-          fail(400, 'نوعیت عواید معتبر نیست.');
-        data.sarafi_id = null;
-      }
+      // Every receipt is money a funder put in — the «عواید» source is retired from the form for now
+      // — so each receipt names the funder whose balance it moves: the money leaves that funder's
+      // account (positive there) and lands in the account picked as «حساب گیرنده» (negative there).
+      // A row that was saved earlier under «عواید» keeps its words when it is edited; a new or
+      // re-saved receipt is a funder's.
+      data.source_kind = 'funder';
+      data.revenue_kind = null;
+      data.invoice_no = null;
     }
     if (key === 'exchange') {
       positive(data.from_amount, 'مبلغ داده‌شده');
@@ -1536,18 +1521,15 @@ export async function recordSave(
         reviewed_at: null,
         approval_note: null,
       });
-      // A bill is paid from one of the office's two incomes, and to somebody.
+      // A bill is paid out of the project's own book and to somebody: «پرداخت از» is gone, and no
+      // bill moves a funder's account.
       //
-      //   * «پرداخت از» names the income: the project's own account, or the sarafi's house. The
-      //     account the ledger is credited out of is that one, and `account_id` carries it.
+      //   * The account the money is credited out of is the project's own — the project account
+      //     itself, unless the office named one of the project's desks («دفتر مرکزی»، «دفتر ساحه»),
+      //     which the import and the printed sheets still do. A funder's account is never one.
       //   * «گیرنده» is either a free-typed name (a shop, a driver) or a party that already holds an
       //     account — and then the bill settles into that party's statement.
-      const side = String(data.income_side ?? 'project');
-      if (!['project', 'sarafi'].includes(side)) fail(400, 'دخل پرداخت‌کننده معتبر نیست.');
-      data.income_side = side;
-      // A bill paid from the project's income comes out of the project's own account — unless the
-      // office explicitly named one of the project's desks («دفتر مرکزی»، «دفتر ساحه»), which the
-      // import and the printed sheets still do.
+      data.income_side = 'project';
       const named =
         (data.account_id ?? before?.account_id) ? Number(data.account_id ?? before?.account_id) : null;
       let desk = named;
@@ -1558,11 +1540,14 @@ export async function recordSave(
         );
         if (!found || found.owner_type === 'sarafi') desk = null;
       }
-      data.account_id =
-        side === 'sarafi'
-          ? await sarafiAccountOf(sql, user.id, pid!)
-          : (desk ?? (await projectAccountOf(sql, user.id, pid!)));
-      const payeeAccount = data.payee_account ? Number(data.payee_account) : null;
+      data.account_id = desk ?? (await projectAccountOf(sql, user.id, pid!));
+      // «گیرنده» is either a free-typed name (a shop that holds no account of the book) or a party of
+      // the project that already has one — and then the bill settles into that party's statement. An
+      // account picked in the box wins; a name that already is an account of this project is adopted,
+      // the same rule a receipt keeps, so the shop that received the money is the shop whose card
+      // shows it. A name nobody has an account for stays a name on the paper: the office did not ask
+      // for a new account on every bill.
+      let payeeAccount = data.payee_account ? Number(data.payee_account) : null;
       if (payeeAccount) {
         const [found] = await sql.query('SELECT name FROM kahta WHERE id=$1 AND project_id=$2', [
           payeeAccount,
@@ -1571,8 +1556,18 @@ export async function recordSave(
         if (!found) fail(400, 'حساب گیرنده در این پروژه معتبر نیست.');
         data.payee_account = payeeAccount;
         data.receiver = String(data.receiver || found.name).slice(0, 180);
+      } else {
+        const named = String(data.receiver ?? '').trim();
+        if (named) {
+          const [found] = await sql.query<{ id: number }>(
+            'SELECT id FROM kahta WHERE project_id=$1 AND name=$2 AND archived_at IS NULL ORDER BY id LIMIT 1',
+            [pid, named],
+          );
+          payeeAccount = found?.id ?? null;
+        }
+        data.payee_account = payeeAccount && payeeAccount !== Number(data.account_id) ? payeeAccount : null;
       }
-      data.pay_side = side === 'sarafi' ? 'center' : 'site';
+      data.pay_side = 'site';
       data.receiver = text(data.receiver, 180, 'گیرنده');
       data.via = text(data.via, 180, 'بدست / از طریق');
       data.bill_no = text(data.bill_no, 120, 'نمبر بل');
@@ -1639,9 +1634,13 @@ export async function recordSave(
         : 'sarafi';
       data.title = text(data.title, 180, 'عنوان');
       data.invoice_no = text(data.invoice_no, 60, 'نمبر بل عواید');
+      // «حساب مشتری / خریدار» and «طرز تسلیمی» are retired from this form for now: a row saved
+      // earlier keeps what it said, a new one asks neither. The funder still matters — the income is
+      // delivered to it and reduces what it has put in.
+      data.customer_account = data.customer_account ? Number(data.customer_account) : null;
       if (data.customer_account) {
         const [found] = await sql.query('SELECT id FROM kahta WHERE id=$1 AND project_id=$2', [
-          Number(data.customer_account),
+          data.customer_account,
           pid,
         ]);
         if (!found) fail(400, 'حساب مشتری در این پروژه معتبر نیست.');

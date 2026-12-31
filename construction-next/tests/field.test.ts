@@ -188,10 +188,12 @@ test('one explanation box per form, and the retired column is never written blin
     assert.ok(kept.length <= 1, `${m.table} asks for the explanation twice again`);
     const shown = m.fields.filter((f) => !f.retired).map((f) => f.label);
     assert.equal(new Set(shown).size, shown.length, `${m.table} shows two fields with one label`);
-    // A retired field has a live field that mirrors it: a column written by nobody would freeze.
+    // A retired field has a live field that mirrors it — or says `frozen`, a box the office took off
+    // the form with nothing standing in its place: the column keeps what a row already holds and the
+    // save never writes over it. Either way nothing is written by nobody.
     for (const f of m.fields.filter((f) => f.retired))
       assert.ok(
-        m.fields.some((x) => !x.retired && x.mirror === f.key),
+        f.frozen || m.fields.some((x) => !x.retired && x.mirror === f.key),
         `${m.table}.${f.key} is retired but no field writes it`,
       );
   }

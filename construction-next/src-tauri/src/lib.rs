@@ -135,7 +135,23 @@ fn launch() -> tauri::Result<()> {
                 let builder = builder.on_navigation(move |next| next.origin() == origin);
                 #[cfg(desktop)]
                 let builder = builder.on_new_window(|_, _| NewWindowResponse::Deny);
-                builder.build()?;
+                let window = builder.build()?;
+                // The taskbar reads the window's own icon. Tauri sets one, but on Windows a window
+                // built from a config with no icon of its own inherited the generic application icon
+                // in the taskbar and the Alt-Tab list while the shortcut and the executable showed
+                // the mark. Reading the executable's icon resource — the one the installer already
+                // puts in the .ico — and answering `WM_SETICON` with it makes the running window
+                // wear the same mark as the file it was started from.
+                #[cfg(windows)]
+                {
+                    let _ = &window;
+                    if let Ok(raw) = window.hwnd() {
+                        let hwnd = raw.0 as isize;
+                        let _ = window.run_on_main_thread(move || set_icon(hwnd));
+                    }
+                }
+                #[cfg(not(windows))]
+                let _ = window;
                 #[cfg(all(feature = "local-installation", windows))]
                 app.manage(std::sync::Mutex::new(Some(backend)));
             }
@@ -171,6 +187,79 @@ pub fn run() {
     }
 }
 
+
+/// Puts the executable's own icon on the window the taskbar draws.
+///
+/// `LoadImageW` with `IDI_APPLICATION` (`32512`) and the small/large metric asks Windows for this
+/// executable's icon resource at the size the taskbar and Alt-Tab need; `WM_SETICON` then tells the
+/// window to wear it. Both handles are owned by the window after the call, which is why they are
+/// not destroyed here. Runs on the main thread because `WM_SETICON` belongs to the window's own
+/// thread. Any failure is silent: a window without the mark is a cosmetic miss and never a reason
+/// to stop the programme.
+/// Puts the executable's own icon on the window the taskbar draws.
+///
+/// `LoadImageW` with `MAKINTRESOURCE(32512)` asks Windows for this executable's icon resource at the
+/// size the taskbar and Alt-Tab need; `WM_SETICON` then tells the window to wear it. Both handles
+/// belong to the window after the call, which is why they are not destroyed here. It runs on the
+/// main thread because `WM_SETICON` belongs to the window's own thread. Any failure is silent: a
+/// window without the mark is a cosmetic miss, never a reason to stop the programme.
+#[cfg(windows)]
+fn set_icon(hwnd: isize) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn LoadImageW(
+            instance: *mut std::ffi::c_void,
+            name: *const u16,
+            kind: u32,
+            width: i32,
+            height: i32,
+            flags: u32,
+        ) -> *mut std::ffi::c_void;
+        fn SendMessageW(
+            hwnd: *mut std::ffi::c_void,
+            message: u32,
+            wparam: usize,
+            lparam: isize,
+        ) -> isize;
+        fn GetSystemMetrics(index: i32) -> i32;
+    }
+    const WM_SETICON: u32 = 0x0080;
+    const ICON_SMALL: usize = 0;
+    const ICON_BIG: usize = 1;
+    const IMAGE_ICON: u32 = 1;
+    const SM_CXICON: i32 = 11;
+    const SM_CYICON: i32 = 12;
+    const SM_CXSMICON: i32 = 49;
+    const SM_CYSMICON: i32 = 50;
+    // `MAKEINTRESOURCEW(32512)` — the application icon of the running executable.
+    let name = 32512u32 as usize as *const u16;
+    // SAFETY: the pointers are a pseudo-resource name and handles the API itself returns; nothing is
+    // dereferenced in Rust, and the window handle was obtained from Tauri before the thread jump.
+    unsafe {
+        let big = LoadImageW(
+            std::ptr::null_mut(),
+            name,
+            IMAGE_ICON,
+            GetSystemMetrics(SM_CXICON),
+            GetSystemMetrics(SM_CYICON),
+            0,
+        );
+        if !big.is_null() {
+            SendMessageW(hwnd as *mut std::ffi::c_void, WM_SETICON, ICON_BIG, big as isize);
+        }
+        let small = LoadImageW(
+            std::ptr::null_mut(),
+            name,
+            IMAGE_ICON,
+            GetSystemMetrics(SM_CXSMICON),
+            GetSystemMetrics(SM_CYSMICON),
+            0,
+        );
+        if !small.is_null() {
+            SendMessageW(hwnd as *mut std::ffi::c_void, WM_SETICON, ICON_SMALL, small as isize);
+        }
+    }
+}
 
 #[cfg(windows)]
 fn show_error(info: &str) {

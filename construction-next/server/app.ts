@@ -10,7 +10,7 @@ import { homedir } from 'node:os';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { openAsBlob } from 'node:fs';
 import { PassThrough } from 'node:stream';
-import ExcelJS from 'exceljs';
+import type ExcelJS from 'exceljs';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
   PREF_KEYS,
@@ -131,6 +131,19 @@ const matchedKeys = (table: Record<string, Record<string, string>>, term: string
 const matchedActions = (term: string | null) => matchedKeys(AUDIT_ACTIONS, term);
 const matchedEntities = (term: string | null) => matchedKeys(AUDIT_ENTITIES, term);
 const exportType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+// The spreadsheet library is read on first use rather than when the server boots. Importing it at
+// the top cost ~300 ms of every start — a wait the office met before the sign-in screen appeared —
+// and no start needs it: a sheet is only written or read when somebody exports or imports one. The
+// module is cached after the first load, so every later export pays nothing.
+let excelBook: Promise<typeof import('exceljs')> | null = null;
+// The package is CommonJS, so the namespace a dynamic import hands back carries the library under
+// `default`; a bundler that inlines it may hand back the named exports directly. Both are the same
+// object, and this reads whichever one arrived.
+const spreadsheet = () =>
+  (excelBook ??= import('exceljs').then(
+    (m) =>
+      ((m as unknown as { default?: typeof import('exceljs') }).default ?? m) as typeof import('exceljs'),
+  ));
 
 function xlsx(
   res: FastifyReply,
@@ -138,7 +151,6 @@ function xlsx(
   fill: (book: ExcelJS.stream.xlsx.WorkbookWriter, closed: () => boolean) => Promise<void>,
 ) {
   const stream = new PassThrough();
-  const book = new ExcelJS.stream.xlsx.WorkbookWriter({ stream, useStyles: true });
   // The name carries both scripts: an old client keeps the Latin one, and the office's file manager
   // shows the Persian one.
   const persian = encodeURIComponent(`${name}.xlsx`);
@@ -148,6 +160,8 @@ function xlsx(
     .type(exportType)
     .send(stream);
   void (async () => {
+    const ExcelJS = await spreadsheet();
+    const book = new ExcelJS.stream.xlsx.WorkbookWriter({ stream, useStyles: true });
     await fill(book, () => stream.destroyed);
     if (!stream.destroyed) await book.commit();
   })().catch(() => stream.destroy(new Error('Export interrupted')));
@@ -1560,6 +1574,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
       const bytes = Buffer.from(String(body.file ?? ''), 'base64');
       if (!bytes.length || bytes.length > 20 * 1024 * 1024)
         fail(400, 'حجم فایل اکسل باید کمتر از ۲۰ مگابایت باشد.');
+      const ExcelJS = await spreadsheet();
       const book = new ExcelJS.Workbook();
       try {
         await book.xlsx.load(bytes as unknown as ExcelJS.Buffer);
@@ -1797,7 +1812,12 @@ export async function buildApp(db: Database, opts: AppOptions) {
           .addRow([model.detail.code, model.detail.name, model.detail.kind, model.detail.currency ?? ''])
           .commit();
         head.commit();
-        const totals = workbookSheet(book, 'بیلانس', ['ارز', 'آمد (بدهکار)', 'رفت (بستانکار)', 'بیلانس']);
+        const totals = workbookSheet(book, 'بیلانس', [
+          'ارز',
+          'آمد (بدهکار)',
+          'رفت (بستانکار)',
+          'بیلانس (خارج + / داخل −)',
+        ]);
         for (const r of model.totals)
           totals.addRow([r.currency, asNumber(r.debit), asNumber(r.credit), asNumber(r.balance)]).commit();
         totals.commit();
@@ -1809,7 +1829,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
           'آمد',
           'رفت',
           'ارز',
-          'بیلانس تا این تاریخ',
+          'بیلانس تا این تاریخ (خارج + / داخل −)',
         ]);
         for (const r of model.rows)
           sheet

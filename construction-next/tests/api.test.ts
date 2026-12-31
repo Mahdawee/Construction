@@ -355,9 +355,10 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           .reduce((a, r) => a + Number(r.credit), 0),
         30050,
       );
-      // The site desk paid out 30050 more than it took in. The advance that used to be counted here
-      // names a person, so it is posted to that person's own account, not to this desk.
-      assert.equal(detail.totals.find((b: Row) => b.currency === 'AFN').balance, '-30050');
+      // The site desk paid out 30050 more than it took in — and under the office's one sign rule
+      // (money leaving an account is positive) that is +30050. The advance that used to be counted
+      // here names a person, so it is posted to that person's own account, not to this desk.
+      assert.equal(detail.totals.find((b: Row) => b.currency === 'AFN').balance, '30050');
       const reviewedTotals = await json(
         'GET',
         `/api/totals/expenses?project=${p1}&status=pending&category=1`,
@@ -637,14 +638,14 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           book.days[i].rows[0].balance,
           String(
             BigInt(book.days[i - 1].rows.at(-1).balance) +
-              BigInt(book.days[i].rows[0].debit) -
-              BigInt(book.days[i].rows[0].credit),
+              BigInt(book.days[i].rows[0].credit) -
+              BigInt(book.days[i].rows[0].debit),
           ),
           'a day opens on the balance the day before closed with',
         );
       assert.equal(
         BigInt(book.closing),
-        BigInt(book.opening) + BigInt(book.debit) - BigInt(book.credit),
+        BigInt(book.opening) + BigInt(book.credit) - BigInt(book.debit),
         'the period closes on its own arithmetic',
       );
       // One account's book is that account's statement, summed by day.
@@ -656,7 +657,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       );
       assert.equal(
         BigInt(drawer.closing),
-        BigInt(drawer.opening) + BigInt(drawer.debit) - BigInt(drawer.credit),
+        BigInt(drawer.opening) + BigInt(drawer.credit) - BigInt(drawer.debit),
       );
       assert.ok(
         drawer.days.every((d: Row) => (d.rows as Row[]).every((r: Row) => r.account_id === center.id)),
@@ -679,7 +680,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(oneDay.opening, book.opening, 'its opening balance is the book before that day');
       assert.equal(
         BigInt(oneDay.closing),
-        BigInt(oneDay.opening) + BigInt(oneDay.debit) - BigInt(oneDay.credit),
+        BigInt(oneDay.opening) + BigInt(oneDay.credit) - BigInt(oneDay.debit),
         'and it closes on its own arithmetic, not on the whole book',
       );
 
@@ -1063,9 +1064,9 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           clerk,
         );
         assert.equal(rebuilt.rows.length, 1, 'the repair posts the saved sheet again');
-        // A receipt adds itself to the same reading, on the side it names: money that reached the
-        // centre is counted as centre money, and a receipt that names no side is read as site money —
-        // the reading every receipt had before the column existed.
+        // A receipt adds itself to the same reading. «از مرکز یا ساحه» is retired from the receipt
+        // form for now, so every receipt a clerk saves is site money — even an old sheet that still
+        // sends a side: the retired box is not written from a save, and the column keeps its default.
         const atCentre = await post('receipts', {
           entry_date: '2026-09-20',
           sender: 'صرافی مرکزی',
@@ -1075,7 +1076,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           amount: '200',
           currency: 'AFN',
         });
-        assert.equal(atCentre.side, 'center');
+        assert.equal(atCentre.side, 'site', 'the retired side box no longer moves a receipt to the centre');
         const plain = await post('receipts', {
           entry_date: '2026-09-21',
           sender: 'صرافی ساحه',
@@ -1091,23 +1092,21 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           200,
           clerk,
         );
-        assert.equal(read.received_field, String(100000000 + 30000), 'the site receipt joins the site');
-        assert.equal(read.received_center, String(50000000 + 20000), 'the centre receipt joins the centre');
+        assert.equal(
+          read.received_field,
+          String(100000000 + 30000 + 20000),
+          'both receipts join the site, because every receipt is site money now',
+        );
+        assert.equal(
+          read.received_center,
+          '50000000',
+          'the centre keeps what the other documents put there',
+        );
         assert.equal(
           read.received_rows.filter((r: Row) => r.source === 'receipt').length,
           2,
           'both receipts are read by the sheet',
         );
-        // Only «ساحه» and «مرکز» are sides of a receipt.
-        await json('POST', `/api/data/receipts?project=${p1}`, 400, admin, {
-          entry_date: '2026-09-22',
-          amount: '1',
-          currency: 'AFN',
-          sender: 'ف',
-          receiver: 'ب',
-          account_id: worker.account_id,
-          side: 'elsewhere',
-        });
         // The two receipts are archived again, so the register reads as it did before this sheet.
         for (const receipt of [atCentre, plain])
           await json('DELETE', `/api/data/receipts/${receipt.id}?project=${p1}`, 200, admin, {
@@ -1458,8 +1457,10 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       );
       const afn = statement.totals.find((t: Row) => t.currency === 'AFN');
       const dollars = statement.totals.find((t: Row) => t.currency === 'USD');
-      assert.equal(BigInt(afn.balance), openingAfn + 500000n);
-      assert.equal(dollars.balance, '4000');
+      // Under the one sign rule a receipt *into* the party's account is money arriving, so it lowers
+      // that account's balance: the party holds 5,000 afghanis and 40 dollars of the project's money.
+      assert.equal(BigInt(afn.balance), openingAfn - 500000n);
+      assert.equal(dollars.balance, '-4000');
       // The running balance on the newest row of a currency is that currency's own balance: the two
       // are counted apart, never added together.
       const newestAfn = statement.rows.find((r: Row) => r.currency === 'AFN');
@@ -2174,7 +2175,9 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         const rows = account.rows.filter((r: Row) => r.source === 'payroll' && r.source_id === slip.id);
         assert.equal(rows.length, 1, 'an edit rewrites the row, it does not add one');
         assert.equal(rows[0].debit, '900000000');
-        assert.equal(BigInt(account.totals.find((t: Row) => t.currency === 'AFN').balance), 900000000n);
+        // The wage is money leaving the project and arriving in the worker's account, so under the
+        // one sign rule the worker's balance is −900,000,000 (money it holds of the office's).
+        assert.equal(BigInt(account.totals.find((t: Row) => t.currency === 'AFN').balance), -900000000n);
         // A machine's slip reads its hours; a worker's slip reads its days. A patch to one does not
         // invent the other.
         const machine = await post('machinery', {
@@ -2605,7 +2608,8 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       // there: a thousand afghani, stored in hundredths. The advance above is not on this desk — it
       // named a person, and a person's money is their own account.
       assert.equal(BigInt(totals.credit), BigInt(pending.credit) + 100000n);
-      assert.equal(BigInt(totals.balance), BigInt(totals.debit) - BigInt(totals.credit));
+      // Money out of the desk is positive, money in is negative: balance = credit − debit.
+      assert.equal(BigInt(totals.balance), BigInt(totals.credit) - BigInt(totals.debit));
       // A rejected bill leaves the account alone: the money did not leave.
       const approved = await json('GET', `/api/data/expenses/${bill.id}?project=${p1}`, 200, admin);
       await json('POST', `/api/expenses/${bill.id}/review?project=${p1}`, 200, admin, {
@@ -2616,7 +2620,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       // The bill went back to where it was before approval — the desk's outgoings are the ones that
       // were already there — and the balance follows the rows exactly.
       assert.equal(afterReview.credit, pending.credit);
-      assert.equal(BigInt(afterReview.balance), BigInt(afterReview.debit) - BigInt(pending.credit));
+      assert.equal(BigInt(afterReview.balance), BigInt(pending.credit) - BigInt(afterReview.debit));
       // A party's account card is gone with the party page; the statement is the account's own page,
       // and its total is the figure the balance sheet reads.
       const stated = await ledgerFor(center.id);
@@ -2645,8 +2649,10 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.ok(deal.id);
       // The sarafi's card carries the accounts it holds, one per project, with the standing balance.
       const sarafiCard = await json('GET', `/api/data/sarafi/${sarafi.id}`, 200, admin);
-      assert.equal(sarafiCard.accounts[0].afn, '500000', 'the sarafi holds the afghanis we handed over');
-      assert.equal(sarafiCard.accounts[0].usd, '-7000', 'and has paid out the dollars it sold us');
+      // One sign rule for every account: money leaving is positive. The funder took 5,000 AFN from
+      // us (so −500,000: money came *into* it) and paid out 70 USD to us (+7,000).
+      assert.equal(sarafiCard.accounts[0].afn, '-500000', 'the afghanis we handed the sarafi');
+      assert.equal(sarafiCard.accounts[0].usd, '7000', 'the dollars it paid out to us');
 
       // The sarafi is a managed party: its full profile is editable, searchable, and its card
       // reports every account it holds with the same balance the account list shows.
@@ -2671,8 +2677,8 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(card.accounts.length, 1, 'one account, in the project the deal was made in');
       assert.ok(card.accounts[0].id);
       assert.equal(card.accounts[0].project_label, 'کارگاه آزمایشی اول');
-      assert.equal(card.accounts[0].afn, '500000');
-      assert.equal(card.accounts[0].usd, '-7000');
+      assert.equal(card.accounts[0].afn, '-500000');
+      assert.equal(card.accounts[0].usd, '7000');
 
       // Two currencies cannot be the same currency.
       await json('POST', `/api/data/exchange?project=${p1}`, 400, admin, {
@@ -2730,9 +2736,11 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           200,
           admin,
         );
+        // Under the one sign rule «خارج + / داخل −» a negative opening balance is money that arrived
+        // in the party's account — a debit — and its own reading of the balance is −1,500,000.
         assert.deepEqual(
           opened.rows.map((r: Row) => [r.source, r.currency, r.debit, r.credit]),
-          [['opening', 'AFN', '0', '150000000']],
+          [['opening', 'AFN', '150000000', '0']],
           'the opening balance is the first row of the party account, on the side the sign named',
         );
         // Editing the form rewrites that row; a second save does not add a second opening balance.
@@ -2750,12 +2758,13 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         );
         assert.deepEqual(
           [again.rows[0].debit, again.rows[0].credit],
-          ['200000000', '0'],
+          ['0', '200000000'],
           'a positive balance turns the row around',
         );
         assert.equal(again.totals.find((x: Row) => x.currency === 'AFN').balance, '200000000');
 
-        // A bill is paid from one of the two incomes, and each moves its own account.
+        // «پرداخت از» is gone: every bill is paid out of the project's own account, so a sarafi named
+        // on the project — or sent in the payload as an old sheet still would — never pays a bill.
         const sarafi = await json('POST', '/api/data/sarafi', 201, admin, {
           data: { name: 'صرافی دخل آزمون', kind: 'sarafi' },
         });
@@ -2788,7 +2797,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
             admin,
           )
         ).detail;
-        assert.equal(projectSide.owner_type, 'project', 'the project income paid the first bill');
+        assert.equal(projectSide.owner_type, 'project', 'the project account paid the first bill');
         const sarafiSide = (
           await json(
             'GET',
@@ -2797,7 +2806,11 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
             admin,
           )
         ).detail;
-        assert.equal(sarafiSide.owner_type, 'sarafi', 'and the sarafi income paid the second');
+        assert.equal(
+          sarafiSide.owner_type,
+          'project',
+          'the second bill is paid from the project as well — a funder never pays a bill',
+        );
 
         // «معاشات و کرایه ماشین‌ها» is its own verb now: one month, one party, the days he was
         // present — and the slip posts the wage into the worker's own account.
@@ -2846,7 +2859,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
             await json('GET', `/api/accounts/ledger?project=${p1}&account=${seller.account_id}`, 200, admin)
           ).totals.find((t: Row) => t.currency === 'AFN');
         const opened = await owed();
-        assert.equal(opened.balance, '-1520000', 'the party is owed 15,200 afghanis');
+        assert.equal(opened.balance, '1520000', 'the party is owed 15,200 afghanis');
 
         // The money paid against it moves the same account the other way, and a half payment leaves
         // half the debt standing.
@@ -2858,7 +2871,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           currency: 'AFN',
         });
         const after = await owed();
-        assert.equal(after.balance, '-1444000', 'the payment cleared part of the credit');
+        assert.equal(after.balance, '1444000', 'the payment cleared part of the credit');
 
         // The project's own account carries the mirror of both, so the cost is on the project too.
         const project = await json('GET', `/api/data/accounts?project=${p1}&kind=P&limit=20`, 200, admin);
@@ -2879,11 +2892,127 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         });
         assert.equal(
           (await owed()).balance,
-          '76000',
+          '-76000',
           'the credit left the party account and the payment against it stands alone',
         );
       },
     );
+
+    await t.test('one sign rule: money out of an account is positive, in is negative', async () => {
+      // The office's rule, in its own words: «هر جا پول از یک حساب بیرون رفت آن حساب مثبت و حسابی
+      // که گرفت منفی می‌شود». Two scenarios pin it end to end: a receipt from a funder into the
+      // project's own account, and a receipt whose receiver is another account of the book.
+      const funder = await json('POST', '/api/data/sarafi', 201, admin, {
+        data: { name: 'صرافی قاعدهٔ علامت', kind: 'sarafi' },
+      });
+      const balances = async (project: number) =>
+        (await json('GET', `/api/data/accounts?project=${project}&limit=100`, 200, admin)).rows as Row[];
+      // A funder's account is the project's `X` account of that funder; its code counter is shared,
+      // so the test names it by kind, never by a guessed number.
+      const funderBalance = async (project: number) =>
+        ((await balances(project)).find((a) => a.kind === 'X') ?? {}).afn;
+      const projectBalance = async (project: number) =>
+        ((await balances(project)).find((a) => a.code === 'PR') ?? {}).afn;
+      // ── Scenario 1: a receipt of 500,000 into the project, then a bill of 100,000 to a shop ──
+      const project = (
+        await json('POST', '/api/data/projects', 201, admin, { data: { name: 'پروژهٔ علامت' } })
+      ).id;
+      const receipt = await post(
+        'receipts',
+        {
+          entry_date: date,
+          sarafi_id: funder.id,
+          sender: 'صرافی قاعدهٔ علامت',
+          receiver: 'دفتر پروژه',
+          amount: '500000',
+          currency: 'AFN',
+        },
+        admin,
+        project,
+      );
+      assert.ok(receipt.account_id);
+      // Stored in hundredths: 500,000 afghanis is 50,000,000.
+      assert.equal(await funderBalance(project), '50000000', 'the funder paid 500,000 out: +500,000');
+      assert.equal(await projectBalance(project), '-50000000', 'and the project received it: −500,000');
+      const bill = await post(
+        'expenses',
+        {
+          entry_date: date,
+          receiver: 'دکان بی‌حساب',
+          payer: 'مدیر پروژه',
+          category_id: 1,
+          amount: '100000',
+          currency: 'AFN',
+        },
+        admin,
+        project,
+      );
+      await json('POST', `/api/expenses/${bill.id}/review?project=${project}`, 200, admin, {
+        version: (await json('GET', `/api/data/expenses/${bill.id}?project=${project}`, 200, admin))
+          .version,
+        status: 'approved',
+      });
+      assert.equal(
+        await projectBalance(project),
+        '-40000000',
+        'the bill leaves the project: −400,000 left',
+      );
+      // ── Scenario 2: the receiver is a shop's own account, not the project's ──
+      const other = (
+        await json('POST', '/api/data/projects', 201, admin, { data: { name: 'پروژهٔ علامت دوم' } })
+      ).id;
+      const shop = await json('POST', '/api/data/accounts?project=' + other, 201, admin, {
+        data: { name: 'دکان گیرندهٔ رسید', kind: 'C' },
+      });
+      await post(
+        'receipts',
+        {
+          entry_date: date,
+          sarafi_id: funder.id,
+          sender: 'صرافی قاعدهٔ علامت',
+          receiver: 'دکان گیرندهٔ رسید',
+          account_id: shop.id,
+          amount: '500000',
+          currency: 'AFN',
+        },
+        admin,
+        other,
+      );
+      const shopBalance = async () => ((await balances(other)).find((a) => a.id === shop.id) ?? {}).afn;
+      assert.equal(await shopBalance(), '-50000000', 'the money arrived in the shop account: −500,000');
+      const secondBill = await post(
+        'expenses',
+        {
+          entry_date: date,
+          receiver: 'دکان گیرندهٔ رسید',
+          payer: 'مدیر پروژه',
+          category_id: 1,
+          amount: '100000',
+          currency: 'AFN',
+        },
+        admin,
+        other,
+      );
+      await json('POST', `/api/expenses/${secondBill.id}/review?project=${other}`, 200, admin, {
+        version: (await json('GET', `/api/data/expenses/${secondBill.id}?project=${other}`, 200, admin))
+          .version,
+        status: 'approved',
+      });
+      // The shop's name is an account of the project, so the bill settles into its card as well:
+      // 600,000 of the office's money left the shop's account, and the project paid 100,000 of its own.
+      assert.equal(await shopBalance(), '-60000000', 'the shop account is −600,000');
+      assert.equal(await projectBalance(other), '10000000', 'the project paid the bill: +100,000');
+      // A receipt that landed in another account is counted with the expenses, not the project's money.
+      const read = financeReader(
+        (await json('GET', `/api/reports/finance?project=${other}`, 200, admin)).totals,
+      );
+      assert.equal(
+        read('expense', 'AFN'),
+        60000000n,
+        'the bill and the shop receipt both count as expense',
+      );
+      assert.equal(read('balance', 'AFN'), -10000000n, 'the project itself is 100,000 down');
+    });
 
     await t.test('the next number is previewed and CSV/XLSX round-trip', async () => {
       const peek = (key: string, more = '') =>

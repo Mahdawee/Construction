@@ -1155,7 +1155,7 @@ function AccountDialog({
                     <th>{tt('واحد پولی')}</th>
                     <th>{tt('آمد (بدهکار)')}</th>
                     <th>{tt('رفت (بستانکار)')}</th>
-                    <th>{tt('بیلانس')}</th>
+                    <th>{tt('بیلانس (خارج + / داخل −)')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1195,7 +1195,7 @@ function AccountDialog({
                     <th>{tt('تفصیل')}</th>
                     <th>{tt('آمد')}</th>
                     <th>{tt('رفت')}</th>
-                    <th>{tt('بیلانس تا این تاریخ')}</th>
+                    <th>{tt('بیلانس تا این تاریخ (خارج + / داخل −)')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1341,8 +1341,16 @@ function SarafiDialog({
 }) {
   const { t, tt } = useI18n();
   const i18n = useI18n();
-  const r = useRemote<Row>(`/api/data/sarafi/${row.id}`);
+  const [refresh, setRefresh] = useState(0);
+  const r = useRemote<Row>(`/api/data/sarafi/${row.id}`, refresh);
   const [copied, setCopied] = useState('');
+  // A currency deal with this funder is written right here on its card: one currency handed over, the
+  // other taken, and the same standing balance below moves with it. The deal stays a document of its
+  // own (`kind='exchange'`), saved through the same form every section uses, so there is no second
+  // place a deal is typed and no sidebar entry for it.
+  // Which account's project the deal belongs to: a funder's card may be open in merged scope.
+  const [deal, setDeal] = useState<number | null>(null);
+  const calendar = session.company?.calendar ?? 'gregorian';
   const accounts: Row[] = r.data?.accounts ?? [];
   // The funder's own standing balance across every project: the sum the row carries in the list,
   // read here from the card's own accounts so the figure and the breakdown below cannot disagree.
@@ -1440,6 +1448,16 @@ function SarafiDialog({
                         <Link className="btn compact" to={`/m/receipts?account=${a.id}`} onClick={onClose}>
                           {t('nav.receipts')}
                         </Link>
+                        {canWrite(session.user!.role) && a.project_id ? (
+                          <button
+                            type="button"
+                            className="btn compact"
+                            onClick={() => setDeal(Number(a.project_id))}
+                            title={t('nav.exchange')}
+                          >
+                            {t('nav.exchange')}
+                          </button>
+                        ) : null}
                       </div>
                     </td>
                   </tr>
@@ -1451,6 +1469,20 @@ function SarafiDialog({
           <Empty title={t('records.sarafiNoAccount')} description={t('records.sarafiNoAccountHint')} />
         )}
         <Signatures names={[t('sign.issuer'), t('sign.approver')]} />
+        {deal && canWrite(session.user!.role) ? (
+          <RecordEditor
+            kind="exchange"
+            row={null}
+            project={deal}
+            calendar={calendar}
+            prefill={{ sarafi_id: row.id }}
+            onClose={() => setDeal(null)}
+            onSaved={() => {
+              setDeal(null);
+              setRefresh((n) => n + 1);
+            }}
+          />
+        ) : null}
         <div className="dialog-foot no-print">
           {copied && <span className="good">{copied}</span>}
           <button
@@ -2537,7 +2569,7 @@ export function AccountStatement({ project }: { project: Scope }) {
                   <th>{tt('واحد پولی')}</th>
                   <th>{tt('آمد (بدهکار)')}</th>
                   <th>{tt('رفت (بستانکار)')}</th>
-                  <th>{tt('بیلانس')}</th>
+                  <th>{tt('بیلانس (خارج + / داخل −)')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -2627,7 +2659,7 @@ export function AccountStatement({ project }: { project: Scope }) {
                     <th>{tt('واحد پولی')}</th>
                     <th>{tt('آمد')}</th>
                     <th>{tt('رفت')}</th>
-                    <th>{tt('بیلانس تا این تاریخ')}</th>
+                    <th>{tt('بیلانس تا این تاریخ (خارج + / داخل −)')}</th>
                   </tr>
                 </thead>
                 <tbody>
