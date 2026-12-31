@@ -4,7 +4,6 @@ import {
   Building2,
   CalendarDays,
   ChartNoAxesCombined,
-  ClipboardCheck,
   ClipboardList,
   HandCoins,
   NotebookPen,
@@ -52,13 +51,13 @@ interface QuickAction {
 }
 
 /**
- * The nine things the office does, in the order it does them.
+ * The eight things the office does, in the order it does them.
  *
  * The first four are the daily paper of a site — a receipt, a bill, the people, the machines — and
- * they carry a second door that opens the form straight away. The last five are how the month is
- * read and closed: the day book, the reports, the settlements, the revenue, the accounts. Each one
- * borrows its words from the section itself (`modules[kind].hint`), so a card can never describe a
- * page differently from the page it opens.
+ * they carry a second door that opens the form straight away. The rest are how the month is read
+ * and closed: the day book, the reports, the revenue, the accounts. Each one borrows its words from
+ * the section itself (`modules[kind].hint`), so a card can never describe a page differently from
+ * the page it opens. «اجراأت و جمع» is set aside for now, like «معاشات», so its card is gone too.
  */
 const quick: QuickAction[] = [
   {
@@ -120,15 +119,6 @@ const quick: QuickAction[] = [
     title: 'nav.reports',
     body: 'dashboard.doorFinance',
     tone: 'navy',
-  },
-  {
-    key: 'credits',
-    to: '/m/credits',
-    newTo: '/m/credits?new=1',
-    icon: ClipboardCheck,
-    title: 'nav.credits',
-    body: modules.credits.hint,
-    tone: 'violet',
   },
   {
     key: 'revenue',

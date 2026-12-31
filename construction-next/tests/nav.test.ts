@@ -66,14 +66,15 @@ test('a page no role may open is not in the rail, and a page in the rail is a re
   }
 });
 
-test('the project manager has the seven things he asked for, first, in his own order', () => {
+test('the project manager has the six things he asked for, first, in his own order', () => {
   const rail = railFor('project_manager');
   // No dashboard for him: the office asked that the manager's rail open at «ثبت» — the folder
-  // holding the sections he records in — and after it the six single pages. That is his own order;
+  // holding the sections he records in — and after it the five single pages. That is his own order;
   // the rest of his project follows them. `/` is a redirect to the first of those pages (`homeFor`).
+  // «اجراأت و جمع» was one of those lines and is set aside for now, like «معاشات».
   assert.deepEqual(
-    rail.slice(0, 7).map((g) => g.id),
-    ['register', 'receipts', 'expenses', 'cashbook', 'reports', 'credits', 'revenue'],
+    rail.slice(0, 6).map((g) => g.id),
+    ['register', 'receipts', 'expenses', 'cashbook', 'reports', 'revenue'],
   );
   assert.equal(
     rail.some((g) => g.id === 'home'),
@@ -93,17 +94,16 @@ test('the project manager has the seven things he asked for, first, in his own o
     rail[0]!.entries.map(([url]) => url),
     ['/m/accounts', '/m/employees', '/m/machinery', '/m/contracts', '/m/settlement'],
   );
-  // «اجراأت و جمع» is one of the seven lines below, so it is not in the folder as well: the office
-  // reported the same page twice in one rail, and a menu with two doors to one room is a menu that
-  // makes the reader choose at random.
+  // No page is offered twice in one rail: the office reported the same page twice once, and a menu
+  // with two doors to one room is a menu that makes the reader choose at random.
   const seen = rail.flatMap((g) => g.entries.map(([url]) => url));
   assert.equal(new Set(seen).size, seen.length, 'no page is offered twice in one rail');
   // A rail that opens quiet: only «ثبت» and the four areas below the seven are folders, and a
   // single page is never a folder of one. What is left is a menu that reads at a glance instead of
   // eighteen lines to scroll.
   assert.ok(
-    rail.slice(1, 7).every((g) => g.entries.length === 1),
-    'each of the six daily pages is a line of its own',
+    rail.slice(1, 6).every((g) => g.entries.length === 1),
+    'each of the five daily pages is a line of its own',
   );
   assert.equal(
     rail.filter((g) => g.entries.length > 1).length,
@@ -124,7 +124,6 @@ test('a project manager runs the whole project, and only the installation is not
     '/m/receipts',
     '/m/expenses',
     '/m/revenue',
-    '/m/credits',
     '/m/contracts',
     '/m/machinery',
     '/m/accounts',
@@ -136,8 +135,10 @@ test('a project manager runs the whole project, and only the installation is not
     '/cashbook',
   ])
     assert.ok(canOpen(url, 'project_manager'), `${url} is part of running the project`);
-  // The wage section is set aside for now — neither the manager nor any role is offered it.
+  // The wage section and «اجراأت و جمع» are set aside for now — neither the manager nor any role is
+  // offered them, and a bookmarked address answers «چنین صفحه‌ای نیست».
   assert.equal(canOpen('/m/payroll', 'project_manager'), false, 'the payslips are hidden');
+  assert.equal(canOpen('/m/credits', 'project_manager'), false, 'the credit book is hidden');
   // What is not his: the users of the installation, the log that rewinds it, and the head office's
   // own desks. «مشخصات شرکت» is the letterhead the office prints, «پروژه‌ها» is the list of the
   // office's sites, «صرافی» is the house the office deals through and «تبدیل ارز» and «لاگ‌بوک» are
@@ -173,7 +174,6 @@ test('«ناظر» reads the money and the lists, and gets no page that writes',
     '/m/receipts',
     '/m/expenses',
     '/m/revenue',
-    '/m/credits',
     '/m/contracts',
     '/m/machinery',
     // The accounts book is money: the chairman reads a party's balance, its movements and its

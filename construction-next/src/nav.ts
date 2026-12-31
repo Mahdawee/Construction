@@ -101,8 +101,10 @@ export const pages: Page[] = [
   page('/cashbook', 'everyone', 'work'),
   page('/m/receipts', 'books', 'money', 'receipts'),
   page('/m/expenses', 'books', 'money', 'expenses'),
-  // «اجراأت و جمع»: what a supplier or a party has done on credit, and the money paid against it.
-  page('/m/credits', 'books', 'money', 'credits'),
+  // «اجراأت و جمع» is set aside for now, like «معاشات»: the office asked to hide it until it comes
+  // back to it. The module, its table and its rows stay (the sample office and the statements still
+  // read them), but `/m/credits` is no longer a page — a bookmarked address answers «چنین صفحه‌ای
+  // نیست» instead of opening a section nobody is offered.
   page('/m/revenue', 'books', 'money', 'revenue'),
   page('/m/machinery', 'books', 'site', 'machinery'),
   page('/m/contracts', 'books', 'site', 'contracts'),
@@ -251,7 +253,6 @@ const icons: Record<string, LucideIcon> = {
   '/cashbook': BookOpen,
   '/m/receipts': Wallet,
   '/m/expenses': Receipt,
-  '/m/credits': ClipboardCheck,
   '/m/revenue': Coins,
   '/m/machinery': Truck,
   '/m/contracts': ClipboardCheck,
@@ -277,7 +278,6 @@ export const titles: Record<string, Key> = {
   '/cashbook': 'nav.cashbook',
   '/m/receipts': 'nav.receipts',
   '/m/expenses': 'nav.expenses',
-  '/m/credits': 'nav.credits',
   '/m/revenue': 'nav.revenue',
   '/m/machinery': 'nav.machinery',
   '/m/contracts': 'nav.contracts',
@@ -329,9 +329,9 @@ export const registerPages: NavItem[] = [
   ['/m/machinery', 'nav.machinery', 'nav.machinery', Truck],
   ['/m/contracts', 'nav.contracts', 'nav.contracts', ClipboardCheck],
   ['/m/settlement', 'nav.settlement', 'nav.settlement', Calculator],
-  // «اجراأت و جمع» is *not* here: it is one of the seven daily lines below, and a page that appears
-  // twice in one rail makes the reader wonder which door is the real one. «ثبت» holds the sections a
-  // document is *filed* in; a page that also owns a line of its own keeps that line.
+  // «اجراأت و جمع» is set aside for now (see `pages`), so the folder holds the five sections that
+  // have a page today. «ثبت» holds the sections a document is *filed* in; a page that also owns a
+  // line of its own keeps that line.
 ];
 
 const _entry = (url: string, key: string, Icon: LucideIcon): NavItem => [
@@ -386,12 +386,6 @@ function managerRail(): NavGroup[] {
       label: 'nav.reports',
       icon: ChartNoAxesCombined,
       entries: [_entry('/reports', 'reports', ChartNoAxesCombined)],
-    },
-    {
-      id: 'credits',
-      label: 'nav.credits',
-      icon: ClipboardCheck,
-      entries: [_entry('/m/credits', 'credits', ClipboardCheck)],
     },
     { id: 'revenue', label: 'nav.revenue', icon: Coins, entries: [_entry('/m/revenue', 'revenue', Coins)] },
   ];
