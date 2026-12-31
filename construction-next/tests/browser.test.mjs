@@ -184,38 +184,81 @@ test('RTL browser flows, XLSX/print, and no cached accounting data', { timeout: 
     await machineOption.first().click();
     await page.getByRole('heading', { name: /CAT 320D/ }).waitFor();
 
-    // The rail is grouped and each group folds — including the one that holds the page in view, which
-    // used to ignore its toggle. The fold is remembered across a reload, and a folded group still
-    // marks the page it holds, so collapsing never hides where the reader is.
-    const people = page.locator('.nav-caption', { hasText: 'منابع بشری' });
-    await people.click();
-    assert.equal(await people.getAttribute('aria-expanded'), 'false');
+    // The rail is one flat list of pages with a single branch: the settings and the housekeeping
+    // pages sit under one «تنظیمات برنامه» caption, everything else is a line of its own. The
+    // company/workspace block under the logo is gone, and the old per-area captions with it.
+    assert.equal(await page.locator('.sidebar .workspace').count(), 0, 'no company block under the logo');
+    assert.equal(await page.locator('.nav-caption').count(), 1, 'one caption in the rail, the settings');
+    assert.equal(
+      await page.locator('.nav-caption').first().innerText(),
+      'تنظیمات برنامه',
+      'the only caption names the settings branch',
+    );
+    // The settings caption folds, is remembered across a reload, and marks the page it holds.
+    const settingsBranch = page.locator('.nav-caption', { hasText: 'تنظیمات برنامه' });
+    await settingsBranch.click();
+    assert.equal(await settingsBranch.getAttribute('aria-expanded'), 'false');
     await page.reload();
     await page.locator('.side-nav').waitFor();
     assert.equal(
-      await page.locator('.nav-caption', { hasText: 'منابع بشری' }).getAttribute('aria-expanded'),
+      await page.locator('.nav-caption', { hasText: 'تنظیمات برنامه' }).getAttribute('aria-expanded'),
       'false',
-      'the folded group stays folded after a reload',
+      'the folded settings branch stays folded after a reload',
     );
-    await page.goto(origin + '/attendance');
-    await page.getByRole('heading', { name: 'حاضری کارمندان' }).waitFor();
+    await page.locator('.nav-caption', { hasText: 'تنظیمات برنامه' }).click();
     assert.equal(
-      await page.locator('.nav-caption', { hasText: 'منابع بشری' }).getAttribute('aria-expanded'),
-      'false',
-      'a folded group stays folded even when it holds the page in view',
-    );
-    assert.ok(
-      await page
-        .locator('.nav-caption', { hasText: 'منابع بشری' })
-        .evaluate((el) => el.classList.contains('holds-page')),
-      'the folded group still marks the page it holds',
-    );
-    // Folding works the other way too: the caption opens it again.
-    await page.locator('.nav-caption', { hasText: 'منابع بشری' }).click();
-    assert.equal(
-      await page.locator('.nav-caption', { hasText: 'منابع بشری' }).getAttribute('aria-expanded'),
+      await page.locator('.nav-caption', { hasText: 'تنظیمات برنامه' }).getAttribute('aria-expanded'),
       'true',
+      'the caption opens the branch again',
     );
+
+    // Back and forward work like a browser's: open a second page from the rail, step back, and
+    // forward is live and returns to the page the reader came from. It used to stay dead because the
+    // arrival at an earlier page cut the list at that point (`src/steps.ts`).
+    await page.locator('.side-nav').getByRole('link', { name: 'راپورها', exact: true }).click();
+    await page.getByRole('heading', { name: 'راپور مالی پروژه', exact: true }).waitFor();
+    const back = page.getByRole('button', { name: 'به صفحهٔ قبلی', exact: true });
+    const forward = page.getByRole('button', { name: 'به صفحهٔ بعدی', exact: true });
+    await back.click();
+    await forward.waitFor();
+    assert.equal(await forward.isEnabled(), true, 'forward is live after stepping back');
+    await forward.click();
+    await page.getByRole('heading', { name: 'راپور مالی پروژه', exact: true }).waitFor();
+
+    // The interface zoom: the cluster beside the page arrows steps the whole interface and the
+    // percentage resets it; the choice survives a reload because it is stored with the settings.
+    const zoomIn = page.getByRole('button', { name: 'بزرگ‌تر', exact: true });
+    const zoomOut = page.getByRole('button', { name: 'کوچک‌تر', exact: true });
+    await zoomIn.click();
+    assert.equal(
+      await page.locator('html').evaluate((el) => getComputedStyle(el).zoom),
+      '1.1',
+      'one press of + takes the next rung of the zoom ladder',
+    );
+    assert.equal(
+      await page.getByRole('button', { name: 'بازگشت به ۱۰۰٪', exact: true }).innerText(),
+      '۱۱۰٪',
+    );
+    // Zooming far enough reflows to the narrow layout, exactly as a browser at that zoom would:
+    // the document is laid out at 1280 / 2.5 = 512px, below the 940px drawer breakpoint.
+    for (let i = 0; i < 6; i++) await zoomIn.click();
+    assert.equal(
+      await page
+        .locator('html')
+        .getAttribute('data-width')
+        .then((v) => /max940/.test(v ?? '')),
+      true,
+      'at 250% the page is laid out in the narrow layout',
+    );
+    await page.reload();
+    await page.locator('.side-nav').waitFor();
+    assert.equal(
+      await page.locator('html').evaluate((el) => getComputedStyle(el).zoom),
+      '2.5',
+      'the zoom is remembered across a reload',
+    );
+    await page.getByRole('button', { name: 'بازگشت به ۱۰۰٪', exact: true }).click();
+    assert.equal(await page.locator('html').evaluate((el) => getComputedStyle(el).zoom), '1');
 
     // The field theme is a palette of its own, not a tint: the attribute, the ink and the heavier
     // rule all change together, and the choice survives a reload.

@@ -1,3 +1,5 @@
+import { cleanZoom, ZOOM_DEFAULT } from '../zoom';
+
 export type Lang = 'fa' | 'ps' | 'en';
 export type Dir = 'rtl' | 'ltr';
 export type Theme = 'light' | 'dark' | 'system' | 'daylight';
@@ -17,8 +19,11 @@ export interface Preferences {
   density: 'comfortable' | 'compact';
   startPage: 'remember' | 'dashboard';
   licenseBanner: boolean;
-  /** Whether the rail is drawn as a compact list of areas or with every page listed. */
-  navHints: boolean;
+  /**
+   * The interface zoom, as a factor: `1` is ۱۰۰٪. Applied to the whole document (`src/zoom.ts`),
+   * kept with the other settings so the next window opens at the size the reader left.
+   */
+  zoom: number;
 }
 
 export const LANGS: { id: Lang; label: string; native: string; dir: Dir; bcp: string }[] = [
@@ -71,7 +76,7 @@ export const DEFAULTS: Preferences = {
   density: 'comfortable',
   startPage: 'remember',
   licenseBanner: true,
-  navHints: true,
+  zoom: 1,
 };
 
 const STORAGE = 'bonyaad_prefs_v1';
@@ -79,10 +84,19 @@ const STORAGE = 'bonyaad_prefs_v1';
 export function readPreferences(): Preferences {
   try {
     const raw = JSON.parse(localStorage.getItem(STORAGE) ?? '{}');
-    return { ...DEFAULTS, ...(raw && typeof raw === 'object' ? raw : {}) };
+    return cleanPreferences({ ...DEFAULTS, ...(raw && typeof raw === 'object' ? raw : {}) });
   } catch {
     return { ...DEFAULTS };
   }
+}
+
+/**
+ * A stored copy made safe to apply: the zoom is clamped to the ladder and rounded, and a copy saved
+ * before the setting existed (or by something else) reads as ۱۰۰٪. The old `navHints` key, which a
+ * saved copy from before this round still carries, simply falls off — it is no longer a setting.
+ */
+export function cleanPreferences(p: Preferences): Preferences {
+  return { ...p, zoom: cleanZoom((p as Preferences & { zoom?: unknown }).zoom ?? ZOOM_DEFAULT) };
 }
 
 export function writePreferences(p: Preferences) {

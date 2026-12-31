@@ -4,13 +4,14 @@ import {
   ArrowLeft,
   ArrowRight,
   Bell,
-  Building2,
   ChevronDown,
   CircleHelp,
   Gauge,
   LogOut,
   MapPin,
   Menu,
+  Minus,
+  Plus,
   RotateCw,
   Settings,
   ShieldCheck,
@@ -21,10 +22,19 @@ import { roles } from '../shared/catalog';
 import { api, message, query, scopeValue, useRemote, type Scope, type Session } from './api';
 import { Brand, ErrorBox, FormField, initials, OnwardArrow, PasswordField, Select } from './ui';
 import { useI18n } from './i18n';
-import { adminExtra, railFor, sectionOf, subPageUrls, titles } from './nav';
+import { canOpen, icons, pages, railFor, sectionOf, titles } from './nav';
 import { useLicenseStatus } from './activation';
 import { usePrefs } from './prefs';
 import { LicenseBanner } from './license-banner';
+import {
+  arrive,
+  canGoBack as stepsCanGoBack,
+  canGoForward as stepsCanGoForward,
+  readSteps,
+  type NavSteps,
+} from './steps';
+import { stepZoom, WHEEL_PER_STEP, ZOOM_DEFAULT, ZOOM_STEPS, zoomPercent } from './zoom';
+import type { Key } from './i18n/messages';
 
 // The rail is *derived*, not written twice: `src/nav.ts` holds every page, who may open it and where
 // it sits, and both this file and the router read that one list. A page a role may not open is never
@@ -32,40 +42,17 @@ import { LicenseBanner } from './license-banner';
 // housekeeping pages from a project manager while `/m/company` still opened a card that said
 // «دسترسی ندارید», and the supervisor of the site was shown money pages nobody had opened for him.
 const groups = railFor;
-/**
- * The folders a first visit starts with shut.
- *
- * The rail is a working menu, not a site map: what a reader opens every hour is a line, what they
- * open every week is a folder. The manager's first six and the six lines of the general rail are
- * lines; «ثبت» and the four areas under the manager's seven are folders, and so are the general
- * rail's own areas. They start folded so the rail opens at a glance, and `railFor` has already
- * dropped the folders that would be empty, so nothing opens onto nothing. The folder holding the
- * page in view opens by itself (see the arrival effect), so a reload never hides where you are.
- */
-const FOLDED_AT_START = ['work', 'money', 'site', 'people', 'admin', 'reach', 'register'];
 
-/**
- * The steps a visit has taken inside the workspace, so the top bar can offer **back**, **forward**
- * and **reload** the way a browser does.
- *
- * React Router gives every history entry its own `key` and hands the same key back when the arrow is
- * pressed, so a small list of keys says exactly where the reader stands: how many pages lie behind
- * them (the back arrow is live) and whether they stepped back over a page they can return to (the
- * forward arrow is live). Only one tab's list is kept, in `sessionStorage`, because a new tab starts
- * with its own history; a window that refuses storage simply has a list for this visit.
- */
 const NAV_STEPS = 'bonyaad_nav_steps';
-const MAX_STEPS = 80;
-function readSteps(): { keys: string[]; at: number } {
+function storedSteps(): NavSteps {
   try {
-    const raw = JSON.parse(sessionStorage.getItem(NAV_STEPS) || 'null');
-    if (raw && Array.isArray(raw.keys) && typeof raw.at === 'number') return raw;
+    return readSteps(JSON.parse(sessionStorage.getItem(NAV_STEPS) || 'null'));
   } catch {
     /* A private window may refuse storage; the list then lives for this visit only. */
+    return readSteps(null);
   }
-  return { keys: [], at: -1 };
 }
-function writeSteps(steps: { keys: string[]; at: number }) {
+function saveSteps(steps: NavSteps) {
   try {
     sessionStorage.setItem(NAV_STEPS, JSON.stringify(steps));
   } catch {
@@ -90,94 +77,65 @@ export function Shell({
     [narrow, setNarrow] = useState(() => localStorage.getItem('bonyaad_nav') === 'small'),
     [menu, setMenu] = useState(''),
     [err, setErr] = useState('');
-  // A rail group is a folder: it remembers being closed, except that the group holding the page in
-  // front of the reader is always open, so collapsing never hides where they are.
-  const [folded, setFolded] = useState<Record<string, boolean>>(() => {
-    // A first visit opens the rail quiet: the seven things a site manager does every day are lines of
-    // their own and are always open, so the folders under them (and the five areas of the general
-    // rail) start shut and unfold when asked. That is the difference between a menu that is eighteen
-    // lines to scroll and one that is read at a glance. A stored choice always wins, and the effect
-    // below opens the folder holding the page in view.
-    const first = Object.fromEntries(FOLDED_AT_START.map((id) => [id, true]));
+  // The rail is one flat list of pages with a single sub-caption for the settings — there is no
+  // folder to fold except that caption. Only the settings caption remembers being closed; the main
+  // list is always open, so the rail reads at a glance without a click.
+  const [folded, setFolded] = useState<boolean>(() => {
     try {
-      const saved = JSON.parse(localStorage.getItem('bonyaad_nav_folded') ?? '{}');
-      return saved && typeof saved === 'object' ? { ...first, ...saved } : first;
+      return localStorage.getItem('bonyaad_nav_folded') === 'closed';
     } catch {
-      return first;
+      return false;
     }
   });
-  // A reader arriving for the first time (no stored fold) still has to see the folder they are
-  // standing in: the page is in the rail, but behind a shut caption. It is opened once, on mount,
-  // and only when there was nothing stored to respect.
-  const storedFold = useRef<boolean>(false);
-  useEffect(() => {
-    try {
-      storedFold.current = localStorage.getItem('bonyaad_nav_folded') != null;
-    } catch {
-      storedFold.current = false;
-    }
-  }, []);
-  const toggleGroup = (id: string) =>
+  const toggleFold = () =>
     setFolded((old) => {
-      const next = { ...old, [id]: !old[id] };
+      const next = !old;
       try {
-        localStorage.setItem('bonyaad_nav_folded', JSON.stringify(next));
+        localStorage.setItem('bonyaad_nav_folded', next ? 'closed' : 'open');
       } catch {
         /* A private window may refuse storage; folding still works for this visit. */
       }
       return next;
     });
-  const prefs = usePrefs().prefs;
+  const { prefs, update } = usePrefs();
   const { pathname, search, key: locationKey } = useLocation(),
     nav = useNavigate(),
     menus = useRef<HTMLDivElement>(null);
-  const [steps, setSteps] = useState(readSteps);
+  const [steps, setSteps] = useState(storedSteps);
   useEffect(() => {
     setSteps((prev) => {
-      const at = prev.keys.indexOf(locationKey);
-      // A key already in the list is a step back or forward to a page already seen: the list is cut
-      // at that point, and the pages the reader stepped over stay reachable by the forward arrow.
-      if (at >= 0) {
-        if (at === prev.keys.length - 1) return prev;
-        const next = { keys: prev.keys.slice(0, at + 1), at };
-        writeSteps(next);
-        return next;
-      }
-      // A new page: whatever lay ahead of the reader is gone, exactly as a browser forgets it.
-      const keys = [...prev.keys.slice(0, prev.at + 1), locationKey];
-      const over = Math.max(0, keys.length - MAX_STEPS);
-      const next = { keys: keys.slice(over), at: keys.length - 1 - over };
-      writeSteps(next);
+      const { next, changed } = arrive(prev, locationKey, pathname);
+      if (changed) saveSteps(next);
       return next;
     });
-  }, [locationKey]);
-  const canGoBack = steps.at > 0;
-  const canGoForward = steps.at >= 0 && steps.at < steps.keys.length - 1;
+  }, [locationKey, pathname]);
+  const canGoBack = stepsCanGoBack(steps);
+  const canGoForward = stepsCanGoForward(steps);
+  // The zoom: a ladder step from either button, one rung per wheel notch, and the percentage itself
+  // returns to ۱۰۰٪. Ctrl+wheel is listened for on the window, not a box, so it works anywhere the
+  // reader happens to be pointing — including over the rail and over a dialog.
+  const zoom = prefs.zoom;
+  const zoomBy = (direction: 1 | -1) => update({ zoom: stepZoom(prefs.zoom, direction) });
+  useEffect(() => {
+    let acc = 0;
+    const wheel = (e: WheelEvent) => {
+      if (!e.ctrlKey || e.deltaY === 0) return;
+      // `preventDefault` is only honoured on a listener registered with `passive: false`; without it
+      // the browser's own page zoom runs on top of this one.
+      e.preventDefault();
+      acc += e.deltaY;
+      if (Math.abs(acc) < WHEEL_PER_STEP) return;
+      // A wheel notch is one rung. Sign: down (positive) is farther/smaller, like every browser.
+      zoomBy(acc < 0 ? 1 : -1);
+      acc = 0;
+    };
+    window.addEventListener('wheel', wheel, { passive: false });
+    return () => window.removeEventListener('wheel', wheel);
+  });
   // The section a page belongs to, and — when the page is more than its address — the address of
   // that section. A statement (`/m/accounts/4`) is read inside the accounts book: it lights that line
   // and wears its name, instead of landing on «فضای کاری» with nothing highlighted.
   const section = sectionOf(pathname);
-  // Moving to a page from somewhere else opens the group that holds it, so a link never lands on a
-  // page whose section is shut. The first render is skipped: a reload must not undo a fold the
-  // reader made, and a folded group still marks its caption when the page inside it is the one in
-  // view (see `holdsPage` below), so nothing is ever hidden without a sign.
-  const arrived = useRef(pathname);
-  useEffect(() => {
-    if (arrived.current === pathname && storedFold.current) return;
-    arrived.current = pathname;
-    const group = rail.find((g) => g.entries.some(([u]) => u === section));
-    if (!group) return;
-    setFolded((old) => {
-      if (old[group.id] !== true) return old;
-      const next = { ...old, [group.id]: false };
-      try {
-        localStorage.setItem('bonyaad_nav_folded', JSON.stringify(next));
-      } catch {
-        /* A private window may refuse storage; opening still works for this visit. */
-      }
-      return next;
-    });
-  }, [pathname]);
   useEffect(() => {
     setOpen(false);
     setMenu('');
@@ -227,14 +185,28 @@ export function Shell({
   );
   const pendingCount = waiting.data?.pending ?? 0;
   const user = session.user!,
-    // The housekeeping pages — company, sarafi, categories, projects, users, activity log — are the
-    // administrator's: they are the only role the server lets read them.
-    isAdmin = user.role === 'super_admin',
     rail = groups(user.role),
     // `all` (or no project at all) is the merged view: the reader is looking at the whole company,
     // and the picker says so instead of naming a site whose figures are not the ones on screen.
     merged = project === 'all' || project === null;
-  const active = rail.flatMap((g) => g.entries).find((x) => x[0] === section);
+  // The rail is one flat list with one branch under it: every page of the «admin» group — the
+  // settings, the profile, the licence, the company card, the projects, the categories, the currency
+  // houses, the users and the activity log — sits under the single «تنظیمات برنامه» caption, and
+  // everything else sits above it with no caption at all. The admin pages are read from `pages`
+  // (one list, `canOpen` filtered for the role) rather than assembled from two rails, so the branch
+  // says exactly what the router will open and never repeats a page.
+  const adminOrder = ['/settings', '/profile', '/license'];
+  const adminEntries = pages
+    .filter((p) => p.group === 'admin' && !p.url.includes('/:') && canOpen(p.url, user.role))
+    .sort((a, b) => (adminOrder.indexOf(a.url) + 1 || 99) - (adminOrder.indexOf(b.url) + 1 || 99))
+    .map(
+      (p) =>
+        [p.url, p.url, titles[p.url]!, icons[p.url] ?? Settings] as [string, string, Key, typeof Settings],
+    );
+  const railEntries = rail.flatMap((g) => g.entries);
+  const mainEntries = railEntries.filter(([url]) => !adminEntries.some(([x]) => x === url));
+  const holdsAdmin = adminEntries.some(([url]) => url === section);
+  const active = railEntries.find((x) => x[0] === section);
   const page = t(active ? active[2] : (titles[section] ?? 'nav.workspace'));
   // One tab, one name: «رسیدات پول — بنیاد» rather than a tab that keeps saying whatever the page
   // was called when the window opened. It follows the office's own name as well, so a renamed
@@ -286,119 +258,57 @@ export function Shell({
             <X size={19} />
           </button>
         </div>
-        <div className="workspace">
-          <div className="org-icon">
-            {session.company?.logo ? (
-              <img src={`/api/file/company/1?v=${session.company.version}`} alt="" />
-            ) : (
-              <Building2 size={18} />
-            )}
-          </div>
-          <div>
-            <b>{session.company?.name ?? t('nav.company')}</b>
-            <small>{t('nav.workspace')}</small>
-          </div>
-        </div>
-        <nav className={`side-nav ${prefs.navHints ? '' : 'terse'}`} aria-label={t('nav.workspace')}>
-          {rail.map((g) => {
-            // The housekeeping pages are drawn under the Settings group's own heading, and only a
-            // page this role may open ever reaches here — `railFor` has already filtered.
-            const entries = g.entries;
-            // One line per page: the administrator's five housekeeping pages are drawn after the
-            // area's own lines, and a page the area already lists is not listed again. The count on
-            // the caption said eleven for a folder of nine, which is how the duplication showed.
-            const extra =
-              g.id === 'admin' && isAdmin
-                ? adminExtra.filter(([u]) => !entries.some(([x]) => x === u))
-                : [];
-            // A folder holding one page is that page: the manager's «رسیدات» is a line, not a
-            // caption that opens onto a single line. The GroupIcon is the entry's own icon, so the
-            // rail still says what kind of page it is.
-            if (entries.length === 1 && extra.length === 0) {
-              const [url, , labelKey, Icon] = entries[0]!;
-              return (
-                <NavLink
-                  key={g.id}
-                  end={url === '/'}
-                  to={url}
-                  title={t(labelKey)}
-                  onClick={() => setOpen(false)}
-                  className={({ isActive }) => (isActive ? 'nav-link top selected' : 'nav-link top')}
-                >
-                  <Icon size={17} />
-                  <span>{t(labelKey)}</span>
-                </NavLink>
-              );
-            }
-            // The group that contains the page in view is never folded away, whichever kind of
-            // entry it is: the page must keep a visible mark in the rail.
-            // The group holding the page in view, kept as a mark so a folded group still says where
-            // the reader is. It no longer pins the group open: folding used to be ignored for
-            // exactly that group, so the one section you wanted out of the way could not be shut.
-            const holdsPage =
-              entries.some(([u]) => u === section) ||
-              (g.id === 'admin' && extra.some(([u]) => u === section));
-            const isFolded = folded[g.id] === true;
-            const GroupIcon = g.icon;
-            const count = entries.length + extra.length;
-            return (
-              <div className={`nav-group ${isFolded ? 'folded' : ''}`} key={g.id}>
-                <button
-                  type="button"
-                  className={'nav-caption' + (holdsPage ? ' holds-page' : '')}
-                  aria-expanded={!isFolded}
-                  aria-controls={`nav-${g.id}`}
-                  title={t(g.label)}
-                  onClick={() => toggleGroup(g.id)}
-                >
-                  <GroupIcon size={15} />
-                  <span>{t(g.label)}</span>
-                  {prefs.navHints && <small>{t('nav.count').replace('{n}', String(count))}</small>}
-                  <ChevronDown className="nav-caret" size={15} />
-                </button>
-                <div className="nav-items" id={`nav-${g.id}`} hidden={isFolded}>
-                  {entries.map(([url, , labelKey, Icon]) => (
-                    <NavLink
-                      key={url}
-                      // A statement under `/m/accounts` keeps that line marked as the section it
-                      // is read in; exact matching would leave the rail with nothing highlighted.
-                      end={url === '/'}
-                      to={url}
-                      title={t(labelKey)}
-                      // The drawer is the page list on a phone. Tapping the page already open changes
-                      // nothing in the address, so nothing else closed it and the reader was left
-                      // staring at the menu they had finished with.
-                      onClick={() => setOpen(false)}
-                      className={({ isActive }) =>
-                        isActive
-                          ? 'nav-link selected'
-                          : url === '/settings' && subPageUrls.includes(pathname)
-                            ? // The settings page is not open, one of its pages is: it reads as the
-                              // area you are inside rather than as a second current page.
-                              'nav-link holds'
-                            : 'nav-link'
-                      }
-                    >
-                      <Icon size={17} />
-                      <span>{t(labelKey)}</span>
-                    </NavLink>
-                  ))}
-                  {extra.map(([url, , labelKey, Icon]) => (
-                    <NavLink
-                      key={url}
-                      to={url}
-                      title={t(labelKey)}
-                      onClick={() => setOpen(false)}
-                      className={({ isActive }) => (isActive ? 'nav-link sub selected' : 'nav-link sub')}
-                    >
-                      <Icon size={16} />
-                      <span>{t(labelKey)}</span>
-                    </NavLink>
-                  ))}
-                </div>
+        <nav className="side-nav" aria-label={t('nav.workspace')}>
+          {/* One flat list: every page the role may open is a line of its own, in the map's own order.
+              The old rail hid the day's pages behind five folder captions, so a reader had to open a
+              caption before the menu would say what was in it. Only the settings keep a caption — the
+              housekeeping pages are not daily work, and one quiet branch keeps them out of the way
+              without hiding the pages themselves. */}
+          {mainEntries.map(([url, , labelKey, Icon]) => (
+            <NavLink
+              key={url}
+              // A statement under `/m/accounts` keeps that line marked as the section it is read in;
+              // exact matching would leave the rail with nothing highlighted.
+              end={url === '/'}
+              to={url}
+              title={t(labelKey)}
+              onClick={() => setOpen(false)}
+              className={({ isActive }) => (isActive ? 'nav-link top selected' : 'nav-link top')}
+            >
+              <Icon size={17} />
+              <span>{t(labelKey)}</span>
+            </NavLink>
+          ))}
+          {adminEntries.length > 0 && (
+            <div className={`nav-group ${folded ? 'folded' : ''}`}>
+              <button
+                type="button"
+                className={'nav-caption' + (holdsAdmin ? ' holds-page' : '')}
+                aria-expanded={!folded}
+                aria-controls="nav-app-settings"
+                title={t('nav.appSettings')}
+                onClick={toggleFold}
+              >
+                <Settings size={15} />
+                <span>{t('nav.appSettings')}</span>
+                <ChevronDown className="nav-caret" size={15} />
+              </button>
+              <div className="nav-items" id="nav-app-settings" hidden={folded}>
+                {adminEntries.map(([url, , labelKey, Icon]) => (
+                  <NavLink
+                    key={url}
+                    to={url}
+                    title={t(labelKey)}
+                    onClick={() => setOpen(false)}
+                    className={({ isActive }) => (isActive ? 'nav-link top selected' : 'nav-link top')}
+                  >
+                    <Icon size={17} />
+                    <span>{t(labelKey)}</span>
+                  </NavLink>
+                ))}
               </div>
-            );
-          })}
+            </div>
+          )}
         </nav>
         <div className="sidebar-foot">
           <div className="side-foot-icon">
@@ -471,6 +381,40 @@ export function Shell({
                 onClick={() => window.location.reload()}
               >
                 <RotateCw size={16} />
+              </button>
+            </div>
+            {/* The interface zoom: the same pair of buttons a browser keeps for zoom, with the
+                current size between them. The percentage is the reset — one press returns to ۱۰۰٪,
+                the way Ctrl+0 does in a browser. */}
+            <div className="nav-steps zoom-steps" role="group" aria-label={t('top.zoom')}>
+              <button
+                type="button"
+                className="nav-step"
+                aria-label={t('top.zoomOut')}
+                title={`${t('top.zoomOut')} (Ctrl+-)`}
+                disabled={zoom <= ZOOM_STEPS[0]}
+                onClick={() => zoomBy(-1)}
+              >
+                <Minus size={17} />
+              </button>
+              <button
+                type="button"
+                className="zoom-reset"
+                aria-label={t('top.zoomReset')}
+                title={t('top.zoomReset')}
+                onClick={() => update({ zoom: ZOOM_DEFAULT })}
+              >
+                {t('top.zoomPercent').replace('{n}', i18n.n(zoomPercent(zoom)))}
+              </button>
+              <button
+                type="button"
+                className="nav-step"
+                aria-label={t('top.zoomIn')}
+                title={`${t('top.zoomIn')} (Ctrl++)`}
+                disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]}
+                onClick={() => zoomBy(1)}
+              >
+                <Plus size={17} />
               </button>
             </div>
           </div>

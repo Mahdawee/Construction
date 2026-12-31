@@ -44,11 +44,16 @@ test('a dropdown is never the reason the page scrolls sideways', () => {
   // Measured and pinned by the component, so no ancestor's overflow can clip it…
   assert.match(body, /position:\s*fixed/);
   assert.match(body, /inset:\s*auto/);
-  // …and never wider than the window.
-  assert.match(body, /max-inline-size:\s*calc\(100vw - 16px\)/);
+  // …and never wider than the window. `--vw` is the window divided by the interface zoom: a raw
+  // `100vw` is the window before zoom, so at 150% a list capped by it was half as wide again as the
+  // window it was meant to fit in (`src/zoom.ts`).
+  assert.match(body, /max-inline-size:\s*calc\(var\(--vw\) - 16px\)/);
   // The component must clamp its own geometry too: `start`/`end` alignment alone can put the list
   // past the edge on a narrow screen.
   assert.match(ui, /Math\.min\(Math\.max\(margin, preferred\), viewportWidth - width - margin\)/);
+  // And the measured rect is in screen pixels, so it is divided by the zoom before it is used as a
+  // fixed position's layout offset.
+  assert.match(ui, /layoutPx\(box\.left\)/);
   // And it must flip above the button when the room below is short.
   assert.match(ui, /const flip = wanted > roomBelow && roomAbove > roomBelow/);
 });

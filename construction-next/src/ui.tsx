@@ -30,6 +30,7 @@ import { officeMonth } from '../shared/months';
 import { formatFixed, formatWhole, pageSizes, wholeUnits } from '../shared/values';
 import { DatePicker } from './datepicker';
 import { useI18n } from './i18n';
+import { layoutPx } from './zoom';
 import { fieldFor, type Module } from '../shared/catalog';
 import { api, message, query, useDebounce, useRemote, type Row } from './api';
 
@@ -1295,25 +1296,34 @@ export function Select({
     const place = () => {
       const box = button.current?.getBoundingClientRect();
       if (!box) return;
+      // `getBoundingClientRect()` is in *screen* pixels — scaled by the interface zoom — while a
+      // `position: fixed` offset and `window.innerWidth/innerHeight` are in *layout* pixels. Divide the
+      // measured box by the zoom (see `src/zoom.ts`) or a list at 150% lands 50% too far from its
+      // button. The list's own width and height are layout pixels already (offset*), so are not scaled.
       const margin = 8;
       const gap = 5;
       const viewportWidth = window.innerWidth;
       const viewportHeight = window.innerHeight;
+      const left = layoutPx(box.left);
+      const top = layoutPx(box.top);
+      const right = layoutPx(box.right);
+      const bottom = layoutPx(box.bottom);
+      const boxWidth = layoutPx(box.width);
       // A short list (three page sizes) keeps its natural height; a long one is capped, which is what
       // makes the flip decision below meaningful.
       const wanted = listRef.current?.offsetHeight ?? 0;
-      const width = Math.min(Math.max(box.width, 168), Math.min(320, viewportWidth - margin * 2));
-      const roomBelow = viewportHeight - box.bottom - gap - margin;
-      const roomAbove = box.top - gap - margin;
+      const width = Math.min(Math.max(boxWidth, 168), Math.min(320, viewportWidth - margin * 2));
+      const roomBelow = viewportHeight - bottom - gap - margin;
+      const roomAbove = top - gap - margin;
       const flip = wanted > roomBelow && roomAbove > roomBelow;
       const maxHeight = Math.max(120, Math.min(264, flip ? roomAbove : roomBelow));
       const height = Math.min(wanted || 264, maxHeight);
       // `align="end"` lines the list up with the button's end edge; either way the result is pulled
       // back inside the window so no part of it can lie off-screen.
-      const preferred = align === 'end' ? box.right - width : box.left;
-      const left = Math.min(Math.max(margin, preferred), viewportWidth - width - margin);
-      const top = flip ? box.top - gap - height : box.bottom + gap;
-      setPlacement({ top: Math.max(margin, top), left, width, maxHeight });
+      const preferred = align === 'end' ? right - width : left;
+      const x = Math.min(Math.max(margin, preferred), viewportWidth - width - margin);
+      const y = flip ? top - gap - height : bottom + gap;
+      setPlacement({ top: Math.max(margin, y), left: x, width, maxHeight });
     };
     place();
     // Scrolling raises one event per frame and each one re-measures the button; the work is folded

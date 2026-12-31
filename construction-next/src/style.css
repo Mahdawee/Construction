@@ -4,6 +4,12 @@
   font-family: 'Vazirmatn Variable', 'Inter Variable', Tahoma, Arial, sans-serif;
   font-size: calc(14px * var(--font-scale, 1));
   --font-scale: 1;
+  /* The interface zoom (`src/zoom.ts`) and the two corrected viewport units. `zoom` on the root does
+     not change the viewport a `vw`/`dvh` length is measured against, so `--vw`/`--vh` are the window
+     divided by the zoom, and every rule below uses them wherever it means "the edge of the window". */
+  --zoom: 1;
+  --vw: calc(100vw / var(--zoom, 1));
+  --vh: calc(100dvh / var(--zoom, 1));
   --ink: #152535;
   --muted: #5b6c7c;
   --line: #e3e9ef;
@@ -571,11 +577,23 @@ input[type='search']::-webkit-search-cancel-button {
   text-decoration: underline;
 }
 
+/* The zoom itself: the whole document is scaled, exactly as a browser's own zoom scales it. Percentage
+   widths follow it; the viewport units and the width breakpoints do not, which `--vw`/`--vh` above and
+   `src/width.ts` correct. Printing ignores the screen's zoom, as a browser's print does. */
+html {
+  zoom: var(--zoom, 1);
+}
+@media print {
+  html {
+    zoom: 1;
+  }
+}
+
 /* Workspace chrome, with a separately scrollable navigation pane. */
 .shell {
   display: grid;
   grid-template-columns: var(--sidebar) minmax(0, 1fr);
-  min-height: 100vh;
+  min-height: var(--vh);
 }
 .shell.min-nav {
   --sidebar: 76px;
@@ -585,7 +603,7 @@ input[type='search']::-webkit-search-cancel-button {
   inset-block-start: 0;
   display: flex;
   flex-direction: column;
-  height: 100dvh;
+  height: var(--vh);
   min-height: 0;
   background: linear-gradient(155deg, var(--nav), var(--nav-dark));
   color: #e5edf3;
@@ -654,32 +672,18 @@ input[type='search']::-webkit-search-cancel-button {
 /* The collapsed rail passes `tiny`, and until now nothing answered: the mark stayed 43px inside a
    76px rail. On a narrow desk the rail is the only thing on screen, so the name goes too and the
    mark is centred; on a phone the drawer is full width and keeps the name. */
-@media (min-width: 941px) {
-  .brand.tiny {
-    gap: 0;
-    justify-content: center;
-  }
-  .brand.tiny > div {
-    display: none;
-  }
-  .brand.tiny img {
-    inline-size: 28px;
-    block-size: 28px;
-    border-radius: 8px;
-  }
+html[data-width~='min941'] .brand.tiny {
+  gap: 0;
+  justify-content: center;
 }
-.workspace {
-  display: flex;
-  gap: 9px;
-  align-items: center;
-  margin: 4px 13px 12px;
-  padding: 10px;
-  border: 1px solid #ffffff16;
-  border-radius: 10px;
-  background: #ffffff08;
-  min-width: 0;
+html[data-width~='min941'] .brand.tiny > div {
+  display: none;
 }
-.org-icon,
+html[data-width~='min941'] .brand.tiny img {
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: 8px;
+}
 .side-foot-icon {
   flex: none;
   inline-size: 33px;
@@ -690,12 +694,9 @@ input[type='search']::-webkit-search-cancel-button {
   background: #ffffff0e;
   border-radius: 8px;
 }
-.workspace > div:last-child,
 .sidebar-foot > div:last-child {
   min-width: 0;
 }
-.workspace b,
-.workspace small,
 .sidebar-foot strong,
 .sidebar-foot small {
   display: block;
@@ -703,10 +704,6 @@ input[type='search']::-webkit-search-cancel-button {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.workspace b {
-  font-size: 12px;
-}
-.workspace small,
 .sidebar-foot small {
   color: #a4b8c9;
   font-size: 10px;
@@ -718,12 +715,17 @@ input[type='search']::-webkit-search-cancel-button {
   scrollbar-color: #355267 transparent;
   padding: 0 12px 14px;
 }
-/* A group is a folder. Its caption is the handle: an icon, the area's name, how many pages it holds
-   and a caret that turns as it opens. The count is what makes the closed state trustworthy — a
-   folded area still says it is not empty. */
+/* The rail is one flat list of pages; the one branch it has is the settings, and its caption is the
+   handle: an icon, the name and a caret that turns as it opens. A hairline separates the branch from
+   the daily lines so the settings read as a different kind of thing. */
 .nav-group + .nav-group {
   margin-top: 2px;
   padding-top: 2px;
+  border-top: 1px solid #ffffff0d;
+}
+.side-nav > .nav-link.top + .nav-group {
+  margin-top: 6px;
+  padding-top: 6px;
   border-top: 1px solid #ffffff0d;
 }
 .nav-caption {
@@ -768,18 +770,6 @@ input[type='search']::-webkit-search-cancel-button {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.nav-caption small {
-  flex: none;
-  min-inline-size: 19px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: #ffffff12;
-  color: #b9cbd9;
-  font-size: 9.5px;
-  font-weight: 700;
-  line-height: 17px;
-  text-align: center;
-}
 .nav-caret {
   flex: none;
   transition: transform 0.16s ease;
@@ -818,24 +808,6 @@ input[type='search']::-webkit-search-cancel-button {
 }
 .nav-link.top.selected {
   font-weight: 750;
-}
-.nav-link.sub {
-  min-height: 32px;
-  font-size: 11.5px;
-  padding-inline-start: 18px;
-  color: #b3c4d3;
-}
-.nav-link.sub::before {
-  content: '';
-  position: absolute;
-  inset-inline-start: 7px;
-  inline-size: 5px;
-  block-size: 5px;
-  border-radius: 50%;
-  background: #5a7488;
-}
-.nav-link.sub.selected::before {
-  background: #91d9c7;
 }
 .nav-link {
   position: relative;
@@ -901,7 +873,7 @@ input[type='search']::-webkit-search-cancel-button {
   inset-block-start: 0;
   z-index: 20;
   min-height: 64px;
-  padding: 10px clamp(17px, 2.25vw, 36px);
+  padding: 10px clamp(17px, calc(var(--vw) * 2.25 / 100), 36px);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -971,6 +943,35 @@ input[type='search']::-webkit-search-cancel-button {
   background: var(--line);
   flex: none;
 }
+/* The zoom cluster sits beside the page arrows, in the same frame: two plain buttons and the current
+   size between them. The percentage is itself the reset — it reads as the number, and pressing it is
+   Ctrl+0. It needs a tabular width so stepping does not make the cluster jump. */
+.zoom-steps {
+  margin-inline-start: 4px;
+}
+.zoom-reset {
+  min-inline-size: 46px;
+  block-size: 32px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  transition:
+    background 0.14s,
+    color 0.14s;
+}
+.zoom-reset:hover {
+  background: var(--accent-soft);
+  color: var(--teal);
+}
+.zoom-reset:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 /* The body of a page: its panels stack with one steady gap instead of touching each other. */
 .page-stack {
   display: grid;
@@ -1006,7 +1007,7 @@ input[type='search']::-webkit-search-cancel-button {
   border-radius: 8px;
   color: var(--muted);
   padding: 0 9px;
-  max-inline-size: min(250px, 35vw);
+  max-inline-size: min(250px, calc(var(--vw) * 35 / 100));
 }
 /* The Select inside these wrappers is borderless: the wrapper is the frame, so two hairlines would
    read as a box inside a box. */
@@ -1043,10 +1044,8 @@ input[type='search']::-webkit-search-cancel-button {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
   background: color-mix(in srgb, var(--accent) 10%, var(--surface));
 }
-@media (min-width: 1180px) {
-  .project-picker {
-    max-inline-size: min(360px, 40vw);
-  }
+html[data-width~='min1180'] .project-picker {
+  max-inline-size: min(360px, calc(var(--vw) * 40 / 100));
 }
 /* The line that says which scope the figures on the page belong to. */
 .scope-caption {
@@ -1143,10 +1142,10 @@ input[type='search']::-webkit-search-cancel-button {
 }
 .top-pop {
   position: absolute;
-  inset-inline-end: clamp(17px, 2.25vw, 36px);
+  inset-inline-end: clamp(17px, calc(var(--vw) * 2.25 / 100), 36px);
   inset-block-start: calc(100% + 6px);
   min-width: 210px;
-  max-width: calc(100vw - 32px);
+  max-width: calc(var(--vw) - 32px);
   background: var(--surface);
   border: 1px solid var(--line);
   box-shadow: 0 12px 45px #15304420;
@@ -1180,7 +1179,7 @@ input[type='search']::-webkit-search-cancel-button {
 }
 .footer {
   margin-block-start: auto;
-  padding: 12px clamp(16px, 2.25vw, 36px) max(14px, env(safe-area-inset-bottom));
+  padding: 12px clamp(16px, calc(var(--vw) * 2.25 / 100), 36px) max(14px, env(safe-area-inset-bottom));
   color: var(--muted);
   display: flex;
   justify-content: space-between;
@@ -1194,39 +1193,25 @@ input[type='search']::-webkit-search-cancel-button {
   align-items: center;
   gap: 5px;
 }
-@media (min-width: 941px) {
-  .min-nav .sidebar-top {
-    padding-inline: 16px;
-  }
-  .min-nav .brand > div,
-  .min-nav .workspace > div:last-child,
-  .min-nav .nav-caption > span,
-  .min-nav .nav-caption small,
-  .min-nav .nav-caret,
-  .min-nav .nav-link > span,
-  .min-nav .sidebar-foot > div:last-child {
-    display: none;
-  }
-  /* Narrow rail: the group is just its icon, and its pages are always listed, so the icon is a
-     heading rather than a handle. */
-  .min-nav .nav-caption {
-    justify-content: center;
-    padding-inline: 0;
-    cursor: default;
-  }
-  /* The folded-away lines (the housekeeping pages under Settings) are not drawn in the icon rail:
-     they belong to their folder, and a dot with no name would say nothing. A commit once pasted the
-     `.nav-link.top` block in place of this rule, which hid every sub line at *every* desktop width
-     — the founder's own «کاربران» and «اجراأت» links vanished with it. */
-  .min-nav .nav-link.sub {
-    display: none;
-  }
-  .min-nav .nav-link,
-  .min-nav .sidebar-foot,
-  .min-nav .workspace {
-    justify-content: center;
-    padding-inline: 8px;
-  }
+html[data-width~='min941'] .min-nav .sidebar-top {
+  padding-inline: 16px;
+}
+html[data-width~='min941'] .min-nav .brand > div,
+html[data-width~='min941'] .min-nav .nav-caption > span,
+html[data-width~='min941'] .min-nav .nav-caret,
+html[data-width~='min941'] .min-nav .nav-link > span,
+html[data-width~='min941'] .min-nav .sidebar-foot > div:last-child {
+  display: none;
+}
+html[data-width~='min941'] .min-nav .nav-caption {
+  justify-content: center;
+  padding-inline: 0;
+  cursor: default;
+}
+html[data-width~='min941'] .min-nav .nav-link,
+html[data-width~='min941'] .min-nav .sidebar-foot {
+  justify-content: center;
+  padding-inline: 8px;
 }
 
 /* Dashboard and report surfaces. */
@@ -1234,7 +1219,7 @@ input[type='search']::-webkit-search-cancel-button {
   width: 100%;
   max-width: 1600px;
   margin-inline: auto;
-  padding: 22px clamp(17px, 2.25vw, 36px) 30px;
+  padding: 22px clamp(17px, calc(var(--vw) * 2.25 / 100), 36px) 30px;
   min-width: 0;
 }
 .page-title {
@@ -1246,7 +1231,7 @@ input[type='search']::-webkit-search-cancel-button {
   flex-wrap: wrap;
 }
 .page-title h1 {
-  font-size: clamp(25px, 2.5vw, 36px);
+  font-size: clamp(25px, calc(var(--vw) * 2.5 / 100), 36px);
   font-weight: 850;
   line-height: 1.22;
   margin: 4px 0 7px;
@@ -1574,15 +1559,13 @@ select:disabled {
   color: inherit;
 }
 .page-h1 {
-  font-size: clamp(22px, 2.2vw, 30px);
+  font-size: clamp(22px, calc(var(--vw) * 2.2 / 100), 30px);
   font-weight: 850;
   line-height: 1.25;
   margin: 0 0 4px;
 }
-@media (max-width: 620px) {
-  .deck {
-    grid-template-columns: 1fr;
-  }
+html[data-width~='max620'] .deck {
+  grid-template-columns: 1fr;
 }
 @media print {
   .deck,
@@ -1665,7 +1648,7 @@ select:disabled {
   font-size: 12px;
 }
 .metric-amount {
-  font-size: clamp(20px, 2vw, 28px);
+  font-size: clamp(20px, calc(var(--vw) * 2 / 100), 28px);
   font-weight: 750;
   line-height: 1.34;
   letter-spacing: -0.6px;
@@ -1787,13 +1770,13 @@ select:disabled {
   display: flex;
   justify-content: center;
   align-items: center;
-  gap: clamp(11px, 1.4vw, 25px);
+  gap: clamp(11px, calc(var(--vw) * 1.4 / 100), 25px);
   flex-wrap: wrap;
   padding: 14px 0 4px;
 }
 .donut {
   flex: none;
-  inline-size: clamp(104px, 10.5vw, 146px);
+  inline-size: clamp(104px, calc(var(--vw) * 10.5 / 100), 146px);
   aspect-ratio: 1;
   border-radius: 50%;
   display: grid;
@@ -2163,7 +2146,7 @@ td .money small {
   display: flex !important;
   align-items: center;
   max-inline-size: 100%;
-  inline-size: clamp(200px, 27vw, 360px);
+  inline-size: clamp(200px, calc(var(--vw) * 27 / 100), 360px);
   gap: 8px;
   background: color-mix(in srgb, var(--surface) 72%, var(--canvas));
   color: var(--muted);
@@ -2357,7 +2340,7 @@ td .money small {
   padding: 14px 0 4px;
 }
 .skeleton-donut {
-  inline-size: clamp(104px, 10.5vw, 146px);
+  inline-size: clamp(104px, calc(var(--vw) * 10.5 / 100), 146px);
   block-size: auto;
   aspect-ratio: 1;
   border-radius: 50%;
@@ -2432,7 +2415,7 @@ td .money small {
   border: 1px solid #d9e3e9;
   border-radius: 16px;
   width: min(96%, 510px);
-  max-height: min(92dvh, 900px);
+  max-height: min(calc(var(--vh) * 92 / 100), 900px);
   max-width: none;
   padding: 0;
   box-shadow: 0 20px 90px #0b26365c;
@@ -2554,15 +2537,12 @@ input.derived {
 }
 /* A three-column rhythm where there is room for it: the wide dialogs hold six short fields in two
    rows instead of three. */
-@media (min-width: 700px) {
-  .dialog.wide .form-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-  /* Fields that need the whole width keep it, whatever the column count. */
-  .dialog.wide .form-grid > .span2,
-  .dialog.wide .form-grid > .span3 {
-    grid-column: 1/-1;
-  }
+html[data-width~='min700'] .dialog.wide .form-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+html[data-width~='min700'] .dialog.wide .form-grid > .span2,
+html[data-width~='min700'] .dialog.wide .form-grid > .span3 {
+  grid-column: 1/-1;
 }
 .span3 {
   grid-column: 1/-1;
@@ -2954,7 +2934,7 @@ input.derived {
   border-radius: 11px;
   box-shadow: var(--shadow-pop);
   /* A list must never be the reason the page can be scrolled sideways. */
-  max-inline-size: calc(100vw - 16px);
+  max-inline-size: calc(var(--vw) - 16px);
 }
 .select-list li {
   margin: 0;
@@ -3313,7 +3293,7 @@ pre {
   padding-top: 5px;
 }
 .startup {
-  min-height: 100dvh;
+  min-height: var(--vh);
   display: grid;
   place-content: center;
   place-items: center;
@@ -3323,7 +3303,7 @@ pre {
 
 /* Sign-in. */
 .login-layout {
-  min-height: 100dvh;
+  min-height: var(--vh);
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(330px, 1fr);
   background: var(--surface);
@@ -3332,17 +3312,17 @@ pre {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  padding: clamp(22px, 5vw, 70px);
+  padding: clamp(22px, calc(var(--vw) * 5 / 100), 70px);
   justify-content: space-between;
   gap: 60px;
-  min-height: 100dvh;
+  min-height: var(--vh);
   background:
     url('/blueprint.svg') 15% 95% / min(110%, 820px) auto no-repeat,
     linear-gradient(155deg, #143b48, #13263a 72%);
   color: #fff;
 }
 .login-mission {
-  padding-bottom: clamp(25px, 9vw, 130px);
+  padding-bottom: clamp(25px, calc(var(--vw) * 9 / 100), 130px);
 }
 /* The sign-in card's mark was drawn at the rail's 43px, where it is the only logo on the screen and
    sits above a 24px heading — an icon nearly twice the size of the title beside it. The card gives the
@@ -3364,7 +3344,7 @@ pre {
   font-weight: 700;
 }
 .login-mission h1 {
-  font-size: clamp(42px, 6.4vw, 91px);
+  font-size: clamp(42px, calc(var(--vw) * 6.4 / 100), 91px);
   font-weight: 900;
   line-height: 1.2;
   margin: 9px 0 13px;
@@ -3383,7 +3363,7 @@ pre {
   border: 1px solid var(--line);
   border-radius: 16px;
   box-shadow: var(--shadow);
-  padding: clamp(18px, 3vw, 32px);
+  padding: clamp(18px, calc(var(--vw) * 3 / 100), 32px);
 }
 .login-form h2 {
   margin-top: 10px;
@@ -3434,224 +3414,213 @@ pre {
   color: var(--teal);
 }
 
-@media (max-width: 1150px) {
-  :root {
-    --sidebar: 218px;
-  }
-  .metrics {
-    gap: 9px;
-  }
-  .metric {
-    padding-inline: 11px;
-  }
-  .chart-card {
-    padding-inline: 11px;
-  }
+:root[data-width~='max1150'] {
+  --sidebar: 218px;
 }
-@media (max-width: 940px) {
-  .shell {
-    display: block;
-  }
-  .sidebar {
-    position: fixed;
-    inset-block: 0;
-    inset-inline-start: 0;
-    height: 100dvh;
-    inline-size: min(290px, 88vw);
-    transform: translateX(105%);
-    visibility: hidden;
-    transition:
-      transform 0.2s,
-      visibility 0.2s;
-  }
-  .sidebar.visible {
-    transform: none;
-    visibility: visible;
-  }
-  .topbar {
-    min-height: 58px;
-  }
-  :is(.mobile-menu, .mobile-close) {
-    display: inline-flex;
-  }
-  .desktop-menu {
-    display: none;
-  }
-  .mobile-close {
-    background: #ffffff10;
-    color: #fff;
-    border-color: #ffffff22;
-  }
-  .shade {
-    display: block;
-    position: fixed;
-    z-index: 24;
-    inset: 0;
-    width: 100%;
-    border: 0;
-    padding: 0;
-    background: #10273b87;
-  }
-  body:has(.sidebar.visible) {
-    overflow: hidden;
-  }
+html[data-width~='max1150'] .metrics {
+  gap: 9px;
 }
-@media (max-width: 660px) {
-  .page {
-    padding: 14px 12px 23px;
-  }
-  .topbar {
-    padding: 8px 11px;
-    gap: 5px;
-  }
-  .top-actions,
-  .breadcrumb,
-  .topbar-steps {
-    gap: 6px;
-  }
-  .nav-step {
-    inline-size: 29px;
-    block-size: 29px;
-  }
-  .nav-step-sep {
-    display: none;
-  }
-  .breadcrumb > span,
-  .user-meta,
-  .user-chevron {
-    display: none;
-  }
-  .breadcrumb > strong {
-    font-size: 11px;
-    white-space: normal;
-    line-height: 1.2;
-  }
-  /* The project name is the one elastic thing in the topbar: the breadcrumb is a page title and the
-     bell and the avatar are fixed. In Pashto the longest page title («د صرافي سره د اسعارو تبادله»)
-     plus a 42vw picker came to 401px in a 390px window, and the last few pixels of the avatar were
-     off the screen — the whole page scrolled sideways by 5px. The picker gives up the 16px instead. */
-  .project-picker {
-    max-width: min(34vw, 220px);
-    gap: 4px;
-    padding-inline: 5px;
-  }
-  .project-picker .select,
-  .project-picker small {
-    min-width: 0;
-  }
-  .project-picker select {
-    font-size: 11px;
-  }
-  .user-button .avatar {
-    inline-size: 33px;
-    block-size: 33px;
-  }
-  .bell {
-    inline-size: 32px;
-  }
-  .metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  .metric-amount {
-    font-size: 22px;
-  }
-  .metric-head {
-    margin-bottom: 6px;
-  }
-  .metric-label {
-    font-size: 11px;
-  }
-  .chart-grid {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 10px;
-  }
-  .donut-grid {
-    min-height: 158px;
-    gap: 17px;
-    justify-content: center;
-  }
-  .donut-legend {
-    flex: 0 1 180px;
-  }
-  .chart-axis {
-    font-size: 14px;
-  }
-  th,
-  td {
-    padding: 9px 10px;
-  }
-  .tool-row,
-  .pagination {
-    padding: 10px;
-  }
-  .searchbox {
-    width: 100%;
-  }
-  .profile-panel,
-  .report-sheet {
-    padding: 11px;
-  }
-  .form-grid,
-  .machine-line {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .machine-line .icon-btn {
-    margin-inline-start: auto;
-  }
-  .lookup {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .report-controls .lookup {
-    max-width: 100%;
-  }
-  .dialog {
-    max-height: calc(100dvh - 14px);
-  }
-  .dialog-body,
-  .dialog-head,
-  .dialog-foot {
-    padding: 10px;
-  }
-  input:not([type='checkbox']),
-  textarea,
-  select {
-    font-size: 16px;
-  }
-  .period select,
-  .project-picker select,
-  .currency-picker {
-    font-size: 12px;
-  }
-  .login-layout {
-    display: block;
-    background: var(--panel-soft);
-  }
-  .login-art {
-    display: none;
-  }
-  .login-side {
-    min-height: 100dvh;
-    padding: 14px;
-  }
-  .login-form {
-    background: var(--surface);
-  }
-  .login-mobile-brand {
-    display: block;
-    margin-bottom: 15px;
-  }
-  .login-icon {
-    display: none;
-  }
+html[data-width~='max1150'] .metric {
+  padding-inline: 11px;
 }
-@media (max-width: 365px) {
-  .breadcrumb strong,
-  .bell {
-    display: none;
-  }
-  .project-picker {
-    max-width: 61vw;
-  }
+html[data-width~='max1150'] .chart-card {
+  padding-inline: 11px;
+}
+html[data-width~='max940'] .shell {
+  display: block;
+}
+html[data-width~='max940'] .sidebar {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-start: 0;
+  height: var(--vh);
+  inline-size: min(290px, calc(var(--vw) * 88 / 100));
+  transform: translateX(105%);
+  visibility: hidden;
+  transition:
+    transform 0.2s,
+    visibility 0.2s;
+}
+html[data-width~='max940'] .sidebar.visible {
+  transform: none;
+  visibility: visible;
+}
+html[data-width~='max940'] .topbar {
+  min-height: 58px;
+}
+html[data-width~='max940'] :is(.mobile-menu, .mobile-close) {
+  display: inline-flex;
+}
+html[data-width~='max940'] .desktop-menu {
+  display: none;
+}
+html[data-width~='max940'] .mobile-close {
+  background: #ffffff10;
+  color: #fff;
+  border-color: #ffffff22;
+}
+html[data-width~='max940'] .shade {
+  display: block;
+  position: fixed;
+  z-index: 24;
+  inset: 0;
+  width: 100%;
+  border: 0;
+  padding: 0;
+  background: #10273b87;
+}
+html[data-width~='max940'] body:has(.sidebar.visible) {
+  overflow: hidden;
+}
+html[data-width~='max660'] .page {
+  padding: 14px 12px 23px;
+}
+html[data-width~='max660'] .topbar {
+  padding: 8px 11px;
+  gap: 5px;
+}
+html[data-width~='max660'] .top-actions,
+html[data-width~='max660'] .breadcrumb,
+html[data-width~='max660'] .topbar-steps {
+  gap: 6px;
+}
+html[data-width~='max660'] .nav-step {
+  inline-size: 29px;
+  block-size: 29px;
+}
+html[data-width~='max660'] .nav-step-sep {
+  display: none;
+}
+
+html[data-width~='max660'] .breadcrumb > span,
+html[data-width~='max660'] .user-meta,
+html[data-width~='max660'] .user-chevron {
+  display: none;
+}
+html[data-width~='max660'] .breadcrumb > strong {
+  font-size: 11px;
+  white-space: normal;
+  line-height: 1.2;
+}
+html[data-width~='max660'] .project-picker {
+  max-width: min(calc(var(--vw) * 34 / 100), 220px);
+  gap: 4px;
+  padding-inline: 5px;
+}
+html[data-width~='max660'] .project-picker .select,
+html[data-width~='max660'] .project-picker small {
+  min-width: 0;
+}
+html[data-width~='max660'] .project-picker select {
+  font-size: 11px;
+}
+html[data-width~='max660'] .user-button .avatar {
+  inline-size: 33px;
+  block-size: 33px;
+}
+html[data-width~='max660'] .bell {
+  inline-size: 32px;
+}
+html[data-width~='max660'] .metrics {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+html[data-width~='max660'] .metric-amount {
+  font-size: 22px;
+}
+html[data-width~='max660'] .metric-head {
+  margin-bottom: 6px;
+}
+html[data-width~='max660'] .metric-label {
+  font-size: 11px;
+}
+html[data-width~='max660'] .chart-grid {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+html[data-width~='max660'] .donut-grid {
+  min-height: 158px;
+  gap: 17px;
+  justify-content: center;
+}
+html[data-width~='max660'] .donut-legend {
+  flex: 0 1 180px;
+}
+html[data-width~='max660'] .chart-axis {
+  font-size: 14px;
+}
+html[data-width~='max660'] th,
+html[data-width~='max660'] td {
+  padding: 9px 10px;
+}
+html[data-width~='max660'] .tool-row,
+html[data-width~='max660'] .pagination {
+  padding: 10px;
+}
+html[data-width~='max660'] .searchbox {
+  width: 100%;
+}
+html[data-width~='max660'] .profile-panel,
+html[data-width~='max660'] .report-sheet {
+  padding: 11px;
+}
+html[data-width~='max660'] .form-grid,
+html[data-width~='max660'] .machine-line {
+  grid-template-columns: minmax(0, 1fr);
+}
+html[data-width~='max660'] .machine-line .icon-btn {
+  margin-inline-start: auto;
+}
+html[data-width~='max660'] .lookup {
+  grid-template-columns: minmax(0, 1fr);
+}
+html[data-width~='max660'] .report-controls .lookup {
+  max-width: 100%;
+}
+html[data-width~='max660'] .dialog {
+  max-height: calc(var(--vh) - 14px);
+}
+html[data-width~='max660'] .dialog-body,
+html[data-width~='max660'] .dialog-head,
+html[data-width~='max660'] .dialog-foot {
+  padding: 10px;
+}
+html[data-width~='max660'] input:not([type='checkbox']),
+html[data-width~='max660'] textarea,
+html[data-width~='max660'] select {
+  font-size: 16px;
+}
+html[data-width~='max660'] .period select,
+html[data-width~='max660'] .project-picker select,
+html[data-width~='max660'] .currency-picker {
+  font-size: 12px;
+}
+html[data-width~='max660'] .login-layout {
+  display: block;
+  background: var(--panel-soft);
+}
+html[data-width~='max660'] .login-art {
+  display: none;
+}
+html[data-width~='max660'] .login-side {
+  min-height: var(--vh);
+  padding: 14px;
+}
+html[data-width~='max660'] .login-form {
+  background: var(--surface);
+}
+html[data-width~='max660'] .login-mobile-brand {
+  display: block;
+  margin-bottom: 15px;
+}
+html[data-width~='max660'] .login-icon {
+  display: none;
+}
+html[data-width~='max365'] .breadcrumb strong,
+html[data-width~='max365'] .bell {
+  display: none;
+}
+html[data-width~='max365'] .project-picker {
+  max-width: calc(var(--vw) * 61 / 100);
 }
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -3885,12 +3854,6 @@ pre {
   color: var(--muted);
   font-size: 10px;
 }
-.org-icon img {
-  inline-size: 33px;
-  block-size: 33px;
-  border-radius: 8px;
-  object-fit: contain;
-}
 .list-totals {
   display: flex;
   align-items: center;
@@ -3914,20 +3877,18 @@ pre {
   gap: 12px;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-@media (max-width: 750px) {
-  .finance-breakdown {
-    grid-template-columns: 1fr;
-  }
+html[data-width~='max750'] .finance-breakdown {
+  grid-template-columns: 1fr;
 }
 
 /* Installation gate and first launch share the app palette, but mount no business workspace. */
 .license-layout {
-  min-height: 100dvh;
+  min-height: var(--vh);
   display: grid;
   grid-template-columns: minmax(260px, 0.77fr) minmax(0, 1fr);
   align-items: center;
-  gap: clamp(24px, 5vw, 80px);
-  padding: clamp(18px, 4vw, 64px);
+  gap: clamp(24px, calc(var(--vw) * 5 / 100), 80px);
+  padding: clamp(18px, calc(var(--vw) * 4 / 100), 64px);
   max-width: 1200px;
   margin: auto;
 }
@@ -3939,12 +3900,12 @@ pre {
   justify-content: space-between;
   gap: 25px;
   border-radius: 22px;
-  padding: clamp(25px, 4vw, 50px);
+  padding: clamp(25px, calc(var(--vw) * 4 / 100), 50px);
   background: #12283b url('/blueprint.svg') center/cover;
   color: #f5fafc;
 }
 .license-rail h1 {
-  font-size: clamp(26px, 3.6vw, 44px);
+  font-size: clamp(26px, calc(var(--vw) * 3.6 / 100), 44px);
   margin: 8px 0;
 }
 .license-rail p,
@@ -3966,13 +3927,13 @@ pre {
   background: var(--surface);
   box-shadow: var(--shadow);
   border-radius: 20px;
-  padding: clamp(18px, 3.3vw, 36px);
+  padding: clamp(18px, calc(var(--vw) * 3.3 / 100), 36px);
   min-width: 0;
   display: grid;
   gap: 14px;
 }
 .license-card h2 {
-  font-size: clamp(22px, 2.4vw, 30px);
+  font-size: clamp(22px, calc(var(--vw) * 2.4 / 100), 30px);
 }
 .license-card p,
 .license-card small,
@@ -4064,26 +4025,22 @@ pre {
   display: inline-block;
   margin-block-start: 12px;
 }
-@media (max-width: 730px) {
-  .license-layout {
-    grid-template-columns: 1fr;
-    gap: 14px;
-    align-content: start;
-  }
-  .license-rail {
-    min-height: 0;
-    padding: 18px;
-    border-radius: 15px;
-  }
-  .license-rail > div:nth-child(2),
-  .license-rail > small {
-    display: none;
-  }
+html[data-width~='max730'] .license-layout {
+  grid-template-columns: 1fr;
+  gap: 14px;
+  align-content: start;
 }
-@media (max-width: 430px) {
-  .license-times {
-    grid-template-columns: 1fr;
-  }
+html[data-width~='max730'] .license-rail {
+  min-height: 0;
+  padding: 18px;
+  border-radius: 15px;
+}
+html[data-width~='max730'] .license-rail > div:nth-child(2),
+html[data-width~='max730'] .license-rail > small {
+  display: none;
+}
+html[data-width~='max430'] .license-times {
+  grid-template-columns: 1fr;
 }
 
 /* ── Licence banner: one calm strip, never a modal ───────────────────────── */
@@ -4091,7 +4048,7 @@ pre {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px clamp(16px, 2.25vw, 36px);
+  padding: 9px clamp(16px, calc(var(--vw) * 2.25 / 100), 36px);
   font-size: 12.5px;
   border-bottom: 1px solid var(--line);
 }
@@ -4475,7 +4432,7 @@ td .date-stack {
   position: fixed;
   z-index: 1200;
   inline-size: 284px;
-  max-width: calc(100vw - 16px);
+  max-width: calc(var(--vw) - 16px);
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -4484,7 +4441,7 @@ td .date-stack {
   display: grid;
   gap: 8px;
   overflow: auto;
-  max-height: calc(100dvh - 16px);
+  max-height: calc(var(--vh) - 16px);
   overscroll-behavior: contain;
 }
 .date-pop.placed {
@@ -5235,20 +5192,18 @@ td .date-stack {
   color: #fff;
   box-sizing: content-box;
 }
-@media (max-width: 1000px) {
-  .settings-layout {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .settings-rail {
-    position: static;
-    display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
-  }
-  .settings-rail button {
-    padding: 6px 10px;
-    font-size: 11.5px;
-  }
+html[data-width~='max1000'] .settings-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+html[data-width~='max1000'] .settings-rail {
+  position: static;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+html[data-width~='max1000'] .settings-rail button {
+  padding: 6px 10px;
+  font-size: 11.5px;
 }
 .settings-links.two-col {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
@@ -5262,20 +5217,18 @@ td .date-stack {
 /* The five cards above the data band flow in two columns without stretching each other: a short
    card stays short and the next one moves up into the gap, instead of a row waiting for its tallest
    member. */
-@media (min-width: 1001px) {
-  .settings-flow {
-    grid-column: 1/-1;
-    column-count: 2;
-    column-gap: 15px;
-    display: block;
-  }
-  .settings-flow > .settings-card {
-    display: block;
-    break-inside: avoid;
-    margin-block-end: 15px;
-    grid-column: auto;
-    inline-size: 100%;
-  }
+html[data-width~='min1001'] .settings-flow {
+  grid-column: 1/-1;
+  column-count: 2;
+  column-gap: 15px;
+  display: block;
+}
+html[data-width~='min1001'] .settings-flow > .settings-card {
+  display: block;
+  break-inside: avoid;
+  margin-block-end: 15px;
+  grid-column: auto;
+  inline-size: 100%;
 }
 .settings-links {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
@@ -5334,20 +5287,6 @@ td .date-stack {
 .min-nav .nav-group.folded .nav-items {
   display: block;
 }
-/* Terse mode: the same areas, tighter. A bookkeeper who knows the rail by heart can drop the count
-   chips and the extra breathing room and fit more of it above the fold. */
-.side-nav.terse .nav-caption {
-  padding-block: 6px;
-  font-size: 10px;
-}
-.side-nav.terse .nav-link {
-  min-height: 32px;
-  font-size: 12px;
-}
-.side-nav.terse .nav-group + .nav-group {
-  margin-top: 1px;
-  padding-top: 1px;
-}
 /* The parent of the page in view: it says "you are inside me" with a mark, not with a filled row,
    so exactly one row in the rail ever looks current. */
 .side-nav .nav-link.holds {
@@ -5377,26 +5316,23 @@ td .date-stack {
    office saw rows it could not touch. Pinned to the leading edge it stays in view while the figures
    scroll under it. Only where a table actually overflows, and only under 941px, so a desk keeps the
    ordinary layout it has always had. */
-@media (max-width: 940px) {
-  .table-scroll th:last-child,
-  .table-scroll td:last-child {
-    position: sticky;
-    inset-inline-end: 0;
-    z-index: 3;
-    background: var(--surface);
-    box-shadow: -1px 0 0 var(--line);
-  }
-  /* In RTL the separators above must sit on the other edge. */
-  :root[dir='rtl'] .table-scroll th:last-child,
-  :root[dir='rtl'] .table-scroll td:last-child {
-    box-shadow: 1px 0 0 var(--line);
-  }
-  .table-scroll thead th:last-child {
-    background: var(--canvas);
-  }
-  .table-scroll tbody tr:hover td:last-child {
-    background: color-mix(in srgb, var(--accent) 5%, var(--surface));
-  }
+html[data-width~='max940'] .table-scroll th:last-child,
+html[data-width~='max940'] .table-scroll td:last-child {
+  position: sticky;
+  inset-inline-end: 0;
+  z-index: 3;
+  background: var(--surface);
+  box-shadow: -1px 0 0 var(--line);
+}
+:root[data-width~='max940'][dir='rtl'] .table-scroll th:last-child,
+:root[data-width~='max940'][dir='rtl'] .table-scroll td:last-child {
+  box-shadow: 1px 0 0 var(--line);
+}
+html[data-width~='max940'] .table-scroll thead th:last-child {
+  background: var(--canvas);
+}
+html[data-width~='max940'] .table-scroll tbody tr:hover td:last-child {
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
 }
 
 /* English headings are longer than Dari ones, and a table's columns are only as narrow as their
@@ -5429,11 +5365,9 @@ thead th {
    in English the ledger was 20px past its card — the last strip, after everything else had been
    given back. Six pixels between cells instead of eight covers it; below 640px an eleven-column
    ledger genuinely cannot fit, and scrolling there is the honest answer rather than a fault. */
-@media (max-width: 940px) {
-  :root[dir='ltr'] th,
-  :root[dir='ltr'] td {
-    padding-inline: 6px;
-  }
+:root[data-width~='max940'][dir='ltr'] th,
+:root[data-width~='max940'][dir='ltr'] td {
+  padding-inline: 6px;
 }
 :root[dir='ltr'] td:last-child .row-actions {
   /* Two per line, never three: the column is only as wide as its content needs, and below 72px it

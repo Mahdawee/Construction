@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CalendarDays, ChevronLeft, ChevronRight, X } from 'lucide-react';
 import { useI18n } from './i18n';
+import { layoutPx } from './zoom';
 import {
   fromIso,
   fromJalali,
@@ -96,18 +97,24 @@ export function DatePicker({
     const place = () => {
       const field = wrap.current?.querySelector('.date-field');
       if (!field) return;
+      // The measured box is in screen pixels (scaled by the interface zoom); the popup is `position:
+      // fixed`, so its top/left are layout pixels. Divide by the zoom (`src/zoom.ts`) or the calendar
+      // opens away from its field at any zoom but ۱۰۰٪. The popup's own size is already layout pixels.
       const box = field.getBoundingClientRect();
+      const left = layoutPx(box.left);
+      const top = layoutPx(box.top);
+      const bottom = layoutPx(box.bottom);
       const height = pop.current?.offsetHeight ?? 344;
       const width = pop.current?.offsetWidth ?? 284;
       const gap = 6;
-      const below = window.innerHeight - box.bottom - gap;
-      const above = box.top - gap;
+      const below = window.innerHeight - bottom - gap;
+      const above = top - gap;
       const flip = below < height && above > below;
-      const top = flip
+      const y = flip
         ? Math.max(8, Math.min(above - height, window.innerHeight - height - 8))
-        : Math.min(box.bottom + gap, Math.max(8, window.innerHeight - height - 8));
-      const left = Math.min(Math.max(8, box.left), Math.max(8, window.innerWidth - width - 8));
-      setPlacement({ top, left });
+        : Math.min(bottom + gap, Math.max(8, window.innerHeight - height - 8));
+      const x = Math.min(Math.max(8, left), Math.max(8, window.innerWidth - width - 8));
+      setPlacement({ top: y, left: x });
     };
     place();
     window.addEventListener('resize', place);

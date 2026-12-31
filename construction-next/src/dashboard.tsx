@@ -59,6 +59,18 @@ interface QuickAction {
  * the section itself (`modules[kind].hint`), so a card can never describe a page differently from
  * the page it opens. «اجراأت و جمع» is set aside for now, like «معاشات», so its card is gone too.
  */
+/**
+ * A card's description is either a catalogue label (a module's own hint, written in Dari and
+ * translated through the vocabulary) or a message key of its own (`dashboard.doorCashbook`). Both used
+ * to go through `tt`, which only knows the vocabulary — so the two cards whose text was a message key
+ * printed `dashboard.doorCashbook` and `dashboard.doorFinance` on the dashboard, in every language.
+ */
+const doorText = (
+  body: string,
+  t: (key: Key) => string,
+  tt: (dari: string) => string,
+): string => (body.includes('.') ? t(body as Key) : tt(body));
+
 const quick: QuickAction[] = [
   {
     key: 'receipts',
@@ -218,7 +230,7 @@ export function Dashboard({
                     <Icon size={20} />
                   </span>
                   <strong>{t(title)}</strong>
-                  <span className="deck-body">{tt(body)}</span>
+                  <span className="deck-body">{doorText(body, t, tt)}</span>
                   <span className="deck-go">
                     {t('dashboard.openSection')} <OnwardArrow />
                   </span>

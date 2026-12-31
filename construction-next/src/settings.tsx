@@ -811,20 +811,6 @@ export function AppSettings({ session }: { session: Session }) {
                   <i />
                 </button>
               </div>
-              <div className="setting switch-row">
-                <span>{t('settings.navHints')}</span>
-                <button
-                  type="button"
-                  className={`switch ${prefs.navHints ? 'on' : ''}`}
-                  role="switch"
-                  aria-checked={prefs.navHints}
-                  aria-label={t('settings.navHints')}
-                  onClick={() => change({ navHints: !prefs.navHints })}
-                >
-                  <i />
-                </button>
-              </div>
-              <small className="muted">{t('settings.navHintsHint')}</small>
             </SettingsSection>
 
             {isAdmin && (

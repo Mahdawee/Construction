@@ -15,7 +15,7 @@ export const PREF_KEYS = [
   'density',
   'startPage',
   'licenseBanner',
-  'navHints',
+  'zoom',
 ] as const;
 
 /**

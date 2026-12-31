@@ -247,7 +247,7 @@ export const adminExtra: NavItem[] = [
 ];
 
 /** The icons the rail uses for a page, kept beside the page list so a new page has one place to land. */
-const icons: Record<string, LucideIcon> = {
+export const icons: Record<string, LucideIcon> = {
   '/': LayoutGrid,
   '/reports': ChartNoAxesCombined,
   '/cashbook': BookOpen,

@@ -18,6 +18,8 @@ import {
   type Lang,
   type Preferences,
 } from './i18n/preferences';
+import { cleanZoom, ZOOM_DEFAULT } from './zoom';
+import { watchWidth } from './width';
 
 interface PrefsApi {
   prefs: Preferences;
@@ -49,6 +51,10 @@ export const usePrefs = () => useContext(PrefsContext);
 /** Applies theme, accent, direction, font size and density to the whole document. */
 function apply(prefs: Preferences) {
   const root = document.documentElement;
+  // The interface zoom: one variable on the root, read by `html { zoom: var(--zoom) }` in
+  // `src/style.css`. Percentage boxes follow it for free; the viewport units and the width
+  // breakpoints do not, which `src/zoom.ts` and `src/width.ts` explain and correct.
+  root.style.setProperty('--zoom', String(cleanZoom(prefs.zoom)));
   const dark =
     prefs.theme === 'dark' ||
     (prefs.theme === 'system' && window.matchMedia?.('(prefers-color-scheme: dark)').matches);
@@ -113,7 +119,11 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
         if (!live) return;
         const saved = body?.prefs;
         if (saved && typeof saved === 'object') {
-          const merged = { ...DEFAULTS, ...saved } as Preferences;
+          const merged = {
+            ...DEFAULTS,
+            ...saved,
+            zoom: cleanZoom((saved as { zoom?: unknown }).zoom ?? ZOOM_DEFAULT),
+          } as Preferences;
           apply(merged);
           writePreferences(merged);
           setPrefs(merged);
@@ -122,7 +132,13 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
         // to become the store's, and `stored` stays null so that first write is not skipped as a
         // no-change. Either way a later change may be written.
         const office =
-          saved && typeof saved === 'object' ? ({ ...DEFAULTS, ...saved } as Preferences) : null;
+          saved && typeof saved === 'object'
+            ? ({
+                ...DEFAULTS,
+                ...saved,
+                zoom: cleanZoom((saved as { zoom?: unknown }).zoom ?? ZOOM_DEFAULT),
+              } as Preferences)
+            : null;
         stored.current = office && !same(office, prefs) ? office : stored.current;
         setSynced(true);
       })
@@ -158,6 +174,16 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
       .catch(() => 'save-failed')
       .then((failed) => setSaveError(failed));
   }, [prefs, synced]);
+  // The width breakpoints follow the *effective* width (window ÷ zoom): see `src/width.ts`. The
+  // observer watches the root's style attribute, which is where `--zoom` lives, so a change of zoom
+  // re-evaluates the breakpoints at once — that is what turns 200% into the narrow layout.
+  useEffect(() => {
+    const readZoom = () => {
+      const value = Number(getComputedStyle(document.documentElement).getPropertyValue('--zoom'));
+      return Number.isFinite(value) && value > 0 ? value : 1;
+    };
+    return watchWidth(readZoom);
+  }, []);
   useEffect(() => {
     if (prefs.theme !== 'system' || !window.matchMedia) return;
     const media = window.matchMedia('(prefers-color-scheme: dark)');

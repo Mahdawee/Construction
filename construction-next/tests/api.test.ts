@@ -156,7 +156,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         theme: 'dark',
         dates: 'gregorian',
         fontSize: 16,
-        navHints: false,
+        zoom: 1.25,
         nested: { a: 1 },
       };
       assert.deepEqual((await json('PUT', '/api/prefs', 200, admin, { prefs: saved })).ok, true);
@@ -165,9 +165,13 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(read.theme, 'dark');
       assert.equal(read.dates, 'gregorian');
       assert.equal(read.fontSize, 16);
-      // Every setting the settings page offers is kept, including the folded menu: a setting the
-      // store refuses turns back into its default in the next window, with no word to the reader.
-      assert.equal(read.navHints, false);
+      // Every setting the settings page offers is kept, including the interface zoom: a setting the
+      // store refuses turns back into its default in the next window, with no word to the reader. The
+      // zoom is a number, and it round-trips exactly as the interface applied it.
+      assert.equal(read.zoom, 1.25);
+      // The retired «یادآوری بخش‌ها در منو» key (`navHints`) is no longer stored: an old copy that
+      // still carries it is ignored rather than kept as a ghost setting.
+      assert.equal(read.navHints, undefined);
       // Unknown keys, deep objects and oversized text are not a place to park data.
       assert.equal(read.nested, undefined);
       await json('PUT', '/api/prefs', 400, admin, { prefs: { unknown: 'x' } });
@@ -179,7 +183,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       await json('PUT', '/api/prefs', 200, viewer, { prefs: { lang: 'en' } });
       assert.equal((await json('GET', '/api/prefs', 200, viewer)).prefs.lang, 'en');
       assert.equal((await json('GET', '/api/prefs', 200, admin)).prefs.lang, 'ps');
-      assert.equal((await json('GET', '/api/prefs', 200, admin)).prefs.navHints, false);
+      assert.equal((await json('GET', '/api/prefs', 200, admin)).prefs.zoom, 1.25);
       assert.equal((await json('GET', '/api/prefs', 200, await login('qa-admin'))).prefs.lang, 'ps');
     });
     await t.test('authentication, write/review roles, and cross-project references', async () => {
