@@ -65,11 +65,8 @@ interface QuickAction {
  * to go through `tt`, which only knows the vocabulary — so the two cards whose text was a message key
  * printed `dashboard.doorCashbook` and `dashboard.doorFinance` on the dashboard, in every language.
  */
-const doorText = (
-  body: string,
-  t: (key: Key) => string,
-  tt: (dari: string) => string,
-): string => (body.includes('.') ? t(body as Key) : tt(body));
+const doorText = (body: string, t: (key: Key) => string, tt: (dari: string) => string): string =>
+  body.includes('.') ? t(body as Key) : tt(body);
 
 const quick: QuickAction[] = [
   {
