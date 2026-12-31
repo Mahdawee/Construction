@@ -36,7 +36,7 @@ on:
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: desktop-${{ github.ref }}
@@ -99,6 +99,28 @@ jobs:
           if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
             { echo "### Local installer"; echo; for f in "${exe[@]}"; do echo "- \`$(basename "$f")\` — $(du -h "$f" | cut -f1)"; done; } >>"$GITHUB_STEP_SUMMARY"
           fi
+
+      # A rolling pre-release gives the newest installer one permanent address. The artifact of a
+      # run is kept 90 days and needs a signed-in download, while a release asset is a plain link
+      # the office can hand to a colleague. The file is renamed on upload so the link never changes
+      # when the version does — `latest` is the build of the newest commit.
+      - name: Publish the local installer to the latest release
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          exe=(src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe)
+          if [ ${#exe[@]} -eq 0 ]; then echo "no installer was built"; exit 0; fi
+          mkdir -p "$RUNNER_TEMP/publish"
+          cp "${exe[0]}" "$RUNNER_TEMP/publish/Bonyaad-Construction-Local-Setup.exe"
+          tag=desktop-latest
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --prerelease --title "آخرین نصب‌کنندهٔ ویندوز (دفتر محلی)" \
+              --notes "این نسخه با هر تغییرِ تازه از نو ساخته و جایگزین می‌شود. نصب‌کنندهٔ ویندوز برای دفتر محلی (PGlite روی همین کمپیوتر)." 
+          fi
+          gh release upload "$tag" "$RUNNER_TEMP/publish/Bonyaad-Construction-Local-Setup.exe" --clobber
 
       - uses: actions/upload-artifact@v4
         with:
