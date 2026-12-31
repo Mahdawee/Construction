@@ -54,18 +54,26 @@ try {
   process.stdin.once('end', close);
   process.stdin.once('error', close);
   process.stdin.resume();
-  // The window's origin has to stay the same on every launch: the interface stores the office's
-  // language, calendar, theme and density in the browser's localStorage, which is scoped to an
-  // origin (scheme + host + port). With a random port every start looked like a brand-new machine
-  // and the settings silently fell back to their defaults, so the app tries one fixed loopback port
-  // first and only falls back to a free one when that port is taken by something else.
+
+  // The port and the settings: the interface keeps the office's language, calendar, theme and
+  // density in localStorage, which is scoped to an origin (scheme + host + port). A different port
+  // is therefore a different desk as far as the browser is concerned, and the clerk's settings
+  // silently fall back to their defaults. So the launch always takes the same port, and when it is
+  // taken the launch stops with a sentence instead of moving to another port behind the clerk's
+  // back. Preferences are also stored in the office's own database (`/api/prefs`), so they survive
+  // the message: nothing is lost by asking for the old window to be closed first.
   const preferred = Number(process.env.PORT ?? PREFERRED_PORT);
   let address: string;
   try {
     address = await app.listen({ host: '127.0.0.1', port: preferred });
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw e;
-    address = await app.listen({ host: '127.0.0.1', port: 0 });
+    throw new Error(
+      `پورت ${preferred} در دسترس نیست؛ بنیاد احتمالاً از قبل باز است یا برنامهٔ دیگری این پورت را گرفته است. ` +
+        'پنجرهٔ بنیاد را ببندید (اگر دیده نمی‌شود، در Task Manager پروسهٔ Bonyaad Construction Local را ببندید) ' +
+        'و دوباره باز کنید. اگر باز هم این پیام را دیدید، برنامهٔ دیگری را که پورت ' +
+        `${preferred} را گرفته است ببندید.`,
+    );
   }
   process.stdout.write(`BONYAAD_READY ${address} ${token}\n`);
 } catch (e) {

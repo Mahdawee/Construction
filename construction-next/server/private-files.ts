@@ -86,5 +86,14 @@ export async function privateLock(path: string, options: { recoverStale?: boolea
   } finally {
     await handle.close();
   }
-  return () => unlink(path);
+  // Releasing a lock that is already gone is not an error: two shutdown paths (the service's own
+  // `close` and the licence gate's) can race, and the second one must not turn a clear message about
+  // a busy port or a locked database into `ENOENT: unlink '<data>/license/runtime.lock'`.
+  return async () => {
+    try {
+      await unlink(path);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
+    }
+  };
 }

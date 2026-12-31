@@ -112,6 +112,8 @@ export class LicenseGate {
   private readonly bootMono: number;
   private readonly authorityId: string;
   private closed = false;
+  /** The one in-flight `close()`, so a second caller waits for it instead of racing it. */
+  private closing: Promise<void> = Promise.resolve();
 
   private constructor(
     private readonly options: {
@@ -483,13 +485,18 @@ export class LicenseGate {
     return { reset: true, backup };
   }
   async close() {
-    if (this.closed) return;
+    // A second caller (the app's `onClose` hook and the launcher's error path, for instance) waits
+    // for the first close to finish instead of running a second `flush`/`unlock` beside it.
+    if (this.closed) return this.closing;
     if (this.timer) clearInterval(this.timer);
-    try {
-      await this.flush();
-    } finally {
-      this.closed = true;
-      await this.unlock();
-    }
+    this.closing = (async () => {
+      try {
+        await this.flush();
+      } finally {
+        this.closed = true;
+        await this.unlock();
+      }
+    })();
+    return this.closing;
   }
 }

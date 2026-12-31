@@ -53,6 +53,17 @@ fn save_server_url(app: tauri::AppHandle, url: String) -> Result<String, String>
 }
 
 fn launch() -> tauri::Result<()> {
+    // One office, one window. The local installer keeps its books in one folder, so a second copy
+    // of the programme has nothing to open: the database lock would stop it a few seconds later
+    // with a crash report that reads as «برنامه باز نمی‌شود». The named mutex answers first, and a
+    // double click on the shortcut says «از قبل باز است» instead of scaring the clerk.
+    #[cfg(all(feature = "local-installation", windows))]
+    if standalone::already_running() {
+        show_info(
+            "بنیاد از قبل باز است.\n\nپنجرهٔ آن را از نوار وظیفه (Taskbar) باز کنید.\nاگر پنجره را نمی‌بینید، در Task Manager پروسهٔ «Bonyaad Construction Local» را ببندید و دوباره باز کنید.",
+        );
+        return Ok(());
+    }
     // The phone's two setup commands are registered only there; the desktop app registers none.
     #[cfg(mobile)]
     let builder = tauri::Builder::default().invoke_handler(tauri::generate_handler![
@@ -188,21 +199,24 @@ pub fn run() {
 }
 
 
-/// Puts the executable's own icon on the window the taskbar draws.
+/// Puts the running executable's own icon on the window the taskbar and Alt-Tab read.
 ///
-/// `LoadImageW` with `IDI_APPLICATION` (`32512`) and the small/large metric asks Windows for this
-/// executable's icon resource at the size the taskbar and Alt-Tab need; `WM_SETICON` then tells the
-/// window to wear it. Both handles are owned by the window after the call, which is why they are
-/// not destroyed here. Runs on the main thread because `WM_SETICON` belongs to the window's own
-/// thread. Any failure is silent: a window without the mark is a cosmetic miss and never a reason
-/// to stop the programme.
-/// Puts the executable's own icon on the window the taskbar draws.
+/// `tauri-build` compiles `icons/icon.ico` into the executable as icon resource `32512`
+/// (`tauri_utils::platform::WINDOWS_APP_ICON_RESOURCE_ID`). `LoadImageW` with the *module handle of
+/// this process* and `MAKEINTRESOURCEW(32512)` loads that resource at the exact size Windows wants:
+/// `WM_SETICON` with `ICON_BIG` is the taskbar button and the Alt-Tab list, `ICON_SMALL` is the
+/// title bar and the small taskbar slot. Both are set because Tauri's own window icon call only
+/// ever answers `ICON_SMALL`, which is why the window carried the mark in the title bar and the
+/// generic blank application icon in the taskbar.
 ///
-/// `LoadImageW` with `MAKINTRESOURCE(32512)` asks Windows for this executable's icon resource at the
-/// size the taskbar and Alt-Tab need; `WM_SETICON` then tells the window to wear it. Both handles
-/// belong to the window after the call, which is why they are not destroyed here. It runs on the
-/// main thread because `WM_SETICON` belongs to the window's own thread. Any failure is silent: a
-/// window without the mark is a cosmetic miss, never a reason to stop the programme.
+/// The instance handle matters: `LoadImageW(NULL, MAKEINTRESOURCE(32512), …)` — what a NULL
+/// instance asks for — is the *predefined* `IDI_APPLICATION` system icon, not this programme's.
+/// That call returns a handle (so it looked like it worked) and painted the stock Windows icon.
+///
+/// The handles belong to the window after `WM_SETICON`; they are deliberately not destroyed while
+/// the process lives. Runs on the main thread because `WM_SETICON` belongs to the window's own
+/// thread. Any failure is silent: a window without its mark is a cosmetic miss, never a reason to
+/// stop the programme.
 #[cfg(windows)]
 fn set_icon(hwnd: isize) {
     #[link(name = "user32")]
@@ -223,41 +237,73 @@ fn set_icon(hwnd: isize) {
         ) -> isize;
         fn GetSystemMetrics(index: i32) -> i32;
     }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetModuleHandleW(name: *const u16) -> *mut std::ffi::c_void;
+    }
     const WM_SETICON: u32 = 0x0080;
     const ICON_SMALL: usize = 0;
     const ICON_BIG: usize = 1;
     const IMAGE_ICON: u32 = 1;
+    const LR_DEFAULTCOLOR: u32 = 0;
     const SM_CXICON: i32 = 11;
     const SM_CYICON: i32 = 12;
     const SM_CXSMICON: i32 = 49;
     const SM_CYSMICON: i32 = 50;
-    // `MAKEINTRESOURCEW(32512)` — the application icon of the running executable.
+    // `MAKEINTRESOURCEW(32512)` — the icon resource `tauri-build` wrote into this executable.
     let name = 32512u32 as usize as *const u16;
-    // SAFETY: the pointers are a pseudo-resource name and handles the API itself returns; nothing is
-    // dereferenced in Rust, and the window handle was obtained from Tauri before the thread jump.
+    // SAFETY: the pointer is a pseudo-resource name, never dereferenced in Rust; the module handle
+    // is this process's own image; the window handle came from Tauri before the thread jump.
     unsafe {
+        // NULL asks for the module of the running process — this very .exe and its icon resource.
+        let module = GetModuleHandleW(std::ptr::null());
+        if module.is_null() {
+            return;
+        }
         let big = LoadImageW(
-            std::ptr::null_mut(),
+            module,
             name,
             IMAGE_ICON,
             GetSystemMetrics(SM_CXICON),
             GetSystemMetrics(SM_CYICON),
-            0,
+            LR_DEFAULTCOLOR,
         );
         if !big.is_null() {
             SendMessageW(hwnd as *mut std::ffi::c_void, WM_SETICON, ICON_BIG, big as isize);
         }
         let small = LoadImageW(
-            std::ptr::null_mut(),
+            module,
             name,
             IMAGE_ICON,
             GetSystemMetrics(SM_CXSMICON),
             GetSystemMetrics(SM_CYSMICON),
-            0,
+            LR_DEFAULTCOLOR,
         );
         if !small.is_null() {
             SendMessageW(hwnd as *mut std::ffi::c_void, WM_SETICON, ICON_SMALL, small as isize);
         }
+    }
+}
+
+/// A quiet «already open» note, with the information mark rather than the red error cross.
+#[cfg(all(feature = "local-installation", windows))]
+fn show_info(info: &str) {
+    #[link(name = "user32")]
+    extern "system" {
+        fn MessageBoxW(
+            window: *mut std::ffi::c_void,
+            text: *const u16,
+            caption: *const u16,
+            kind: u32,
+        ) -> i32;
+    }
+    let wide = |s: &str| s.encode_utf16().chain(std::iter::once(0)).collect::<Vec<_>>();
+    let title = wide("بنیاد / Bonyaad");
+    let text = wide(info);
+    // SAFETY: text and title are live NUL-terminated UTF-16 buffers for the duration of the call.
+    // 0x40 is MB_ICONINFORMATION.
+    unsafe {
+        MessageBoxW(std::ptr::null_mut(), text.as_ptr(), title.as_ptr(), 0x40);
     }
 }
 

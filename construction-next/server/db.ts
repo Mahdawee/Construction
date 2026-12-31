@@ -77,10 +77,16 @@ export async function openDb({
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
       // A crashed or killed process leaves the PID file behind; recover only if that PID is gone.
       const cleared = await clearStaleLock(lock);
+      // This message is what the Windows launcher shows when a second copy of the app, or another
+      // tool, still holds the office's books: it names the folder and the owning process and says
+      // what to close. The English tail stays for the log and for a reader of `backend-error.log`.
       if (!cleared.removed)
         throw new Error(
-          `Embedded database is locked: ${location}. Stop the other process before reopening.` +
-            (cleared.owner?.pid ? ` (PID ${cleared.owner.pid})` : ''),
+          `دفتر برنامه باز است و برنامهٔ دیگری آن را گرفته است: ${location}\n` +
+            `پنجرهٔ بنیاد را ببندید (اگر دیده نمی‌شود، در Task Manager پروسهٔ Bonyaad Construction Local را ببندید)` +
+            ` و دوباره باز کنید.` +
+            (cleared.owner?.pid ? `\nپروسهٔ نگهدارنده: PID ${cleared.owner.pid}` : '') +
+            `\nEmbedded database is locked: ${location}. Stop the other process before reopening.`,
         );
       file = await claim();
     }

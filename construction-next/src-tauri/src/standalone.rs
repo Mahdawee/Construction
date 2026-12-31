@@ -14,6 +14,58 @@ use tauri::{path::BaseDirectory, AppHandle, Manager, Url};
 pub struct Backend(Child);
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// The name the operating system holds while this programme is running.
+///
+/// A mutex in the `Local\` namespace is per Windows session: two clerks signed in separately can
+/// each run the app, and one clerk clicking the shortcut twice is told the window is already open.
+const INSTANCE_MUTEX: &str = "Local\\BonyaadConstructionLocal";
+
+/// True when another copy of this programme already holds the instance mutex.
+///
+/// The local installer keeps its books in one folder; a second copy would find the database locked
+/// and report «سرویس داخلی برنامه بالا نیامد», which reads as a broken installation. Asking the
+/// operating system first turns that into one quiet sentence.
+pub fn already_running() -> bool {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateMutexW(
+            attributes: *mut std::ffi::c_void,
+            initial_owner: i32,
+            name: *const u16,
+        ) -> *mut std::ffi::c_void;
+        fn GetLastError() -> u32;
+    }
+    const ERROR_ALREADY_EXISTS: u32 = 183;
+    let name: Vec<u16> = INSTANCE_MUTEX
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    // SAFETY: `name` is a live NUL-terminated UTF-16 buffer for the call; attributes is NULL (the
+    // default security) and the mutex is created unowned, because holding it only means «this
+    // process exists» and a crash must not leave it locked.
+    let handle = unsafe { CreateMutexW(std::ptr::null_mut(), 0, name.as_ptr()) };
+    if handle.is_null() {
+        // Could not create the mutex at all: never block a launch because of the guard.
+        return false;
+    }
+    // SAFETY: GetLastError reports the outcome of the CreateMutexW call just made on this thread.
+    let exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    if exists {
+        // Closing our (non-owning) handle leaves the first process's mutex in place.
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
+        }
+        unsafe {
+            CloseHandle(handle);
+        }
+        return true;
+    }
+    // The handle is a plain pointer, so it is never closed by Rust: it stays open for the life of
+    // the process and Windows releases the name when the process exits.
+    false
+}
+
 fn missing(path: &Path, what: &str) -> String {
     format!(
         "فایل‌های برنامه کامل نصب نشده‌اند: {} ({}) پیدا نشد.\nنصب‌کننده را دوباره اجرا کنید و اگر تکرار شد بسته را دوباره بسازید.",
