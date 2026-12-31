@@ -331,8 +331,15 @@ export const modules: Record<string, Module> = {
       { ...text('invoice_no', 'نمبر بل عواید'), when: { key: 'source_kind', is: ['revenue'] } },
       date('reported_on', 'تاریخ گزارش واتساپ'),
       text('sender', 'فرستنده / پرداخت‌کننده', true),
-      text('receiver', 'گیرنده', true),
-      house,
+      // «گیرنده» is the account that receives the money (picked from the book, or created on the
+      // spot) or, when nothing is picked, the free-typed name the paper carries. The old fixed
+      // «حساب (دخل مرکزی / ساحوی / داخلی)» box is gone: picking an account replaces it, and leaving
+      // it empty lands the money in the project's own account.
+      // «گیرنده»: pick an account of the project (the picker offers a quick new account), or type a
+      // free name and leave the account empty — then the money simply enters the project's own
+      // account. Either way the receipt's own currency and amount stay what was received and spent.
+      text('receiver', 'گیرنده', false),
+      ref('account_id', 'حساب گیرنده', 'accounts'),
       { ...ref('sarafi_id', 'حساب تمویل‌کننده', 'sarafi'), when: { key: 'source_kind', is: ['funder'] } },
       text('transfer_no', 'نمبر حواله'),
       text('province', 'محل اخذ / ولایت'),
@@ -600,7 +607,7 @@ export const modules: Record<string, Module> = {
     title: 'قراردادها',
     singular: 'قرارداد',
     hint: 'قراردادی که با یک شخص، شرکت یا اداره بسته می‌شود: طرف قرارداد، مبلغ و شرایط پرداخت.',
-    date: 'entry_date',
+    date: 'start_date',
     status: 'status',
     counter: 'doc_no',
     attach: file,
@@ -611,19 +618,12 @@ export const modules: Record<string, Module> = {
       // party, and the page that held each kind is gone — so a contract now names its side in words,
       // and the kind only says which book the money moves in (the contractor's work and payments, or
       // the buyer's receipts).
-      pick(
-        'party_type',
-        'نوع طرف قرارداد',
-        [
-          ['customer', 'خریدار / کارفرما'],
-          ['kahta', 'قراردادی / فروشنده'],
-        ],
-        'kahta',
-      ),
+      // «نوع طرف قرارداد», «تاریخ عقد», «تاریخ ختم» and «شرح و تفصیل» are gone from the form:
+      // the contract is its side's name, its start date and its amount. The end date is chosen at
+      // settlement time (see «تصفیه‌حساب»), and the type lives on only for the rows already saved
+      // (the server keeps the stored kind a contract was written with).
       text('party_name', 'نام طرف قرارداد', true),
-      date('entry_date', 'تاریخ عقد', true),
       date('start_date', 'تاریخ شروع', true),
-      date('end_date', 'تاریخ ختم'),
       num('amount', 'مبلغ قرارداد', 'money', true),
       cash,
       pick(
@@ -637,12 +637,13 @@ export const modules: Record<string, Module> = {
         ],
         'active',
       ),
-      area('scope', 'شرح کار'),
-      area('payment_terms', 'شرایط پرداخت'),
+      // «شرح کار» and «شرایط پرداخت» are one box: the office wrote the same sentence in one and left
+      // the other empty. It still writes `scope` (the column the contract's statement and search
+      // read).
+      area('scope', 'شرح کار و شرایط پرداخت'),
       ...openingSide(),
-      notes,
     ],
-    columns: ['doc_no', 'title', 'party_name', 'entry_date', 'amount', 'status'],
+    columns: ['doc_no', 'title', 'party_name', 'start_date', 'amount', 'status'],
     search: ['doc_no', 'title', 'scope'],
   },
   settlements: {
@@ -706,6 +707,9 @@ export const modules: Record<string, Module> = {
       // 120,000 for a month pays 476 afghanis an hour, and a machine that ran 180 hours is owed 85,714.
       num('monthly_rate', 'کرایهٔ ماهانه'),
       num('hire_months', 'مدت (ماه)', 'int'),
+      // The day the hire contract started. The end date is not on the card: it is chosen when the
+      // machine is settled (see «تصفیه‌حساب»), exactly as a worker's hire date starts his contract.
+      date('contract_start_date', 'تاریخ شروع قرارداد'),
       cash,
       // What the machine already owed or held when it was registered, as a side of the account.
       ...openingSide(),
@@ -751,7 +755,11 @@ export const modules: Record<string, Module> = {
     // `accounts` in the catalogue's `readOnly`), and this page is where its balance is explained.
     print: true,
     status: 'active',
-    readOnly: true,
+    // The book is still the one place a party's balance is read. It used to refuse a hand-typed row
+    // outright; the receipt form now opens an account on the spot («گیرنده» with no account picked
+    // opens one and picks it), and the same party is managed here — so the page lists and edits its
+    // rows like any other section and keeps the balance column (`balance`).
+    balance: true,
     // What the book can be narrowed by is the party's own kind: the office reads «کارمندان» of the
     // project or «صرافی»‌ها of it, not the whole book of sixty-eight. It is a filter of the rows, the
     // same one every listing has, so nothing about the page is special.
@@ -807,6 +815,63 @@ export const modules: Record<string, Module> = {
     ],
     columns: ['name', 'position', 'hire_date', 'salary', 'status'],
     search: ['name', 'father_name', 'position', 'identity_no', 'phone'],
+  },
+  // «تصفیه‌حساب»: one party's settlement, the way the office's two Excel sheets keep it — the
+  // contract's start date, the end date chosen at settlement, the monthly wage/rent (or the
+  // contract's amount), the days or hours worked each month (typed by the reader, the money computed
+  // by the app), what was received from the site and from the centre (filled from the ledger), the
+  // oil/fuel remainder a machine owes, and what is left to pay (which posts to the party's account
+  // with the source `settlement`).
+  //
+  // The `settlement_sheets` table is a document of its own, not one of the generic list sections:
+  // its month rows live in `settlement_rows`, so the record save for it is a dedicated function
+  // (`saveSettlement` in `server/settlements.ts`), reached through `/api/settlement-sheets`.
+  settlement_sheets: {
+    table: 'settlement_sheets',
+    title: 'تصفیه‌حساب',
+    singular: 'تصفیه‌حساب',
+    hint: 'تصفیهٔ حساب یک طرف: تاریخ شروع قرارداد، تاریخ ختم، معاش/کرایهٔ ماهانه یا مبلغ قرارداد، روزها یا ساعت‌های کارکرد هر ماه، رسیدات از ساحه و مرکز، باقی‌داری روغنیات و پول قابل پرداخت.',
+    print: true,
+    date: 'end_date',
+    status: 'party_type',
+    fields: [
+      pick(
+        'party_type',
+        'نوعیت طرف',
+        [
+          ['employee', 'کارمند'],
+          ['machine', 'ماشینری'],
+          ['contract', 'قراردادی'],
+        ],
+        'employee',
+      ),
+      { ...ref('party_id', 'کارمند', 'employees', true, undefined, byType('employee')), derived: true },
+      { ...ref('party_id', 'ماشینری', 'machinery', true, undefined, byType('machine')), derived: true },
+      { ...ref('party_id', 'قرارداد', 'contracts', true, undefined, byType('contract')), derived: true },
+      date('start_date', 'تاریخ شروع قرارداد', true),
+      date('end_date', 'تاریخ ختم (تصفیه)', true),
+      { ...num('total_days', 'تعداد روزها تا تصفیه', 'int'), derived: true },
+      num('monthly_rate', 'معاش / کرایهٔ ماهانه', 'money'),
+      { ...num('total_due', 'جملهٔ پول'), derived: true },
+      { ...num('received_field', 'رسیدات از ساحه'), derived: true },
+      { ...num('received_center', 'رسیدات از مرکز'), derived: true },
+      { ...num('oil_remainder', 'باقی‌داری روغنیات و تیل'), when: byType('machine') },
+      { ...num('payable', 'پول قابل پرداخت'), derived: true },
+      cash,
+      notes,
+    ],
+    columns: [
+      'party_type',
+      'party_name',
+      'start_date',
+      'end_date',
+      'total_days',
+      'total_due',
+      'received_field',
+      'received_center',
+      'payable',
+    ],
+    search: ['party_name', 'notes'],
   },
   // «معاشات و کرایه ماشینری»: one sheet, three parties, one month.
   //

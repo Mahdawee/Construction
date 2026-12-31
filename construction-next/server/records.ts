@@ -46,6 +46,8 @@ export function spec(key: string): Module {
 export function specFor(_user: Actor, key: string): Module {
   return spec(key);
 }
+/** Sections whose rows are written by their own routine, not by the generic record save. */
+export const OWN_SAVE = new Set(['settlement_sheets']);
 /**
  * The table a form's picker points at.
  *
@@ -73,7 +75,7 @@ export function refLabel(f: Field): string {
   return 'r.name';
 }
 /** «نوع · نام» of a machinery row — the one way a machine is written anywhere in the app. */
-const machineLabel = (alias: string) =>
+export const machineLabel = (alias: string) =>
   `concat_ws(' · ', NULLIF(${alias}.machine_type,''), NULLIF(${alias}.name,''))`;
 const ints = (n: unknown, title: string) => id(n, title);
 const validVersion = (body: Row) => id(body.version, 'نسخهٔ رکورد');
@@ -885,6 +887,14 @@ export async function postMovements(
     // receipt whose source is a funder is money that funder paid out, so it is a credit in that
     // account. A receipt whose source is «عواید» is the project's own income and never touches a
     // funder's balance — that is the whole difference between the two sources.
+    //
+    // When the receipt carries a currency equivalent (the sarafi booked 1,000 USD for the 60,000 AFN
+    // it handed over), the funder's account is credited with **that equivalent in its own currency**
+    // — the funder's book — while the receipt's own currency and amount stay what was actually
+    // received and spent in the project. Crediting the funder's account twice (once in the receipt's
+    // currency and once in the equivalent) was one payment booked as two.
+    const hasEquivalent =
+      row.equivalent_amount && row.equivalent_currency && row.equivalent_currency !== row.currency;
     if (row.source_kind === 'funder' && row.sarafi_id) {
       const sarafi = await sarafiAccount(sql, user.id, pid, row.sarafi_id);
       rows.push({
@@ -895,12 +905,12 @@ export async function postMovements(
         sourceId,
         docNo: row.doc_no,
         description: `رسید پول از تمویل‌کننده — ${row.description ?? ''}`.trim(),
-        credit: row.amount,
-        currency: row.currency,
+        credit: hasEquivalent ? row.equivalent_amount : row.amount,
+        currency: hasEquivalent ? row.equivalent_currency : row.currency,
         actor: user.id,
       });
     }
-    if (row.equivalent_amount && row.equivalent_currency && row.equivalent_currency !== row.currency)
+    if (hasEquivalent && row.source_kind !== 'funder')
       rows.push({
         project: pid,
         account: row.account_id,
@@ -1305,7 +1315,10 @@ export async function recordSave(
   // account would stand beside the real one with half the balance in each. Editing is the one thing
   // this page still allows — a phone number, a note — because that is the party's own information
   // and not its money.
-  if (m.readOnly && !recordId) fail(405, 'حساب‌ها از خود سند ساخته می‌شوند؛ حساب دستی ثبت نمی‌شود.');
+  // «حساب‌ها» used to refuse a hand-typed row outright. It is now the book the receipt form's inline
+  // «quick account» writes into as well (a party with no account gets one on the spot), so the
+  // generic save is allowed for it like every other section — the ledger still decides what moves.
+  if (key === 'settlement_sheets') fail(405, 'تصفیه‌حساب از مسیر خودش ثبت می‌شود.');
   const save = async (sql: Sql, envelope: Row = obj(raw)) => {
     // A save is always inside one project; `all` is a reading scope, not a place to write.
     const pid = oneProject(await scope(sql, user, m, project), 'برای ثبت، یک پروژه انتخاب کنید.');
@@ -1374,6 +1387,11 @@ export async function recordSave(
       // one internal account per named side and finds it again by that name — see `ensureParty`.
       data.party_name = text(data.party_name ?? input.new_party, 180, 'نام طرف قرارداد');
       if (!data.party_name) fail(400, 'نام طرف قرارداد را وارد کنید.');
+      // «نوع طرف قرارداد» left the form: a side is its name. A new contract is a contractor's one;
+      // an existing contract keeps the kind it was written with (a buyer's contract stays a buyer's),
+      // so nothing already booked changes book.
+      data.party_type = before?.party_type ?? data.party_type ?? 'kahta';
+      if (!['customer', 'kahta'].includes(String(data.party_type))) data.party_type = 'kahta';
       if (
         before?.party_type === 'kahta' &&
         data.party_type === 'customer' &&
@@ -1408,7 +1426,9 @@ export async function recordSave(
       if (problem === 'type') fail(400, 'نام برنامه معتبر نیست.');
       data.app_name = cleanAppName(data.app_name);
     }
-    if (data.start_date && data.end_date) span(data.start_date, data.end_date);
+    // The end date is chosen at settlement time (see «تصفیه‌حساب»), so a contract saves with its
+    // start date alone: no start/end span is checked for it here.
+    if (data.start_date && data.end_date && key !== 'contracts') span(data.start_date, data.end_date);
     if (m.counter === 'doc_no' && (!before || data.doc_no !== before.doc_no))
       data.doc_no = await allocate(sql, pid!, key, data.doc_no);
     // The funder register is company-wide and its code is its own identifier: a new funder with no
@@ -1428,7 +1448,34 @@ export async function recordSave(
       // Money always lands in an account. When the office picked one the receipt keeps it; otherwise
       // it lands in the centre's own account, so a receipt is never an orphan amount.
       positive(data.amount, 'مبلغ رسید');
-      data.account_id = data.account_id ?? (await houseAccount(sql, pid!, 'center'));
+      // «گیرنده» is the account that receives the money — picked from the book, or created on the
+      // spot (the form creates it inline and sends its id) — or a free-typed name when the office
+      // picks no account, in which case the money lands in the project's own account (the old
+      // «حساب (دخل مرکزی / ساحوی / داخلی)» box is gone). An account id in `account_id` wins; a name
+      // that matches an account of the project adopts it.
+      data.receiver = text(data.receiver, 180, 'گیرنده');
+      if (data.account_id) {
+        // The account the office picked is the receiver; a receipt saved with no name for it takes
+        // the account's own name, so the list and the printed sheet still say who received the money.
+        const [chosen] = await sql.query<{ id: number; name: string }>(
+          'SELECT id,name FROM kahta WHERE id=$1 AND project_id=$2 AND archived_at IS NULL',
+          [data.account_id, pid],
+        );
+        if (!chosen) fail(400, 'حساب گیرنده در این پروژه معتبر نیست.');
+        data.account_id = chosen.id;
+        if (!data.receiver) data.receiver = String(chosen.name).slice(0, 180);
+      } else {
+        // With no account picked the name is free text: the money simply enters the project's own
+        // account and the manager spends it from «مصارف». A name that already is an account of this
+        // project is adopted instead, so the same party is not booked twice.
+        const named = String(data.receiver ?? '').trim();
+        if (!named) fail(400, 'گیرنده را وارد کنید.');
+        const [found] = await sql.query<{ id: number }>(
+          'SELECT id FROM kahta WHERE project_id=$1 AND name=$2 AND archived_at IS NULL ORDER BY id LIMIT 1',
+          [pid, named],
+        );
+        data.account_id = found?.id ?? (await projectAccountOf(sql, user.id, pid!));
+      }
       if (data.exchange_rate != null) {
         positive(data.exchange_rate, 'نرخ تبدیل');
         if (!data.equivalent_currency) fail(400, 'واحد پولی معادل را انتخاب کنید.');
@@ -1969,6 +2016,8 @@ export async function recordArchive(
         payroll: 'payroll',
         // A credit and the payment against it move both the party's account and the project's.
         credits: 'credit',
+        // A settlement sheet's payable remainder posts with source `settlement`.
+        settlement_sheets: 'settlement',
       } as const
     )[key];
     // The project already known above, not the scope read a second time — that second read could

@@ -4,7 +4,6 @@ import {
   Archive,
   Check,
   ClipboardCheck,
-  Coins,
   Copy,
   Download,
   Eye,
@@ -18,6 +17,7 @@ import {
   Pencil,
   Plus,
   Printer,
+  Receipt,
   RefreshCw,
   Upload,
   X,
@@ -175,6 +175,7 @@ function FieldInput({
   change,
   auto,
   nextHint,
+  quickAccount,
 }: {
   f: Field;
   v: FormValue;
@@ -184,6 +185,8 @@ function FieldInput({
   auto?: boolean;
   /** The number this save would receive, shown as a placeholder while the field is empty. */
   nextHint?: string;
+  /** Let the account picker open a plain account on the spot (the receipt's «گیرنده»). */
+  quickAccount?: boolean;
 }) {
   const { t, tt } = useI18n();
   if (f.type === 'ref')
@@ -197,6 +200,7 @@ function FieldInput({
         required={f.required}
         initial={row?.[f.key + '_label']}
         onChange={change}
+        quickAccount={quickAccount}
       />
     );
   if (f.type === 'option')
@@ -327,7 +331,6 @@ function RecordEditor({
     [removeFile, setRemove] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState('');
-  const [machines, setMachines] = useState<Row[]>(row?.machines ?? []);
   // A purchase bill's papers. Kept scans are the ones the bill already carries and the office left in
   // the list; fresh ones are read in this visit and sent as base64. A kept scan removed from the list
   // is dropped with its bytes when the bill is saved (`saveScans` in `server/scans.ts`).
@@ -429,7 +432,6 @@ function RecordEditor({
         version: row?.version,
         attachment: file ? await attachment(file) : undefined,
         removeAttachment: removeFile,
-        machines: kind === 'contracts' ? machines : undefined,
         scans: scansAllowed
           ? [
               ...keptScans.map((x) => ({ id: x.id, name: x.name })),
@@ -486,6 +488,7 @@ function RecordEditor({
                     project={project}
                     change={(v) => valueChange(f.key, v)}
                     auto={m.counter === f.key && !row}
+                    quickAccount={kind === 'receipts' && f.key === 'account_id'}
                   />
                 );
               return (
@@ -527,80 +530,12 @@ function RecordEditor({
                         ? t('records.nextNumber').replace('{n}', auto.value)
                         : undefined
                     }
+                    quickAccount={kind === 'receipts' && f.key === 'account_id'}
                   />
                 </FormField>
               );
             })}
-            {kind === 'contracts' && data.party_type === 'kahta' && !data.account_id && (
-              <FormField label={t('records.orNewParty')} labelFor="record-new-party" wide>
-                <input
-                  id="record-new-party"
-                  value={String(data.new_party ?? '')}
-                  onChange={(e) => valueChange('new_party', e.target.value)}
-                  placeholder={t('records.newKahtaHint')}
-                />
-              </FormField>
-            )}
           </div>
-          {kind === 'contracts' && (
-            <div className="embedded-panel">
-              <div className="section-head">
-                <h3>{t('records.machines')}</h3>
-                <button
-                  type="button"
-                  className="btn compact"
-                  onClick={() =>
-                    setMachines((m) => [...m, { machine_id: '', start_date: '', end_date: '' }])
-                  }
-                >
-                  <Plus size={16} /> {t('records.addMachine')}
-                </button>
-              </div>
-              <p className="help">{t('records.machinesHint')}</p>
-              {machines.map((line, i) => (
-                <div className="machine-line" key={i}>
-                  <Lookup
-                    target="machinery"
-                    project={project}
-                    value={String(line.machine_id ?? '')}
-                    initial={line.machine_label}
-                    label={t('records.machine')}
-                    required
-                    onChange={(v) =>
-                      setMachines((m) => m.map((r, k) => (k === i ? { ...r, machine_id: v } : r)))
-                    }
-                  />
-                  <DatePicker
-                    label={tt('شروع')}
-                    value={String(line.start_date ?? '')}
-                    onChange={(v) =>
-                      setMachines((rows) => rows.map((r, k) => (k === i ? { ...r, start_date: v } : r)))
-                    }
-                  />
-                  <DatePicker
-                    label={tt('ختم')}
-                    value={String(line.end_date ?? '')}
-                    onChange={(v) =>
-                      setMachines((rows) => rows.map((r, k) => (k === i ? { ...r, end_date: v } : r)))
-                    }
-                  />
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    aria-label={t('records.removeMachine')}
-                    onClick={() => setMachines((m) => m.filter((_, k) => i !== k))}
-                  >
-                    <X size={17} />
-                  </button>
-                  {line.total != null && (
-                    <small>
-                      {t('records.computed')} <Money value={line.total} currency={line.currency} />
-                    </small>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
           {m.attach && (
             <div className="embedded-panel">
               <div className="panel-title">
@@ -951,28 +886,24 @@ function RecordView({
           </>
         )}
         {kind === 'machinery' && (
-          <>
-            {/* A machine's two money pages are launched from the machine itself: its own statement,
-                and the wage/hire slip that pays it. */}
-            <Link className="btn" to={`/m/accounts/${row.account_id}`} onClick={onClose}>
-              {t('records.statement')}
-            </Link>
-            <Link
-              className="btn primary"
-              to={`/m/payroll?new=1&party=${row.id}&partyType=machine`}
-              onClick={onClose}
-            >
-              {t('nav.payroll')}
-            </Link>
-          </>
+          <Link className="btn" to={`/m/accounts/${row.account_id}`} onClick={onClose}>
+            {t('records.statement')}
+          </Link>
         )}
-        {kind === 'employees' && (
+        {kind === 'employees' && row.account_id && (
+          <Link className="btn" to={`/m/accounts/${row.account_id}`} onClick={onClose}>
+            {t('records.statement')}
+          </Link>
+        )}
+        {/* The payroll slips are set aside for now; a party's money is settled on «تصفیه‌حساب», and
+            the statement link above is the way to its card. */}
+        {(kind === 'employees' || kind === 'machinery') && (
           <Link
             className="btn primary"
-            to={`/m/payroll?new=1&party=${row.id}&partyType=employee`}
+            to={`/m/settlement?party=${row.id}&partyType=${kind === 'machinery' ? 'machine' : 'employee'}`}
             onClick={onClose}
           >
-            {t('nav.payroll')}
+            {t('nav.settlement')}
           </Link>
         )}
         {/* Almost every document leaves the office on paper: the view of every section prints, and
@@ -1191,6 +1122,7 @@ function AccountDialog({
     revenue: tt('عاید تسلیم‌شده'),
     payroll: tt('معاش'),
     credit: tt('اجرا / جمع'),
+    settlement: tt('تصفیه‌حساب'),
     opening: tt('بیلانس اولیه'),
   };
   return (
@@ -1608,6 +1540,11 @@ export function Records({
     // employee a wage is being recorded for. It is read here once, so every entry point opens the same
     // form instead of each writing its own copy of it.
     editId = params.get('edit'),
+    payee = params.get('payee'),
+    receiver = params.get('receiver'),
+    fromReceipt = params.get('fromReceipt'),
+    prefillDescription = params.get('description'),
+    prefillCurrency = params.get('currency'),
     party = params.get('party'),
     // Which kind of party the link names — a worker's file opens a worker's wage, a machine's (or a
     // rented vehicle's) a hire.
@@ -2304,21 +2241,31 @@ export function Records({
                               <Pencil size={16} />
                             </button>
                           )}
-                          {/* «ثبت معاش» is on the person's own row: the wage is what the office does
-                              with a worker every month, and it used to mean leaving the file, finding
-                              the wage section and retyping the name that was already on screen. The
-                              form arrives with the party named (`prefill` in `RecordEditor`). */}
-                          {kind === 'employees' && canWrite(role) && (
-                            <Link
-                              className="btn compact"
-                              // A worker who has just been saved already has their `S…` account; the
-                              // picker finds it by name even before this page is reloaded, so the link
-                              // does not depend on the column being back yet.
-                              title={tt('ثبت معاش این ماه')}
-                              to={`/m/payroll?new=1&party=${row.id}&partyType=employee`}
+                          {/* «مصرف» on a receipt: what came in leaves the project against this one
+                              document. The bill's form opens with the receipt's receiver as its
+                              payee and its own currency, so the money is spent out of exactly the
+                              account the receipt filled and the party's card shows both sides. */}
+                          {kind === 'receipts' && canWrite(role) && (
+                            <button
+                              className="icon-btn"
+                              aria-label={tt('مصرف')}
+                              title={tt('مصرف')}
+                              onClick={() => {
+                                const owner = ownsRow(row) ?? picked;
+                                const next = new URLSearchParams({
+                                  new: '1',
+                                  payee: String(row.account_id ?? ''),
+                                  receiver: String(row.receiver ?? ''),
+                                  currency: String(row.currency ?? 'AFN'),
+                                  fromReceipt: String(row.id),
+                                  description: String(row.purpose ?? row.description ?? ''),
+                                  ...(owner ? { project: String(owner) } : {}),
+                                });
+                                go(`/m/expenses?${next.toString()}`);
+                              }}
                             >
-                              <Coins size={16} /> {tt('ثبت معاش')}
-                            </Link>
+                              <Receipt size={16} />
+                            </button>
                           )}
                           {kind === 'expenses' && role === 'super_admin' && (
                             <button
@@ -2376,6 +2323,13 @@ export function Records({
             account_id: account,
             contract_id: contract,
             machine_id: machine,
+            // «مصرف» on a receipt opens the bill with the receipt's own receiver, currency and
+            // payee account named: the money leaves the account the receipt filled.
+            ...(payee ? { payee_account: payee } : {}),
+            ...(receiver ? { receiver } : {}),
+            ...(fromReceipt ? { bill_no: `رسید ${fromReceipt}` } : {}),
+            ...(prefillDescription ? { description: prefillDescription } : {}),
+            ...(prefillCurrency ? { currency: prefillCurrency } : {}),
             // «معاش برای این کارمند»: the wage form arrives with the party already picked — the file
             // row the link was on — so recording a month's wage from the employee's own page is one
             // save and no retyping of a name the page already knows.
@@ -2508,6 +2462,7 @@ export function AccountStatement({ project }: { project: Scope }) {
     revenue: tt('عاید تسلیم‌شده'),
     payroll: tt('معاش'),
     credit: tt('اجرا / جمع'),
+    settlement: tt('تصفیه‌حساب'),
     opening: tt('بیلانس اولیه'),
   };
   const kindsOf = (row: Row) => {

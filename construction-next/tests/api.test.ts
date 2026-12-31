@@ -880,6 +880,192 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       });
     });
 
+    await t.test(
+      'a settlement sheet settles a party: days and hours reckoned, receipts read, remainder posted',
+      async () => {
+        // «تصفیه‌حساب»: the party's file says the contract's start and the monthly wage — the sheet
+        // only chooses the end day, types the days/hours per month, and the server reckons the money,
+        // fills what was already received from the recorded documents and posts what remains.
+        const worker = await post('employees', {
+          name: 'نجیب تصفیه',
+          position: 'انجنیر',
+          hire_date: '2026-07-01',
+          salary: '6200000',
+        });
+        // An advance paid from the site and one paid from the centre: both count as «received», each
+        // on its own side.
+        await post('advances', {
+          entry_date: '2026-08-10',
+          payee: 'نجیب تصفیه',
+          source: 'site',
+          amount: '1000000',
+          currency: 'AFN',
+        });
+        await post('advances', {
+          entry_date: '2026-09-02',
+          payee: 'نجیب تصفیه',
+          source: 'center',
+          amount: '500000',
+          currency: 'AFN',
+        });
+        // The preview reads the file: start date, wage, a month row for each office month, and the
+        // money already received split into field and centre.
+        const preview = await json(
+          'GET',
+          `/api/settlement-sheets/preview?project=${p1}&party_type=employee&party_id=${worker.id}&end_date=2026-09-30&rows=${encodeURIComponent(
+            JSON.stringify([
+              { period: '2026-07', units: '31' },
+              { period: '2026-08', units: '31' },
+              { period: '2026-09', units: '10' },
+            ]),
+          )}`,
+          200,
+          clerk,
+        );
+        assert.equal(preview.start_date, '2026-07-01', 'the start comes from the hire date');
+        assert.equal(preview.total_days, 92);
+        assert.equal(preview.monthly_rate, '620000000');
+        assert.equal(preview.months.length, 3);
+        // 6,200,000 a month; a full 31-day month pays the whole wage, 10 of 30 days pays 2,066,666.67.
+        assert.equal(preview.total_due, String(6200000 * 100 * 2 + 206666667));
+        assert.equal(preview.received_field, '100000000', 'the site-paid advance');
+        assert.equal(preview.received_center, '50000000', 'the centre-paid advance');
+        assert.equal(preview.received_rows.length, 2);
+        // The month row is refused outside the contract's window.
+        await json(
+          'GET',
+          `/api/settlement-sheets/preview?project=${p1}&party_type=employee&party_id=${worker.id}&end_date=2026-09-30&rows=${encodeURIComponent(JSON.stringify([{ period: '2026-01', units: '3' }]))}`,
+          400,
+          clerk,
+        );
+        // Saving the sheet stores it with its rows and posts the payable remainder with source `settlement`.
+        const saved = await json('POST', `/api/settlement-sheets?project=${p1}`, 201, clerk, {
+          data: {
+            party_type: 'employee',
+            party_id: worker.id,
+            end_date: '2026-09-30',
+            rows: [
+              { period: '2026-07', units: '31' },
+              { period: '2026-08', units: '10' },
+            ],
+          },
+        });
+        assert.equal(saved.start_date, '2026-07-01');
+        assert.equal(saved.rows.length, 2);
+        assert.equal(saved.payable, String(620000000 + 200000000 - 100000000 - 50000000));
+        const card = await json(
+          'GET',
+          `/api/accounts/ledger?project=${p1}&account=${worker.account_id}`,
+          200,
+          clerk,
+        );
+        const posted = card.rows.filter((r: Row) => r.source === 'settlement');
+        assert.equal(posted.length, 1);
+        assert.equal(posted[0].debit, saved.payable);
+        assert.equal(posted[0].entry_date, '2026-09-30');
+        // Re-saving the same sheet never doubles its own money as «received».
+        const again = await json('PATCH', `/api/settlement-sheets/${saved.id}?project=${p1}`, 200, clerk, {
+          version: saved.version,
+          data: {
+            party_type: 'employee',
+            party_id: worker.id,
+            end_date: '2026-09-30',
+            rows: [
+              { period: '2026-07', units: '31' },
+              { period: '2026-08', units: '10' },
+            ],
+          },
+        });
+        assert.equal(again.received_field, '100000000', 'its own posting is not counted as received');
+        // A machine carries an oil remainder, and its hours are over the standard 252-hour month.
+        const machine = await post('machinery', {
+          name: 'لیدر تصفیه',
+          machine_type: 'لودر',
+          serial_no: 'TST-SETTLE-1',
+          ownership: 'rented',
+          monthly_rate: '120000',
+          contract_start_date: '2026-08-01',
+        });
+        const mp = await json(
+          'GET',
+          `/api/settlement-sheets/preview?project=${p1}&party_type=machine&party_id=${machine.id}&end_date=2026-08-31&rows=${encodeURIComponent(JSON.stringify([{ period: '2026-08', units: '180' }]))}`,
+          200,
+          clerk,
+        );
+        assert.equal(mp.unit, 'hours');
+        assert.equal(mp.total_due, '8571429', '120,000 ÷ 252 × 180 hours');
+        const msheet = await json('POST', `/api/settlement-sheets?project=${p1}`, 201, clerk, {
+          data: {
+            party_type: 'machine',
+            party_id: machine.id,
+            end_date: '2026-08-31',
+            oil_remainder: '1000',
+            rows: [{ period: '2026-08', units: '180' }],
+          },
+        });
+        // 85,714.29 due less the 1,000 oil remainder.
+        assert.equal(msheet.payable, String(8571429 - 100000));
+        // A contract settles on its own amount, with no month rows.
+        const contract = await post('contracts', {
+          title: 'قرارداد تصفیه',
+          party_name: 'شرکت پیمانکار تصفیه',
+          start_date: '2026-08-01',
+          amount: '90000',
+          currency: 'AFN',
+        });
+        const csheet = await json('POST', `/api/settlement-sheets?project=${p1}`, 201, clerk, {
+          data: { party_type: 'contract', party_id: contract.id, end_date: '2026-09-15' },
+        });
+        assert.equal(csheet.total_due, '9000000');
+        // The listing, the detail and the archive.
+        const listed = await json('GET', `/api/settlement-sheets?project=${p1}`, 200, viewer);
+        assert.ok(listed.rows.some((r: Row) => r.id === csheet.id));
+        const detail = await json('GET', `/api/settlement-sheets/${csheet.id}?project=${p1}`, 200, viewer);
+        assert.equal(detail.party_name, 'شرکت پیمانکار تصفیه');
+        // A viewer reads the sheet and may not write one.
+        await json('POST', `/api/settlement-sheets?project=${p1}`, 403, viewer, {
+          data: { party_type: 'contract', party_id: contract.id, end_date: '2026-09-15' },
+        });
+        // The generic save never writes this section: its month rows live in their own table.
+        await json('POST', `/api/data/settlement_sheets?project=${p1}`, 405, admin, {
+          data: { party_type: 'contract', party_id: contract.id, end_date: '2026-09-15' },
+        });
+        await json('DELETE', `/api/settlement-sheets/${csheet.id}?project=${p1}`, 200, clerk);
+        const after = await json(
+          'GET',
+          `/api/accounts/ledger?project=${p1}&account=${contract.account_id}`,
+          200,
+          clerk,
+        );
+        assert.equal(
+          after.rows.filter((r: Row) => r.source === 'settlement').length,
+          0,
+          'archiving a sheet removes its movement',
+        );
+        // The settlement source is a readable filter of the statement, and a rebuild keeps its money.
+        await json(
+          'GET',
+          `/api/accounts/ledger?project=${p1}&account=${worker.account_id}&source=settlement`,
+          200,
+          clerk,
+        );
+        await json(
+          'POST',
+          `/api/accounts/rebuild?project=${p1}&account=${worker.account_id}`,
+          200,
+          admin,
+          {},
+        );
+        const rebuilt = await json(
+          'GET',
+          `/api/accounts/ledger?project=${p1}&account=${worker.account_id}&source=settlement`,
+          200,
+          clerk,
+        );
+        assert.equal(rebuilt.rows.length, 1, 'the repair posts the saved sheet again');
+      },
+    );
+
     await t.test('a lookup names the chosen row in the same reply as the search', async () => {
       // The account picker is the one every form uses, and it searches the book the office reads:
       // a party typed by name is an account, and a worker is found there like anyone else.
@@ -1151,12 +1337,13 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         admin,
       );
       assert.equal(byCode[0].id, contractors[0].id);
-      // A row typed straight into the book is refused: the account is opened by the document that
-      // names the party, so there is nothing to add here by hand.
+      // A plain receiving/paying account can also be opened by hand in the book — the receipt form's
+      // inline «quick account» lands here too — and it takes the next code of its own series.
       const typed = await send('POST', `/api/data/accounts?project=${p1}`, admin, {
-        data: { name: 'واسطهٔ آزمون', kind: 'H' },
+        data: { name: 'حساب دستی آزمون', kind: 'P' },
       });
-      assert.equal(typed.statusCode, 405, typed.body);
+      assert.equal(typed.statusCode, 201, typed.body);
+      assert.match(String(typed.json().code), /^P\d+$/);
       // The hire broker's account, though, is made by the advance that hires them — in the broker's
       // own series, with the code the series hands out.
       const hired = await post('advances', {

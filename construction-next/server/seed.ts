@@ -1058,6 +1058,8 @@ const SAMPLE_TABLES = [
   'create_requests',
   'payroll',
   'machine_logs',
+  'settlement_rows',
+  'settlement_sheets',
   'settlements',
   'contract_machines',
   'contracts',

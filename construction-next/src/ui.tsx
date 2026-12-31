@@ -21,6 +21,7 @@ import {
   Eye,
   EyeOff,
   LoaderCircle,
+  Plus,
   Printer,
   Search,
   X,
@@ -30,7 +31,7 @@ import { formatFixed, formatWhole, pageSizes, wholeUnits } from '../shared/value
 import { DatePicker } from './datepicker';
 import { useI18n } from './i18n';
 import { fieldFor, type Module } from '../shared/catalog';
-import { query, useDebounce, useRemote, type Row } from './api';
+import { api, message, query, useDebounce, useRemote, type Row } from './api';
 
 /** A chevron that follows the reading direction instead of the physical screen. */
 function DirChevron({ back }: { back: boolean }) {
@@ -864,6 +865,7 @@ export function Lookup({
   onChange,
   required,
   clearable = true,
+  quickAccount = false,
 }: {
   target: string;
   filter?: string;
@@ -875,6 +877,16 @@ export function Lookup({
   required?: boolean;
   /** Some pickers are a required choice with no "none" answer (a payroll month, a report subject). */
   clearable?: boolean;
+  /**
+   * Offer to open a plain account on the spot for the name the reader typed.
+   *
+   * «گیرنده» of a receipt names whoever received the money, and the office often knows the name
+   * before the account book has a row for it. Picking a type-ahead row that only some other page
+   * created would mean leaving the receipt half-written; here the book opens the account (the same
+   * `POST /api/data/accounts` the accounts page writes) and the receipt holds its id. The account is
+   * an ordinary plain one — it carries its balance and is managed in «حساب‌ها» like every other.
+   */
+  quickAccount?: boolean;
 }) {
   const { t, tt } = useI18n();
   const [term, setTerm] = useState('');
@@ -885,6 +897,9 @@ export function Lookup({
   );
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
+  // A plain account opened from this picker: the name typed, the 「حساب تازه」 row, and its answer.
+  const [creating, setCreating] = useState(false);
+  const [createError, setCreateError] = useState('');
   const wrap = useRef<HTMLDivElement>(null),
     list = useRef<HTMLUListElement>(null);
   // Two pickers with the same label on one screen (a filter row and a dialog, say) used to build the
@@ -946,6 +961,29 @@ export function Lookup({
     setTerm('');
     setOpen(false);
   };
+  /** Open a plain account for the typed name and pick it — the receipt's «گیرنده» in one step. */
+  const createAccount = async () => {
+    const name = (term || chosen).trim().slice(0, 180);
+    if (!name || !project) return;
+    setCreating(true);
+    setCreateError('');
+    try {
+      const account = await api<{ id: number; code: string; name: string }>(
+        `/api/data/accounts` + query({ project }),
+        'POST',
+        { data: { name, kind: 'P' } },
+      );
+      pick({ id: account.id, label: `${account.code} · ${account.name}` });
+    } catch (e) {
+      setCreateError(message(e));
+    } finally {
+      setCreating(false);
+    }
+  };
+  // «حساب تازه» is offered only on the account picker of a form that asked for it, while a name is
+  // typed and the list has nothing exact under it.
+  const typed = (term || '').trim();
+  const canCreate = quickAccount && target === 'accounts' && !!project && typed.length > 0 && !creating;
   const clear = () => {
     setPicked(null);
     onChange('');
@@ -1028,10 +1066,25 @@ export function Lookup({
                 </button>
               </li>
             ))}
+            {canCreate && (
+              <li>
+                <button
+                  type="button"
+                  className="picker-create"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    void createAccount();
+                  }}
+                >
+                  <Plus size={14} /> {t('lookup.createAccount')} «{typed}»
+                </button>
+              </li>
+            )}
           </ul>
         )}
       </div>
       {res.error && <small className="field-error">{res.error}</small>}
+      {createError && <small className="field-error">{createError}</small>}
     </div>
   );
 }

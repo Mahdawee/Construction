@@ -19,6 +19,7 @@ import {
 } from './guard';
 // The repair re-posts through the same routine a save uses, so the two can never disagree.
 import { postMovements, postOpening } from './records';
+import { postSettlement } from './settlements';
 
 export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) {
   const projects = await visibleProjects(sql, user);
@@ -346,6 +347,13 @@ export async function accountLedger(
       ['credits', 'SELECT * FROM credits WHERE project_id=$1 AND archived_at IS NULL'],
     ] as const)
       for (const row of await sql.query<Row>(statement, [p])) await postMovements(sql, user, key, row, p);
+    // «تصفیه‌حساب»: each sheet's payable remainder is posted by its own routine, so the repair walks
+    // the sheets the same way — a sheet standing in the list must have its movement in the book.
+    for (const row of await sql.query<Row>(
+      'SELECT * FROM settlement_sheets WHERE project_id=$1 AND archived_at IS NULL',
+      [p],
+    ))
+      await postSettlement(sql, user, p, row);
     for (const [key, statement] of [
       ['employees', 'SELECT * FROM employees WHERE project_id=$1 AND archived_at IS NULL'],
       ['machinery', 'SELECT * FROM machinery WHERE project_id=$1 AND archived_at IS NULL'],
@@ -371,9 +379,17 @@ export async function accountLedger(
   if (q.source) {
     const source = text(q.source, 20);
     if (
-      !['receipt', 'expense', 'advance', 'revenue', 'exchange', 'payroll', 'credit', 'opening'].includes(
-        String(source),
-      )
+      ![
+        'receipt',
+        'expense',
+        'advance',
+        'revenue',
+        'exchange',
+        'payroll',
+        'credit',
+        'opening',
+        'settlement',
+      ].includes(String(source))
     )
       fail(400, 'نوع گردش معتبر نیست.');
     where.push(`l.source=${bind(args, source)}`);

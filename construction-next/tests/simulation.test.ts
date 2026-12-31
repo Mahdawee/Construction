@@ -52,7 +52,9 @@ test('a year of an office ties out and the ledger repair is a no-op', { timeout:
        AND NOT EXISTS (SELECT 1 FROM revenue v WHERE l.source='revenue' AND v.id=l.source_id)
        AND NOT EXISTS (SELECT 1 FROM exchange x WHERE l.source='exchange' AND x.id=l.source_id)
        -- A wage is a document of the account too, and its two rows are explained by the slip.
-       AND NOT EXISTS (SELECT 1 FROM payroll p WHERE l.source='payroll' AND p.id=l.source_id)`,
+       AND NOT EXISTS (SELECT 1 FROM payroll p WHERE l.source='payroll' AND p.id=l.source_id)
+       -- A settlement sheet's payable remainder is a document of the account (source settlement).
+       AND NOT EXISTS (SELECT 1 FROM settlement_sheets s WHERE l.source='settlement' AND s.id=l.source_id)`,
   );
   assert.equal(unexplained[0].n, 0, 'ledger rows with no document behind them');
 

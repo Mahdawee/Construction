@@ -68,6 +68,13 @@ import {
 } from './guard';
 import { scanFile, scanSummary } from './scans';
 import {
+  listSettlements,
+  settlementDetail,
+  settlementPreview,
+  saveSettlement,
+  archiveSettlement,
+} from './settlements';
+import {
   filter,
   fullRecord,
   lookup,
@@ -177,12 +184,22 @@ const MOVEMENT_LABEL: Record<string, string> = {
   exchange: 'تبدیل ارز با تمویل‌کننده',
   credit: 'اجرا / جمع',
   opening: 'بیلانس اولیه',
+  settlement: 'تصفیه‌حساب',
 };
 /** A document written by a machine, not a list to be filled from a sheet. */
 const importable = (key: string) =>
-  !['company', 'payroll', 'projects', 'sarafi', 'categories', 'contracts', 'accounts', 'credits'].includes(
-    key,
-  );
+  ![
+    'company',
+    'payroll',
+    'projects',
+    'sarafi',
+    'categories',
+    'contracts',
+    'accounts',
+    'credits',
+    'settlements',
+    'settlement_sheets',
+  ].includes(key);
 /** One cell of a CSV, safe in Excel: no leading formula, no stray quote, no broken line. */
 function csvCell(cell: string) {
   const text = String(cell ?? '').replace(/[\r\n]+/g, ' ');
@@ -1245,6 +1262,41 @@ export async function buildApp(db: Database, opts: AppOptions) {
   // The attendance grid and the payroll run that read it are gone with the personnel section: a wage
   // is now a document of «حساب‌ها» (see the `payroll` module in `shared/catalog.ts`), saved like any
   // other record and posted into the party's own account.
+  // «تصفیه‌حساب»: the settlement sheet of one party. Its rows and its computed money are the
+  // server's own (see `server/settlements.ts`), so it has its own small set of routes rather than
+  // the generic record save.
+  app.get('/api/settlement-sheets/preview', async (req) => {
+    const u = await actor(req);
+    return settlementPreview(db, u, query(req), await officeCalendar(db, req));
+  });
+  app.get('/api/settlement-sheets', async (req) => {
+    const u = await actor(req);
+    return listSettlements(db, u, query(req));
+  });
+  app.get('/api/settlement-sheets/:id', async (req) => {
+    const u = await actor(req);
+    return settlementDetail(db, u, query(req), id(params(req).id));
+  });
+  app.post('/api/settlement-sheets', async (req, res) => {
+    const u = await actor(req);
+    const row = await saveSettlement(db, u, query(req), obj(req.body), await officeCalendar(db, req));
+    return res.code(201).send(row);
+  });
+  app.patch('/api/settlement-sheets/:id', async (req) => {
+    const u = await actor(req);
+    const body = obj(req.body);
+    return saveSettlement(
+      db,
+      u,
+      query(req),
+      { ...body, data: { ...(obj(body.data) as Row), id: id(params(req).id) } },
+      await officeCalendar(db, req),
+    );
+  });
+  app.delete('/api/settlement-sheets/:id', async (req) => {
+    const u = await actor(req);
+    return archiveSettlement(db, u, query(req), id(params(req).id));
+  });
   app.get('/api/reports/finance', async (req) => {
     const u = await actor(req);
     return inSnapshot((sql) => overview(sql, u, query(req), false));

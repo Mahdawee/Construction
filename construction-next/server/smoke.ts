@@ -3,6 +3,8 @@ import { houseAccount, projectAccountOf } from './ledger';
 import { sarafiAccountOf } from './records';
 import { hashPassword, type Actor } from './guard';
 import { postMovements } from './records';
+import { postSettlement } from './settlements';
+import { settlementMonthAmount, settlementMonths } from '../shared/settlement';
 
 /**
  * A year of an office in one go, so the whole workspace can be tried against a real-size book
@@ -182,7 +184,7 @@ export async function fillSmokeOffice(
     // ── People ────────────────────────────────────────────────────────────────────────────────
     // A person is an account of the project — there is no personnel file any more — so a worker is
     // an `S…` row in the book, and the wage paid to that account is a document beside it.
-    const staff: { account: number; name: string; rate: number; days: number }[] = [];
+    const staff: { id: number; account: number; name: string; rate: number; days: number }[] = [];
     const count = Math.max(2, Math.round(staffPerProject * (pi < 4 ? 1 : 0.6)));
     for (let i = 0; i < count; i++) {
       const rate = rnd.int(40, 160) * 10_000;
@@ -191,7 +193,14 @@ export async function fillSmokeOffice(
         "INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'S',$2,$3) RETURNING id",
         [pid, `S${i + 1}`, name],
       );
-      staff.push({ account: acc.id, name, rate, days: rnd.int(18, 26) });
+      // A worker is a row of «کارمندان» as well as an account: the settlement sheet reads his
+      // contract start (hire date) and his monthly wage from that file.
+      const [emp] = await sql.query<{ id: number }>(
+        `INSERT INTO employees(project_id,name,position,hire_date,salary,account_id,status,created_by)
+         VALUES($1,$2,'کارگر',$3,$4,$5,'active',$6) RETURNING id`,
+        [pid, name, startDate, rate, acc.id, actor],
+      );
+      staff.push({ id: emp.id, account: acc.id, name, rate, days: rnd.int(18, 26) });
       people += 1;
     }
 
@@ -205,8 +214,8 @@ export async function fillSmokeOffice(
         [pid, `M${i + 1}`, `${title} ${i + 1}`],
       );
       const [m] = await sql.query<{ id: number }>(
-        `INSERT INTO machinery(project_id,name,machine_type,serial_no,ownership,owner,monthly_rate,account_id,created_by)
-         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+        `INSERT INTO machinery(project_id,name,machine_type,serial_no,ownership,owner,monthly_rate,account_id,contract_start_date,created_by)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
         [
           pid,
           `${title} ${i + 1}`,
@@ -216,6 +225,7 @@ export async function fillSmokeOffice(
           'گروه سپهر',
           rate,
           acc.id,
+          startDate,
           actor,
         ],
       );
@@ -485,6 +495,78 @@ export async function fillSmokeOffice(
           if (row) await postMovements(sql, user, 'payroll', row, pid);
           documents += 1;
         }
+      }
+    }
+
+    // ── A settlement sheet for one worker and one machine, so the «تصفیه‌حساب» page has rows ──
+    //    The sheet is the office's own reckoning: the contract's start date, the chosen end date, the
+    //    days or hours of each month (here: the days the worker attends, and the hours a machine
+    //    runs), and what is left to pay — posted into the party's account with source `settlement`.
+    {
+      const endDate = dayOffset(startDate, 150);
+      const settle = async (
+        partyType: 'employee' | 'machine',
+        partyId: number,
+        partyAccount: number,
+        partyName: string,
+        rate: number,
+        units: number,
+        oil: number,
+      ) => {
+        const months = settlementMonths(startDate, endDate, 'gregorian');
+        const rows = months.map((m, i) => ({
+          period: m.period,
+          unit: partyType === 'machine' ? ('hours' as const) : ('days' as const),
+          units: BigInt(units + i) * 100n,
+          amount: settlementMonthAmount(partyType, BigInt(rate), BigInt(units + i) * 100n, m.days),
+        }));
+        const totalDue = rows.reduce((sum, r) => sum + r.amount, 0n);
+        const received = await sql.query<{ debit: string }>(
+          `SELECT COALESCE(SUM(l.debit),0)::text AS debit FROM ledger l
+            WHERE l.project_id=$1 AND l.account_id=$2 AND l.approval_status='approved'
+              AND l.debit>0 AND l.source<>'payroll' AND l.source<>'settlement'
+              AND l.entry_date BETWEEN $3 AND $4`,
+          [pid, partyAccount, startDate, endDate],
+        );
+        const taken = BigInt(received[0]?.debit ?? 0);
+        const oilStored = BigInt(oil);
+        const payable = totalDue - taken - (partyType === 'machine' ? oilStored : 0n);
+        const [sheet] = await sql.query<Row>(
+          `INSERT INTO settlement_sheets(project_id,party_type,party_id,party_account,party_name,start_date,end_date,total_days,monthly_rate,currency,total_due,received_field,received_center,oil_remainder,payable,created_by)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'AFN',$10,$11,0,$12,$13,$14) RETURNING *`,
+          [
+            pid,
+            partyType,
+            partyId,
+            partyAccount,
+            partyName,
+            startDate,
+            endDate,
+            settlementMonths(startDate, endDate, 'gregorian').length * 30,
+            String(rate),
+            totalDue.toString(),
+            taken.toString(),
+            oilStored.toString(),
+            payable.toString(),
+            actor,
+          ],
+        );
+        for (const [seq, r] of rows.entries())
+          await sql.query(
+            `INSERT INTO settlement_rows(settlement_id,project_id,seq,period,unit,units,amount)
+             VALUES($1,$2,$3,$4,$5,$6,$7)`,
+            [sheet.id, pid, seq + 1, r.period, r.unit, r.units.toString(), r.amount.toString()],
+          );
+        await postSettlement(sql, user, pid, sheet);
+        documents += 1;
+      };
+      if (staff.length) {
+        const w = staff[0]!;
+        await settle('employee', w.id, w.account, w.name, w.rate, w.days, 0);
+      }
+      if (machines.length) {
+        const m = machines[0]!;
+        await settle('machine', m.id, m.account, `ماشین‌ری ${m.id}`, m.rate, 200, 150000);
       }
     }
 

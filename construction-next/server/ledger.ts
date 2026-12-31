@@ -12,7 +12,10 @@ export type SourceKind =
   | 'exchange'
   | 'payroll'
   | 'credit'
-  | 'opening';
+  | 'opening'
+  // «تصفیه‌حساب»: the payable remainder of a settlement sheet, posted to the party's account and
+  // the project's own account (see `server/settlements.ts`).
+  | 'settlement';
 
 /** The kahta prefix each owner kind uses, so `M1` is a machine and `S1` a person. */
 const prefix: Record<OwnerKind, string> = {

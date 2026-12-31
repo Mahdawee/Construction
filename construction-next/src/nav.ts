@@ -1,6 +1,7 @@
 import {
   BookOpen,
   Building2,
+  Calculator,
   ChartNoAxesCombined,
   ClipboardCheck,
   ClipboardList,
@@ -122,7 +123,11 @@ export const pages: Page[] = [
    * for a project the reader may open.
    */
   page('/m/accounts/:id', 'books', 'people', 'accounts'),
-  page('/m/payroll', 'people', 'people', 'payroll'),
+  // «تصفیه‌حساب» replaced «معاشات و کرایه» as the section that settles a party's money. The wage
+  // module itself is hidden from the menu for now (the office asked to set it aside and come back to
+  // it if needed), so `/m/payroll` is no longer a page: a bookmarked address answers «چنین صفحه‌ای
+  // نیست» instead of opening a section nobody is offered.
+  page('/m/settlement', 'books', 'people', 'settlement_sheets'),
   page('/profile', 'everyone', 'admin'),
   page('/settings', 'everyone', 'admin'),
   // A licence is a fact about the installation every role may read: it says when the office must
@@ -252,6 +257,7 @@ const icons: Record<string, LucideIcon> = {
   '/m/contracts': ClipboardCheck,
   '/m/accounts': Wallet,
   '/m/employees': UserRound,
+  '/m/settlement': Calculator,
   '/m/payroll': FileText,
   '/settings': Settings,
   '/license': ShieldCheck,
@@ -278,6 +284,7 @@ export const titles: Record<string, Key> = {
 
   '/m/accounts': 'nav.accounts',
   '/m/employees': 'nav.employees',
+  '/m/settlement': 'nav.settlement',
   '/m/payroll': 'nav.payroll',
   '/m/sarafi': 'nav.sarafi',
   '/m/company': 'nav.company',
@@ -321,7 +328,7 @@ export const registerPages: NavItem[] = [
   ['/m/employees', 'nav.employees', 'nav.employees', UserRound],
   ['/m/machinery', 'nav.machinery', 'nav.machinery', Truck],
   ['/m/contracts', 'nav.contracts', 'nav.contracts', ClipboardCheck],
-  ['/m/payroll', 'nav.payroll', 'nav.payroll', FileText],
+  ['/m/settlement', 'nav.settlement', 'nav.settlement', Calculator],
   // «اجراأت و جمع» is *not* here: it is one of the seven daily lines below, and a page that appears
   // twice in one rail makes the reader wonder which door is the real one. «ثبت» holds the sections a
   // document is *filed* in; a page that also owns a line of its own keeps that line.

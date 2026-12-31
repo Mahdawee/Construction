@@ -35,6 +35,7 @@ const Users = lazy(() => import('./admin').then((m) => ({ default: m.Users })));
 const Audit = lazy(() => import('./admin').then((m) => ({ default: m.Audit })));
 const Profile = lazy(() => import('./admin').then((m) => ({ default: m.Profile })));
 const AppSettings = lazy(() => import('./settings').then((m) => ({ default: m.AppSettings })));
+const SettlementPage = lazy(() => import('./settlement').then((m) => ({ default: m.SettlementPage })));
 
 function RecordRoute({
   project,
@@ -290,6 +291,12 @@ function App() {
             <Route
               path="/m/accounts/:id"
               element={<AccountStatement key={String(project)} project={project} />}
+            />
+            {/* «تصفیه‌حساب»: a party's settlement sheet, read and written on its own page — the form,
+                the computed figures and the printed document (see `src/settlement.tsx`). */}
+            <Route
+              path="/m/settlement"
+              element={<SettlementPage key={String(project)} project={project} session={session} />}
             />
             <Route
               path="/reports"

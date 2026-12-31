@@ -48,6 +48,8 @@ const tables = [
   'revenue',
   'sarafi',
   'sessions',
+  'settlement_rows',
+  'settlement_sheets',
   'settlements',
   'timesheets',
   'ui_prefs',

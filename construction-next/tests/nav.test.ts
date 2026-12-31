@@ -91,7 +91,7 @@ test('the project manager has the seven things he asked for, first, in his own o
   // than pointed at a guess. «صرافی» left the folder: the currency houses are the head office's.
   assert.deepEqual(
     rail[0]!.entries.map(([url]) => url),
-    ['/m/accounts', '/m/employees', '/m/machinery', '/m/contracts', '/m/payroll'],
+    ['/m/accounts', '/m/employees', '/m/machinery', '/m/contracts', '/m/settlement'],
   );
   // «اجراأت و جمع» is one of the seven lines below, so it is not in the folder as well: the office
   // reported the same page twice in one rail, and a menu with two doors to one room is a menu that
@@ -130,11 +130,14 @@ test('a project manager runs the whole project, and only the installation is not
     '/m/accounts',
     // The people are the project's, and their file is the page the wage is recorded from.
     '/m/employees',
-    '/m/payroll',
+    // «تصفیه‌حساب» replaced the payslips for now: a party's money is settled on its own sheet.
+    '/m/settlement',
     '/m/categories',
     '/cashbook',
   ])
     assert.ok(canOpen(url, 'project_manager'), `${url} is part of running the project`);
+  // The wage section is set aside for now — neither the manager nor any role is offered it.
+  assert.equal(canOpen('/m/payroll', 'project_manager'), false, 'the payslips are hidden');
   // What is not his: the users of the installation, the log that rewinds it, and the head office's
   // own desks. «مشخصات شرکت» is the letterhead the office prints, «پروژه‌ها» is the list of the
   // office's sites, «صرافی» is the house the office deals through and «تبدیل ارز» and «لاگ‌بوک» are
