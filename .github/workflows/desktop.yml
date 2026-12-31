@@ -25,8 +25,16 @@ on:
     paths:
       - 'construction-next/src-tauri/**'
       - 'construction-next/scripts/**'
+      # The installer carries the built interface and the server inside it, so a change to either
+      # is a change to the installer. Without these lines a screen was fixed on the branch and the
+      # «latest version» link kept handing out the installer of the commit before it.
+      - 'construction-next/src/**'
+      - 'construction-next/server/**'
+      - 'construction-next/shared/**'
+      - 'construction-next/public/**'
       - 'construction-next/package.json'
       - 'construction-next/package-lock.json'
+      - 'construction-next/publisher.pem'
       - '.github/workflows/desktop.yml'
   workflow_dispatch:
     inputs:
