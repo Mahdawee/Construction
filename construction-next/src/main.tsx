@@ -206,7 +206,7 @@ function App() {
       // active one.
       if (preference === 'all') return data.projects.length > 1 ? 'all' : (data.projects[0]?.id ?? null);
       const active =
-        (data.demo ? data.projects.find((p) => p.code === 'PR-104') : null) ??
+        (data.demo ? data.projects.find((p) => p.name === 'مجتمع مسکونی آفتاب') : null) ??
         data.projects.find((p) => p.status === 'active');
       return data.projects.some((p) => p.id === preference)
         ? preference

@@ -204,8 +204,8 @@ export async function fillSamples(sql: Sql, actor: number) {
     "INSERT INTO sarafi(name,contact) VALUES('صرافی اعتبار','دفتر مرکزی') RETURNING id",
   );
   const projects = await sql.query(
-    `INSERT INTO projects(name,code,location,status,sarafi_id,start_date) VALUES
-      ('مجتمع مسکونی آفتاب','PR-104','کابل، افغانستان','active',$1,$2),('سرک حلقوی شمال','PR-102','پروان، افغانستان','active',$1,$3),('بازسازی مکتب امید','PR-101','کابل، افغانستان','completed',$1,$4) RETURNING id`,
+    `INSERT INTO projects(name,location,status,sarafi_id,start_date) VALUES
+      ('مجتمع مسکونی آفتاب','کابل، افغانستان','active',$1,$2),('سرک حلقوی شمال','پروان، افغانستان','active',$1,$3),('بازسازی مکتب امید','کابل، افغانستان','completed',$1,$4) RETURNING id`,
     [sarafi.id, offset(-250), offset(-180), offset(-330)],
   );
   const pid = projects[0].id;
@@ -216,7 +216,7 @@ export async function fillSamples(sql: Sql, actor: number) {
   // that code would be a duplicate of the same person in the same project.
   const [k1, k2] = await sql.query(
     `INSERT INTO kahta(project_id,kind,code,name,phone) VALUES
-      ($1,'C','C1','گروه عمرانی سپهر',NULL),($1,'V','V1','شرکت مصالح کوهستان',NULL) RETURNING id`,
+      ($1,'C','C1','گروه عمرانی سپهر',NULL),($1,'C','C6','شرکت مصالح کوهستان',NULL) RETURNING id`,
     [pid],
   );
   const [cu] = await sql.query(
@@ -226,8 +226,8 @@ export async function fillSamples(sql: Sql, actor: number) {
   // A machine is an account like every other party: `M1` holds its rent and its fuel.
   const [mach] = await sql.query(
     `WITH a AS (INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'M','M1','بیل مکانیکی CAT 320D') RETURNING id)
-      INSERT INTO machinery(project_id,name,machine_type,serial_no,ownership,owner,rental_type,daily_rate,status,account_id,created_by)
-      SELECT $1,'بیل مکانیکی CAT 320D','بیل مکانیکی','KBL-2048','rented','گروه سپهر','daily',1650000,'active',id,$2 FROM a RETURNING id`,
+      INSERT INTO machinery(project_id,name,machine_type,serial_no,ownership,owner,monthly_rate,account_id,created_by)
+      SELECT $1,'CAT 320D','بیل مکانیکی','KBL-2048','rented','گروه سپهر',19800000,id,$2 FROM a RETURNING id`,
     [pid, user.id],
   );
   const [machAcc] = await sql.query('SELECT account_id AS id FROM machinery WHERE id=$1', [mach.id]);
@@ -258,9 +258,9 @@ export async function fillSamples(sql: Sql, actor: number) {
       const amounts = [73500000, 48750000, 92500000, 61250000, 82800000, 55000000];
       const value = String(Math.round(amounts[j] * (i === 0 ? 1 : i === 1 ? 0.71 : 0.29)));
       const [posted] = await sql.query(
-        `INSERT INTO receipts(project_id,doc_no,entry_date,sender,receiver,description,amount,currency,transfer_no,created_by,sarafi_id,account_id)
+        `INSERT INTO receipts(project_id,doc_no,entry_date,sender,receiver,description,amount,currency,transfer_no,created_by,sarafi_id,account_id,source_kind)
           VALUES($1,$2,$3,'صرافی اعتبار','دفتر مالی پروژه',$4,$5,'AFN',$6,$7,(SELECT id FROM sarafi WHERE name='صرافی اعتبار' LIMIT 1),
-            (SELECT id FROM kahta WHERE project_id=$1 AND kind='P' AND code='P1' LIMIT 1)) RETURNING *`,
+            (SELECT id FROM kahta WHERE project_id=$1 AND kind='P' AND code='P1' LIMIT 1),'funder') RETURNING *`,
         [
           project.id,
           String(106 - j),
@@ -284,7 +284,7 @@ export async function fillSamples(sql: Sql, actor: number) {
             'خرید مواد ساختمانی',
             'تادیهٔ اجرت کارگران',
             'هزینهٔ حمل و نقل',
-            'مصرف تیل ماشین‌آلات',
+            'مصرف تیل ماشینری',
             'کرایهٔ لودر پروژه',
             'مصارف اداری',
           ][j],
@@ -303,7 +303,7 @@ export async function fillSamples(sql: Sql, actor: number) {
           project.id,
           String(221 + n),
           offset(-n),
-          n ? 'پرداخت تیل ماشین‌آلات' : 'خرید تجهیزات ساحه',
+          n ? 'پرداخت تیل ماشینری' : 'خرید تجهیزات ساحه',
           n ? 4 : 1,
           n ? 2390000 : 6750000,
           user.id,
@@ -311,8 +311,8 @@ export async function fillSamples(sql: Sql, actor: number) {
       );
   }
   const [usdReceipt] = await sql.query(
-    `INSERT INTO receipts(project_id,doc_no,entry_date,sender,receiver,amount,currency,exchange_rate,equivalent_amount,equivalent_currency,description,created_by)
-      VALUES($1,'107',$2,'دفتر مرکزی','محاسب ساحه',1450000,'USD',700000,101500000,'AFN','وجه ارزی قرارداد',$3) RETURNING *`,
+    `INSERT INTO receipts(project_id,doc_no,entry_date,sender,receiver,amount,currency,exchange_rate,equivalent_amount,equivalent_currency,description,created_by,source_kind,revenue_kind,invoice_no)
+      VALUES($1,'107',$2,'دفتر مرکزی','محاسب ساحه',1450000,'USD',700000,101500000,'AFN','وجه ارزی قرارداد',$3,'revenue','invoice','INV-107') RETURNING *`,
     [pid, offset(-5), user.id],
   );
   await postMovements(sql, user, 'receipts', usdReceipt, pid);
@@ -533,12 +533,12 @@ async function fillMoreSamples(
   const others = await sql.query<{ id: number }>(
     `INSERT INTO kahta(project_id,kind,code,name) VALUES
       ($1,'U','U2','شرکت انکشافی نور'),($1,'U','U3','موسسهٔ خیریهٔ امید'),
-      ($1,'V','V2','تصدی سمنت غوری'),($1,'V','V3','شرکت تیل و روغن پامیر'),
+      ($1,'C','C4','تصدی سمنت غوری'),($1,'C','C5','شرکت تیل و روغن پامیر'),
       ($1,'C','C2','شرکت مهندسی آریا'),($1,'C','C3','گروه ساختمانی البرز')
      RETURNING id`,
     [ctx.pid],
   );
-  const [, , v2, v3, c2, c3] = others;
+  const [, , c4, c5, c2, c3] = others;
   // A section of three names cannot page, and a reader who is shown a pager on a list of three
   // concludes the pager is broken. These are ordinary offices and shops this kind of project deals
   // with; each gets the same account the first pass gives its own customer, so the row is complete
@@ -586,34 +586,34 @@ async function fillMoreSamples(
       ($1,'کرایهٔ ماشینآلات خاکبرداری','CT-004','kahta',$5,$3,18500000,'completed',$4),
       ($1,'اعمار دیوار حفاظتی','CT-005','kahta',$6,$7,96000000,'active',$4),
       ($1,'تأمین تیل ماشینآلات','CT-006','kahta',$8,$7,12300000,'active',$4)`,
-    [ctx.pid, v2.id, offset(-120), user.id, c2.id, c3.id, offset(-200), v3.id],
+    [ctx.pid, c4.id, offset(-120), user.id, c2.id, c3.id, offset(-200), c5.id],
   );
 
   // ---- More contracts: a section of six is a list nobody can page, and a contract list is one of
   //      the two things this office opens first. Each names an account that already exists.
   for (const [i, [title, amount, status, account]] of (
     [
-      ['تأمین میلگرد — فاز اول', 52000000, 'active', v2],
+      ['تأمین میلگرد — فاز اول', 52000000, 'active', c4],
       ['کرایهٔ بیل مکانیکی', 14300000, 'completed', c2],
       ['اعمار کانال آبیاری', 74500000, 'active', c3],
-      ['تأمین تیل دیزل', 9800000, 'completed', v3],
-      ['نقاشی و ترمیم دفتر', 6700000, 'active', v2],
+      ['تأمین تیل دیزل', 9800000, 'completed', c5],
+      ['نقاشی و ترمیم دفتر', 6700000, 'active', c4],
       ['حمل مصالح به ساحه', 21500000, 'active', c3],
-      ['تأمین سمنت — فاز سوم', 39400000, 'active', v3],
+      ['تأمین سمنت — فاز سوم', 39400000, 'active', c5],
       ['کرایهٔ لاری زنجیری', 11200000, 'completed', c2],
-      ['اعمار اتاق نگهبانی', 8600000, 'active', v2],
+      ['اعمار اتاق نگهبانی', 8600000, 'active', c4],
       ['تأمین آب و برق ساحه', 15900000, 'active', c3],
       ['خاک‌برداری ساحهٔ شرقی', 47600000, 'completed', c2],
-      ['تأمین تیر و تخته', 7300000, 'active', v3],
+      ['تأمین تیر و تخته', 7300000, 'active', c5],
       ['کارهای فلزی دروازه', 12400000, 'active', c3],
-      ['تأمین رنگ و تینر', 5400000, 'completed', v2],
-      ['اعمار حوض آب', 10100000, 'active', v3],
-      ['تأمین لولهٔ پی‌وی‌سی', 6900000, 'active', v2],
+      ['تأمین رنگ و تینر', 5400000, 'completed', c4],
+      ['اعمار حوض آب', 10100000, 'active', c5],
+      ['تأمین لولهٔ پی‌وی‌سی', 6900000, 'active', c4],
       ['کرایهٔ پمپ کانکریت', 18700000, 'completed', c3],
       ['اعمار دیوار سنگی', 44300000, 'active', c2],
-      ['تأمین آهن‌آلات دروازه', 12800000, 'active', v3],
+      ['تأمین آهن‌آلات دروازه', 12800000, 'active', c5],
       ['کارهای سفیدکاری', 9100000, 'completed', c3],
-      ['تأمین کاشی و سرامیک', 16400000, 'active', v2],
+      ['تأمین کاشی و سرامیک', 16400000, 'active', c4],
       ['اعمار تصفیهٔ آب', 33200000, 'active', c2],
     ] as const
   ).entries())
@@ -776,7 +776,7 @@ async function fillMoreSamples(
       [1250000, 'site', 'خرید ابزار دستی', ctx.k2],
       [3400000, 'center', 'تخصیص بودجهٔ سمنت', ctx.k2],
       [760000, 'site', 'کرایهٔ پیک', ctx.k1],
-      [5200000, 'center', 'بودجهٔ تیل ماشین‌آلات', ctx.k2],
+      [5200000, 'center', 'بودجهٔ تیل ماشینری', ctx.k2],
       [910000, 'site', 'پیش‌پرداخت مزد روزمزد', ctx.staff],
       [6400000, 'center', 'خرید میلگرد', ctx.k2],
       [1850000, 'site', 'مصارف متفرقهٔ ساحه', ctx.k1],
@@ -843,8 +843,8 @@ async function fillMoreSamples(
     const date = offset(-(i * 3 + 1));
     const amount = 1200000 + ((i * 731) % 40) * 190000;
     const [receipt] = await sql.query(
-      `INSERT INTO receipts(project_id,doc_no,entry_date,sender,receiver,description,amount,currency,created_by,account_id)
-       VALUES($1,$2,$3,'دفتر مرکزی','خزانهٔ پروژه',$4,$5,'AFN',$6,$7) RETURNING *`,
+      `INSERT INTO receipts(project_id,doc_no,entry_date,sender,receiver,description,amount,currency,created_by,account_id,source_kind,revenue_kind,invoice_no)
+       VALUES($1,$2,$3,'دفتر مرکزی','خزانهٔ پروژه',$4,$5,'AFN',$6,$7,'revenue',$8,$9) RETURNING *`,
       [
         ctx.pid,
         String(400 + i),
@@ -853,6 +853,8 @@ async function fillMoreSamples(
         String(amount),
         user.id,
         ctx.k2,
+        i % 3 === 0 ? 'internal' : 'invoice',
+        i % 3 === 0 ? null : `INV-${400 + i}`,
       ],
     );
     await postMovements(sql, user, 'receipts', receipt, ctx.pid);
@@ -913,45 +915,44 @@ async function fillMoreSamples(
       [ctx.pid, namespace, value],
     );
 
-  // ---- A fleet, not a single machine. The list offers a status and an ownership filter beside its
-  //      pager; with two rows neither could be tried, and «در حال تعمیر» never appeared at all.
-  const fleet: [string, string, string, string, string, number, string][] = [
-    ['لودر کوماتسو WA320', 'لودر', 'KBL-3311', 'owned', 'daily', 2100000, 'active'],
-    ['بیل مکانیکی CAT 320', 'بیل مکانیکی', 'KBL-4480', 'owned', 'daily', 3400000, 'active'],
-    ['دامپتر بنز 2624', 'دامپتر', 'KBL-1902', 'owned', 'daily', 2800000, 'active'],
-    ['میکسر بتون چینی', 'میکسر', 'KBL-7751', 'rented', 'monthly', 4600000, 'active'],
-    ['غلتک راهسازی بمگ', 'غلتک', 'KBL-2288', 'rented', 'daily', 3100000, 'active'],
-    ['جنسراتور کاتربیلر', 'جنسراتور', 'KBL-9903', 'owned', 'daily', 1450000, 'maintenance'],
-    ['تیرکمپرسی هوو', 'تیرکمپرسی', 'KBL-5512', 'owned', 'daily', 2600000, 'active'],
-    ['کمپریسر هوایی', 'کمپریسر', 'KBL-3345', 'rented', 'monthly', 1900000, 'active'],
-    ['پمپ آب دیزل', 'پمپ آب', 'KBL-6611', 'owned', 'daily', 700000, 'maintenance'],
-    ['فورکلیفت تویوتا', 'فورکلیفت', 'KBL-8820', 'rented', 'daily', 1750000, 'inactive'],
-    ['بولدوزر کوماتسو D65', 'بولدوزر', 'KBL-1177', 'owned', 'daily', 5200000, 'active'],
-    ['تریلی حمل ماشین', 'تریلی', 'KBL-2043', 'owned', 'daily', 1600000, 'active'],
-    ['بتون‌ریز ساحه', 'بتون‌ریز', 'KBL-3388', 'rented', 'monthly', 3900000, 'active'],
-    ['کمپرسی ده‌چرخ', 'کمپرسی', 'KBL-4419', 'owned', 'daily', 2950000, 'active'],
-    ['ماشین جوشکاری', 'جوشکاری', 'KBL-5527', 'owned', 'daily', 850000, 'active'],
-    ['پیکان باربری دفتر', 'موتر باربری', 'KBL-7723', 'rented', 'daily', 1100000, 'active'],
-    ['دریل هوایی ساحه', 'دریل', 'KBL-8134', 'owned', 'daily', 640000, 'maintenance'],
-    ['سنگ‌شکن کوچک', 'سنگ‌شکن', 'KBL-9910', 'owned', 'daily', 4100000, 'active'],
-    ['میکسر دستی سمنت', 'میکسر دستی', 'KBL-1206', 'rented', 'daily', 520000, 'active'],
-    ['تریلی تانکر آب', 'تانکر آب', 'KBL-3154', 'owned', 'daily', 1850000, 'active'],
-    ['جرثقیل سیار', 'جرثقیل', 'KBL-6602', 'rented', 'monthly', 6800000, 'active'],
-    ['موتر پیکاپ ساحه', 'پیکاپ', 'KBL-7833', 'owned', 'daily', 950000, 'inactive'],
-    ['پمپ کانکریت', 'پمپ کانکریت', 'KBL-8471', 'rented', 'daily', 3300000, 'active'],
-    ['رولر کوچک پیاده‌رو', 'رولر', 'KBL-9028', 'owned', 'daily', 1250000, 'active'],
-    ['موتر آتش‌نشانی ساحه', 'موتر خدمات', 'KBL-2260', 'owned', 'daily', 2100000, 'active'],
-    ['ژنراتور کوچک کارگاه', 'ژنراتور', 'KBL-3727', 'rented', 'daily', 480000, 'active'],
-    ['کمپرسی سه‌چرخ', 'کمپرسی', 'KBL-4831', 'owned', 'daily', 870000, 'maintenance'],
+  // ---- A fleet, not a single machine: thirty cards, each with a monthly hire, so the list pages.
+  const fleet: [string, string, string, string, number][] = [
+    ['لودر کوماتسو WA320', 'لودر', 'KBL-3311', 'owned', 63000000],
+    ['بیل مکانیکی CAT 320', 'بیل مکانیکی', 'KBL-4480', 'owned', 102000000],
+    ['دامپتر بنز 2624', 'دامپتر', 'KBL-1902', 'owned', 84000000],
+    ['میکسر بتون چینی', 'میکسر', 'KBL-7751', 'rented', 138000000],
+    ['غلتک راهسازی بمگ', 'غلتک', 'KBL-2288', 'rented', 93000000],
+    ['جنسراتور کاتربیلر', 'جنسراتور', 'KBL-9903', 'owned', 43500000],
+    ['تیرکمپرسی هوو', 'تیرکمپرسی', 'KBL-5512', 'owned', 78000000],
+    ['کمپریسر هوایی', 'کمپریسر', 'KBL-3345', 'rented', 57000000],
+    ['پمپ آب دیزل', 'پمپ آب', 'KBL-6611', 'owned', 21000000],
+    ['فورکلیفت تویوتا', 'فورکلیفت', 'KBL-8820', 'rented', 52500000],
+    ['بولدوزر کوماتسو D65', 'بولدوزر', 'KBL-1177', 'owned', 156000000],
+    ['تریلی حمل ماشین', 'تریلی', 'KBL-2043', 'owned', 48000000],
+    ['بتون‌ریز ساحه', 'بتون‌ریز', 'KBL-3388', 'rented', 117000000],
+    ['کمپرسی ده‌چرخ', 'کمپرسی', 'KBL-4419', 'owned', 88500000],
+    ['ماشین جوشکاری', 'جوشکاری', 'KBL-5527', 'owned', 25500000],
+    ['پیکان باربری دفتر', 'موتر باربری', 'KBL-7723', 'rented', 33000000],
+    ['دریل هوایی ساحه', 'دریل', 'KBL-8134', 'owned', 19200000],
+    ['سنگ‌شکن کوچک', 'سنگ‌شکن', 'KBL-9910', 'owned', 123000000],
+    ['میکسر دستی سمنت', 'میکسر دستی', 'KBL-1206', 'rented', 15600000],
+    ['تریلی تانکر آب', 'تانکر آب', 'KBL-3154', 'owned', 55500000],
+    ['جرثقیل سیار', 'جرثقیل', 'KBL-6602', 'rented', 204000000],
+    ['موتر پیکاپ ساحه', 'پیکاپ', 'KBL-7833', 'owned', 28500000],
+    ['پمپ کانکریت', 'پمپ کانکریت', 'KBL-8471', 'rented', 99000000],
+    ['رولر کوچک پیاده‌رو', 'رولر', 'KBL-9028', 'owned', 37500000],
+    ['موتر آتش‌نشانی ساحه', 'موتر خدمات', 'KBL-2260', 'owned', 63000000],
+    ['ژنراتور کوچک کارگاه', 'ژنراتور', 'KBL-3727', 'rented', 14400000],
+    ['کمپرسی سه‌چرخ', 'کمپرسی', 'KBL-4831', 'owned', 26100000],
   ];
   let loader: { id: number } | undefined;
   const machines: { id: number; name: string }[] = [];
-  for (const [i, [name, type, serial, ownership, rental, rate, status]] of fleet.entries()) {
+  for (const [i, [name, type, serial, ownership, rate]] of fleet.entries()) {
     const [row] = await sql.query<{ id: number }>(
       `WITH a AS (INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'M',$2,$3) RETURNING id)
-       INSERT INTO machinery(project_id,name,machine_type,serial_no,ownership,owner,rental_type,monthly_rate,status,account_id,created_by)
-       SELECT $1,$3,$4,$5,$6,'دفتر مرکزی',$7,$8,$9,id,$10 FROM a RETURNING id`,
-      [ctx.pid, `M${20 + i}`, name, type, serial, ownership, rental, String(rate), status, user.id],
+       INSERT INTO machinery(project_id,name,machine_type,serial_no,ownership,owner,monthly_rate,account_id,created_by)
+       SELECT $1,$3,$4,$5,$6,'دفتر مرکزی',$7,id,$8 FROM a RETURNING id`,
+      [ctx.pid, `M${20 + i}`, name, type, serial, ownership, String(rate), user.id],
     );
     if (!row) throw new Error('ماشین نمونه ساخته نشد.');
     if (i === 1) loader = row;

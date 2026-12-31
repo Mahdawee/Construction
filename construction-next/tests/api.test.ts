@@ -471,7 +471,6 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         machine_type: 'لودر',
         serial_no: 'QA-1',
         ownership: 'rented',
-        rental_type: 'monthly',
         monthly_rate: '37.50',
         currency: 'USD',
       });
@@ -526,19 +525,25 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       // days of its window and prices them at the machine's daily rate. The machine's *card* keeps the
       // monthly hire the office agreed (that is what the wage form reads); the daily figure a contract
       // line uses is its own, seeded with the monthly hire divided over the days of a month.
-      const dailyMachine = await patch('machinery', machine, { rental_type: 'daily' });
+      // The machine's card carries one monthly hire and no rental type (round 31), so the daily hire
+      // is the contract line's own choice: the line is billed on the days of its window, at the
+      // monthly hire divided over a month's thirty days — seeded when the line is first written.
       const daily = await post('contracts', { ...draft, title: 'کرایهٔ روزمزد' }, admin, p1, {
-        machines: [{ machine_id: machine.id, start_date: '2026-11-01', end_date: '2026-11-30' }],
+        machines: [
+          {
+            machine_id: machine.id,
+            start_date: '2026-11-01',
+            end_date: '2026-11-30',
+            rental_type: 'daily',
+          },
+        ],
       });
       assert.equal(daily.machines[0].units, 30, 'thirty days of calendar');
       // 37.50 d 30 days of a 30-day month: the daily rate is the month's hire over the month's days.
       assert.equal(daily.machines[0].total, '3750');
       assert.equal(daily.machines[0].basis, 'calendar');
-      // The version moved with the patch above, so the next save names the row it now holds.
-      await patch('machinery', dailyMachine, {
-        rental_type: 'monthly',
-        monthly_rate: '99',
-      });
+      // A later price on the card never re-prices a line that already holds its own rate.
+      await patch('machinery', machine, { monthly_rate: '99' });
       const amended = await patch('contracts', monthlyMarked, { title: 'کارکرد نمونه دوم' }, admin, p1, {
         machines: [{ machine_id: machine.id, start_date: '2026-11-01', end_date: '2026-11-30' }],
       });
@@ -685,8 +690,6 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         machine_type: 'تراکتور',
         serial_no: 'KBL-QUIET-1',
         ownership: 'owned',
-        rental_type: 'daily',
-        status: 'active',
       });
       const empty = await json(
         'GET',
@@ -712,7 +715,6 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         position: 'کارگر',
         hire_date: '2026-01-05',
         salary: '3100000',
-        status: 'active',
       });
       const slip = await post('payroll', {
         party_type: 'employee',
@@ -756,9 +758,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         machine_type: 'لودر',
         serial_no: 'TST-WAGE-1',
         ownership: 'rented',
-        rental_type: 'monthly',
         monthly_rate: '120000',
-        status: 'active',
       });
       const machineWage = await post('payroll', {
         party_type: 'machine',
@@ -790,7 +790,6 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         name: 'کارمند بی‌معاش',
         position: 'کارگر',
         hire_date: '2026-02-01',
-        status: 'active',
       });
       await json('POST', `/api/data/payroll?project=${p1}`, 400, clerk, {
         data: { party_type: 'employee', party_id: unpaid.id, pay_month: month, days: '10' },
@@ -1242,7 +1241,6 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         position: 'کارگر',
         hire_date: '2026-01-10',
         salary: '3100000',
-        status: 'active',
       });
       const company = await json('GET', `/api/data/company`, 200, admin);
       const row = company.rows[0];
@@ -1376,11 +1374,11 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       await json('GET', `/api/lookup/sarafi?project=${p1}`, 403, viewer);
       // The project manager keeps the register of the houses his money goes through, so «تأمین‌کننده»
       // is a page he writes on — not a page he is shown and then refused for.
-      const vendor = await json('POST', '/api/data/sarafi', 201, manager, {
-        data: { name: 'فروشندهٔ آزمون مدیر', kind: 'vendor' },
+      const funder = await json('POST', '/api/data/sarafi', 201, manager, {
+        data: { name: 'تمویل‌کنندهٔ آزمون مدیر' },
       });
-      await json('PATCH', `/api/data/sarafi/${vendor.id}`, 200, manager, {
-        version: vendor.version,
+      await json('PATCH', `/api/data/sarafi/${funder.id}`, 200, manager, {
+        version: funder.version,
         data: { phone: '0700000000' },
       });
       // A manager opens the project he works in and the category a bill is filed under, because a
@@ -1505,8 +1503,8 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       // One project still reads normally, and the sections are the ones the catalogue names.
       const books = await json('GET', `/api/lookup/accounts?project=${p1}`, 200, admin);
       assert.ok(books.length >= 5, 'the desks, the project and the broker');
-      for (const kind of ['S', 'M', 'P', 'C', 'V', 'U', 'X', 'H'])
-        assert.ok(typeof kind === 'string' && ['S', 'M', 'P', 'C', 'V', 'U', 'X', 'H'].includes(kind));
+      for (const kind of ['S', 'M', 'P', 'C', 'U', 'X', 'H'])
+        assert.ok(typeof kind === 'string' && ['S', 'M', 'P', 'C', 'U', 'X', 'H'].includes(kind));
     });
 
     await t.test(
@@ -1753,7 +1751,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       // Fill the example row the way the guide describes: a plain number of currency units.
       const row = sheet.getRow(2);
       row.getCell(at('تاریخ حصول')).value = '2026-02-02';
-      row.getCell(at('فرستنده (تمویل‌کننده / منبع)')).value = 'دفتر کابل';
+      row.getCell(at('فرستنده / پرداخت‌کننده')).value = 'دفتر کابل';
       row.getCell(at('گیرنده')).value = 'دفتر مرکزی';
       row.getCell(at('مبلغ')).value = 1600; // ۱۶۰۰ افغانی, as line ۵ of the guide now says
       row.getCell(at('واحد پولی')).value = 'افغانی';
@@ -1769,7 +1767,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       only.addRow(headers);
       // Only the columns this test fills: a reference column left as the template's placeholder would
       // be read as a name, and the receipt would be refused for naming nothing.
-      const keep = ['تاریخ حصول', 'فرستنده (تمویل‌کننده / منبع)', 'گیرنده', 'مبلغ', 'واحد پولی'];
+      const keep = ['تاریخ حصول', 'فرستنده / پرداخت‌کننده', 'گیرنده', 'مبلغ', 'واحد پولی'];
       headers.forEach((name, i) => {
         only.getRow(2).getCell(i + 1).value = keep.includes(name)
           ? (row.getCell(i + 1).value ?? null)
@@ -1917,7 +1915,6 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           position: 'کارگر',
           hire_date: '2026-06-01',
           salary: '9300000',
-          status: 'active',
         });
         const slip = await post('payroll', {
           party_type: 'employee',
@@ -1948,9 +1945,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           machine_type: 'غلتک',
           serial_no: 'TST-RE-1',
           ownership: 'rented',
-          rental_type: 'monthly',
           monthly_rate: '252000',
-          status: 'active',
         });
         const hire = await post('payroll', {
           party_type: 'machine',
@@ -1984,26 +1979,28 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
     );
 
     await t.test(
-      'a rented vehicle is paid like a machine, and a month has one live slip per party',
+      'a rented vehicle is paid per day like an employee, and a month has one live slip per party',
       async () => {
-        // A rented vehicle («موتر های کرایه‌ای») is a truck the office hired: its card is a machine
-        // row, so its slip reads that row the way a machine's does — the monthly hire over 252 hours.
+        // A rented vehicle («موتر های کرایه‌ای») is a truck the office hired: its card is a machinery
+        // row, and its hire is paid **per day present like an employee** — the monthly hire on that
+        // card divided over the month's days, never by the hour.
         const truck = await post('machinery', {
           name: 'موتر کرایه‌ای آزمون',
           machine_type: 'موتر باربری',
           ownership: 'rented',
-          rental_type: 'monthly',
-          monthly_rate: '252000',
-          status: 'active',
+          monthly_rate: '300000',
         });
         const slip = await post('payroll', {
           party_type: 'rented_vehicle',
           party_id: truck.id,
           pay_month: '2026-04',
-          hours: '126',
+          days: '15',
         });
         assert.equal(slip.party_account, truck.account_id);
-        assert.equal(slip.gross, '12600000', 'a rented truck is paid by the hours it ran');
+        // 300,000 for April's 15 of 30 days: half the month, stored in hundredths.
+        assert.equal(slip.gross, '15000000', 'a rented truck is paid by the days it was present');
+        assert.equal(slip.hours, '0', 'a rented truck claims no hours of its own');
+        assert.equal(slip.days, '1500', 'the days present are kept on the slip');
         const card = await json(
           'GET',
           `/api/accounts/ledger?project=${p1}&account=${slip.party_account}`,
@@ -2029,7 +2026,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
             party_type: 'rented_vehicle',
             party_id: truck.id,
             pay_month: '2026-04',
-            hours: '10',
+            days: '10',
           },
         });
         assert.equal(twice.statusCode, 409, twice.body);
@@ -2044,19 +2041,27 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           party_type: 'rented_vehicle',
           party_id: truck.id,
           pay_month: '2026-04',
-          hours: '252',
+          days: '30',
         });
-        assert.equal(again.gross, '25200000');
+        assert.equal(again.gross, '30000000', 'a full month present is the whole monthly hire');
         assert.notEqual(again.id, slip.id);
+        // The same party under the other label («ماشینری») is the same party: the vehicle's account
+        // already has one live slip for the month, so a second one is refused all the same.
+        const relabelled = await send('POST', `/api/data/payroll?project=${p1}`, admin, {
+          data: { party_type: 'machine', party_id: truck.id, pay_month: '2026-04', hours: '10' },
+        });
+        assert.equal(relabelled.statusCode, 409, relabelled.body);
 
-        // A month the office has not reached yet is refused: money nobody has earned yet.
-        for (const future of ['2099-01', '2099-12'])
-          await json('POST', `/api/data/payroll?project=${p1}`, 400, admin, {
-            party_type: 'rented_vehicle',
-            party_id: truck.id,
-            pay_month: future,
-            hours: '1',
-          });
+        // A month the office has not reached yet is accepted: the slip is written for the month the
+        // office typed, and the form shows a plain warning beside the box instead of a refusal. A
+        // typo in the year is now visible and can be corrected on the slip itself.
+        const future = await post('payroll', {
+          party_type: 'rented_vehicle',
+          party_id: truck.id,
+          pay_month: '2099-01',
+          days: '1',
+        });
+        assert.equal(future.pay_month, '2099-01');
         // The current month is the edge: it is allowed, because the office is in it.
         const now = await post('payroll', {
           party_type: 'employee',
@@ -2079,9 +2084,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         const bare = await post('machinery', {
           name: 'ماشین بی‌پلیت',
           ownership: 'owned',
-          rental_type: 'monthly',
           monthly_rate: '252000',
-          status: 'active',
         });
         assert.equal(bare.machine_type, null);
         assert.equal(bare.serial_no, null);
@@ -2270,8 +2273,6 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         machine_type: 'لودر',
         serial_no: 'KBL-9001',
         ownership: 'owned',
-        rental_type: 'daily',
-        status: 'active',
       });
       assert.ok(machine.account_id, 'the machine owns an account');
       // The account answers with its own page and no movements yet.
@@ -2290,7 +2291,6 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         position: 'کارگر',
         hire_date: '2026-02-01',
         salary: '3100000',
-        status: 'active',
       });
       const worker = await post('payroll', {
         party_type: 'employee',
@@ -2689,17 +2689,9 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         sheet = book.addWorksheet('داده‌ها');
       // The sheet carries the section's own template header: a required column that is left out is a
       // fault of the header row, and the import now says so once instead of once per row.
-      const machineryHead = [
-        'نام ماشین',
-        'نوع ماشین',
-        'پلیت / سریال',
-        'مالکیت',
-        'نوعیت کرایه',
-        'وضعیت',
-        'واحد پولی',
-      ];
+      const machineryHead = ['نام ماشینری', 'نوع ماشینری', 'پلیت / سریال', 'مالکیت', 'واحد پولی'];
       sheet.addRow(machineryHead);
-      sheet.addRow(['تراکتور وارد‌شده', 'تراکتور', 'IMP-1', 'ملکیت شرکت', 'روزانه', 'فعال', 'AFN']);
+      sheet.addRow(['تراکتور وارد‌شده', 'تراکتور', 'IMP-1', 'ملکیت شرکت', 'AFN']);
       const upload = async (workbook: ExcelJS.Workbook) =>
         json('POST', '/api/import/machinery', 200, admin, {
           project: p1,
@@ -2707,22 +2699,24 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         });
       assert.deepEqual(await upload(book), { imported: 1 });
       assert.ok((await list('machinery')).rows.some((r: Row) => r.name === 'تراکتور وارد‌شده'));
-      // A machine's type and plate are optional now: a machine with no type is saved and known by its
-      // name, and its card reads just the name — no stray separator in front of nothing.
-      const untyped = await post('machinery', {
-        name: 'ماشین بی‌نوع',
-        ownership: 'owned',
-        rental_type: 'daily',
-        status: 'active',
-      });
+      // A machine's type, plate and even its name are optional now: a machine with no type is saved
+      // and known by its name, and its card reads just the name — no stray separator in front of
+      // nothing. A machine with a type and no name reads its type alone.
+      const untyped = await post('machinery', { name: 'ماشین بی‌نوع', ownership: 'owned' });
       assert.equal(untyped.machine_type, null);
       assert.equal(untyped.serial_no, null);
+      const typeless = await post('machinery', { machine_type: 'گریدر', ownership: 'owned' });
+      assert.equal(typeless.name, null);
+      const pickerRow = (await json('GET', `/api/lookup/machinery?project=${p1}`, 200, admin)).find(
+        (r: Row) => r.label === 'گریدر',
+      );
+      assert.ok(pickerRow, 'a machine with no name is labelled by its type');
       // A sheet with a real fault still writes nothing — the whole file is refused, not just the row.
       const broken = new ExcelJS.Workbook(),
         brokenSheet = broken.addWorksheet('داده‌ها');
       brokenSheet.addRow(machineryHead);
-      brokenSheet.addRow(['درست', 'لودر', 'OK-1', 'ملکیت شرکت', 'روزانه', 'فعال', 'AFN']);
-      brokenSheet.addRow(['بد', 'لودر', 'BAD-2', 'نامعلوم', 'روزانه', 'فعال', 'AFN']);
+      brokenSheet.addRow(['درست', 'لودر', 'OK-1', 'ملکیت شرکت', 'AFN']);
+      brokenSheet.addRow(['بد', 'لودر', 'BAD-2', 'نامعلوم', 'AFN']);
       await json('POST', '/api/import/machinery', 400, admin, {
         project: p1,
         file: Buffer.from(await broken.xlsx.writeBuffer()).toString('base64'),
@@ -2828,7 +2822,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       const dated = new ExcelJS.Workbook(),
         datedSheet = dated.addWorksheet('داده‌ها');
       datedSheet
-        .addRow(['نمبر سند', 'تاریخ حصول', 'فرستنده (تمویل‌کننده / منبع)', 'گیرنده', 'مبلغ', 'واحد پولی'])
+        .addRow(['نمبر سند', 'تاریخ حصول', 'فرستنده / پرداخت‌کننده', 'گیرنده', 'مبلغ', 'واحد پولی'])
         .commit();
       for (const [index, sender] of ['فرستندهٔ تاریخ‌دار', 'فرستندهٔ دوم'].entries())
         datedSheet

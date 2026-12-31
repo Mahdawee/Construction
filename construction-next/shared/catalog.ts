@@ -56,7 +56,6 @@ export const accountKinds = [
   ['M', 'ماشینری'],
   ['P', 'بخش داخلی'],
   ['C', 'قراردادی'],
-  ['V', 'فروشنده'],
   ['U', 'مشتری'],
   ['X', 'تمویل‌کننده'],
   ['H', 'واسطهٔ کرایه'],
@@ -113,7 +112,7 @@ export interface Field {
   /**
    * A box whose value the server works out, not a column of the row.
    *
-   * The wage form picks the *file* of the party it pays — a row of «کارمندان» or of «ماشین‌آلات» — and
+   * The wage form picks the *file* of the party it pays — a row of «کارمندان» or of «ماشینری» — and
    * the server turns that into the party's account, its name and the money. The picker's value is a
    * row somewhere else, so it is read by the save and never written as a column of the slip.
    */
@@ -284,31 +283,57 @@ const mirrored = (): Field => ({ ...area('notes', 'ملاحظات'), retired: tr
 const entry = date('entry_date', 'تاریخ', true);
 const doc = text('doc_no', 'نمبر سند');
 const amount = num('amount', 'مبلغ', 'money', true);
-const rental = [
-  ['daily', 'روزانه'],
-  ['monthly', 'ماهانه'],
-] as const;
 const house = ref('account_id', 'حساب (دخل مرکزی / ساحوی / داخلی)', 'accounts');
 const file = true;
 
 // SQL table and column identifiers are selected only from this checked-in catalog.
 export const modules: Record<string, Module> = {
+  // A receipt is money that came *in*, and the office has two sources for it:
+  //   • «تمویل‌کننده» — a funder (صرافی، بانک، شریک) paid it; the receipt links to that funder's
+  //     account (`sarafi_id`) and moves the funder's balance.
+  //   • «عواید» — the project earned it: a government or contractor payment against a revenue bill
+  //     (انوایس), or an internal sale (leftover بیلر / ریگ / تیل). It never touches a funder's balance.
+  // The source is its own box, and the boxes of the other side appear only for their source.
   receipts: {
     table: 'receipts',
     title: 'رسیدات پول',
     singular: 'رسید پول',
-    hint: 'ثبت وصول پول به پروژه، حواله و مبلغ معادل ارز.',
+    hint: 'ثبت پول رسیده به پروژه: یا از یک تمویل‌کننده (که بیلانس او را حرکت می‌دهد) یا از عواید پروژه (بل عواید/انوایس یا فروش داخلی).',
     date: 'entry_date',
     counter: 'doc_no',
     print: true,
     fields: [
       doc,
       date('entry_date', 'تاریخ حصول', true),
+      pick(
+        'source_kind',
+        'منبع رسید',
+        [
+          ['funder', 'تمویل‌کننده'],
+          ['revenue', 'عواید'],
+        ],
+        'funder',
+        false,
+      ),
+      {
+        ...pick(
+          'revenue_kind',
+          'نوعیت عواید',
+          [
+            ['invoice', 'بل عواید (کارکرد)'],
+            ['internal', 'فروش داخلی'],
+          ],
+          'invoice',
+          false,
+        ),
+        when: { key: 'source_kind', is: ['revenue'] },
+      },
+      { ...text('invoice_no', 'نمبر بل عواید'), when: { key: 'source_kind', is: ['revenue'] } },
       date('reported_on', 'تاریخ گزارش واتساپ'),
-      text('sender', 'فرستنده (تمویل‌کننده / منبع)', true),
+      text('sender', 'فرستنده / پرداخت‌کننده', true),
       text('receiver', 'گیرنده', true),
       house,
-      ref('sarafi_id', 'حساب تمویل‌کننده', 'sarafi'),
+      { ...ref('sarafi_id', 'حساب تمویل‌کننده', 'sarafi'), when: { key: 'source_kind', is: ['funder'] } },
       text('transfer_no', 'نمبر حواله'),
       text('province', 'محل اخذ / ولایت'),
       text('purpose', 'هدف مصرف'),
@@ -320,8 +345,17 @@ export const modules: Record<string, Module> = {
       { ...desc, mirror: 'notes' },
       mirrored(),
     ],
-    columns: ['doc_no', 'entry_date', 'account_id', 'sender', 'receiver', 'amount', 'equivalent_amount'],
-    search: ['doc_no', 'sender', 'receiver', 'transfer_no', 'description'],
+    columns: [
+      'doc_no',
+      'entry_date',
+      'source_kind',
+      'account_id',
+      'sender',
+      'receiver',
+      'amount',
+      'equivalent_amount',
+    ],
+    search: ['doc_no', 'sender', 'receiver', 'transfer_no', 'description', 'invoice_no'],
   },
   expenses: {
     table: 'expenses',
@@ -407,7 +441,6 @@ export const modules: Record<string, Module> = {
         [
           ['S', 'کارمند'],
           ['H', 'واسطهٔ کرایه'],
-          ['V', 'فروشنده'],
           ['U', 'مشتری'],
           ['C', 'قراردادی'],
         ],
@@ -642,19 +675,20 @@ export const modules: Record<string, Module> = {
     columns: ['entry_date', 'contract_id', 'kind', 'description', 'quantity', 'amount'],
     search: ['description', 'notes'],
   },
+  // «ماشینری»: the register of the project's machinery. One monthly hire is the only price on the
+  // card — «نوعیت کرایه» (روزانه/ماهانه), «نرخ روزانه» and «وضعیت» were three boxes that gave a second
+  // answer to a question the office answered once. Every part of the card is optional except the
+  // ownership: a machine is known by its type and its name, and its label is always «نوع · نام»,
+  // whichever of the two is written.
   machinery: {
     table: 'machinery',
-    title: 'ماشین‌آلات',
-    singular: 'ماشین',
-    hint: 'ثبت مالکیت، اطلاعات ماشین و نرخ کرایهٔ روزانه یا ماهانه؛ هر ماشین حساب کهاتهٔ خود را دارد.',
-    status: 'status',
+    title: 'ماشینری',
+    singular: 'ماشینری',
+    hint: 'ثبت مالکیت، اطلاعات ماشینری و کرایهٔ ماهانه؛ هر ماشینری حساب کهاتهٔ خود را دارد.',
     attach: file,
     fields: [
-      // The name is the one thing a machine is known by. Its *type* and its plate/serial are optional:
-      // a company that owns one loader has no plate to type, and demanding one made the office invent
-      // a serial to save the card.
-      text('name', 'نام ماشین', true),
-      text('machine_type', 'نوع ماشین'),
+      text('name', 'نام ماشینری'),
+      text('machine_type', 'نوع ماشینری'),
       text('serial_no', 'پلیت / سریال'),
       text('model', 'مودل'),
       pick(
@@ -667,38 +701,27 @@ export const modules: Record<string, Module> = {
         'owned',
       ),
       text('owner', 'مالک / کرایه‌دهنده'),
-      pick('rental_type', 'نوعیت کرایه', rental, 'monthly'),
-      // The hire the office agreed, and the months it was agreed for. The wage form reads the two and
-      // reckons the machine's hours against 252 hours of a month — a contract of 120,000 for a month
-      // pays 476 afghanis an hour, and a machine that ran 180 hours is owed 85,714.
+      // The hire the office agreed for a month, and how many months it was agreed for. The wage form
+      // reads the two and reckons the machine's hours against 252 hours of a month — a contract of
+      // 120,000 for a month pays 476 afghanis an hour, and a machine that ran 180 hours is owed 85,714.
       num('monthly_rate', 'کرایهٔ ماهانه'),
       num('hire_months', 'مدت (ماه)', 'int'),
       cash,
-      pick(
-        'status',
-        'وضعیت',
-        [
-          ['active', 'فعال'],
-          ['maintenance', 'تعمیراتی'],
-          ['inactive', 'غیرفعال'],
-        ],
-        'active',
-      ),
       // What the machine already owed or held when it was registered, as a side of the account.
       ...openingSide(),
       notes,
     ],
-    columns: ['name', 'machine_type', 'serial_no', 'ownership', 'rental_type', 'monthly_rate', 'status'],
+    columns: ['machine_type', 'name', 'serial_no', 'ownership', 'monthly_rate'],
     search: ['name', 'machine_type', 'serial_no', 'model'],
   },
   logbook: {
     table: 'machine_logs',
-    title: 'لاگ‌بوک ماشین‌آلات',
+    title: 'لاگ‌بوک ماشینری',
     singular: 'ثبت لاگ‌بوک',
     hint: 'ثبت سفر، مسافت، ساعت کار و تیل افزوده و مصرف‌شده.',
     date: 'entry_date',
     fields: [
-      ref('machine_id', 'ماشین', 'machinery', true),
+      ref('machine_id', 'ماشینری', 'machinery', true),
       entry,
       text('driver', 'نام دریور'),
       text('destination', 'مقصد / هدف'),
@@ -723,7 +746,7 @@ export const modules: Record<string, Module> = {
     table: 'kahta',
     title: 'حساب‌ها',
     singular: 'حساب',
-    hint: 'حساب هر طرف پروژه — کارمند، ماشین‌ری، قراردادی، تمویل‌کننده، واسطه — با بیلانس و همهٔ رفت‌وآمدها.',
+    hint: 'حساب هر طرف پروژه — کارمند، ماشینری، قراردادی، تمویل‌کننده، واسطه — با بیلانس و همهٔ رفت‌وآمدها.',
     // The book is read, never typed: a party's account is opened by the document that names it (see
     // `accounts` in the catalogue's `readOnly`), and this page is where its balance is explained.
     print: true,
@@ -766,7 +789,6 @@ export const modules: Record<string, Module> = {
       // share of the days he was present — see `wageOf` in `shared/payroll.ts`.
       num('salary', 'معاش ماهانه'),
       text('phone', 'شماره تماس'),
-      text('address', 'آدرس'),
       pick(
         'status',
         'وضعیت',
@@ -786,18 +808,20 @@ export const modules: Record<string, Module> = {
     columns: ['name', 'position', 'hire_date', 'salary', 'status'],
     search: ['name', 'father_name', 'position', 'identity_no', 'phone'],
   },
-  // «معاشات و کرایه ماشین‌ها»: one sheet, two parties, one month.
+  // «معاشات و کرایه ماشینری»: one sheet, three parties, one month.
   //
   // A worker is paid his month: the wage the office agreed with him in his file, for the days he was
-  // present. A machine is paid its hours: the hire the office agreed in the machine's card, divided
-  // over the month's standard 252 hours (21 days × 12 hours) and multiplied by the hours it ran.
-  // Both are one row of one table, both post into the party's own account, and both are read on this
-  // one page — which is why the page has one name and the form has one «نوعیت» that swaps the boxes.
+  // present. A rented vehicle («موتر های کرایه‌ای») is paid the same way — per day present, from the
+  // monthly hire on its machinery card, never by the hour. A machine is paid the hours it ran: the
+  // hire the office agreed in the machine's card, divided over the month's standard 252 hours
+  // (21 days × 12 hours) and multiplied by the hours it ran.
+  // All three are one row of one table, all post into the party's own account, and all are read on
+  // this one page — which is why the page has one name and the form has one «نوعیت» that swaps the boxes.
   payroll: {
     table: 'payroll',
-    title: 'معاشات و کرایه ماشین‌ها',
+    title: 'معاشات و کرایه ماشینری',
     singular: 'فیش معاش / کرایه',
-    hint: 'معاش یک کارمند برای روزهای حاضر، یا کرایهٔ یک ماشین برای ساعات کارکرد، در یک ماه — از حساب پروژه به حساب طرف.',
+    hint: 'معاش یک کارمند یا کرایهٔ یک موتر کرایه‌ای برای روزهای حاضر، یا کرایهٔ یک ماشینری برای ساعات کارکرد، در یک ماه — از حساب پروژه به حساب طرف.',
     print: true,
     date: 'pay_month',
     fields: [
@@ -806,31 +830,29 @@ export const modules: Record<string, Module> = {
         'نوعیت',
         [
           ['employee', 'کارمند'],
-          ['machine', 'ماشین'],
+          ['machine', 'ماشینری'],
           ['rented_vehicle', 'موتر های کرایه‌ای'],
         ],
         'employee',
       ),
       // The party is chosen from the list the section already holds — «کارمندان» for a worker, the
-      // machines of «ماشین‌آلات» for a machine — so the form can never invent a person the file does
-      // not have, and the wage lands on the account that file opened.
+      // machinery of «ماشینری» for a machine or a rented truck — so the form can never invent a party
+      // the file does not have, and the wage lands on the account that file opened.
       { ...ref('party_id', 'کارمند', 'employees', true, undefined, byType('employee')), derived: true },
-      { ...ref('party_id', 'ماشین', 'machinery', true, undefined, byType('machine')), derived: true },
-      // A rented vehicle is a machine row too — a truck the office hired — so its slip reads the same
-      // card for the monthly hire and the same hours.
+      { ...ref('party_id', 'ماشینری', 'machinery', true, undefined, byType('machine')), derived: true },
+      // A rented vehicle is a machinery row too — a truck the office hired — and its hire is paid per
+      // day present like a worker's wage.
       {
         ...ref('party_id', 'موتر کرایه‌ای', 'machinery', true, undefined, byType('rented_vehicle')),
         derived: true,
       },
       { key: 'pay_month', label: 'ماه', type: 'month', required: true },
-      // One figure per kind, and it is the only one the office types: how many days the worker was
-      // present, or how many hours the machine ran. His wage, and the machine's hire, are already on
-      // their own files — asking for them again here would be a second place for one figure to live.
-      { ...num('days', 'روزهای حاضر', 'decimal'), when: byType('employee') },
-      {
-        ...num('hours', 'ساعات کارکرد', 'decimal'),
-        when: byType('machine', 'rented_vehicle'),
-      },
+      // One figure per kind, and it is the only one the office types: how many days the worker (or the
+      // rented vehicle) was present, or how many hours the machine ran. The wage and the hire are
+      // already on their own files — asking for them again here would be a second place for one
+      // figure to live.
+      { ...num('days', 'روزهای حاضر', 'decimal'), when: byType('employee', 'rented_vehicle') },
+      { ...num('hours', 'ساعات کارکرد', 'decimal'), when: byType('machine') },
       // What the slip came to. It is computed on save — a reader cannot type it — and it is what the
       // two accounts move by.
       { ...num('gross', 'مبلغ'), derived: true },
@@ -850,7 +872,6 @@ export const modules: Record<string, Module> = {
     status: 'status',
     fields: [
       text('name', 'نام پروژه', true),
-      text('code', 'کد پروژه'),
       text('location', 'موقعیت'),
       ref('sarafi_id', 'حساب تمویل‌کننده', 'sarafi'),
       date('start_date', 'تاریخ آغاز'),
@@ -867,8 +888,8 @@ export const modules: Record<string, Module> = {
       ),
       desc,
     ],
-    columns: ['name', 'code', 'location', 'sarafi_id', 'status'],
-    search: ['name', 'code', 'location'],
+    columns: ['name', 'location', 'sarafi_id', 'status'],
+    search: ['name', 'location'],
   },
   categories: {
     table: 'categories',
@@ -893,17 +914,8 @@ export const modules: Record<string, Module> = {
     // A sarafi is a party the office keeps money with, so the record carries everything the office
     // needs to reach it and the account it posts to — nothing is hidden behind another screen.
     fields: [
-      pick(
-        'kind',
-        'نوع',
-        [
-          ['sarafi', 'تمویل‌کننده'],
-          ['vendor', 'فروشنده'],
-        ],
-        'sarafi',
-      ),
       text('code', 'کد'),
-      text('name', 'نام تمویل‌کننده / فروشنده', true),
+      text('name', 'نام تمویل‌کننده', true),
       text('contact', 'شخص رابط'),
       text('phone', 'شماره تماس'),
       text('address', 'آدرس'),

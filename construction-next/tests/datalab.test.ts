@@ -84,8 +84,8 @@ test('the sample office covers every section, and the lists are long enough to p
     // tables and the rows already in them still exist and must still be read by a repair, so they are
     // not asserted as «sample sections» — a sample the office cannot open teaches nothing.
     ['contracts', 'قراردادها'],
-    ['machinery', 'ماشین‌آلات'],
-    ['payroll', 'معاشات و کرایه ماشین‌ها'],
+    ['machinery', 'ماشینری'],
+    ['payroll', 'معاشات و کرایه ماشینری'],
     ['projects', 'پروژه‌ها'],
     ['categories', 'دسته‌ها'],
     ['sarafi', 'تمویل‌کننده'],

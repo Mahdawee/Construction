@@ -89,12 +89,12 @@ const CATEGORIES = [
   'متفرقه',
 ];
 const PROJECTS = [
-  ['مجتمع مسکونی آفتاب', 'PR-201', 'کابل، افغانستان', 'active'],
-  ['سرک حلقوی شمال', 'PR-202', 'پروان، افغانستان', 'active'],
-  ['بازسازی مکتب امید', 'PR-203', 'کابل، افغانستان', 'completed'],
-  ['شفاخانهٔ ولایتی بامیان', 'PR-204', 'بامیان، افغانستان', 'active'],
-  ['شبکهٔ آبرسانی کندز', 'PR-205', 'کندز، افغانستان', 'active'],
-  ['پارک صنعتی هرات', 'PR-206', 'هرات، افغانستان', 'completed'],
+  ['مجتمع مسکونی آفتاب', 'کابل، افغانستان', 'active'],
+  ['سرک حلقوی شمال', 'پروان، افغانستان', 'active'],
+  ['بازسازی مکتب امید', 'کابل، افغانستان', 'completed'],
+  ['شفاخانهٔ ولایتی بامیان', 'بامیان، افغانستان', 'active'],
+  ['شبکهٔ آبرسانی کندز', 'کندز، افغانستان', 'active'],
+  ['پارک صنعتی هرات', 'هرات، افغانستان', 'completed'],
 ] as const;
 const SARAFI = ['صرافی اعتبار', 'صرافی نور', 'صرافی کابل بانک'];
 const MACHINES = [
@@ -144,10 +144,10 @@ export async function fillSmokeOffice(
 
   const started = dayOffset(todayIso, -months * 30 - 15);
   const projectIds: number[] = [];
-  for (const [i, [name, code, location, status]] of PROJECTS.slice(0, projects).entries()) {
+  for (const [i, [name, location, status]] of PROJECTS.slice(0, projects).entries()) {
     const [row] = await sql.query<{ id: number }>(
-      `INSERT INTO projects(name,code,location,status,sarafi_id,start_date) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`,
-      [name, code, location, status, sarafiIds[i % sarafiIds.length], dayOffset(started, i * 12)],
+      `INSERT INTO projects(name,location,status,sarafi_id,start_date) VALUES($1,$2,$3,$4,$5) RETURNING id`,
+      [name, location, status, sarafiIds[i % sarafiIds.length], dayOffset(started, i * 12)],
     );
     projectIds.push(row.id);
   }
@@ -205,8 +205,8 @@ export async function fillSmokeOffice(
         [pid, `M${i + 1}`, `${title} ${i + 1}`],
       );
       const [m] = await sql.query<{ id: number }>(
-        `INSERT INTO machinery(project_id,name,machine_type,serial_no,ownership,owner,rental_type,daily_rate,status,account_id,created_by)
-         VALUES($1,$2,$3,$4,$5,$6,'daily',$7,$8,$9,$10) RETURNING id`,
+        `INSERT INTO machinery(project_id,name,machine_type,serial_no,ownership,owner,monthly_rate,account_id,created_by)
+         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
         [
           pid,
           `${title} ${i + 1}`,
@@ -215,7 +215,6 @@ export async function fillSmokeOffice(
           rnd.next() < 0.5 ? 'owned' : 'rented',
           'گروه سپهر',
           rate,
-          i === 3 ? 'maintenance' : 'active',
           acc.id,
           actor,
         ],
@@ -241,8 +240,8 @@ export async function fillSmokeOffice(
         const amount = String(rnd.int(8, 40) * 1_000_000);
         const date = dayIn(rnd.int(1, length));
         const [row] = await sql.query<Row>(
-          `INSERT INTO receipts(project_id,doc_no,entry_date,sender,receiver,description,amount,currency,transfer_no,created_by,sarafi_id,account_id)
-           VALUES($1,$2,$3,$4,'دفتر مالی پروژه',$5,$6,'AFN',$7,$8,$9,$10) RETURNING *`,
+          `INSERT INTO receipts(project_id,doc_no,entry_date,sender,receiver,description,amount,currency,transfer_no,created_by,sarafi_id,account_id,source_kind)
+           VALUES($1,$2,$3,$4,'دفتر مالی پروژه',$5,$6,'AFN',$7,$8,$9,$10,'funder') RETURNING *`,
           [
             pid,
             nextOf('receipts'),
@@ -467,7 +466,7 @@ export async function fillSmokeOffice(
           const [row] = await sql.query<Row>(
             `INSERT INTO payroll(project_id,party_type,party_name,party_account,pay_month,days,basis,rate,gross,net,currency,created_by)
              VALUES($1,'employee',$2,$3,$4,$5,'daily',$6,$7,$7,'AFN',$8)
-             ON CONFLICT (project_id,party_type,party_account,pay_month) WHERE archived_at IS NULL DO NOTHING RETURNING *`,
+             ON CONFLICT (project_id,party_account,pay_month) WHERE archived_at IS NULL AND party_account IS NOT NULL DO NOTHING RETURNING *`,
             [pid, worker.name, worker.account, month, worker.days * 100, worker.rate, gross, actor],
           );
           if (row) await postMovements(sql, user, 'payroll', row, pid);
@@ -480,7 +479,7 @@ export async function fillSmokeOffice(
           const [row] = await sql.query<Row>(
             `INSERT INTO payroll(project_id,party_type,party_name,party_account,pay_month,days,hours,basis,rate,gross,net,currency,created_by)
              VALUES($1,'machine','ماشین‌ری '||$2,$3,$4,2600,$5,'hourly',$6,$7,$7,'AFN',$8)
-             ON CONFLICT (project_id,party_type,party_account,pay_month) WHERE archived_at IS NULL DO NOTHING RETURNING *`,
+             ON CONFLICT (project_id,party_account,pay_month) WHERE archived_at IS NULL AND party_account IS NOT NULL DO NOTHING RETURNING *`,
             [pid, String(machine.id), machine.account, month, hours * 100, hourly, gross, actor],
           );
           if (row) await postMovements(sql, user, 'payroll', row, pid);
@@ -501,7 +500,7 @@ export async function fillSmokeOffice(
           [pid, table, Number(row.max)],
         );
     }
-    for (const kind of ['S', 'M', 'P', 'C', 'V', 'U', 'X']) {
+    for (const kind of ['S', 'M', 'P', 'C', 'U', 'X', 'H']) {
       const [row] = await sql.query<{ max: string | null }>(
         `SELECT MAX(NULLIF(regexp_replace(code,'\\D','','g'),'')::int)::text AS max FROM kahta WHERE project_id=$1 AND kind=$2`,
         [pid, kind],

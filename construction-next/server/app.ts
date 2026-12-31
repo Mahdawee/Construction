@@ -1781,7 +1781,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
       const model = await inSnapshot((sql) => fuelReport(sql, u, q, 50000));
       return xlsx(res, kind, async (book) => {
         const summary = workbookSheet(book, 'خلاصه', [
-          'ماشین',
+          'ماشینری',
           'سفر',
           'روزهای کارکرد',
           'روزهای بی‌کار',

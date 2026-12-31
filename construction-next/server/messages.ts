@@ -16,6 +16,9 @@ const psMessages: Record<string, string> = {
   'دخل پرداخت‌کننده معتبر نیست.': 'د تادیه کوونکي عاید معتبر نه دی.',
   'حساب گیرنده در این پروژه معتبر نیست.': 'د ترلاسه کوونکي حساب په دې پروژه کې معتبر نه دی.',
   'حساب مشتری در این پروژه معتبر نیست.': 'د مشتري حساب په دې پروژه کې معتبر نه دی.',
+  'حساب تمویل‌کننده را انتخاب کنید.': 'د تمویل کوونکي حساب وټاکئ.',
+  'منبع رسید معتبر نیست.': 'د رسید سرچینه معتبره نه ده.',
+  'نوعیت عواید معتبر نیست.': 'د عوایدو ډول معتبر نه دی.',
   'سند حاضری انتخاب‌شده معتبر نیست.': 'ټاکل شوی د حاضرۍ سند معتبر نه دی.',
   'نام طرف را وارد کنید.': 'د اړخ نوم ولیکئ.',
   'مبلغ اجرا / تادیه باید بزرگ‌تر از صفر باشد.': 'د اجرا / تادیه مبلغ دې له صفر څخه زیاته وي.',
@@ -65,6 +68,7 @@ const psMessages: Record<string, string> = {
   'فقط کلاینت محلی می‌تواند به این نصب وصل شود.': 'یوازې محلي کلاینت دې نصب ته وصل کېدلی شي.',
   'فهرست در دسترس نیست.': 'لیست شتون نه لري.',
   'فهرست ماشین‌ها معتبر نیست.': 'د ماشینونو لیست معتبر نه دی.',
+  'فهرست ماشینری معتبر نیست.': 'د ماشینري لیست معتبر نه دی.',
   'قالب اطلاعات معتبر نیست.': 'د معلوماتو بڼه معتبره نه ده.',
   'قرارداد برای تسویه معتبر نیست.': 'قرارداد د تصفیې لپاره معتبر نه دی.',
   'قرارداد دارای تسویه است و نوع طرف آن قابل تغییر نیست.':
@@ -73,8 +77,11 @@ const psMessages: Record<string, string> = {
   'لطفاً دوباره وارد شوید.': 'مهرباني وکړئ بیا ننوځئ.',
   'لیست پروژه‌ها نامعتبر است.': 'د پروژو لیست ناسم دی.',
   'ماشین به این پروژه تعلق ندارد.': 'ماشین دې پروژې ته اړ نه دی.',
+  'ماشینری به این پروژه تعلق ندارد.': 'ماشینري دې پروژې ته اړ نه دی.',
   'ماشین تکراری است.': 'ماشین تکراری دی.',
+  'ماشینری تکراری است.': 'ماشینري تکراری دی.',
   'ماشین یافت نشد.': 'ماشین ونه موندل شو.',
+  'ماشینری یافت نشد.': 'ماشینري ونه موندل شو.',
   'ماه معتبر انتخاب کنید.': 'معتبره میاشت وټاکه.',
   'مبلغ خارج از محدودهٔ قابل ثبت است.': 'مبلغ د ثبت وړ له حد څخه بهر ده.',
   'مجوز فعال نیست؛ از کارفرما فایل مجوز معتبر بگیرید.':
@@ -176,16 +183,17 @@ const psMessages: Record<string, string> = {
   'نوع سند مصرف باید عکس یا PDF باشد.': 'د مصرف سند ډول دې عکس یا PDF وي.',
   'سند مصرف یافت نشد.': 'د مصرف سند ونه موندل شو.',
   'یک خانه دو بار فرستاده شده است.': 'یوه خانه دوه ځله لېږل شوې ده.',
-  // A wage slip written for a month the office has not reached, and a second slip for a party and
-  // month that already has one (server/records.ts — the payroll block).
-  'معاش ماه‌های آینده را نمی‌توان ثبت کرد؛ ماه جاری یا ماه‌های گذشته را انتخاب کنید.':
-    'د راتلونکو میاشتو معاش نه شي ثبت کېدلی؛ اوسنۍ میاشت یا تېرې میاشتې وټاکئ.',
+  // A second slip for a party and month that already has one (server/records.ts — the payroll
+  // block). A future month is accepted now, so there is no refusal to translate.
   'برای این طرف در این ماه فیش معاش ثبت شده است؛ همان فیش را ویرایش کنید.':
     'د دې طرف لپاره په دې میاشت کې د معاش فیش ثبت شوی دی؛ هماغه فیش سم کړئ.',
   'موتر کرایه‌ای را انتخاب کنید.': 'کرایي موټر وټاکئ.',
   'موتر کرایه‌ای در این پروژه معتبر نیست.': 'کرایي موټر په دې پروژه کې معتبر نه دی.',
   'برای این موتر کرایه‌ای کرایهٔ ماهانه در کارت آن ثبت نشده است.':
     'د دې کرایي موټر لپاره میاشتنی کرایه په کارت کې نه ده ثبت شوې.',
+  'ماشینری معتبر نیست.': 'ماشینري معتبر نه دی.',
+  'برای این ماشینری کرایهٔ ماهانه در کارت ماشینری ثبت نشده است.':
+    'د دې ماشینري لپاره په کارت کې میاشتنی کرایه نه ده ثبت شوې.',
 };
 
 const enMessages: Record<string, string> = {
@@ -198,6 +206,9 @@ const enMessages: Record<string, string> = {
   'دخل پرداخت‌کننده معتبر نیست.': 'That paying income is not valid.',
   'حساب گیرنده در این پروژه معتبر نیست.': "The receiver's account is not valid in this project.",
   'حساب مشتری در این پروژه معتبر نیست.': "The customer's account is not valid in this project.",
+  'حساب تمویل‌کننده را انتخاب کنید.': 'Choose the funder account.',
+  'منبع رسید معتبر نیست.': 'That receipt source is not valid.',
+  'نوعیت عواید معتبر نیست.': 'That revenue kind is not valid.',
   'سند حاضری انتخاب‌شده معتبر نیست.': 'The chosen attendance sheet is not valid.',
   'نام طرف را وارد کنید.': 'Enter the party name.',
   'مبلغ اجرا / تادیه باید بزرگ‌تر از صفر باشد.': 'The work / payment amount must be more than zero.',
@@ -244,6 +255,7 @@ const enMessages: Record<string, string> = {
   'فقط کلاینت محلی می‌تواند به این نصب وصل شود.': 'Only the local client can reach this installation.',
   'فهرست در دسترس نیست.': 'The list is not available.',
   'فهرست ماشین‌ها معتبر نیست.': 'The machinery list is not valid.',
+  'فهرست ماشینری معتبر نیست.': 'The machinery list is not valid.',
   'قالب اطلاعات معتبر نیست.': 'The submitted data is not valid.',
   'قرارداد برای تسویه معتبر نیست.': 'That contract cannot be settled.',
   'قرارداد دارای تسویه است و نوع طرف آن قابل تغییر نیست.':
@@ -252,8 +264,11 @@ const enMessages: Record<string, string> = {
   'لطفاً دوباره وارد شوید.': 'Please sign in again.',
   'لیست پروژه‌ها نامعتبر است.': 'The project list is not valid.',
   'ماشین به این پروژه تعلق ندارد.': 'That machine does not belong to this project.',
+  'ماشینری به این پروژه تعلق ندارد.': 'That machine does not belong to this project.',
   'ماشین تکراری است.': 'That machine is already registered.',
+  'ماشینری تکراری است.': 'That machine is already registered.',
   'ماشین یافت نشد.': 'Machine not found.',
+  'ماشینری یافت نشد.': 'Machine not found.',
   'ماه معتبر انتخاب کنید.': 'Choose a valid month.',
   'مبلغ خارج از محدودهٔ قابل ثبت است.': 'The amount is outside the recordable range.',
   'مجوز فعال نیست؛ از کارفرما فایل مجوز معتبر بگیرید.':
@@ -363,14 +378,15 @@ const enMessages: Record<string, string> = {
   'نوع سند مصرف باید عکس (PNG، JPG) یا PDF باشد.': 'A bill scan must be an image (PNG, JPG) or a PDF.',
   'نوع سند مصرف باید عکس یا PDF باشد.': 'A bill scan must be an image or a PDF.',
   'سند مصرف یافت نشد.': 'The bill scan was not found.',
-  'معاش ماه‌های آینده را نمی‌توان ثبت کرد؛ ماه جاری یا ماه‌های گذشته را انتخاب کنید.':
-    'A wage cannot be recorded for a future month; choose the current month or a past one.',
   'برای این طرف در این ماه فیش معاش ثبت شده است؛ همان فیش را ویرایش کنید.':
     'This party already has a wage slip for this month; edit that slip instead.',
   'موتر کرایه‌ای را انتخاب کنید.': 'Choose the rented vehicle.',
   'موتر کرایه‌ای در این پروژه معتبر نیست.': 'That rented vehicle is not in this project.',
   'برای این موتر کرایه‌ای کرایهٔ ماهانه در کارت آن ثبت نشده است.':
     'No monthly hire is recorded on this rented vehicle’s own card.',
+  'ماشینری معتبر نیست.': 'That machine is not valid.',
+  'برای این ماشینری کرایهٔ ماهانه در کارت ماشینری ثبت نشده است.':
+    'No monthly hire is recorded on this machine’s card.',
 };
 
 /** Extra sentences the error handler and licence gate emit outside `fail(…)`. */

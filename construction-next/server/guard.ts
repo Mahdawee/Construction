@@ -193,7 +193,7 @@ export function archiver(u: Actor) {
 }
 export async function visibleProjects(sql: Sql, u: Actor) {
   return sql.query(
-    `SELECT p.id,p.name,p.code,p.location,p.status,s.name AS sarafi FROM projects p LEFT JOIN sarafi s ON s.id=p.sarafi_id WHERE p.archived_at IS NULL ${u.role === 'super_admin' ? '' : 'AND EXISTS (SELECT 1 FROM user_projects up WHERE up.project_id=p.id AND up.user_id=$1)'} ORDER BY p.name,p.id`,
+    `SELECT p.id,p.name,p.location,p.status,s.name AS sarafi FROM projects p LEFT JOIN sarafi s ON s.id=p.sarafi_id WHERE p.archived_at IS NULL ${u.role === 'super_admin' ? '' : 'AND EXISTS (SELECT 1 FROM user_projects up WHERE up.project_id=p.id AND up.user_id=$1)'} ORDER BY p.name,p.id`,
     u.role === 'super_admin' ? [] : [u.id],
   );
 }

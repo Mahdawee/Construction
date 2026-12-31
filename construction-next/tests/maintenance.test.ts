@@ -66,9 +66,7 @@ test(
         await initialize(data, false, { localSetup: true });
         await createFirstAdmin(data, config);
         await data.query("UPDATE company SET name='دفتر آزمایشی مشخص' WHERE id=1");
-        await data.query(
-          "INSERT INTO projects(name,code,status) VALUES('دادهٔ نابیودنی تا پشتیبان','NO-RESET-BEFORE-BACKUP','active')",
-        );
+        await data.query("INSERT INTO projects(name,status) VALUES('دادهٔ نابیودنی تا پشتیبان','active')");
         await registerEmbedded(path, data);
         const failed = await send('inspect', { operation: 'reset-office', path });
         assert.equal(failed.statusCode, 409, failed.body); // running database
@@ -114,7 +112,12 @@ test(
       const restored = await openDb({ path: restoredPath });
       try {
         assert.equal((await restored.query('SELECT username FROM users'))[0].username, config.username);
-        assert.equal((await restored.query('SELECT code FROM projects'))[0].code, 'NO-RESET-BEFORE-BACKUP');
+        // The project a backup restored is the one that was in the office before the reset — named
+        // by its name now that the project's `code` column is gone.
+        assert.equal(
+          (await restored.query('SELECT name FROM projects'))[0].name,
+          'دادهٔ نابیودنی تا پشتیبان',
+        );
       } finally {
         await restored.close();
       }

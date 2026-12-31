@@ -309,8 +309,8 @@ function RecordEditor({
   project: number | null;
   projectName?: string;
   prefill: Row;
-  // The office calendar, so the wage's month can be checked against the month the office is in —
-  // the server refuses a future month, and the form says so before the save is sent.
+  // The office calendar, so the wage's month can be compared with the month the office is in — the
+  // server accepts a future month, and the form only warns beside the box before the save is sent.
   calendar: Calendar;
   onClose: () => void;
   onSaved: () => void;
@@ -319,8 +319,8 @@ function RecordEditor({
   const [requestId] = useState(() => globalThis.crypto?.randomUUID?.());
   const m = modules[kind];
   const [data, set] = useState<Record<string, FormValue>>(() => defaultForm(m, row, prefill));
-  // A wage is written for a month the office has reached. The server refuses a future month; the
-  // form warns on the month box itself, so the mistake is caught before the save is even sent.
+  // A wage is normally written for a month the office has reached, but a future month is accepted:
+  // the form warns on the month box itself, so a typing slip is seen before the save is even sent.
   const futureMonth =
     kind === 'payroll' && !!data.pay_month && String(data.pay_month) > currentMonthKey(calendar);
   const [file, setFile] = useState<File | null>(null),
@@ -1417,7 +1417,6 @@ function SarafiDialog({
   const totalAfn = accounts.reduce((sum: bigint, a: Row) => sum + BigInt(a.afn ?? 0), 0n);
   const totalUsd = accounts.reduce((sum: bigint, a: Row) => sum + BigInt(a.usd ?? 0), 0n);
   const details: [string, unknown][] = [
-    [tt('نوع'), row.kind === 'vendor' ? tt('فروشنده') : tt('تمویل‌کننده')],
     [tt('کد'), row.code],
     [tt('شخص رابط'), row.contact],
     [tt('شماره تماس'), row.phone],

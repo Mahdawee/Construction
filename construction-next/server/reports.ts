@@ -41,6 +41,7 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
   const dateFilter = range('entry_date');
   const cond = `project_id=ANY($1::integer[]) AND archived_at IS NULL${dateFilter}`;
   const union = `SELECT project_id,'receipt' AS kind,currency,amount FROM receipts WHERE ${cond}
+    UNION ALL SELECT project_id,'receipt_'||source_kind,currency,amount FROM receipts WHERE ${cond}
     UNION ALL SELECT project_id,'expense',currency,amount FROM expenses WHERE approval_status='approved' AND ${cond}
     UNION ALL SELECT project_id,'revenue',currency,amount FROM revenue WHERE ${cond}
     UNION ALL SELECT project_id,'advance_'||source,currency,amount FROM advances WHERE ${cond}
@@ -221,13 +222,13 @@ export async function fuelReport(
   calendar: Calendar = 'gregorian',
 ) {
   const p = await projectAccess(sql, user, q.project),
-    mid = id(q.machine, 'ماشین');
+    mid = id(q.machine, 'ماشینری');
   const { start, end } = reportRange(q, calendar);
   const [detail] = await sql.query(
     'SELECT id,name,serial_no FROM machinery WHERE project_id=$1 AND id=$2 AND archived_at IS NULL',
     [p, mid],
   );
-  if (!detail) fail(404, 'ماشین یافت نشد.');
+  if (!detail) fail(404, 'ماشینری یافت نشد.');
   const where = 'project_id=$1 AND machine_id=$2 AND entry_date BETWEEN $3 AND $4 AND archived_at IS NULL';
   const params = [p, mid, start, end];
   const [totals] = await sql.query<Row>(

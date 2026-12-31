@@ -7,6 +7,11 @@ export interface FlowTotal {
   total: string;
 }
 export const financeLines = [
+  // The two sources of a receipt, named separately: money a funder paid for the project, and money
+  // the project earned itself (a bill/انوایس payment or an internal sale). Their sum is the line
+  // below, so the sheet adds up exactly as it reads.
+  ['receipt_funder', 'رسیدات از تمویل‌کنندگان'],
+  ['receipt_revenue', 'رسیدات از عواید'],
   ['receipt', 'پول حصول‌شده (رسیدات)'],
   ['expense', 'مصارف تأییدشده'],
   ['balance', 'پول باقیماندهٔ پروژه'],

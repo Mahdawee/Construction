@@ -1,10 +1,10 @@
 import { createHash } from 'node:crypto';
 import { accountKinds, canWrite, modules, type Field, type Module } from '../shared/catalog';
 import { MAX_APP_NAME, appNameProblem, cleanAppName } from '../shared/brand';
-import { digits, inclusiveDays, parseFixed, roundDiv, today } from '../shared/values';
+import { digits, inclusiveDays, parseFixed, roundDiv } from '../shared/values';
 import { hireTotals } from '../shared/hire';
 import { STANDARD_HOURS, hireForHours, wageForDays } from '../shared/payroll';
-import { currentMonthKey, officeMonth } from '../shared/months';
+import { officeMonth } from '../shared/months';
 import type { Calendar } from '../shared/months';
 import { bind, audit, type Sql, type Database, type Row } from './db';
 import {
@@ -65,13 +65,16 @@ export function refSpec(key: string): Module {
  */
 export function refLabel(f: Field): string {
   if (f.ref === 'contracts') return "concat(r.doc_no, ' · ', r.title)";
-  // A machine is known by what it *is* before its name: «تراکتور · تراکتور وارد‌شده». Two loaders on
-  // one site are told apart by their type first, and the office reads a logbook row without having to
-  // remember which «لودر» was meant. A machine saved without a type is still just its name.
-  if (f.ref === 'machinery')
-    return "concat(r.machine_type, CASE WHEN r.machine_type IS NULL OR r.machine_type='' THEN '' ELSE ' · ' END, r.name)";
+  // A machine is always written «type · name» — «تراکتور · کابل-۱». Two loaders on one site are told
+  // apart by their type first, and the office reads a logbook row without having to remember which
+  // «لودر» was meant. Either half may be missing (both are optional now), and the one present is
+  // written alone — never with a stray separator.
+  if (f.ref === 'machinery') return machineLabel('r');
   return 'r.name';
 }
+/** «نوع · نام» of a machinery row — the one way a machine is written anywhere in the app. */
+const machineLabel = (alias: string) =>
+  `concat_ws(' · ', NULLIF(${alias}.machine_type,''), NULLIF(${alias}.name,''))`;
 const ints = (n: unknown, title: string) => id(n, title);
 const validVersion = (body: Row) => id(body.version, 'نسخهٔ رکورد');
 /**
@@ -214,18 +217,18 @@ function aliases(m: Module) {
       `(SELECT COUNT(*)::integer FROM expense_scans s WHERE s.project_id=t.project_id AND s.expense_id=t.id) AS scan_count`,
     );
   // A wage names the party it pays, and the form opens that party's own file beside it — «کارمندان»
-  // for a worker, «ماشین‌آلات» for a machine — so the reader can see and correct the wage the slip is
+  // for a worker, «ماشینری» for a machine — so the reader can see and correct the wage the slip is
   // reckoned from. `party_edit` is that file's row, in whichever section the party belongs to.
   // The form holds the *file* the party was picked from, so the slip hands that id back under the key
   // the picker reads (`party_id`), and it edits an existing slip without hunting for the party again.
   if (m.table === 'payroll')
     parts.push(
-      // A worker's file is «کارمندان»; a machine and a rented vehicle are rows of «ماشین‌آلات».
+      // A worker's file is «کارمندان»; a machine and a rented vehicle are rows of «ماشینری».
       "CASE t.party_type WHEN 'employee' THEN (SELECT e.id FROM employees e WHERE e.project_id=t.project_id AND e.account_id=t.party_account AND e.archived_at IS NULL ORDER BY e.id LIMIT 1) ELSE (SELECT m.id FROM machinery m WHERE m.project_id=t.project_id AND m.account_id=t.party_account AND m.archived_at IS NULL ORDER BY m.id LIMIT 1) END AS party_id",
       // The picker shows the party the way the party is named everywhere else: type · name for a
       // machine (the same label `refLabel` builds for its picker), and the name the slip was written
       // with for a worker — kept even if the account is archived afterwards.
-      "CASE t.party_type WHEN 'employee' THEN t.party_name ELSE COALESCE((SELECT concat(m.machine_type, CASE WHEN m.machine_type IS NULL OR m.machine_type='' THEN '' ELSE ' · ' END, m.name) FROM machinery m WHERE m.project_id=t.project_id AND m.account_id=t.party_account AND m.archived_at IS NULL ORDER BY m.id LIMIT 1), t.party_name) END AS party_id_label",
+      `CASE t.party_type WHEN 'employee' THEN t.party_name ELSE COALESCE((SELECT ${machineLabel('m')} FROM machinery m WHERE m.project_id=t.project_id AND m.account_id=t.party_account AND m.archived_at IS NULL ORDER BY m.id LIMIT 1), t.party_name) END AS party_id_label`,
     );
   return ['t.*', ...parts].join(', ');
 }
@@ -522,9 +525,10 @@ export async function lookup(sql: Sql, user: Actor, key: string, q: Row) {
       : key === 'employees'
         ? "concat(t.name, CASE WHEN t.position IS NULL THEN '' ELSE ' · ' || t.position END)"
         : key === 'machinery'
-          ? // A machine is named by its type and then its name («تراکتور · تراکتور وارد‌شده»), the
-            // same order the reference label uses, so the picker and the saved row agree word for word.
-            "concat(t.machine_type, CASE WHEN t.machine_type IS NULL OR t.machine_type='' THEN '' ELSE ' · ' END, t.name)"
+          ? // A machine is named by its type and then its name («تراکتور · کابل-۱»), the same
+            // order and the same separator the reference label uses, so the picker and the saved row
+            // agree word for word.
+            machineLabel('t')
           : key === 'sarafi'
             ? // A funder is named by its code, its name and how to reach it: the pipe shows both so a
               // picker reads like the register, and the search below covers every column.
@@ -537,7 +541,6 @@ export async function lookup(sql: Sql, user: Actor, key: string, q: Row) {
         ? `(coalesce(t.code,'') || chr(31) || coalesce(t.name,'') || chr(31) || coalesce(t.contact,'') || chr(31) || coalesce(t.phone,'') || chr(31) || coalesce(t.identity_no,'') || chr(31) || coalesce(t.address,'') || chr(31) || coalesce(t.email,'')) ILIKE ${bind(p, term)}`
         : `${label} ILIKE ${bind(p, term)}`,
     );
-  if (key === 'machinery') where.push("t.status<>'inactive'");
   const filt = q.filter as keyof typeof lookupRules;
   if (filt === 'contractor' && key === 'contracts') where.push(lookupRules[filt]);
   // The list and the currently chosen row travel in one round trip: a form that edits an archived
@@ -718,7 +721,7 @@ async function saveMachines(
   raw: unknown,
   calendar: Calendar = 'gregorian',
 ) {
-  if (!Array.isArray(raw) || raw.length > 100) return fail(400, 'فهرست ماشین‌ها معتبر نیست.');
+  if (!Array.isArray(raw) || raw.length > 100) return fail(400, 'فهرست ماشینری معتبر نیست.');
   const before = await sql.query(
     'SELECT * FROM contract_machines WHERE contract_id=$1 ORDER BY machine_id',
     [cid],
@@ -727,8 +730,8 @@ async function saveMachines(
   const ids = new Set<number>();
   const lines = (raw as unknown[]).map((item) => {
     const row = obj(item),
-      mid = id(row.machine_id, 'ماشین');
-    if (ids.has(mid)) fail(400, 'ماشین تکراری است.');
+      mid = id(row.machine_id, 'ماشینری');
+    if (ids.has(mid)) fail(400, 'ماشینری تکراری است.');
     ids.add(mid);
     return { row, mid };
   });
@@ -744,11 +747,16 @@ async function saveMachines(
   const windows = lines.map(({ row, mid }) => {
     const old = saved.get(mid),
       machine = machines.get(mid);
-    if (!machine && !old) fail(400, 'ماشین به این پروژه تعلق ندارد.');
+    if (!machine && !old) fail(400, 'ماشینری به این پروژه تعلق ندارد.');
     const start = row.start_date ? checkedDate(row.start_date) : null,
       end = row.end_date ? checkedDate(row.end_date) : null;
     if (start && end && end < start) fail(400, 'تاریخ ختم کرایه نمی‌تواند پیش از آغازش باشد.');
-    const rental = (old?.rental_type ?? machine!.rental_type) as 'daily' | 'monthly';
+    // A contract line is let by the month or by the day. The machinery card carries one monthly hire
+    // and no rental type any more, so a line's own `rental_type` (a caller or an old sheet) wins
+    // first, then the type the machine was saved with, and a new line is monthly: the hire the
+    // office agreed for a month. A daily line prices the hire by the month's days (below).
+    const asked = row.rental_type === 'daily' || row.rental_type === 'monthly' ? row.rental_type : null;
+    const rental = (asked ?? old?.rental_type ?? machine!.rental_type ?? 'monthly') as 'daily' | 'monthly';
     // The hire is one figure for a month, so that is what a monthly line reads. A contract line hired
     // by the day is the same money by the day — the month's hire over a 30-day month — because the
     // machine's card no longer carries a second, daily price. A line that already holds its own rate
@@ -779,7 +787,7 @@ async function saveMachines(
       w.rental,
       w.rate,
       hire.total,
-      saved.get(w.mid)?.currency ?? machines.get(w.mid)!.currency,
+      saved.get(w.mid)?.currency ?? machines.get(w.mid)?.currency ?? 'AFN',
       hire.workDays,
       hire.idleDays,
       hire.basis,
@@ -828,7 +836,7 @@ export async function fullRecord(sql: Sql, m: Module, rid: number, pid: number |
   }
   if (m.table === 'contracts')
     row.machines = await sql.query(
-      `SELECT a.*, concat(m.machine_type, CASE WHEN m.machine_type IS NULL OR m.machine_type='' THEN '' ELSE ' · ' END, m.name) AS machine_label
+      `SELECT a.*, ${machineLabel('m')} AS machine_label
          FROM contract_machines a JOIN machinery m ON m.id=a.machine_id WHERE a.contract_id=$1 AND a.project_id=$2 ORDER BY m.name,m.id`,
       [rid, pid],
     );
@@ -873,11 +881,11 @@ export async function postMovements(
         actor: user.id,
       },
     ];
-    // A second amount in another currency is the sarafi paying the money out in that currency: the
-    // same receipt is a credit of the other currency in the same account, so both balances move.
-    // The sarafi's own account answers the paper question «چه مقدار از صرافی حصول شد؟»: every receipt
-    // that came from a sarafi is money it paid out, so it is a credit in that account.
-    if (row.sarafi_id) {
+    // A funder's own account answers the paper question «چه مقدار از تمویل‌کننده حصول شد؟»: every
+    // receipt whose source is a funder is money that funder paid out, so it is a credit in that
+    // account. A receipt whose source is «عواید» is the project's own income and never touches a
+    // funder's balance — that is the whole difference between the two sources.
+    if (row.source_kind === 'funder' && row.sarafi_id) {
       const sarafi = await sarafiAccount(sql, user.id, pid, row.sarafi_id);
       rows.push({
         project: pid,
@@ -1438,6 +1446,31 @@ export async function recordSave(
       // ledger row instead of being told.
       if (data.equivalent_amount != null && data.equivalent_currency === data.currency)
         fail(400, 'واحد پولی معادل باید با واحد پولی خود رسید متفاوت باشد.');
+      // A receipt came from one of the office's two sources, and the source decides what the money
+      // means:
+      //   • «تمویل‌کننده» — a funder paid it. The receipt must name that funder's account, because
+      //     the funder's own balance moves with the money it paid out.
+      //   • «عواید» — the project earned it (a bill/انوایس payment, or an internal sale). It is the
+      //     project's income, so it must say which kind, and it never carries a funder: naming one
+      //     would credit a funder's account with money that funder never paid.
+      // A caller that sends no source at all is an older sheet, an importer or an old client: the
+      // source is read the same way the migration read it for the rows already stored — a receipt
+      // that names a funder came from that funder, one that names none is the project's own income.
+      // The form always sends its source, so a clerk's save can never be guessed this way.
+      if (before ? input.source_kind === undefined : !Object.hasOwn(input, 'source_kind'))
+        data.source_kind = data.sarafi_id ? 'funder' : 'revenue';
+      data.source_kind = data.source_kind ?? before?.source_kind ?? 'funder';
+      if (!['funder', 'revenue'].includes(String(data.source_kind))) fail(400, 'منبع رسید معتبر نیست.');
+      if (data.source_kind === 'funder') {
+        if (!data.sarafi_id) fail(400, 'حساب تمویل‌کننده را انتخاب کنید.');
+        data.revenue_kind = null;
+        data.invoice_no = null;
+      } else {
+        data.revenue_kind = data.revenue_kind ?? before?.revenue_kind ?? 'invoice';
+        if (!['invoice', 'internal'].includes(String(data.revenue_kind)))
+          fail(400, 'نوعیت عواید معتبر نیست.');
+        data.sarafi_id = null;
+      }
     }
     if (key === 'exchange') {
       positive(data.from_amount, 'مبلغ داده‌شده');
@@ -1577,7 +1610,7 @@ export async function recordSave(
       // the broker's, a supplier in the vendors'. An account that already exists under the name is
       // adopted whatever its series, so the office never ends up with two of the same party.
       const partyKind = String(data.party_kind ?? 'S');
-      if (!['S', 'H', 'V', 'U', 'C', 'M'].includes(partyKind)) fail(400, 'نوعیت دریافت‌کننده معتبر نیست.');
+      if (!['S', 'H', 'U', 'C', 'M'].includes(partyKind)) fail(400, 'نوعیت دریافت‌کننده معتبر نیست.');
       data.account_id =
         data.account_id ?? (await partyAccount(sql, pid!, user.id, String(data.payee), partyKind));
     }
@@ -1647,27 +1680,28 @@ export async function recordSave(
     if (key === 'payroll') {
       // A slip is one party, one month, one figure. A worker is paid his month's wage for the days he
       // was present; a machine its month's hire for the hours it ran. The party is *chosen from the
-      // file* — «کارمندان» for a worker, «ماشین‌آلات» for a machine — so the wage lands on the account
+      // file* — «کارمندان» for a worker, «ماشینری» for a machine — so the wage lands on the account
       // that file opened and a slip can never invent a person the office does not have.
       data.pay_month = String((data.pay_month ?? before?.pay_month) || '');
       const { days: monthDays } = checkedMonth(data.pay_month, calendar);
-      // A slip is written for a month the office has already reached. A future month would be money
-      // nobody has earned yet, and it used to be saved without a word — a typo in the year made a
-      // wage appear three months out in the account card. The current office month is allowed.
-      if (String(data.pay_month) > currentMonthKey(calendar, today()))
-        fail(400, 'معاش ماه‌های آینده را نمی‌توان ثبت کرد؛ ماه جاری یا ماه‌های گذشته را انتخاب کنید.');
+      // A slip is normally written for a month the office has already reached, but a future month is
+      // NOT refused: the office sometimes opens next month's slip for a day already worked (and a
+      // refusal told it nothing about why its save vanished). The month is accepted and the form
+      // shows a plain warning beside the box (see `records.futureMonth`), so the clerk sees the typo
+      // before it is saved instead of being stopped after.
       data.party_type ??= 'employee';
       if (!['employee', 'machine', 'rented_vehicle'].includes(String(data.party_type)))
         fail(400, 'نوعیت معاش معتبر نیست.');
-      // A rented vehicle is a hired truck: its card lives in the same register as a machine's, and
-      // its hire is counted the same way (a month's figure over 252 hours).
-      const isMachine = data.party_type !== 'employee';
-      // The register a rented truck is picked from is the same «ماشین‌آلات» list as a machine's, so
-      // every sentence and every refusal below names the party by what its slip actually says.
-      const partyWord = data.party_type === 'rented_vehicle' ? 'موتر کرایه‌ای' : 'ماشین';
-      const wageForm = isMachine ? spec('machinery') : spec('employees');
+      // A rented vehicle («موتر های کرایه‌ای») is paid **per day present like an employee**: its card
+      // lives in the machinery register and carries one monthly hire, which is divided over the
+      // month's days. Only a machine is paid by the hours it ran.
+      const isMachine = data.party_type === 'machine';
+      // A rented truck's card is picked from «ماشینری» like a machine's, so every sentence and every
+      // refusal below names the party by what its slip actually says.
+      const partyWord = data.party_type === 'rented_vehicle' ? 'موتر کرایه‌ای' : 'ماشینری';
+      const wageForm = data.party_type === 'employee' ? spec('employees') : spec('machinery');
       // The picker names a row of the party's own file — a worker in «کارمندان», a machine in
-      // «ماشین‌آلات» — and that row is what says the wage, the account and the name.
+      // «ماشینری» — and that row is what says the wage, the account and the name.
       // A patch that does not re-pick the party keeps the one the slip was written with: the form sends
       // it every time, and an API caller changing only the days sends nothing.
       const chosen = input.party_id ?? (before ? await payrollPartyRow(sql, before) : null);
@@ -1677,7 +1711,7 @@ export async function recordSave(
       // agreed. The file is what the office maintains; the slip only says which month and how much of
       // it was worked.
       const [party] = await sql.query<Row>(
-        `SELECT t.id, t.account_id, t.name${isMachine ? ', t.monthly_rate, t.hire_months' : ', t.salary'}
+        `SELECT t.id, t.account_id, ${data.party_type === 'employee' ? 't.name, t.salary' : machineLabel('t') + ' AS name, t.monthly_rate, t.hire_months'}
        FROM ${wageForm.table} t
       WHERE t.id=$1 AND t.project_id=$2 AND t.archived_at IS NULL`,
         [partyId, pid],
@@ -1688,18 +1722,26 @@ export async function recordSave(
       // same series the file would have opened: the slip still settles into the party's own account.
       data.party_account =
         party.account_id ??
-        (await partyAccount(sql, pid!, user.id, String(party.name), isMachine ? 'M' : 'S'));
+        (await partyAccount(
+          sql,
+          pid!,
+          user.id,
+          String(party.name),
+          data.party_type === 'employee' ? 'S' : 'M',
+        ));
       data.party_name = String(party.name).slice(0, 180);
-      // The agreed figure: a worker's monthly wage, a machine's monthly hire. It is read from the
-      // file, never typed on the slip, so the two can never disagree.
-      const wage = BigInt(String((isMachine ? party.monthly_rate : party.salary) ?? 0));
+      // The agreed figure: a worker's monthly wage, a machine's or a rented truck's monthly hire. It
+      // is read from the file, never typed on the slip, so the two can never disagree.
+      const wage = BigInt(
+        String((data.party_type === 'employee' ? party.salary : party.monthly_rate) ?? 0),
+      );
       if (wage <= 0n)
         fail(
           400,
           data.party_type === 'rented_vehicle'
             ? 'برای این موتر کرایه‌ای کرایهٔ ماهانه در کارت آن ثبت نشده است.'
             : isMachine
-              ? 'برای این ماشین کرایهٔ ماهانه در کارت ماشین ثبت نشده است.'
+              ? 'برای این ماشینری کرایهٔ ماهانه در کارت ماشینری ثبت نشده است.'
               : 'برای این کارمند معاش ماهانه در فایل او ثبت نشده است.',
         );
       // What was worked. A count is kept to the hundredth of a unit, like every other decimal figure
@@ -1715,7 +1757,12 @@ export async function recordSave(
       };
       // `data` holds what the form sent — and a money/count field arrives already read into the
       // stored hundredths by `readField` — so the count is taken from there, not from `input`.
-      const worked = unitsOf(isMachine ? data.hours : data.days);
+      // A slip changed from one party type to another sends no count for the new type (the box it
+      // had was hidden), so the figure the other box held is carried over instead of reading zero.
+      const countKey = isMachine ? 'hours' : 'days',
+        otherKey = isMachine ? 'days' : 'hours';
+      if (!data[countKey] && before) data[countKey] = before[countKey] ?? data[otherKey];
+      const worked = unitsOf(data[countKey]);
       if (worked <= 0n) fail(400, isMachine ? 'ساعات کارکرد را بنویسید.' : 'روزهای حاضر را بنویسید.');
       // A month cannot hold more days than it has, and a machine cannot run more hours than a month
       // has in it — both are typos the form catches before the money is written.
@@ -1752,15 +1799,19 @@ export async function recordSave(
     if (m.attach && envelope.attachment != null)
       data.file_id = await storeFile(sql, envelope.attachment, key === 'company');
     else if (m.attach && envelope.removeAttachment === true) data.file_id = null;
-    // One live slip per party per month. The database's own unique error surfaces as a sentence about
-    // codes and names, which pointed at nothing the office could see; the slip is found here first
-    // and reported as itself — the party and the month it already has a slip for.
-    if (key === 'payroll' && !before) {
+    // One live slip per party per month — whatever the slip calls its party type. A rented truck and a
+    // machine are rows of the same register and share one account, so a truck could be paid twice in
+    // one month (once as «ماشینری» and once as «موتر کرایه‌ای») — two wages for one hire. The
+    // database's own unique error surfaces as a sentence about codes and names, which pointed at
+    // nothing the office could see; the slip is found here first and reported as itself.
+    // An edit is checked too: moving a slip to a month or a party that already has one is the same
+    // duplicate, and the row being edited is not its own duplicate.
+    if (key === 'payroll' && data.party_account) {
       const [taken] = await sql.query<{ id: number }>(
         `SELECT id FROM payroll
-          WHERE project_id=$1 AND party_type=$2 AND party_account=$3 AND pay_month=$4
-            AND archived_at IS NULL LIMIT 1`,
-        [pid, data.party_type, data.party_account, data.pay_month],
+          WHERE project_id=$1 AND party_account=$2 AND pay_month=$3
+            AND archived_at IS NULL AND id<>$4 LIMIT 1`,
+        [pid, data.party_account, data.pay_month, recordId ?? 0],
       );
       if (taken) fail(409, 'برای این طرف در این ماه فیش معاش ثبت شده است؛ همان فیش را ویرایش کنید.');
     }
