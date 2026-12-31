@@ -450,6 +450,14 @@ const extra: Record<string, [string, string]> = {
     'The hours worked exceed the hours of this month.',
   ],
   'فایل ناشناس': ['ناسم فایل', 'Unknown file'],
+  'عدد یا تعداد اعشار معتبر نیست.': [
+    'عدد یا د اعشارو شمېره سمه نه ده.',
+    'The number or its decimal places are not valid.',
+  ],
+  'مبلغ معاش/کرایه نمی‌تواند منفی باشد.': [
+    'د معاش/کرایې مبلغ منفی نه شي کېدای.',
+    'The wage/hire cannot be negative.',
+  ],
 };
 
 /**

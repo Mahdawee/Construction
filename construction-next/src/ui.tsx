@@ -981,7 +981,9 @@ export function Lookup({
     }
   };
   // «حساب تازه» is offered only on the account picker of a form that asked for it, while a name is
-  // typed and the list has nothing exact under it.
+  // typed. It deliberately does not wait for the list to come back empty under the name: a name the
+  // office types here is often close to an existing one, and the row is exactly the shortcut it was
+  // asked for — the list stays beside it so an existing account is still one click away.
   const typed = (term || '').trim();
   const canCreate = quickAccount && target === 'accounts' && !!project && typed.length > 0 && !creating;
   const clear = () => {

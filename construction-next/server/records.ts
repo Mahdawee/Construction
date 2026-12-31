@@ -1476,6 +1476,10 @@ export async function recordSave(
         );
         data.account_id = found?.id ?? (await projectAccountOf(sql, user.id, pid!));
       }
+      // Where the money reached the office: the site or the centre. A receipt saved without an
+      // answer keeps the reading every earlier receipt had — «ساحه» — so nothing already booked
+      // changes side.
+      data.side = data.side === 'center' ? 'center' : 'site';
       if (data.exchange_rate != null) {
         positive(data.exchange_rate, 'نرخ تبدیل');
         if (!data.equivalent_currency) fail(400, 'واحد پولی معادل را انتخاب کنید.');

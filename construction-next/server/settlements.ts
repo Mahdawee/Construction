@@ -1,5 +1,5 @@
 import { audit, type Row, type Sql, type Database } from './db';
-import { fail, id, projectAccess, text, writer, type Actor } from './guard';
+import { checkedDate, fail, id, projectAccess, text, writer, type Actor } from './guard';
 import { post, projectAccountOf, repost, unpost } from './ledger';
 import { type Calendar } from '../shared/months';
 import { inclusiveDays, parseFixed } from '../shared/values';
@@ -117,12 +117,14 @@ export async function settlementReceived(
               WHEN l.source='advance' THEN COALESCE(a.source,'site')
               WHEN l.source='expense' THEN COALESCE(e.pay_side,'site')
               WHEN l.source='credit' THEN COALESCE(c.side,'site')
+              WHEN l.source='receipt' THEN COALESCE(rc.side,'site')
               ELSE 'site'
             END AS paid_side
        FROM ledger l
        LEFT JOIN advances a ON l.source='advance' AND a.id=l.source_id AND a.project_id=l.project_id
        LEFT JOIN expenses e ON l.source='expense' AND e.id=l.source_id AND e.project_id=l.project_id
        LEFT JOIN credits c ON l.source='credit' AND c.id=l.source_id AND c.project_id=l.project_id
+       LEFT JOIN receipts rc ON l.source='receipt' AND rc.id=l.source_id AND rc.project_id=l.project_id
       WHERE l.project_id=$1 AND l.account_id=$2 AND l.approval_status='approved'
         AND l.debit>0 AND l.source<>'settlement'
         AND l.entry_date BETWEEN $3 AND $4
@@ -162,6 +164,7 @@ export function settlementRowAmounts(
   const allowed = new Map(months.map((m) => [m.period, m]));
   const unit = settlementUnit(partyType);
   return rows
+    .map((r) => (r && typeof r === 'object' ? r : ({} as Row)))
     .filter((r) => String(r.period ?? '') !== '')
     .map((r) => {
       const period = String(r.period);
@@ -192,6 +195,18 @@ export function settlementRowAmounts(
     });
 }
 
+/** The month rows a request carries, whether a JSON list or an already-parsed body. */
+function readRows(raw: unknown): Row[] {
+  let value = raw;
+  if (typeof value === 'string')
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return [];
+    }
+  return Array.isArray(value) ? (value as Row[]) : [];
+}
+
 /**
  * The preview the form asks for while the reader is choosing: the party's own agreement, the months
  * the window covers, what was received so far and the payable figure for the days already typed.
@@ -205,30 +220,43 @@ export async function settlementPreview(sql: Sql, user: Actor, q: Row, calendar:
     partyType === 'machine' ? 'ماشینری' : partyType === 'contract' ? 'قرارداد' : 'کارمند',
   );
   const party = await settlementParty(sql, pid, partyType, partyId);
-  const start = q.start_date ? String(q.start_date) : party.start;
-  const end = q.end_date ? String(q.end_date) : start;
+  // The reader may overwrite the two figures the party's own file fills: the day the contract
+  // started and the wage/hire (or the contract's amount) it was agreed at. A typed figure wins,
+  // an empty box falls back to the file.
+  const rateText = String(q.monthly_rate ?? '').trim();
+  let rate = BigInt(party.rate);
+  if (rateText) {
+    try {
+      rate = parseFixed(rateText, 2);
+    } catch {
+      fail(400, 'عدد یا تعداد اعشار معتبر نیست.');
+    }
+    if (rate < 0n) fail(400, 'مبلغ معاش/کرایه نمی‌تواند منفی باشد.');
+  }
+  // A date handed to the ledger has to be a real day: an unreadable one used to travel straight to
+  // the query and come back as an internal error instead of a sentence the form can show.
+  const start = q.start_date ? checkedDate(q.start_date, 'تاریخ شروع قرارداد') : party.start;
+  const end = q.end_date ? checkedDate(q.end_date, 'تاریخ ختم (تصفیه)') : start;
   if (start && end && end < start) fail(400, 'تاریخ ختم نمی‌تواند پیش از تاریخ آغاز باشد.');
   const months = start && end ? settlementMonths(start, end, calendar) : [];
   const totalDays = start && end ? inclusiveDays(start, end) : 0;
-  const received = await settlementReceived(sql, pid, party.account_id, String(start ?? end), String(end));
-  let rows: Row[] = [];
-  if (typeof q.rows === 'string' && q.rows) {
-    try {
-      rows = JSON.parse(q.rows) as Row[];
-    } catch {
-      rows = [];
-    }
-  }
-  const computed =
-    start && end ? settlementRowAmounts(partyType, BigInt(party.rate), start, end, rows, calendar) : [];
-  const totalDue =
-    partyType === 'contract' ? BigInt(party.rate) : computed.reduce((sum, r) => sum + r.amount, 0n);
+  // A party whose file carries no contract day yet — or a reader who has not reached the end day —
+  // has no window to read receipts over. Asking the ledger for money «between» two empty days used
+  // to be handed to the database as two blank dates and came back as an internal error; a window
+  // with no days simply has nothing received in it.
+  const received =
+    start && end
+      ? await settlementReceived(sql, pid, party.account_id, String(start), String(end))
+      : { field: 0n, center: 0n, rows: [] };
+  const rows = readRows(q.rows);
+  const computed = start && end ? settlementRowAmounts(partyType, rate, start, end, rows, calendar) : [];
+  const totalDue = partyType === 'contract' ? rate : computed.reduce((sum, r) => sum + r.amount, 0n);
   return {
     party: { ...party, type: partyType },
     start_date: start,
     end_date: end,
     total_days: totalDays,
-    monthly_rate: party.rate,
+    monthly_rate: rate.toString(),
     currency: party.currency,
     unit: settlementUnit(partyType),
     months: months.map((m) => ({
@@ -379,8 +407,9 @@ export async function saveSettlement(
     input.party_id,
     partyType === 'machine' ? 'ماشینری' : partyType === 'contract' ? 'قرارداد' : 'کارمند',
   );
-  const endDate = String(input.end_date ?? '');
-  if (!endDate) fail(400, 'تاریخ ختم (تصفیه) را وارد کنید.');
+  const endDateRaw = String(input.end_date ?? '').trim();
+  if (!endDateRaw) fail(400, 'تاریخ ختم (تصفیه) را وارد کنید.');
+  const endDate = checkedDate(endDateRaw, 'تاریخ ختم (تصفیه)');
   const currency = String(input.currency ?? 'AFN');
   if (!['AFN', 'USD'].includes(currency)) fail(400, 'واحد پولی معتبر نیست.');
   const oilRaw = String(input.oil_remainder ?? '').trim();
@@ -397,14 +426,26 @@ export async function saveSettlement(
 
   return db.transaction(async (sql) => {
     const party = await settlementParty(sql, pid, partyType, partyId);
-    const start = String(input.start_date ?? party.start ?? '');
-    if (!start) fail(400, 'تاریخ شروع قرارداد را وارد کنید.');
+    const startRaw = String(input.start_date ?? party.start ?? '').trim();
+    if (!startRaw) fail(400, 'تاریخ شروع قرارداد را وارد کنید.');
+    const start = checkedDate(startRaw, 'تاریخ شروع قرارداد');
     if (endDate < start) fail(400, 'تاریخ ختم نمی‌تواند پیش از تاریخ آغاز باشد.');
-    const rate = partyType === 'contract' ? BigInt(party.rate) : BigInt(party.rate);
+    // The wage/hire (or the contract's amount) typed on the sheet wins over the party's file, so a
+    // settlement can be drawn at the figure the office agreed for that period.
+    const rateText = String(input.monthly_rate ?? '').trim();
+    let rate = BigInt(party.rate);
+    if (rateText) {
+      try {
+        rate = parseFixed(rateText, 2);
+      } catch {
+        fail(400, 'عدد یا تعداد اعشار معتبر نیست.');
+      }
+      if (rate < 0n) fail(400, 'مبلغ معاش/کرایه نمی‌تواند منفی باشد.');
+    }
     const account = await settlementAccount(sql, pid, user.id, partyType, partyId, party);
 
     // The month rows the reader typed (the form sends `rows: [{period,units}]`).
-    const rawRows: Row[] = Array.isArray(input.rows) ? (input.rows as Row[]) : [];
+    const rawRows = readRows(input.rows);
     const computed =
       partyType === 'contract'
         ? []

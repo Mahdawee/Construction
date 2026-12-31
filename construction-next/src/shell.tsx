@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
+  ArrowLeft,
+  ArrowRight,
   Bell,
   Building2,
   ChevronDown,
@@ -9,6 +11,7 @@ import {
   LogOut,
   MapPin,
   Menu,
+  RotateCw,
   Settings,
   ShieldCheck,
   UserRound,
@@ -40,6 +43,35 @@ const groups = railFor;
  * page in view opens by itself (see the arrival effect), so a reload never hides where you are.
  */
 const FOLDED_AT_START = ['work', 'money', 'site', 'people', 'admin', 'reach', 'register'];
+
+/**
+ * The steps a visit has taken inside the workspace, so the top bar can offer **back**, **forward**
+ * and **reload** the way a browser does.
+ *
+ * React Router gives every history entry its own `key` and hands the same key back when the arrow is
+ * pressed, so a small list of keys says exactly where the reader stands: how many pages lie behind
+ * them (the back arrow is live) and whether they stepped back over a page they can return to (the
+ * forward arrow is live). Only one tab's list is kept, in `sessionStorage`, because a new tab starts
+ * with its own history; a window that refuses storage simply has a list for this visit.
+ */
+const NAV_STEPS = 'bonyaad_nav_steps';
+const MAX_STEPS = 80;
+function readSteps(): { keys: string[]; at: number } {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(NAV_STEPS) || 'null');
+    if (raw && Array.isArray(raw.keys) && typeof raw.at === 'number') return raw;
+  } catch {
+    /* A private window may refuse storage; the list then lives for this visit only. */
+  }
+  return { keys: [], at: -1 };
+}
+function writeSteps(steps: { keys: string[]; at: number }) {
+  try {
+    sessionStorage.setItem(NAV_STEPS, JSON.stringify(steps));
+  } catch {
+    /* See above: the arrows still work, only the memory across a reload is lost. */
+  }
+}
 
 export function Shell({
   session,
@@ -96,9 +128,31 @@ export function Shell({
       return next;
     });
   const prefs = usePrefs().prefs;
-  const { pathname, search } = useLocation(),
+  const { pathname, search, key: locationKey } = useLocation(),
     nav = useNavigate(),
     menus = useRef<HTMLDivElement>(null);
+  const [steps, setSteps] = useState(readSteps);
+  useEffect(() => {
+    setSteps((prev) => {
+      const at = prev.keys.indexOf(locationKey);
+      // A key already in the list is a step back or forward to a page already seen: the list is cut
+      // at that point, and the pages the reader stepped over stay reachable by the forward arrow.
+      if (at >= 0) {
+        if (at === prev.keys.length - 1) return prev;
+        const next = { keys: prev.keys.slice(0, at + 1), at };
+        writeSteps(next);
+        return next;
+      }
+      // A new page: whatever lay ahead of the reader is gone, exactly as a browser forgets it.
+      const keys = [...prev.keys.slice(0, prev.at + 1), locationKey];
+      const over = Math.max(0, keys.length - MAX_STEPS);
+      const next = { keys: keys.slice(over), at: keys.length - 1 - over };
+      writeSteps(next);
+      return next;
+    });
+  }, [locationKey]);
+  const canGoBack = steps.at > 0;
+  const canGoForward = steps.at >= 0 && steps.at < steps.keys.length - 1;
   // The section a page belongs to, and — when the page is more than its address — the address of
   // that section. A statement (`/m/accounts/4`) is read inside the accounts book: it lights that line
   // and wears its name, instead of landing on «فضای کاری» with nothing highlighted.
@@ -382,6 +436,43 @@ export function Shell({
             <span>{t('nav.workspace')}</span>
             <span className="crumb-slash">/</span>
             <strong>{page}</strong>
+          </div>
+          <div className="topbar-steps">
+            {/* Back, forward and reload, where every browser puts them: between the menu and the
+                page's place in the workspace. A reader moving between a party's file and its
+                settlement no longer has to aim for the browser's own small arrows over the app. */}
+            <div className="nav-steps" role="group" aria-label={t('top.historyNav')}>
+              <button
+                type="button"
+                className="nav-step"
+                aria-label={t('top.back')}
+                title={t('top.back')}
+                disabled={!canGoBack}
+                onClick={() => nav(-1)}
+              >
+                <ArrowLeft size={17} />
+              </button>
+              <button
+                type="button"
+                className="nav-step"
+                aria-label={t('top.forward')}
+                title={t('top.forward')}
+                disabled={!canGoForward}
+                onClick={() => nav(1)}
+              >
+                <ArrowRight size={17} />
+              </button>
+              <span className="nav-step-sep" aria-hidden="true" />
+              <button
+                type="button"
+                className="nav-step"
+                aria-label={t('top.reload')}
+                title={t('top.reload')}
+                onClick={() => window.location.reload()}
+              >
+                <RotateCw size={16} />
+              </button>
+            </div>
           </div>
           <div className="top-actions">
             {/* One project control for the whole workspace. «همهٔ پروژه‌ها» is a reading scope —

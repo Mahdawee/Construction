@@ -908,13 +908,83 @@ input[type='search']::-webkit-search-cancel-button {
   gap: 12px;
   background: var(--surface);
   border-bottom: 1px solid var(--line);
+  box-shadow: 0 1px 2px #163c4f0d;
 }
 .breadcrumb,
-.top-actions {
+.top-actions,
+.topbar-steps {
   display: flex;
   align-items: center;
   gap: 11px;
   min-width: 0;
+}
+/* The three steps of the top bar — back, forward, reload — sit between the menu and the page's
+   place in the workspace, the way every browser draws them. They are one quiet cluster: a single
+   rounded frame with hairline separators, so three new buttons do not read as three more actions
+   competing with the page's own. */
+.topbar-steps {
+  flex: 0 0 auto;
+}
+.nav-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 70%, var(--canvas));
+}
+.nav-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 32px;
+  block-size: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  transition:
+    background 0.14s,
+    color 0.14s;
+}
+.nav-step:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--teal);
+}
+.nav-step:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.nav-step:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.nav-step:disabled {
+  color: var(--muted);
+  opacity: 0.45;
+  cursor: default;
+}
+.nav-step-sep {
+  inline-size: 1px;
+  block-size: 18px;
+  background: var(--line);
+  flex: none;
+}
+/* The body of a page: its panels stack with one steady gap instead of touching each other. */
+.page-stack {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.page-stack > * {
+  min-width: 0;
+}
+/* A heading that names one band inside a padded panel. */
+.section-title {
+  font-size: 15px;
+  line-height: 1.35;
+  margin-block-end: 10px;
 }
 .breadcrumb {
   color: var(--muted);
@@ -2969,6 +3039,18 @@ input.derived {
 .picker-list button.chosen {
   font-weight: 700;
 }
+/* «حساب تازه» — the shortcut that opens the account being typed. It sits at the foot of the list,
+   under a hairline, so it is never mistaken for one of the existing accounts above it. */
+.picker-list button.picker-create {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-block-start: 3px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 6px 6px;
+  color: var(--teal);
+  font-weight: 600;
+}
 .picker-note {
   padding: 7px 9px;
   color: var(--muted);
@@ -3423,8 +3505,16 @@ pre {
     gap: 5px;
   }
   .top-actions,
-  .breadcrumb {
+  .breadcrumb,
+  .topbar-steps {
     gap: 6px;
+  }
+  .nav-step {
+    inline-size: 29px;
+    block-size: 29px;
+  }
+  .nav-step-sep {
+    display: none;
   }
   .breadcrumb > span,
   .user-meta,

@@ -149,7 +149,7 @@ export const message = (e: unknown) => {
   // fill it: this translator runs outside React, so it reads the cached name.
   return key ? translate(preferredLang())(key, { app: cachedBrand(preferredLang()) }) : text;
 };
-export function useRemote<T>(url: string | null, refresh = 0) {
+export function useRemote<T>(url: string | null, refresh = 0, keepPrevious = false) {
   const [state, set] = useState<{ url: string | null; refresh: number; data: T | null; error: string }>({
     url: null,
     refresh: 0,
@@ -169,7 +169,11 @@ export function useRemote<T>(url: string | null, refresh = 0) {
     return () => a.abort();
   }, [url, refresh]);
   const valid = url !== null && state.url === url && state.refresh === refresh;
-  return { data: valid ? state.data : null, error: valid ? state.error : '', loading: !!url && !valid };
+  // A screen that is re-reading itself — a table that asks again for every letter typed into a cell —
+  // can keep the last answer on screen while the new one travels. Without it the whole table blinked
+  // out of existence on every keystroke and the caret went with it.
+  const data = valid ? state.data : keepPrevious ? state.data : null;
+  return { data, error: valid ? state.error : '', loading: !!url && !valid };
 }
 export function useDebounce(value: string, ms = 240) {
   const [current, set] = useState(value);

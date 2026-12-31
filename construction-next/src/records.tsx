@@ -488,7 +488,7 @@ function RecordEditor({
                     project={project}
                     change={(v) => valueChange(f.key, v)}
                     auto={m.counter === f.key && !row}
-                    quickAccount={kind === 'receipts' && f.key === 'account_id'}
+                    quickAccount={f.key === 'account_id' || f.key === 'payee_account'}
                   />
                 );
               return (
@@ -530,7 +530,7 @@ function RecordEditor({
                         ? t('records.nextNumber').replace('{n}', auto.value)
                         : undefined
                     }
-                    quickAccount={kind === 'receipts' && f.key === 'account_id'}
+                    quickAccount={f.key === 'account_id' || f.key === 'payee_account'}
                   />
                 </FormField>
               );

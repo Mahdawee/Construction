@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Check, Printer, Trash2 } from 'lucide-react';
 import { canWrite, currencies } from '../shared/catalog';
-import { formatFixed } from '../shared/values';
+import { digits, formatFixed } from '../shared/values';
 import { api, message, query, useRemote, type Row, type Scope, type Session } from './api';
 import { useI18n } from './i18n';
 import { DatePicker } from './datepicker';
@@ -58,7 +58,7 @@ const SOURCE_LABEL: Record<string, string> = {
 
 /** Money text in stored hundredths, forgiving of a half-typed figure. */
 function parseAmount(text: string): bigint {
-  const clean = String(text ?? '')
+  const clean = digits(String(text ?? ''))
     .trim()
     .replace(/[٬,]/g, '')
     .replace(/٫/g, '.');
@@ -85,6 +85,8 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
     /^\d+$/.test(params.get('party') ?? '') ? String(params.get('party')) : '',
   );
   const [partyLabel, setPartyLabel] = useState('');
+  const [startDate, setStartDate] = useState('');
+  const [rate, setRate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [oil, setOil] = useState('');
   const [currency, setCurrency] = useState('AFN');
@@ -110,6 +112,8 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
     setPartyType(String(row.party_type) as PartyType);
     setPartyId(String(row.party_id));
     setPartyLabel(String(row.party_name ?? ''));
+    setStartDate(String(row.start_date ?? '').slice(0, 10));
+    setRate(formatFixed(row.monthly_rate ?? 0, 2));
     setEndDate(String(row.end_date ?? '').slice(0, 10));
     setOil(formatFixed(row.oil_remainder ?? 0, 2));
     setCurrency(String(row.currency ?? 'AFN'));
@@ -132,6 +136,9 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
     [entered],
   );
 
+  // `keepPrevious`: the preview is re-asked for every digit typed into a month cell, and the table
+  // must stay on screen while the answer travels. Without it the month rows disappeared between one
+  // keystroke and the next, the caret went with them, and a day or an hour could not be typed at all.
   const preview = useRemote<Row>(
     picked !== null && partyId
       ? '/api/settlement-sheets/preview' +
@@ -139,10 +146,14 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
             project: picked,
             party_type: partyType,
             party_id: partyId,
+            start_date: startDate || undefined,
+            monthly_rate: rate || undefined,
             end_date: endDate || undefined,
             rows: rowsParam,
           })
       : null,
+    0,
+    true,
   );
   const p = preview.data;
   const months = (p?.months ?? []) as Row[];
@@ -157,8 +168,12 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
   // A chosen party arrives named from the server, so the picker shows its own row without a second
   // lookup.
   useEffect(() => {
-    const name = String((p?.party as Row | undefined)?.name ?? '');
-    if (name) setPartyLabel(name);
+    const party = (p?.party as Row | undefined) ?? {};
+    if (party.name) setPartyLabel(String(party.name));
+    // The party's file fills the two boxes the reader may still overwrite: the day its contract
+    // started and the wage or hire it was agreed at. Typing over either one leaves it as typed.
+    if (party.start) setStartDate((current) => current || String(party.start).slice(0, 10));
+    if (party.rate != null) setRate((current) => current || formatFixed(party.rate, 2));
   }, [p]);
   // A saved sheet's own currency is what its money was reckoned in.
   useEffect(() => {
@@ -175,6 +190,8 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
     setSheetId(null);
     setPartyId('');
     setPartyLabel('');
+    setStartDate('');
+    setRate('');
     setEndDate('');
     setOil('');
     setCurrency('AFN');
@@ -222,6 +239,8 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
         data: {
           party_type: partyType,
           party_id: partyId,
+          start_date: startDate || undefined,
+          monthly_rate: rate || undefined,
           end_date: endDate,
           oil_remainder: partyType === 'machine' ? oil || '0' : '0',
           currency,
@@ -280,212 +299,371 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
         />
       </div>
 
-      {error && <ErrorBox text={error} />}
-      {saved && (
-        <p className="feedback ok" role="status">
-          <Check size={16} /> {saved}
-        </p>
-      )}
+      <div className="page-stack">
+        {error && (
+          <div className="no-print">
+            <ErrorBox text={error} />
+          </div>
+        )}
+        {saved && (
+          <p className="feedback success no-print" role="status">
+            <Check size={16} /> {saved}
+          </p>
+        )}
 
-      {/* The form: the party, the end date (the start comes from the party's own file), the month
-          rows of days or hours, the oil remainder of a machine and the notes. */}
-      {canEdit && (
-        <section className="panel no-print">
-          <div className="form-grid">
-            <FormField label={t('settle.partyType')} required>
-              <Select
-                label={t('settle.partyType')}
-                value={partyType}
-                onChange={(v) => {
-                  setPartyType(v as PartyType);
-                  setPartyId('');
-                  setPartyLabel('');
-                  setEntered({});
-                }}
-                options={[
-                  ['employee', t('settle.employee')],
-                  ['machine', t('settle.machine')],
-                  ['contract', t('settle.contract')],
-                ]}
-              />
-            </FormField>
-            <FormField label={t('settle.party')} required>
-              <Lookup
-                target={PARTY_TARGET[partyType]}
-                project={picked}
-                label={t('settle.party')}
-                value={partyId}
-                initial={partyLabel}
+        {/* The form: the party, the two days, the typed wage/hire, the month rows of days or hours,
+              the oil remainder of a machine and the notes. */}
+        {canEdit && (
+          <section className="panel pad no-print">
+            <div className="form-grid">
+              <FormField label={t('settle.partyType')} required>
+                <Select
+                  label={t('settle.partyType')}
+                  value={partyType}
+                  onChange={(v) => {
+                    setPartyType(v as PartyType);
+                    setPartyId('');
+                    setPartyLabel('');
+                    setStartDate('');
+                    setRate('');
+                    setEntered({});
+                  }}
+                  options={[
+                    ['employee', t('settle.employee')],
+                    ['machine', t('settle.machine')],
+                    ['contract', t('settle.contract')],
+                  ]}
+                />
+              </FormField>
+              <FormField label={t('settle.party')} required>
+                <Lookup
+                  target={PARTY_TARGET[partyType]}
+                  project={picked}
+                  label={t('settle.party')}
+                  value={partyId}
+                  initial={partyLabel}
+                  required
+                  onChange={(v) => {
+                    setPartyId(v);
+                    setEntered({});
+                    // A different party brings its own contract day and agreed wage/hire.
+                    setStartDate('');
+                    setRate('');
+                  }}
+                />
+              </FormField>
+              <FormField label={t('settle.startDate')} required hint={t('settle.startHint')}>
+                <DatePicker
+                  label={t('settle.startDate')}
+                  required
+                  value={startDate}
+                  onChange={setStartDate}
+                />
+              </FormField>
+              <FormField
+                label={partyType === 'contract' ? t('settle.contractAmount') : t('settle.monthlyRate')}
                 required
-                onChange={(v) => {
-                  setPartyId(v);
-                  setEntered({});
-                }}
-              />
-            </FormField>
-            <FormField label={t('settle.endDate')} required>
-              <DatePicker label={t('settle.endDate')} required value={endDate} onChange={setEndDate} />
-            </FormField>
-            {partyType === 'machine' && (
-              <FormField label={t('settle.oil')}>
+                hint={t('settle.rateHint')}
+              >
                 <input
                   dir="ltr"
                   inputMode="decimal"
-                  aria-label={t('settle.oil')}
-                  value={oil}
-                  onChange={(e) => setOil(e.target.value)}
+                  aria-label={
+                    partyType === 'contract' ? t('settle.contractAmount') : t('settle.monthlyRate')
+                  }
+                  value={rate}
+                  onChange={(e) => setRate(e.target.value)}
                 />
               </FormField>
+              <FormField label={t('settle.endDate')} required>
+                <DatePicker label={t('settle.endDate')} required value={endDate} onChange={setEndDate} />
+              </FormField>
+              {partyType === 'machine' && (
+                <FormField label={t('settle.oil')}>
+                  <input
+                    dir="ltr"
+                    inputMode="decimal"
+                    aria-label={t('settle.oil')}
+                    value={oil}
+                    onChange={(e) => setOil(e.target.value)}
+                  />
+                </FormField>
+              )}
+              <FormField label={tt('واحد پولی')}>
+                <Select
+                  label={tt('واحد پولی')}
+                  value={currency}
+                  onChange={setCurrency}
+                  options={currencies.map(([c, name]) => [c, tt(name)] as [string, string])}
+                />
+              </FormField>
+              <FormField label={t('settle.notes')} wide>
+                <input
+                  aria-label={t('settle.notes')}
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                />
+              </FormField>
+            </div>
+            {!partyId && <p className="help">{t('settle.pickParty')}</p>}
+            {partyId && !endDate && <p className="help">{t('settle.pickEnd')}</p>}
+            {preview.loading && !p && <Loading />}
+            {preview.error && <ErrorBox text={preview.error} />}
+            {partyId && partyType !== 'contract' && (
+              <>
+                <p className="help">{t('settle.monthsHint')}</p>
+                <div className="table-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>{t('settle.month')}</th>
+                        <th>{unit}</th>
+                        <th>{t('settle.amount')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {months.map((m) => (
+                        <tr key={String(m.period)}>
+                          <td>{monthNode(m.period)}</td>
+                          <td>
+                            <input
+                              dir="ltr"
+                              inputMode="decimal"
+                              aria-label={`${unit} — ${String(m.period)}`}
+                              value={entered[String(m.period)] ?? ''}
+                              onChange={(e) =>
+                                setEntered((old) => ({ ...old, [String(m.period)]: e.target.value }))
+                              }
+                            />
+                          </td>
+                          <td>
+                            <Money value={m.amount ?? '0'} currency={shownCurrency} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
             )}
-            <FormField label={tt('واحد پولی')}>
-              <Select
-                label={tt('واحد پولی')}
-                value={currency}
-                onChange={setCurrency}
-                options={currencies.map(([c, name]) => [c, tt(name)] as [string, string])}
-              />
-            </FormField>
-            <FormField label={t('settle.notes')} wide>
-              <input
-                aria-label={t('settle.notes')}
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-              />
-            </FormField>
+          </section>
+        )}
+
+        {p && (
+          <article className="panel document print-sheet report-sheet">
+            <DocumentHeading
+              title={`${t('settle.title')} — ${partyName}`}
+              company={session.company}
+              project={current?.name}
+            />
+            <dl className="detail-grid">
+              <div>
+                <dt>{t('settle.partyType')}</dt>
+                <dd>{partyTypeName(partyType)}</dd>
+              </div>
+              <div>
+                <dt>{t('settle.startDate')}</dt>
+                <dd>{dateNode(p.start_date)}</dd>
+              </div>
+              <div>
+                <dt>{t('settle.endDate')}</dt>
+                <dd>{dateNode(p.end_date)}</dd>
+              </div>
+              <div>
+                <dt>{t('settle.totalDays')}</dt>
+                <dd>{n(Number(p.total_days ?? 0))}</dd>
+              </div>
+              <div>
+                <dt>{partyType === 'contract' ? t('settle.contractAmount') : t('settle.monthlyRate')}</dt>
+                <dd>
+                  <Money value={p.monthly_rate} currency={shownCurrency} />
+                </dd>
+              </div>
+              <div>
+                <dt>{tt('واحد پولی')}</dt>
+                <dd>{tt(shownCurrency === 'USD' ? 'دالر' : 'افغانی')}</dd>
+              </div>
+            </dl>
+
+            {partyType !== 'contract' && (
+              <>
+                <h3>{t('settle.month')}</h3>
+                <div className="table-scroll">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>{t('settle.month')}</th>
+                        <th>{unit}</th>
+                        <th>{t('settle.amount')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {months.map((m) => (
+                        <tr key={String(m.period)}>
+                          <td>{monthNode(m.period)}</td>
+                          <td>{String(m.units ?? '').trim() || '—'}</td>
+                          <td>
+                            <Money value={m.amount ?? '0'} currency={shownCurrency} />
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+
+            {/* What the party already took, read off the recorded documents — every receipt listed. */}
+            <h3>{t('settle.receipts')}</h3>
+            {!receivedRows.length ? (
+              <p className="help">{t('settle.noneReceived')}</p>
+            ) : (
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>{tt('تاریخ')}</th>
+                      <th>{tt('گردش')}</th>
+                      <th>{tt('تفصیل')}</th>
+                      <th>{tt('منبع')}</th>
+                      <th>{tt('مبلغ')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {receivedRows.map((r) => (
+                      <tr key={String(r.id)}>
+                        <td>{dateNode(r.entry_date)}</td>
+                        <td>{tt(SOURCE_LABEL[String(r.source)] ?? String(r.source))}</td>
+                        <td>{String(r.description ?? '—')}</td>
+                        <td>{tt(r.side === 'center' ? 'مرکز' : 'ساحه')}</td>
+                        <td>
+                          <Money value={r.amount} currency={String(r.currency ?? 'AFN')} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <dl className="detail-grid">
+              <div>
+                <dt>{t('settle.totalDue')}</dt>
+                <dd>
+                  <Money value={totalDue.toString()} currency={shownCurrency} />
+                </dd>
+              </div>
+              <div>
+                <dt>{t('settle.receivedField')}</dt>
+                <dd>
+                  <Money value={receivedField.toString()} currency={shownCurrency} />
+                </dd>
+              </div>
+              <div>
+                <dt>{t('settle.receivedCenter')}</dt>
+                <dd>
+                  <Money value={receivedCenter.toString()} currency={shownCurrency} />
+                </dd>
+              </div>
+              {partyType === 'machine' && (
+                <div>
+                  <dt>{t('settle.oil')}</dt>
+                  <dd>
+                    <Money value={oilStored.toString()} currency={shownCurrency} />
+                  </dd>
+                </div>
+              )}
+              <div>
+                <dt>{t('settle.payable')}</dt>
+                <dd>
+                  <strong className={payable < 0n ? 'negative' : ''}>
+                    <Money value={payable.toString()} currency={shownCurrency} />
+                  </strong>
+                </dd>
+              </div>
+            </dl>
+
+            <Signatures
+              names={[
+                t('settle.signParty'),
+                t('settle.signAdmin'),
+                t('settle.signFinance'),
+                t('settle.signProject'),
+              ]}
+            />
+          </article>
+        )}
+
+        {canEdit && (
+          <div className="no-print">
+            <button
+              className="btn primary"
+              type="button"
+              onClick={() => void save()}
+              disabled={busy || !partyId || !startDate || !endDate}
+            >
+              <Check size={17} /> {busy ? t('common.saving') : t('settle.save')}
+            </button>
           </div>
-          {!partyId && <p className="help">{t('settle.pickParty')}</p>}
-          {partyId && !endDate && <p className="help">{t('settle.pickEnd')}</p>}
-          {preview.loading && <Loading />}
-          {preview.error && <ErrorBox text={preview.error} />}
-          {partyId && partyType !== 'contract' && (
-            <>
-              <p className="help">{t('settle.monthsHint')}</p>
-              <div className="table-scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>{t('settle.month')}</th>
-                      <th>{unit}</th>
-                      <th>{t('settle.amount')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {months.map((m) => (
-                      <tr key={String(m.period)}>
-                        <td>{monthNode(m.period)}</td>
-                        <td>
-                          <input
-                            dir="ltr"
-                            inputMode="decimal"
-                            aria-label={`${unit} — ${String(m.period)}`}
-                            value={entered[String(m.period)] ?? ''}
-                            onChange={(e) =>
-                              setEntered((old) => ({ ...old, [String(m.period)]: e.target.value }))
-                            }
-                          />
-                        </td>
-                        <td>
-                          <Money value={m.amount ?? '0'} currency={shownCurrency} />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
-        </section>
-      )}
+        )}
 
-      {p && (
-        <article className="panel document print-sheet report-sheet">
-          <DocumentHeading
-            title={`${t('settle.title')} — ${partyName}`}
-            company={session.company}
-            project={current?.name}
+        {/* The saved sheets of this project, so a settled party is found again. */}
+        <section className="panel pad no-print">
+          <h3 className="section-title">{t('settle.sheets')}</h3>
+          <input
+            type="search"
+            aria-label={t('common.search')}
+            placeholder={t('common.search')}
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
           />
-          <dl className="detail-grid">
-            <div>
-              <dt>{t('settle.partyType')}</dt>
-              <dd>{partyTypeName(partyType)}</dd>
-            </div>
-            <div>
-              <dt>{t('settle.startDate')}</dt>
-              <dd>{dateNode(p.start_date)}</dd>
-            </div>
-            <div>
-              <dt>{t('settle.endDate')}</dt>
-              <dd>{dateNode(p.end_date)}</dd>
-            </div>
-            <div>
-              <dt>{t('settle.totalDays')}</dt>
-              <dd>{n(Number(p.total_days ?? 0))}</dd>
-            </div>
-            <div>
-              <dt>{partyType === 'contract' ? t('settle.contractAmount') : t('settle.monthlyRate')}</dt>
-              <dd>
-                <Money value={p.monthly_rate} currency={shownCurrency} />
-              </dd>
-            </div>
-            <div>
-              <dt>{tt('واحد پولی')}</dt>
-              <dd>{tt(shownCurrency === 'USD' ? 'دالر' : 'افغانی')}</dd>
-            </div>
-          </dl>
-
-          {partyType !== 'contract' && (
-            <>
-              <h3>{t('settle.month')}</h3>
-              <div className="table-scroll">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>{t('settle.month')}</th>
-                      <th>{unit}</th>
-                      <th>{t('settle.amount')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {months.map((m) => (
-                      <tr key={String(m.period)}>
-                        <td>{monthNode(m.period)}</td>
-                        <td>{String(m.units ?? '').trim() || '—'}</td>
-                        <td>
-                          <Money value={m.amount ?? '0'} currency={shownCurrency} />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </>
-          )}
-
-          {/* What the party already took, read off the recorded documents — every receipt listed. */}
-          <h3>{t('settle.receipts')}</h3>
-          {!receivedRows.length ? (
-            <p className="help">{t('settle.noneReceived')}</p>
+          {list.loading && <Loading />}
+          {list.error && <ErrorBox text={list.error} />}
+          {list.data && !list.data.rows.length ? (
+            <Empty description={t('settle.noSheets')} />
           ) : (
             <div className="table-scroll">
               <table>
                 <thead>
                   <tr>
-                    <th>{tt('تاریخ')}</th>
-                    <th>{tt('گردش')}</th>
-                    <th>{tt('تفصیل')}</th>
-                    <th>{tt('منبع')}</th>
-                    <th>{tt('مبلغ')}</th>
+                    <th>{t('settle.party')}</th>
+                    <th>{t('settle.partyType')}</th>
+                    <th>{t('settle.endDate')}</th>
+                    <th>{t('settle.totalDue')}</th>
+                    <th>{t('settle.payable')}</th>
+                    <th />
                   </tr>
                 </thead>
                 <tbody>
-                  {receivedRows.map((r) => (
+                  {(list.data?.rows ?? []).map((r: Row) => (
                     <tr key={String(r.id)}>
-                      <td>{dateNode(r.entry_date)}</td>
-                      <td>{tt(SOURCE_LABEL[String(r.source)] ?? String(r.source))}</td>
-                      <td>{String(r.description ?? '—')}</td>
-                      <td>{tt(r.side === 'center' ? 'مرکز' : 'ساحه')}</td>
+                      <td>{String(r.party_name ?? '')}</td>
+                      <td>{partyTypeName(String(r.party_type ?? ''))}</td>
+                      <td>{dateNode(r.end_date)}</td>
                       <td>
-                        <Money value={r.amount} currency={String(r.currency ?? 'AFN')} />
+                        <Money value={r.total_due} currency={String(r.currency ?? 'AFN')} />
+                      </td>
+                      <td>
+                        <Money value={r.payable} currency={String(r.currency ?? 'AFN')} />
+                      </td>
+                      <td>
+                        <div className="row-actions">
+                          <button className="btn compact" type="button" onClick={() => open(r)}>
+                            {t('settle.open')}
+                          </button>
+                          {canEdit && (
+                            <button
+                              className="icon-btn"
+                              type="button"
+                              aria-label={t('settle.delete')}
+                              title={t('settle.delete')}
+                              disabled={busy}
+                              onClick={() => void remove(r)}
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -493,133 +671,8 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
               </table>
             </div>
           )}
-
-          <dl className="detail-grid">
-            <div>
-              <dt>{t('settle.totalDue')}</dt>
-              <dd>
-                <Money value={totalDue.toString()} currency={shownCurrency} />
-              </dd>
-            </div>
-            <div>
-              <dt>{t('settle.receivedField')}</dt>
-              <dd>
-                <Money value={receivedField.toString()} currency={shownCurrency} />
-              </dd>
-            </div>
-            <div>
-              <dt>{t('settle.receivedCenter')}</dt>
-              <dd>
-                <Money value={receivedCenter.toString()} currency={shownCurrency} />
-              </dd>
-            </div>
-            {partyType === 'machine' && (
-              <div>
-                <dt>{t('settle.oil')}</dt>
-                <dd>
-                  <Money value={oilStored.toString()} currency={shownCurrency} />
-                </dd>
-              </div>
-            )}
-            <div>
-              <dt>{t('settle.payable')}</dt>
-              <dd>
-                <strong className={payable < 0n ? 'negative' : ''}>
-                  <Money value={payable.toString()} currency={shownCurrency} />
-                </strong>
-              </dd>
-            </div>
-          </dl>
-
-          <Signatures
-            names={[
-              t('settle.signParty'),
-              t('settle.signAdmin'),
-              t('settle.signFinance'),
-              t('settle.signProject'),
-            ]}
-          />
-        </article>
-      )}
-
-      {canEdit && (
-        <div className="no-print">
-          <button
-            className="btn primary"
-            type="button"
-            onClick={() => void save()}
-            disabled={busy || !partyId || !endDate}
-          >
-            <Check size={17} /> {busy ? t('common.saving') : t('settle.save')}
-          </button>
-        </div>
-      )}
-
-      {/* The saved sheets of this project, so a settled party is found again. */}
-      <section className="panel no-print">
-        <h3>{t('settle.sheets')}</h3>
-        <input
-          type="search"
-          aria-label={t('common.search')}
-          placeholder={t('common.search')}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        {list.loading && <Loading />}
-        {list.error && <ErrorBox text={list.error} />}
-        {list.data && !list.data.rows.length ? (
-          <Empty description={t('settle.noSheets')} />
-        ) : (
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>{t('settle.party')}</th>
-                  <th>{t('settle.partyType')}</th>
-                  <th>{t('settle.endDate')}</th>
-                  <th>{t('settle.totalDue')}</th>
-                  <th>{t('settle.payable')}</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {(list.data?.rows ?? []).map((r: Row) => (
-                  <tr key={String(r.id)}>
-                    <td>{String(r.party_name ?? '')}</td>
-                    <td>{partyTypeName(String(r.party_type ?? ''))}</td>
-                    <td>{dateNode(r.end_date)}</td>
-                    <td>
-                      <Money value={r.total_due} currency={String(r.currency ?? 'AFN')} />
-                    </td>
-                    <td>
-                      <Money value={r.payable} currency={String(r.currency ?? 'AFN')} />
-                    </td>
-                    <td>
-                      <div className="row-actions">
-                        <button className="btn compact" type="button" onClick={() => open(r)}>
-                          {t('settle.open')}
-                        </button>
-                        {canEdit && (
-                          <button
-                            className="icon-btn"
-                            type="button"
-                            aria-label={t('settle.delete')}
-                            title={t('settle.delete')}
-                            disabled={busy}
-                            onClick={() => void remove(r)}
-                          >
-                            <Trash2 size={16} />
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+        </section>
+      </div>
     </main>
   );
 

@@ -1063,6 +1063,56 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           clerk,
         );
         assert.equal(rebuilt.rows.length, 1, 'the repair posts the saved sheet again');
+        // A receipt adds itself to the same reading, on the side it names: money that reached the
+        // centre is counted as centre money, and a receipt that names no side is read as site money —
+        // the reading every receipt had before the column existed.
+        const atCentre = await post('receipts', {
+          entry_date: '2026-09-20',
+          sender: 'صرافی مرکزی',
+          receiver: 'نجیب تصفیه',
+          account_id: worker.account_id,
+          side: 'center',
+          amount: '200',
+          currency: 'AFN',
+        });
+        assert.equal(atCentre.side, 'center');
+        const plain = await post('receipts', {
+          entry_date: '2026-09-21',
+          sender: 'صرافی ساحه',
+          receiver: 'نجیب تصفیه',
+          account_id: worker.account_id,
+          amount: '300',
+          currency: 'AFN',
+        });
+        assert.equal(plain.side, 'site', 'a receipt without a side is site money');
+        const read = await json(
+          'GET',
+          `/api/settlement-sheets/preview?project=${p1}&party_type=employee&party_id=${worker.id}&end_date=2026-09-30`,
+          200,
+          clerk,
+        );
+        assert.equal(read.received_field, String(100000000 + 30000), 'the site receipt joins the site');
+        assert.equal(read.received_center, String(50000000 + 20000), 'the centre receipt joins the centre');
+        assert.equal(
+          read.received_rows.filter((r: Row) => r.source === 'receipt').length,
+          2,
+          'both receipts are read by the sheet',
+        );
+        // Only «ساحه» and «مرکز» are sides of a receipt.
+        await json('POST', `/api/data/receipts?project=${p1}`, 400, admin, {
+          entry_date: '2026-09-22',
+          amount: '1',
+          currency: 'AFN',
+          sender: 'ف',
+          receiver: 'ب',
+          account_id: worker.account_id,
+          side: 'elsewhere',
+        });
+        // The two receipts are archived again, so the register reads as it did before this sheet.
+        for (const receipt of [atCentre, plain])
+          await json('DELETE', `/api/data/receipts/${receipt.id}?project=${p1}`, 200, admin, {
+            version: receipt.version,
+          });
       },
     );
 

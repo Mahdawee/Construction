@@ -340,6 +340,19 @@ export const modules: Record<string, Module> = {
       // account. Either way the receipt's own currency and amount stay what was received and spent.
       text('receiver', 'گیرنده', false),
       ref('account_id', 'حساب گیرنده', 'accounts'),
+      // Where the money was received: at the site (ساحه) or at the centre (مرکز). The settlement sheet
+      // splits what a party took into these two halves, and until now a receipt had no way of saying
+      // which half it belonged to — every receipt was silently counted as site money.
+      pick(
+        'side',
+        'از مرکز یا ساحه',
+        [
+          ['site', 'ساحه'],
+          ['center', 'مرکز'],
+        ],
+        'site',
+        false,
+      ),
       { ...ref('sarafi_id', 'حساب تمویل‌کننده', 'sarafi'), when: { key: 'source_kind', is: ['funder'] } },
       text('transfer_no', 'نمبر حواله'),
       text('province', 'محل اخذ / ولایت'),
@@ -357,6 +370,7 @@ export const modules: Record<string, Module> = {
       'entry_date',
       'source_kind',
       'account_id',
+      'side',
       'sender',
       'receiver',
       'amount',
