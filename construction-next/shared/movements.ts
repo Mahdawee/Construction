@@ -10,7 +10,6 @@ export const MOVEMENT_LABEL: Record<string, string> = {
   expense: 'مصرف',
   advance: 'پیش‌پرداخت',
   revenue: 'عاید تسلیم‌شده',
-  payroll: 'معاش',
   exchange: 'تبدیل ارز با تمویل‌کننده',
   credit: 'اجرا / جمع',
   settlement: 'تصفیه‌حساب',

@@ -1,4 +1,4 @@
-import { STANDARD_HOURS, hireForHours, wageForDays } from './payroll';
+import { roundDiv } from './values';
 import { monthKeyOfDay, officeMonth } from './months';
 import { inclusiveDays } from './values';
 
@@ -21,6 +21,31 @@ import { inclusiveDays } from './values';
  */
 
 export type SettlementParty = 'employee' | 'machine' | 'contract';
+
+/**
+ * A month's standard working hours, for a machine's hire.
+ *
+ * The office reckons a month's contract over 21 days of 12 hours — 252 hours — whatever the calendar
+ * says the month is long. A hire of 120,000 afghanis a month is 476 afghanis an hour, and a machine
+ * that ran 180 hours is owed 85,714.
+ */
+export const SETTLEMENT_HOURS = 252;
+
+/** A machine's hire for the hours it ran: the monthly hire over 252 hours, times the hours. */
+export function hireForHours(hire: bigint, hours: bigint): bigint {
+  return roundDiv(hire * hours, BigInt(SETTLEMENT_HOURS) * 100n);
+}
+
+/**
+ * A worker's wage for the days he was present: the monthly wage divided over the month's own days.
+ *
+ * `wage` and the result are money in stored hundredths; `days` is a count in hundredths, so the
+ * division is scaled back by the count's own scale.
+ */
+export function wageForDays(wage: bigint, days: bigint, monthDays: number): bigint {
+  if (monthDays <= 0n || days <= 0n) return 0n;
+  return roundDiv(wage * days, BigInt(monthDays) * 100n);
+}
 
 /** One month line of the sheet: the month (`YYYY-MM`) and the days or hours worked in it. */
 export interface SettlementLine {
@@ -80,9 +105,6 @@ export function settlementPayable(
 ): bigint {
   return totalDue - receivedField - receivedCenter - oil;
 }
-
-/** The standard month of hours a machine's hire is divided over (252 — see `shared/payroll.ts`). */
-export const SETTLEMENT_HOURS = STANDARD_HOURS;
 
 /** The day after an ISO `YYYY-MM-DD`, in plain Gregorian arithmetic (no time zone involved). */
 function nextDay(iso: string): string {

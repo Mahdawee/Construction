@@ -409,10 +409,6 @@ export async function accountLedger(
       ['expenses', 'SELECT * FROM expenses WHERE project_id=$1 AND archived_at IS NULL'],
       ['advances', 'SELECT * FROM advances WHERE project_id=$1 AND archived_at IS NULL'],
       ['revenue', 'SELECT * FROM revenue WHERE project_id=$1 AND archived_at IS NULL'],
-      // A wage is a document of the account like every other: a repair that left it out emptied the
-      // party's card while the slip stood in the list, which is exactly the disagreement a repair is
-      // meant to end.
-      ['payroll', 'SELECT * FROM payroll WHERE project_id=$1 AND archived_at IS NULL'],
       // The currency desk is retired from the rail, but a database that still holds a deal must
       // rebuild it: a repair that dropped those rows would change a balance it was meant to fix.
       ['exchange', 'SELECT * FROM exchange WHERE project_id=$1 AND archived_at IS NULL'],
@@ -460,17 +456,9 @@ export async function accountLedger(
   if (q.source) {
     const source = text(q.source, 20);
     if (
-      ![
-        'receipt',
-        'expense',
-        'advance',
-        'revenue',
-        'exchange',
-        'payroll',
-        'credit',
-        'opening',
-        'settlement',
-      ].includes(String(source))
+      !['receipt', 'expense', 'advance', 'revenue', 'exchange', 'credit', 'opening', 'settlement'].includes(
+        String(source),
+      )
     )
       fail(400, 'نوع گردش معتبر نیست.');
     where.push(`l.source=${bind(args, source)}`);

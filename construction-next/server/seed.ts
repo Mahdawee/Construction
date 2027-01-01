@@ -1,10 +1,9 @@
 import { randomBytes } from 'node:crypto';
 import type { Database, Sql } from './db';
-import { fail, hashPassword, officeCalendar, text, username, type Actor } from './guard';
+import { fail, hashPassword, text, username, type Actor } from './guard';
 import { standingAccounts } from './ledger';
-import { postMovements, recordSave, spec } from './records';
+import { postMovements } from './records';
 import { dayOffset, today } from '../shared/values';
-import { officeMonth } from '../shared/months';
 
 export { DEFAULT_CATEGORIES } from './directories';
 import { seedProjectCategories, seedProjectFunder } from './directories';
@@ -86,77 +85,9 @@ export async function seedDemo(sql: Sql, samples: boolean) {
 /**
  * The sample ledger every section of the app can be tried against: two active projects with
  * receipts, expenses in both approval states, an exchange-rate receipt, accounts of every kind,
- * machines and logbook rows, contracts with rental lines, settlements, revenue, advances, payroll and
- * wages. Shared by the demo launcher, the maintenance tool and the temporary data screen in
+ * machines and logbook rows, contracts with rental lines, settlements, revenue and advances. Shared by the demo launcher, the maintenance tool and the temporary data screen in
  * Settings, so "fill with samples" and "start the demo" produce the same office.
  */
-/**
- * A month's wage, saved the way the payroll page saves one.
- *
- * The sample office has to have wages on its people's cards and three months of payroll to page; a
- * hand-written `INSERT` would leave those slips out of the ledger, and every account card would
- * disagree with the payroll list. This goes through `recordSave`, which is the same door the form
- * uses, so the demonstration books balance the way a real office's would.
- */
-/**
- * A wage's days, held inside its month.
- *
- * A Jalali month is 29 or 30 days, so a flat 26 written in a sample is a typo the payroll check
- * catches; the days are clamped to the month the office's own calendar gives.
- */
-async function clampedDays(sql: Sql, month: string, wanted: number) {
-  const { days } = officeMonth(month, await officeCalendar(sql));
-  return Math.max(1, Math.min(wanted, days));
-}
-/**
- * A wage as the office writes one: the worker's own file (his monthly wage) and a slip for the month
- * with the days he was present. The slip is saved through the same routine a typed one is, so the
- * ledger agrees with the list and every sample wage is arithmetic the office can follow.
- */
-async function saveWage(
-  sql: Sql,
-  user: Actor,
-  project: number,
-  wage: {
-    /** The worker's file, or — for a machine — the machine's card. */
-    id: number;
-    type: 'employee' | 'machine';
-    month: string;
-    days?: number;
-    hours?: number;
-  },
-) {
-  const calendar = await officeCalendar(sql);
-  const table = wage.type === 'machine' ? 'machinery' : 'employees';
-  const [paid] = await sql.query(
-    `SELECT p.id FROM payroll p JOIN ${table} t ON t.account_id=p.party_account
-      WHERE p.project_id=$1 AND p.party_type=$2 AND p.pay_month=$3 AND t.id=$4`,
-    [project, wage.type, wage.month, wage.id],
-  );
-  if (paid) return;
-  await recordSave(
-    { transaction: (fn: (s: Sql) => Promise<unknown>) => fn(sql) } as unknown as Database,
-    user,
-    'payroll',
-    spec('payroll'),
-    String(project),
-    null,
-    {
-      data: {
-        party_type: wage.type,
-        party_id: String(wage.id),
-        pay_month: wage.month,
-        days: String(wage.days ? await clampedDays(sql, wage.month, wage.days) : 0),
-        // Passed as the office types them — «180» hours, «24» days — and read into the book's own
-        // hundredths by the save, exactly as the form's answer is.
-        hours: String(wage.hours ?? 0),
-      },
-    },
-    sql,
-    calendar,
-  );
-}
-
 export async function fillSamples(sql: Sql, actor: number) {
   // The samples post through the same routine a save uses, so the demo office's balances are the
   // balances of its documents — including the sarafi's account and the receipt's currency equivalent,
@@ -414,7 +345,7 @@ async function fillMoreSamples(
   },
 ) {
   const { offset } = ctx;
-  // ---- Workers: enough of them that the accounts book and the payroll list both page.
+  // ---- Workers: enough of them that the accounts book pages.
   const people = [
     ['نصرالله کریمی', 'مسئول انبار', 'لوجستیک', 'permanent', 85, 2600000],
     ['زهرا نوری', 'مهندس سایت', 'اجرایی', 'permanent', 140, 4100000],
@@ -493,22 +424,13 @@ async function fillMoreSamples(
     await sql.query("UPDATE kahta SET owner_type='employee',owner_id=$1 WHERE id=$2", [person.id, row.id]);
     workers.push({ id: person.id, name });
   }
-  // The first worker's slip, now that his file exists: the sample office's own «this month's wage».
-  await saveWage(sql, user, ctx.pid, {
-    id: first.id,
-    type: 'employee',
-    month: lastMonths(1)[0]!,
-    days: 24,
-  });
-  // A worker who has left: the account stays, archived, and the wage of the month they left is
-  // still there to read.
+  // A worker who has left: the account stays, archived, and what was paid to him stays readable.
   await sql.query(
     `INSERT INTO kahta(project_id,kind,code,name,notes,archived_at)
      VALUES($1,'S','S199','عزیزالله امینی','کارگر · ختم کار '||$2::text,$3::timestamptz)`,
     [ctx.pid, offset(-38), `${offset(-38)}T00:00:00Z`],
   );
-  // The worker who left keeps his account and his slips — but he has no file to open a new slip from,
-  // so he is not offered to a wage any more (and is not added to `workers`).
+  // The worker who left keeps his account; he is not added to `workers`, so no list offers him.
 
   // ---- Customers, suppliers and contracts, so those lists have more than one row each.
   const others = await sql.query<{ id: number }>(
@@ -652,18 +574,6 @@ async function fillMoreSamples(
     );
     await postMovements(sql, user, 'exchange', row, ctx.pid);
   }
-
-  // ---- The wages of the last three months, one slip per worker per month, so the accounts book has
-  //      a wage on every person's card and the payroll list pages. Each slip is saved through the
-  //      same routine a typed one is, so the ledger agrees with the list.
-  for (const month of lastMonths(3))
-    for (const [i, worker] of workers.entries())
-      await saveWage(sql, user, ctx.pid, {
-        id: worker.id,
-        type: 'employee',
-        month,
-        days: 22 + (i % 5),
-      });
 
   // The sheet a wage is reckoned from is a photograph, so the samples carry one: a one-pixel PNG is
   // enough for the card to have a name to show and a download to open, and every sample sheet points
@@ -886,13 +796,6 @@ async function fillMoreSamples(
         offset(-(i + 1)),
       ],
     );
-  for (const [i, month] of lastMonths(3).entries())
-    await sql.query(
-      `INSERT INTO activity(actor_id,project_id,action,entity,after_data,created_at)
-       VALUES($1,$2,'create','payroll',$3,$4)`,
-      [user.id, ctx.pid, JSON.stringify({ pay_month: month }), offset(-(i * 30 + 2))],
-    );
-
   // Counter behind those vouchers, so a new document does not collide with a sample one.
   for (const [namespace, value] of [
     ['receipts', 500],
@@ -953,18 +856,6 @@ async function fillMoreSamples(
     );
     machines.push({ ...card!, name });
   }
-  // ---- A machine is paid too: the machines on hire earn a wage of their own, counted in days and in
-  //      hours (a machine can run two shifts), and it posts into the machine's account beside its hire
-  //      settlements.
-  for (const month of lastMonths(2))
-    for (const [i, machine] of machines.entries())
-      await saveWage(sql, user, ctx.pid, {
-        id: machine.id,
-        type: 'machine',
-        month,
-        hours: 180 + (i % 4) * 12,
-      });
-
   loader ??= { id: 0 };
   for (let i = 0; i < 34; i++) {
     const km = 100000 + i * 210;
@@ -1014,17 +905,6 @@ async function fillMoreSamples(
   );
 }
 
-/** The Jalali months' Gregorian labels for the last `count` months, newest first, as `YYYY-MM`. */
-function lastMonths(count: number): string[] {
-  const out: string[] = [];
-  const d = new Date(`${today()}T00:00:00Z`);
-  for (let i = 0; i < count; i++) {
-    const at = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - i, 1));
-    out.push(`${at.getUTCFullYear()}-${String(at.getUTCMonth() + 1).padStart(2, '0')}`);
-  }
-  return out;
-}
-
 /**
  * Every table a sample ledger writes to. Users, their settings and their sign-in sessions stay: the
  * screen is used by the person who is already working, and being thrown back to the login page in the
@@ -1045,7 +925,6 @@ const SAMPLE_TABLES = [
   'ledger',
   'counters',
   'create_requests',
-  'payroll',
   'machine_logs',
   'settlement_rows',
   'settlement_sheets',

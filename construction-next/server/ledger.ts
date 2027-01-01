@@ -10,7 +10,6 @@ export type SourceKind =
   | 'advance'
   | 'revenue'
   | 'exchange'
-  | 'payroll'
   | 'credit'
   | 'opening'
   // «تصفیه‌حساب»: the payable remainder of a settlement sheet, posted to the party's account and

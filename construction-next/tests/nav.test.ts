@@ -71,7 +71,6 @@ test('the project manager has the six things he asked for, first, in his own ord
   // No dashboard for him: the office asked that the manager's rail open at «ثبت» — the folder
   // holding the sections he records in — and after it the five single pages. That is his own order;
   // the rest of his project follows them. `/` is a redirect to the first of those pages (`homeFor`).
-  // «اجراأت و جمع» was one of those lines and is set aside for now, like «معاشات».
   assert.deepEqual(
     rail.slice(0, 6).map((g) => g.id),
     ['register', 'receipts', 'expenses', 'cashbook', 'reports', 'revenue'],
@@ -87,9 +86,9 @@ test('the project manager has the six things he asked for, first, in his own ord
   assert.equal(homeFor('viewer'), '/');
   // The register folder holds the sections that have a page today, and «حساب‌ها» leads them: it is
   // where every party those sections make becomes a balance; «کارمندان» sits beside it because the
-  // people are the same parties, described; and «معاشات» closes them because a wage is paid to one of
-  // those parties. «کرایه» is a section the office deliberately does not have, so it is absent rather
-  // than pointed at a guess. «صرافی» left the folder: the currency houses are the head office's.
+  // people are the same parties, described; and «تصفیه‌حساب» closes them because it settles a party's
+  // money. «کرایه» is a section the office deliberately does not have, so it is absent rather than
+  // pointed at a guess. «صرافی» left the folder: the currency houses are the head office's.
   assert.deepEqual(
     rail[0]!.entries.map(([url]) => url),
     ['/m/accounts', '/m/employees', '/m/machinery', '/m/contracts', '/m/settlement'],
@@ -127,18 +126,26 @@ test('a project manager runs the whole project, and only the installation is not
     '/m/contracts',
     '/m/machinery',
     '/m/accounts',
-    // The people are the project's, and their file is the page the wage is recorded from.
+    // The people are the project's, and their file is the personnel page of the party.
     '/m/employees',
-    // «تصفیه‌حساب» replaced the payslips for now: a party's money is settled on its own sheet.
+    // «تصفیه‌حساب» settles a party's money on its own sheet.
     '/m/settlement',
     '/m/categories',
     '/cashbook',
   ])
     assert.ok(canOpen(url, 'project_manager'), `${url} is part of running the project`);
-  // The wage section and «اجراأت و جمع» are set aside for now — neither the manager nor any role is
-  // offered them, and a bookmarked address answers «چنین صفحه‌ای نیست».
-  assert.equal(canOpen('/m/payroll', 'project_manager'), false, 'the payslips are hidden');
-  assert.equal(canOpen('/m/credits', 'project_manager'), false, 'the credit book is hidden');
+  // The deleted sections are no page for any role, and a bookmarked address answers «چنین صفحه‌ای
+  // نیست»: the wage list, the credit sheet, the currency desk, the machine logbook, and the two
+  // settlement lists.
+  for (const gone of [
+    '/m/payroll',
+    '/m/credits',
+    '/m/exchange',
+    '/m/logbook',
+    '/m/advances',
+    '/m/settlements',
+  ])
+    assert.equal(canOpen(gone, 'project_manager'), false, `${gone} is not a page any more`);
   // What is not his: the users of the installation, the log that rewinds it, and the head office's
   // own desks. «مشخصات شرکت» is the letterhead the office prints, «پروژه‌ها» is the list of the
   // office's sites, «صرافی» is the house the office deals through and «تبدیل ارز» and «لاگ‌بوک» are
@@ -189,15 +196,10 @@ test('«ناظر» reads the money and the lists, and gets no page that writes',
     assert.ok(canOpen(url, 'viewer'), `${url} is a reading page`);
   // And what he does not: the wage documents and the site's own settings.
   for (const url of [
-    '/m/payroll',
     '/m/company',
     '/m/projects',
     '/m/categories',
     '/m/sarafi',
-    '/m/exchange',
-    '/m/logbook',
-    '/m/advances',
-    '/m/settlements',
     '/users',
     '/audit',
     // An address under a page he *may* read is still only what that page says: a statement of one

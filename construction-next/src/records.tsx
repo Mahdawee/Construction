@@ -11,7 +11,6 @@ import {
   FileSpreadsheet,
   FileText,
   Filter,
-  Info,
   Layers,
   Paperclip,
   Pencil,
@@ -31,7 +30,6 @@ import {
   type Module,
   type Role,
 } from '../shared/catalog';
-import { currentMonthKey, type Calendar } from '../shared/months';
 import { digits, formatFixed, formatWhole, parseFixed, roundDiv, today } from '../shared/values';
 import { SCAN_MAX_BYTES, SCANS_PER_BILL, SCANS_PER_BILL_BYTES } from '../shared/scans';
 import {
@@ -304,7 +302,6 @@ function RecordEditor({
   project,
   projectName,
   prefill,
-  calendar,
   onClose,
   onSaved,
 }: {
@@ -313,9 +310,6 @@ function RecordEditor({
   project: number | null;
   projectName?: string;
   prefill: Row;
-  // The office calendar, so the wage's month can be compared with the month the office is in — the
-  // server accepts a future month, and the form only warns beside the box before the save is sent.
-  calendar: Calendar;
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -323,10 +317,6 @@ function RecordEditor({
   const [requestId] = useState(() => globalThis.crypto?.randomUUID?.());
   const m = modules[kind];
   const [data, set] = useState<Record<string, FormValue>>(() => defaultForm(m, row, prefill));
-  // A wage is normally written for a month the office has reached, but a future month is accepted:
-  // the form warns on the month box itself, so a typing slip is seen before the save is even sent.
-  const futureMonth =
-    kind === 'payroll' && !!data.pay_month && String(data.pay_month) > currentMonthKey(calendar);
   const [file, setFile] = useState<File | null>(null),
     [removeFile, setRemove] = useState(false),
     [busy, setBusy] = useState(false),
@@ -472,10 +462,6 @@ function RecordEditor({
                 suggested &&
                 ((kind === 'receipts' && f.key === 'equivalent_amount') ||
                   (kind === 'settlements' && f.key === 'amount'));
-              // Two ways to name a party on a wage slip — pick the account, or type the name and let
-              // the slip open it — so the field says which one wins and what happens if it is left
-              // empty.
-              const partyHint = kind === 'payroll' && f.key === 'party_name';
               // A checkbox is placed as itself: a caption band above a checkbox would print the
               // field's name twice, once in bold and once beside the box.
               if (f.type === 'bool')
@@ -500,11 +486,7 @@ function RecordEditor({
                   required={f.required}
                   wide={f.wide}
                   hint={
-                    kind === 'payroll' && f.key === 'pay_month' && futureMonth ? (
-                      t('records.futureMonth')
-                    ) : partyHint ? (
-                      t('records.partyAccountHint')
-                    ) : showSuggestion ? (
+                    showSuggestion ? (
                       <>
                         {t('records.suggestion')} <bdi>{suggested}</bdi> · {t('records.suggestionHint')}{' '}
                         <button
@@ -845,15 +827,7 @@ function RecordView({
               </table>
             </div>
           )}
-          {m.print && (
-            <Signatures
-              names={
-                kind === 'payroll'
-                  ? [t('sign.issuer'), t('sign.finance'), t('sign.receiver')]
-                  : [t('sign.issuer'), t('sign.approver'), t('sign.receiver')]
-              }
-            />
-          )}
+          {m.print && <Signatures names={[t('sign.issuer'), t('sign.approver'), t('sign.receiver')]} />}
         </div>
       </div>
       <div className="dialog-foot no-print">
@@ -895,8 +869,6 @@ function RecordView({
             {t('records.statement')}
           </Link>
         )}
-        {/* The payroll slips are set aside for now; a party's money is settled on «تصفیه‌حساب», and
-            the statement link above is the way to its card. */}
         {(kind === 'employees' || kind === 'machinery') && (
           <Link
             className="btn primary"
@@ -1340,7 +1312,6 @@ function SarafiDialog({
   // place a deal is typed and no sidebar entry for it.
   // Which account's project the deal belongs to: a funder's card may be open in merged scope.
   const [deal, setDeal] = useState<number | null>(null);
-  const calendar = session.company?.calendar ?? 'gregorian';
   const accounts: Row[] = r.data?.accounts ?? [];
   // The funder's own standing balance across every project: the sum the row carries in the list,
   // read here from the card's own accounts so the figure and the breakdown below cannot disagree.
@@ -1464,7 +1435,6 @@ function SarafiDialog({
             kind="exchange"
             row={null}
             project={deal}
-            calendar={calendar}
             prefill={{ sarafi_id: row.id }}
             onClose={() => setDeal(null)}
             onSaved={() => {
@@ -1523,10 +1493,7 @@ export function Records({
   const i18n = useI18n();
   const { t, tt } = i18n;
   const m = Object.hasOwn(modules, kind) ? modules[kind] : undefined,
-    role = session.user!.role,
-    // The office's calendar (a company-wide fact, not this reader's display setting) decides which
-    // stored month a payroll list opens on and how a month's days are counted.
-    officeCalendar = session.company?.calendar ?? 'gregorian';
+    role = session.user!.role;
   const [params, setParams] = useSearchParams();
   const url = useLocation();
   const go = useNavigate();
@@ -1540,7 +1507,6 @@ export function Records({
     [find, setFind] = useState(''),
     [dates, setDates] = useState({ from: '', to: '' }),
     [dateFilter, setDateFilter] = useState(false),
-    [month, setMonth] = useState(kind === 'payroll' ? currentMonthKey(officeCalendar) : ''),
     [category, setCategory] = useState(''),
     [cursor, setCursor] = useState<(string | number | null)[]>([null]),
     // The rows per page is the reader's choice and is remembered across lists, so a bookkeeper who
@@ -1591,16 +1557,7 @@ export function Records({
     // link that opened this list for one account, contract or machine. Used only to tell «the office
     // has no such documents» from «nothing here matches what you asked for» — two different screens.
     filtered = Boolean(
-      q ||
-      filter ||
-      kindFilter ||
-      dates.from ||
-      dates.to ||
-      month ||
-      category ||
-      account ||
-      contract ||
-      machine,
+      q || filter || kindFilter || dates.from || dates.to || category || account || contract || machine,
     ),
     needsProject = !m?.scope && picked === null,
     // A row opened from the merged list carries its own project; an action on it belongs there.
@@ -1624,7 +1581,6 @@ export function Records({
     setDates({ from: '', to: '' });
     setDateFilter(false);
     setCategory('');
-    setMonth(kind === 'payroll' ? currentMonthKey(officeCalendar) : '');
   }, [kind]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     setFilter(params.get('status') ?? '');
@@ -1640,7 +1596,6 @@ export function Records({
     sort,
     dates.from,
     dates.to,
-    month,
     project,
     everyone,
     account,
@@ -1665,7 +1620,6 @@ export function Records({
     setDates({ from: '', to: '' });
     setCategory('');
     setSort('date_desc');
-    setMonth(kind === 'payroll' ? currentMonthKey(officeCalendar) : '');
     const next = new URLSearchParams(params);
     for (const key of [
       'status',
@@ -1709,7 +1663,7 @@ export function Records({
       canWrite(role) &&
       // A wage opens on «new» only when a party sent the reader there — otherwise the month's wage
       // list is a list, and a form standing open over it on every visit is a form saved by accident.
-      (party ? true : !['payroll', 'company'].includes(kind)) &&
+      (party ? true : kind !== 'company') &&
       !m.readOnly
     )
       setModal({ action: 'edit', row: null, project: picked });
@@ -1726,7 +1680,6 @@ export function Records({
     status: filter,
     kind: m?.listKinds ? kindFilter : null,
     ...dates,
-    month: kind === 'payroll' ? month : null,
     account,
     contract,
     machine,
@@ -1738,7 +1691,6 @@ export function Records({
     expenses: t('records.totalExpenses'),
     advances: t('records.totalAdvances'),
     revenue: t('records.totalRevenue'),
-    payroll: t('records.totalPayroll'),
   };
   const totalled = Object.hasOwn(titles, kind);
   // The totals travel with the page, so a listing costs one request instead of two and both
@@ -2055,14 +2007,6 @@ export function Records({
                 {kind === 'expenses' ? t('records.dateAndCategory') : t('records.dateFilter')}
               </button>
             )}
-            {kind === 'payroll' && (
-              <DatePicker
-                mode="month"
-                label={t('records.payrollMonth')}
-                value={month}
-                onChange={setMonth}
-              />
-            )}
             {kind === 'settlements' && (
               <Link className="btn" to="/reports?tab=ledger">
                 <FileText size={16} /> {t('records.statement')}
@@ -2075,16 +2019,6 @@ export function Records({
               </Link>
             )}
           </div>
-          {/* The rule the money follows, said on the screen that spends it: the slip's own days and
-              its rate are the whole of the arithmetic, and it posts into the party's account. It is
-              new to the office, which used to infer it from a wage that came out short. It sits
-              under the toolbar rather than inside it, so the month picker keeps the line it belongs
-              on. */}
-          {kind === 'payroll' && (
-            <p className="help payroll-rule">
-              <Info size={15} /> {t('records.payrollRule')}
-            </p>
-          )}
         </div>
         {dateFilter && (
           <div className="list-dates">
@@ -2161,8 +2095,6 @@ export function Records({
             />
           ) : (
             <Empty
-              title={kind === 'payroll' ? t('records.payrollEmpty') : undefined}
-              description={kind === 'payroll' ? t('records.payrollEmptyHint') : undefined}
               action={
                 add ? (
                   <button
@@ -2348,7 +2280,6 @@ export function Records({
           projectName={
             m.scope ? undefined : session.projects.find((p) => p.id === (modal.project ?? picked))?.name
           }
-          calendar={officeCalendar}
           prefill={{
             account_id: account,
             contract_id: contract,
@@ -2365,7 +2296,6 @@ export function Records({
             // A wage opened from the month's list is for the month the list is showing: the office
             // already chose it, and making it choose again is the one box most likely to be left on
             // the wrong month.
-            ...(kind === 'payroll' ? { pay_month: month || currentMonthKey(officeCalendar) } : {}),
           }}
           onClose={close}
           onSaved={saved}

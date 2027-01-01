@@ -6,7 +6,6 @@ import {
   ClipboardCheck,
   ClipboardList,
   Coins,
-  FileText,
   FolderKanban,
   History,
   Landmark,
@@ -125,10 +124,7 @@ export const pages: Page[] = [
    * for a project the reader may open.
    */
   page('/m/accounts/:id', 'books', 'people', 'accounts'),
-  // «تصفیه‌حساب» replaced «معاشات و کرایه» as the section that settles a party's money. The wage
-  // module itself is hidden from the menu for now (the office asked to set it aside and come back to
-  // it if needed), so `/m/payroll` is no longer a page: a bookmarked address answers «چنین صفحه‌ای
-  // نیست» instead of opening a section nobody is offered.
+  // «تصفیه‌حساب» is the section that settles a party's money.
   page('/m/settlement', 'books', 'people', 'settlement_sheets'),
   page('/profile', 'everyone', 'admin'),
   page('/settings', 'everyone', 'admin'),
@@ -259,7 +255,6 @@ export const icons: Record<string, LucideIcon> = {
   '/m/accounts': Wallet,
   '/m/employees': UserRound,
   '/m/settlement': Calculator,
-  '/m/payroll': FileText,
   '/settings': Settings,
   '/license': ShieldCheck,
   '/m/sarafi': Landmark,
@@ -285,7 +280,6 @@ export const titles: Record<string, Key> = {
   '/m/accounts': 'nav.accounts',
   '/m/employees': 'nav.employees',
   '/m/settlement': 'nav.settlement',
-  '/m/payroll': 'nav.payroll',
   '/m/sarafi': 'nav.sarafi',
   '/m/company': 'nav.company',
   '/m/projects': 'nav.projects',

@@ -1,5 +1,5 @@
 import type { Row, Sql } from './db';
-import { houseAccount, projectAccountOf } from './ledger';
+import { houseAccount } from './ledger';
 import { hashPassword, type Actor } from './guard';
 import { postMovements } from './records';
 import { seedProjectCategories } from './directories';
@@ -461,44 +461,6 @@ export async function fillSmokeOffice(
       documents += buyer ? 0 : 2;
     }
 
-    // ── A wage for every month: the workers by days, the machines by days and hours ────────────
-    //    The wage is a document of the account book, posted the way the form posts one — debit the
-    //    party's own account, credit the project's — so a year of the scenario leaves every account
-    //    card agreeing with the payroll list. The project's own account is made here, once.
-    await projectAccountOf(sql, actor, pid);
-    {
-      for (let back = months - 1; back >= 0; back--) {
-        const month = monthBack(back);
-        if (month > monthOf(todayIso)) continue;
-        for (const worker of staff) {
-          // A day count and a rate are both stored in hundredths, so the wage is the product of the
-          // two divided by a hundred — the same arithmetic `recordSave` does for a typed slip.
-          const gross = String(worker.rate * worker.days);
-          const [row] = await sql.query<Row>(
-            `INSERT INTO payroll(project_id,party_type,party_name,party_account,pay_month,days,basis,rate,gross,net,currency,created_by)
-             VALUES($1,'employee',$2,$3,$4,$5,'daily',$6,$7,$7,'AFN',$8)
-             ON CONFLICT (project_id,party_account,pay_month) WHERE archived_at IS NULL AND party_account IS NOT NULL DO NOTHING RETURNING *`,
-            [pid, worker.name, worker.account, month, worker.days * 100, worker.rate, gross, actor],
-          );
-          if (row) await postMovements(sql, user, 'payroll', row, pid);
-          documents += 1;
-        }
-        for (const machine of machines) {
-          const hours = rnd.int(160, 260);
-          const hourly = 90_000;
-          const gross = String(hourly * hours);
-          const [row] = await sql.query<Row>(
-            `INSERT INTO payroll(project_id,party_type,party_name,party_account,pay_month,days,hours,basis,rate,gross,net,currency,created_by)
-             VALUES($1,'machine','ماشین‌ری '||$2,$3,$4,2600,$5,'hourly',$6,$7,$7,'AFN',$8)
-             ON CONFLICT (project_id,party_account,pay_month) WHERE archived_at IS NULL AND party_account IS NOT NULL DO NOTHING RETURNING *`,
-            [pid, String(machine.id), machine.account, month, hours * 100, hourly, gross, actor],
-          );
-          if (row) await postMovements(sql, user, 'payroll', row, pid);
-          documents += 1;
-        }
-      }
-    }
-
     // ── A settlement sheet for one worker and one machine, so the «تصفیه‌حساب» page has rows ──
     //    The sheet is the office's own reckoning: the contract's start date, the chosen end date, the
     //    days or hours of each month (here: the days the worker attends, and the hours a machine
@@ -525,7 +487,7 @@ export async function fillSmokeOffice(
         const received = await sql.query<{ debit: string }>(
           `SELECT COALESCE(SUM(l.debit),0)::text AS debit FROM ledger l
             WHERE l.project_id=$1 AND l.account_id=$2 AND l.approval_status='approved'
-              AND l.debit>0 AND l.source<>'payroll' AND l.source<>'settlement'
+              AND l.debit>0 AND l.source<>'settlement'
               AND l.entry_date BETWEEN $3 AND $4`,
           [pid, partyAccount, startDate, endDate],
         );

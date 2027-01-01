@@ -180,7 +180,7 @@ function workbookSheet(book: ExcelJS.stream.xlsx.WorkbookWriter, title: string, 
   return sheet;
 }
 /** The columns a section exports: what the table shows, plus every field of its form. */
-function fieldsForExport(key: string, m: Module) {
+function fieldsForExport(m: Module) {
   // A retired field is not on the form, so its column holds a copy of what the one box wrote: an
   // exported sheet with both columns carried the same sentence twice, under two headings that read as
   // the same question. The sheet keeps the one the office sees; the database keeps both.
@@ -188,7 +188,7 @@ function fieldsForExport(key: string, m: Module) {
     ...new Set([
       ...m.columns,
       ...m.fields.filter((f) => !f.retired).map((f) => f.key),
-      ...(m.fields.some((f) => f.key === 'currency') || key === 'payroll' ? ['currency'] : []),
+      ...(m.fields.some((f) => f.key === 'currency') ? ['currency'] : []),
     ]),
   ];
 }
@@ -196,7 +196,6 @@ function fieldsForExport(key: string, m: Module) {
 const importable = (key: string) =>
   ![
     'company',
-    'payroll',
     'projects',
     'sarafi',
     'categories',
@@ -846,7 +845,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
       };
     // The shell needs both the company header and the project list; neither depends on the other.
     // The office's calendar rides with the session: it decides which *days* a month means, so every
-    // screen that draws a month — attendance, payroll, a hire — has to know it before its first request.
+    // screen that draws a month — an attendance grid, a hire — has to know it before its first request.
     const [[company], projects] = await Promise.all([
       db.query(
         `SELECT name,address,phone,version,calendar,app_name,file_id IS NOT NULL AS logo,
@@ -1369,9 +1368,6 @@ export async function buildApp(db: Database, opts: AppOptions) {
     const u = await actor(req);
     return inSnapshot((sql) => accountSummary(sql, u, query(req).project, params(req).id));
   });
-  // The attendance grid and the payroll run that read it are gone with the personnel section: a wage
-  // is now a document of «حساب‌ها» (see the `payroll` module in `shared/catalog.ts`), saved like any
-  // other record and posted into the party's own account.
   // «تصفیه‌حساب»: the settlement sheet of one party. Its rows and its computed money are the
   // server's own (see `server/settlements.ts`), so it has its own small set of routes rather than
   // the generic record save.
@@ -1540,7 +1536,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
     // The Excel sheet and the CSV file are one list of columns (`fieldsForExport`), so a column the
     // sheet leaves out — a retired field — is left out of both. This handler kept its own copy of the
     // list, and the copy still offered «ملاحظات» beside «شرح / تفصیل» with the same sentence in both.
-    const columns = fieldsForExport(key, m);
+    const columns = fieldsForExport(m);
     filter(m, p, q, allowed); // Validate the filters before any download header is sent.
     // A sheet that spans the office must say which project each row belongs to. The merged list on
     // screen has a project column for exactly that reason, and the file it hands out had none: a
@@ -1605,7 +1601,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
       p = await scope(db, u, m, q.project),
       allowed = p === 'all' ? await readable(u) : [];
     filter(m, p, q, allowed); // Validate the filters before any download header is sent.
-    const columns = fieldsForExport(key, m);
+    const columns = fieldsForExport(m);
     // The CSV of a merged scope names the project of each row, exactly as the Excel sheet does.
     const projectNames =
       p === 'all'
@@ -1630,7 +1626,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
       key = params(req).key,
       m = specFor(u, key);
     if (!importable(key)) fail(400, 'برای این بخش ورودی اکسل در دسترس نیست.');
-    const columns = fieldsForExport(key, m);
+    const columns = fieldsForExport(m);
     return xlsx(res, `${key}-template`, async (book) => {
       const sheet = workbookSheet(
         book,

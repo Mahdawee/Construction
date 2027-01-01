@@ -131,8 +131,6 @@ const psMessages: Record<string, string> = {
   'برای ماشین غیرفعال نمی‌توان حاضری نوشت؛ فقط پاک‌کردن روزها ممکن است.':
     'غیر فعال ماشین ته حاضري نه شي لیکل کیدای؛ یوازې د ورځو پاکول ممکن دي.',
   'واحد پولی معادل را انتخاب کنید.': 'د معادل اسعار واحد وټاکه.',
-  'واحد پولی معاش تغییر کرده است. پیش از تولید مجدد، فیش موجود را بررسی و بایگانی کنید.':
-    'د معاش اسعار بدل شوي. له بیا جوړولو مخکې موجود فیش وګورئ او ارشیف یې کړئ.',
   'وضعیت تأیید معتبر نیست.': 'د تایید حالت معتبر نه دی.',
   'وضعیت حاضری معتبر نیست.': 'د حاضرۍ حالت معتبر نه دی.',
   'کد حساب آزاد پیدا نشد.': 'د حساب خالي کوډ ونه موندل شو.',
@@ -199,17 +197,7 @@ const psMessages: Record<string, string> = {
   'نوع سند مصرف باید عکس یا PDF باشد.': 'د مصرف سند ډول دې عکس یا PDF وي.',
   'سند مصرف یافت نشد.': 'د مصرف سند ونه موندل شو.',
   'یک خانه دو بار فرستاده شده است.': 'یوه خانه دوه ځله لېږل شوې ده.',
-  // A second slip for a party and month that already has one (server/records.ts — the payroll
-  // block). A future month is accepted now, so there is no refusal to translate.
-  'برای این طرف در این ماه فیش معاش ثبت شده است؛ همان فیش را ویرایش کنید.':
-    'د دې طرف لپاره په دې میاشت کې د معاش فیش ثبت شوی دی؛ هماغه فیش سم کړئ.',
-  'موتر کرایه‌ای را انتخاب کنید.': 'کرایي موټر وټاکئ.',
-  'موتر کرایه‌ای در این پروژه معتبر نیست.': 'کرایي موټر په دې پروژه کې معتبر نه دی.',
-  'برای این موتر کرایه‌ای کرایهٔ ماهانه در کارت آن ثبت نشده است.':
-    'د دې کرایي موټر لپاره میاشتنی کرایه په کارت کې نه ده ثبت شوې.',
   'ماشینری معتبر نیست.': 'ماشینري معتبر نه دی.',
-  'برای این ماشینری کرایهٔ ماهانه در کارت ماشینری ثبت نشده است.':
-    'د دې ماشینري لپاره په کارت کې میاشتنی کرایه نه ده ثبت شوې.',
 };
 
 const enMessages: Record<string, string> = {
@@ -336,8 +324,6 @@ const enMessages: Record<string, string> = {
   'برای ماشین غیرفعال نمی‌توان حاضری نوشت؛ فقط پاک‌کردن روزها ممکن است.':
     'Attendance cannot be written for an inactive machine; only clearing a day is allowed.',
   'واحد پولی معادل را انتخاب کنید.': 'Choose the equivalent currency.',
-  'واحد پولی معاش تغییر کرده است. پیش از تولید مجدد، فیش موجود را بررسی و بایگانی کنید.':
-    'The payroll currency changed. Review and archive the existing payslip before regenerating.',
   'وضعیت تأیید معتبر نیست.': 'The approval status is not valid.',
   'وضعیت حاضری معتبر نیست.': 'The attendance status is not valid.',
   'کد حساب آزاد پیدا نشد.': 'No free account code was found.',
@@ -410,15 +396,7 @@ const enMessages: Record<string, string> = {
   'نوع سند مصرف باید عکس (PNG، JPG) یا PDF باشد.': 'A bill scan must be an image (PNG, JPG) or a PDF.',
   'نوع سند مصرف باید عکس یا PDF باشد.': 'A bill scan must be an image or a PDF.',
   'سند مصرف یافت نشد.': 'The bill scan was not found.',
-  'برای این طرف در این ماه فیش معاش ثبت شده است؛ همان فیش را ویرایش کنید.':
-    'This party already has a wage slip for this month; edit that slip instead.',
-  'موتر کرایه‌ای را انتخاب کنید.': 'Choose the rented vehicle.',
-  'موتر کرایه‌ای در این پروژه معتبر نیست.': 'That rented vehicle is not in this project.',
-  'برای این موتر کرایه‌ای کرایهٔ ماهانه در کارت آن ثبت نشده است.':
-    'No monthly hire is recorded on this rented vehicle’s own card.',
   'ماشینری معتبر نیست.': 'That machine is not valid.',
-  'برای این ماشینری کرایهٔ ماهانه در کارت ماشینری ثبت نشده است.':
-    'No monthly hire is recorded on this machine’s card.',
 };
 
 /** Extra sentences the error handler and licence gate emit outside `fail(…)`. */
@@ -447,10 +425,6 @@ const extra: Record<string, [string, string]> = {
   ],
   'دریافت اطلاعات ناموفق بود.': ['معلومات ترلاسه نه شول.', 'Could not load the data.'],
   'در حال ذخیره…': ['خوندي کېږي…', 'Saving…'],
-  'روزهای حاضر نباید از روزهای ماه بیشتر باشد.': [
-    'د حاضرۍ ورځې دې د میاشتې له ورځو ډېرې نه وي.',
-    'The days present cannot exceed the days of the month.',
-  ],
   'ساعات کارکرد از ساعت‌های همین ماه بیشتر است.': [
     'کاري ساعتونه د همدې میاشتې له ساعتونو ډېر دي.',
     'The hours worked exceed the hours of this month.',

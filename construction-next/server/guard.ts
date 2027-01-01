@@ -330,7 +330,6 @@ const FILE_REFERENCES: [table: string, column: string][] = [
   ['contracts', 'file_id'],
   ['timesheets', 'file_id'],
   ['expenses', 'file_id'],
-  ['payroll', 'file_id'],
   ['expense_scans', 'file_id'],
 ];
 /**

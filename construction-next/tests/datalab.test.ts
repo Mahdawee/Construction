@@ -88,7 +88,6 @@ test('the sample office covers every section, and the lists are long enough to p
     // not asserted as «sample sections» — a sample the office cannot open teaches nothing.
     ['contracts', 'قراردادها'],
     ['machinery', 'ماشینری'],
-    ['payroll', 'معاشات و کرایه ماشینری'],
     ['projects', 'پروژه‌ها'],
     ['categories', 'دسته‌ها'],
     ['sarafi', 'تمویل‌کننده'],
@@ -105,57 +104,9 @@ test('the sample office covers every section, and the lists are long enough to p
   // pager on a list of three concludes the pager is broken, which is exactly what happened: the
   // report was «pagination does not work». Every section that offers a pager now has enough rows to
   // reach a second page.
-  for (const table of [
-    'receipts',
-    'expenses',
-    'credits',
-    'payroll',
-    'advances',
-    'revenue',
-    'machinery',
-    'contracts',
-  ])
+  for (const table of ['receipts', 'expenses', 'revenue', 'machinery', 'contracts'])
     assert.ok(
       (await count(db, table)) > 25,
       `${table} is long enough to show a second page (has ${await count(db, table)})`,
     );
-
-  // The slips must be arithmetic the office can follow, not invented numbers: the money is the figure
-  // the party's own file carries — a worker's monthly salary, a machine's monthly hire — divided over
-  // the month and multiplied by what was worked. A worker's month is the length of the month he was
-  // paid for; a machine's is the 252 hours the office counts in a month. The counts and the money are
-  // stored in hundredths alike, so the divisor carries the hundred too.
-  const [wrongGross] = await db.query<{ n: number }>(
-    `SELECT COUNT(*)::integer AS n FROM payroll
-      WHERE gross <> CASE basis
-        WHEN 'monthly' THEN round(wage * days / (month_days * 100.0))::bigint
-        WHEN 'hourly' THEN round(wage * hours / (standard_hours * 100.0))::bigint
-        ELSE wage END`,
-  );
-  assert.equal(wrongGross.n, 0, 'the gross is the file’s figure prorated by the days or the hours');
-  const [wrongNet] = await db.query<{ n: number }>(
-    `SELECT COUNT(*)::integer AS n FROM payroll
-      WHERE net <> gross - deductions - tax + additions + topup`,
-  );
-  assert.equal(wrongNet.n, 0, 'net is gross less deductions and tax, plus additions and top-up');
-  // Every wage is paid to an account of its own project, and its days stay inside the month it names:
-  // a slip for 31 days in a thirty-day month would be a typo the form itself would refuse.
-  const [stray] = await db.query<{ n: number }>(
-    `SELECT COUNT(*)::integer AS n FROM payroll p
-      WHERE p.party_account IS NULL
-         OR NOT EXISTS (SELECT 1 FROM kahta k
-                         WHERE k.id = p.party_account AND k.project_id = p.project_id)`,
-  );
-  assert.equal(stray.n, 0, 'a wage is paid into an account of its own project');
-  const [overpaid] = await db.query<{ n: number }>(
-    `SELECT COUNT(*)::integer AS n FROM payroll
-      WHERE days > 31 * 100`,
-  );
-  assert.equal(overpaid.n, 0, 'no slip claims more days than any month has');
-
-  // Three months of pay, so the month filter has something to filter.
-  const [months] = await db.query<{ n: number }>(
-    'SELECT COUNT(DISTINCT pay_month)::integer AS n FROM payroll',
-  );
-  assert.ok(months.n >= 3, 'payroll covers more than one month');
 });

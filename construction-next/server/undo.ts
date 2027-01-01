@@ -65,7 +65,6 @@ function specTable() {
       'settlements',
       'machinery',
       'logbook',
-      'payroll',
       'projects',
       'sarafi',
       'categories',

@@ -836,8 +836,8 @@ export const modules: Record<string, Module> = {
       text('position', 'سمت'),
       text('identity_no', 'نمبر تذکره'),
       date('hire_date', 'تاریخ استخدام', true),
-      // The wage the office agreed with him, by the month. The monthly slip reads it and pays the
-      // share of the days he was present — see `wageOf` in `shared/payroll.ts`.
+      // The wage the office agreed with him, by the month. The settlement sheet reads it and pays
+      // the share of the days he was present.
       num('salary', 'معاش ماهانه'),
       text('phone', 'شماره تماس'),
       pick(
@@ -915,59 +915,6 @@ export const modules: Record<string, Module> = {
       'payable',
     ],
     search: ['party_name', 'notes'],
-  },
-  // «معاشات و کرایه ماشینری»: one sheet, three parties, one month.
-  //
-  // A worker is paid his month: the wage the office agreed with him in his file, for the days he was
-  // present. A rented vehicle («موتر های کرایه‌ای») is paid the same way — per day present, from the
-  // monthly hire on its machinery card, never by the hour. A machine is paid the hours it ran: the
-  // hire the office agreed in the machine's card, divided over the month's standard 252 hours
-  // (21 days × 12 hours) and multiplied by the hours it ran.
-  // All three are one row of one table, all post into the party's own account, and all are read on
-  // this one page — which is why the page has one name and the form has one «نوعیت» that swaps the boxes.
-  payroll: {
-    table: 'payroll',
-    title: 'معاشات و کرایه ماشینری',
-    singular: 'فیش معاش / کرایه',
-    hint: 'معاش یک کارمند یا کرایهٔ یک موتر کرایه‌ای برای روزهای حاضر، یا کرایهٔ یک ماشینری برای ساعات کارکرد، در یک ماه — از حساب پروژه به حساب طرف.',
-    print: true,
-    date: 'pay_month',
-    fields: [
-      pick(
-        'party_type',
-        'نوعیت',
-        [
-          ['employee', 'کارمند'],
-          ['machine', 'ماشینری'],
-          ['rented_vehicle', 'موتر های کرایه‌ای'],
-        ],
-        'employee',
-      ),
-      // The party is chosen from the list the section already holds — «کارمندان» for a worker, the
-      // machinery of «ماشینری» for a machine or a rented truck — so the form can never invent a party
-      // the file does not have, and the wage lands on the account that file opened.
-      { ...ref('party_id', 'کارمند', 'employees', true, undefined, byType('employee')), derived: true },
-      { ...ref('party_id', 'ماشینری', 'machinery', true, undefined, byType('machine')), derived: true },
-      // A rented vehicle is a machinery row too — a truck the office hired — and its hire is paid per
-      // day present like a worker's wage.
-      {
-        ...ref('party_id', 'موتر کرایه‌ای', 'machinery', true, undefined, byType('rented_vehicle')),
-        derived: true,
-      },
-      { key: 'pay_month', label: 'ماه', type: 'month', required: true },
-      // One figure per kind, and it is the only one the office types: how many days the worker (or the
-      // rented vehicle) was present, or how many hours the machine ran. The wage and the hire are
-      // already on their own files — asking for them again here would be a second place for one
-      // figure to live.
-      { ...num('days', 'روزهای حاضر', 'decimal'), when: byType('employee', 'rented_vehicle') },
-      { ...num('hours', 'ساعات کارکرد', 'decimal'), when: byType('machine') },
-      // What the slip came to. It is computed on save — a reader cannot type it — and it is what the
-      // two accounts move by.
-      { ...num('gross', 'مبلغ'), derived: true },
-      { key: 'note', label: 'شرح / تفصیل', type: 'area', wide: true },
-    ],
-    columns: ['pay_month', 'party_name', 'party_type', 'days', 'hours', 'net'],
-    search: ['party_name', 'note'],
   },
   projects: {
     table: 'projects',
@@ -1134,7 +1081,6 @@ export const extraFields: Record<string, Field> = {
   balance_afn: num('balance_afn', 'مانده (AFN)'),
   balance_usd: num('balance_usd', 'مانده (USD)'),
   approval_status: pick('approval_status', 'وضعیت تأیید', approval),
-  pay_month: { key: 'pay_month', label: 'ماه', type: 'month' },
   opening_side: { ...num('opening_side', 'بیلانس اولیه (خارج + / داخل −)'), signed: true },
   days: num('days', 'تعداد روز', 'int'),
   gross: num('gross', 'ناخالص'),
