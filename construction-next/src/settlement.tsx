@@ -100,6 +100,11 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
   const [endDate, setEndDate] = useState('');
   const [oil, setOil] = useState('');
   const [currency, setCurrency] = useState('AFN');
+  // «پرداخت از»: the account the payable amount leaves — a funder's account by default (the
+  // project's own funder unless another is picked), or the project's own account.
+  const [paymentSource, setPaymentSource] = useState<'funder' | 'project'>('funder');
+  const [funderId, setFunderId] = useState('');
+  const [funderLabel, setFunderLabel] = useState('');
   const [notes, setNotes] = useState('');
   const [entered, setEntered] = useState<Record<string, string>>({});
   const [search, setSearch] = useState('');
@@ -136,6 +141,8 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
     setEndDate(String(row.end_date ?? '').slice(0, 10));
     setOil(formatFixed(row.oil_remainder ?? 0, 2));
     setCurrency(String(row.currency ?? 'AFN'));
+    setPaymentSource(String(row.payment_source ?? 'funder') === 'project' ? 'project' : 'funder');
+    setFunderId(row.funder_id ? String(row.funder_id) : '');
     setNotes(String(row.notes ?? ''));
     setEntered(
       Object.fromEntries(
@@ -192,6 +199,14 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
 
   // A chosen party arrives named from the server, so the picker shows its own row without a second
   // lookup.
+  // A new sheet starts on the project's own funder — the one it opens with (`projects.sarafi_id`,
+  // shaped in the preview as `funder`). A saved sheet keeps the funder it was saved with.
+  useEffect(() => {
+    const house = (p?.funder as Row | null | undefined) ?? null;
+    if (!house || funderId) return;
+    setFunderId(String(house.id));
+    setFunderLabel(String(house.label ?? house.name ?? ''));
+  }, [p, funderId]);
   useEffect(() => {
     const party = (p?.party as Row | undefined) ?? {};
     if (party.name) setPartyLabel(String(party.name));
@@ -275,6 +290,9 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
     setEndDate('');
     setOil('');
     setCurrency('AFN');
+    setPaymentSource('funder');
+    setFunderId('');
+    setFunderLabel('');
     setNotes('');
     setEntered({});
     setSaved('');
@@ -334,6 +352,8 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
           end_date: endDate,
           oil_remainder: partyType === 'machine' ? oil || '0' : '0',
           currency,
+          payment_source: paymentSource,
+          funder_id: paymentSource === 'funder' && funderId ? funderId : undefined,
           notes,
           rows: JSON.parse(rowsParam),
         },
@@ -513,6 +533,34 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
                   options={currencies.map(([c, name]) => [c, tt(name)] as [string, string])}
                 />
               </FormField>
+              {/* «پرداخت از»: the account that pays the settlement's receipt. A funder's account by
+                  default — the project's own funder when none is picked — or the project's own. */}
+              <FormField label={t('settle.payment')} hint={t('settle.paymentHint')}>
+                <Select
+                  label={t('settle.payment')}
+                  value={paymentSource}
+                  onChange={(v) => setPaymentSource(v === 'project' ? 'project' : 'funder')}
+                  options={[
+                    ['funder', t('settle.paymentFunder')],
+                    ['project', t('settle.paymentProject')],
+                  ]}
+                />
+              </FormField>
+              {paymentSource === 'funder' && (
+                <FormField label={t('settle.funder')}>
+                  <Lookup
+                    target="sarafi"
+                    project={picked}
+                    label={t('settle.funder')}
+                    value={funderId}
+                    initial={funderLabel}
+                    onChange={(v) => {
+                      setFunderId(v);
+                      setFunderLabel('');
+                    }}
+                  />
+                </FormField>
+              )}
               <FormField label={t('settle.notes')} wide>
                 <input
                   aria-label={t('settle.notes')}
@@ -721,6 +769,14 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
                   <strong className={payable < 0n ? 'negative' : ''}>
                     <Money value={payable.toString()} currency={shownCurrency} />
                   </strong>
+                </dd>
+              </div>
+              <div>
+                <dt>{t('settle.payment')}</dt>
+                <dd>
+                  {paymentSource === 'project'
+                    ? t('settle.paymentProject')
+                    : funderLabel || t('settle.paymentFunder')}
                 </dd>
               </div>
             </dl>

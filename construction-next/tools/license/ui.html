@@ -6,9 +6,10 @@
     <meta name="color-scheme" content="light dark" />
     <title>دفتر مجوز | بنیاد</title>
     <link rel="stylesheet" href="/kit.css" />
+    <link rel="stylesheet" href="/tool.css" />
     <script type="module" src="/view.js"></script>
   </head>
-  <body>
+  <body class="licence-body">
     <header class="top">
       <div class="top-inner">
         <div class="brand">
@@ -18,24 +19,34 @@
         <div class="top-tools" id="prefs"><span class="local">● فقط روی همین دستگاه</span></div>
       </div>
     </header>
-    <main>
-      <section class="intro">
-        <span class="eyebrow">ابزار ۰۱ · کلید، صدور و تمدید</span>
-        <h1>دفتر مجوز بنیاد</h1>
-        <p>
-          جفت کلید ناشر را بسازید یا بازیابی کنید، مجوز هر نصب را به Machine Key همان دستگاه پیوند دهید و
-          فایل یا متن امضاشده بگیرید.
-        </p>
+    <main class="licence-main">
+      <section class="intro hero">
+        <div class="hero-text">
+          <span class="eyebrow">ابزار ۰۱ · کلید، صدور و تمدید</span>
+          <h1>دفتر مجوز بنیاد</h1>
+          <p>
+            جفت کلید ناشر را بسازید یا بازیابی کنید، مجوز هر نصب را به Machine Key همان دستگاه پیوند دهید و
+            فایل یا متن امضاشده بگیرید.
+          </p>
+        </div>
+        <ol class="hero-steps" aria-label="مراحل کار">
+          <li><span class="step-n">۱</span>باز کردن دفتر با عبارت محافظ</li>
+          <li><span class="step-n">۲</span>ثبت مجوز یا ویرایش و تمدید آن</li>
+          <li><span class="step-n">۳</span>فرستادن فایل یا متن امضاشده</li>
+        </ol>
       </section>
       <div id="notice" class="message" role="status" aria-live="polite" hidden></div>
 
       <section id="unlock-panel" class="panel gate" hidden>
-        <div>
-          <span class="eyebrow">دفتر خصوصی</span>
-          <h2 id="unlock-title">باز کردن دفتر</h2>
-          <p class="muted" id="unlock-hint"></p>
+        <div class="gate-head">
+          <span class="gate-badge" aria-hidden="true">🔐</span>
+          <div>
+            <span class="eyebrow">دفتر خصوصی</span>
+            <h2 id="unlock-title">باز کردن دفتر</h2>
+            <p class="muted" id="unlock-hint"></p>
+          </div>
         </div>
-        <form id="unlock-form">
+        <form id="unlock-form" class="gate-form">
           <label
             >عبارت محافظ دفتر<input
               id="passphrase"
@@ -55,16 +66,18 @@
               maxlength="256"
               autocomplete="new-password"
           /></label>
-          <button class="primary" id="unlock-action">باز کردن دفتر</button>
+          <button class="primary block" id="unlock-action">باز کردن دفتر</button>
         </form>
-        <small
-          >فقط کلید عمومی و فایل مجوز را بفرستید. کلید خصوصی و دفتر مجوز نباید در اختیار مشتری باشند.</small
-        >
+        <p class="gate-note">
+          <small
+            >فقط کلید عمومی و فایل مجوز را بفرستید. کلید خصوصی و دفتر مجوز نباید در اختیار مشتری باشند.</small
+          >
+        </p>
       </section>
 
       <section id="workspace" hidden>
-        <div class="panel toolbar">
-          <div>
+        <div class="panel toolbar licence-toolbar">
+          <div class="identity">
             <span class="eyebrow">اثر انگشت کلید امضا</span>
             <code dir="ltr" id="fingerprint"></code>
             <small id="dir-line" dir="ltr"></small>
@@ -75,16 +88,45 @@
           </div>
         </div>
 
-        <div class="columns">
+        <dl class="stats licence-stats" aria-label="خلاصهٔ مجوزها">
+          <div>
+            <dt>همه</dt>
+            <dd id="stat-total">۰</dd>
+          </div>
+          <div class="ok">
+            <dt>معتبر</dt>
+            <dd id="stat-valid">۰</dd>
+          </div>
+          <div class="soon">
+            <dt>نزدیک به پایان</dt>
+            <dd id="stat-soon">۰</dd>
+          </div>
+          <div class="off">
+            <dt>لغوشده</dt>
+            <dd id="stat-revoked">۰</dd>
+          </div>
+        </dl>
+
+        <div class="licence-columns">
           <section class="panel records">
             <div class="section-head">
               <div>
                 <span class="eyebrow">دفتر نصب‌ها</span>
                 <h2>مجوزها <span class="pill" id="count">۰</span></h2>
               </div>
-              <button id="refresh" type="button">تازه‌سازی</button>
+              <div class="actions">
+                <button id="refresh" type="button">تازه‌سازی</button>
+                <button id="new" type="button" class="primary-soft">فرم تازه</button>
+              </div>
             </div>
-            <label>جست‌وجو<input id="search" type="search" placeholder="نام مشتری یا Machine Key" /></label>
+            <label class="search-field"
+              >جست‌وجو<input
+                id="search"
+                type="search"
+                placeholder="نام مشتری یا Machine Key"
+                autocomplete="off"
+                spellcheck="false"
+            /></label>
             <div class="table-wrap">
               <table>
                 <thead>
@@ -98,7 +140,7 @@
                 <tbody id="rows"></tbody>
               </table>
             </div>
-            <p class="muted" id="empty" hidden>هنوز مجوزی در این فهرست نیست.</p>
+            <p class="muted empty-note" id="empty" hidden>هنوز مجوزی در این فهرست نیست.</p>
           </section>
 
           <section class="panel editor" id="editor">
@@ -107,7 +149,6 @@
                 <span class="eyebrow">مشخصات مجوز</span>
                 <h2 id="editor-title">مجوز تازه</h2>
               </div>
-              <button id="new" type="button">فرم تازه</button>
             </div>
             <form id="license-form">
               <label
@@ -129,6 +170,11 @@
               <label
                 >ختم قرارداد به وقت کابل<input id="valid" type="datetime-local" dir="ltr" step="1" required
               /></label>
+              <div class="extend" role="group" aria-label="تمدید سریع">
+                <button type="button" class="chip" id="extend-30">+۳۰ روز</button>
+                <button type="button" class="chip" id="extend-90">+۹۰ روز</button>
+                <button type="button" class="chip" id="extend-year">+۱ سال</button>
+              </div>
               <label class="check"
                 ><input id="online" type="checkbox" />صدور فایل با امکان تمدید خودکار</label
               >
@@ -139,7 +185,7 @@
                 >هر فایل حداکثر ۲۴ ساعت از زمان صدور اعتبار دارد؛ تاریخ بالا سقف قرارداد است، نه اعتبار یک
                 فایل.</small
               >
-              <button id="save" class="primary">ذخیرهٔ مجوز</button>
+              <button id="save" class="primary block">ذخیرهٔ مجوز</button>
             </form>
 
             <div id="handover" hidden>
@@ -163,7 +209,7 @@
           </section>
         </div>
 
-        <div class="columns">
+        <div class="licence-columns tools-columns">
           <section class="panel">
             <span class="eyebrow">مدیریت جفت کلید</span>
             <h2>کلید، آرشیو و بازیابی</h2>

@@ -4,7 +4,11 @@ import { publicKeyFromPem } from './server/license/crypto';
 
 // publisher.pem is public material: it can live in the repository so neither a build nor a
 // server start needs a secret. Only the holder of the private key can issue a valid lease.
-export const REPO_PUBLISHER_FILE = resolve('publisher.pem');
+// A standalone licence exe has no repository around it: its publisher file lives in the portable
+// data folder beside the exe, named by `BONYAAD_PUBLISHER_FILE`. A checkout keeps the checked-in file.
+export const REPO_PUBLISHER_FILE = process.env.BONYAAD_PUBLISHER_FILE
+  ? resolve(process.env.BONYAAD_PUBLISHER_FILE)
+  : resolve('publisher.pem');
 
 export async function readPublisherFile(path: string) {
   let pem: string;

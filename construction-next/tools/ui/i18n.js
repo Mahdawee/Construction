@@ -219,6 +219,22 @@ const TABLE = {
       'د جواز فایلونه، د لاسلیک دفتر او پخوانی سیستم نه بدلېږي. دا وسیله د بیک اپ ساتنې پالیسي نه بدلوي.',
       'Licence files, the signing desk and the previous system stay untouched. This tool does not replace a backup policy.',
     ],
+  // ── The licence manager's modern shell: hero steps, summary row and quick renewals ──
+  'مراحل کار': ['د کار مرحلې', 'How it works'],
+  'باز کردن دفتر با عبارت محافظ': ['دفتر په محافظ عبارت پرانیزه', 'Open the desk with its passphrase'],
+  'ثبت مجوز یا ویرایش و تمدید آن': [
+    'جواز ثبت یا سم کړه او نوی یې کړه',
+    'Record a licence, or edit and renew one',
+  ],
+  'فرستادن فایل یا متن امضاشده': ['لاسلیک شوی فایل یا متن ولېږه', 'Send the signed file or text'],
+  'خلاصهٔ مجوزها': ['د جوازونو لنډیز', 'Licences at a glance'],
+  همه: ['ټول', 'Total'],
+  'نزدیک به پایان': ['پای ته نږدې', 'Ending soon'],
+  لغوشده: ['لغوه شوي', 'Revoked'],
+  'تمدید سریع': ['ژر نوی کول', 'Quick renewal'],
+  '+۳۰ روز': ['+۳۰ ورځې', '+30 days'],
+  '+۹۰ روز': ['+۹۰ ورځې', '+90 days'],
+  '+۱ سال': ['+۱ کال', '+1 year'],
   // Runtime messages the scripts print.
   معتبر: ['معتبر', 'Valid'],
   پایان‌یافته: ['پای ته رسیدلی', 'Expired'],

@@ -45,6 +45,7 @@ function downloadTextFile(name, text) {
 }
 function loadForm(data, focus = false) {
   edit = data;
+  display();
   form.reset();
   byId('editor-title').textContent = ts(data ? 'ویرایش مجوز' : 'مجوز تازه');
   byId('label').value = data?.label || '';
@@ -55,11 +56,32 @@ function loadForm(data, focus = false) {
   byId('revoked-field').hidden = !data;
   if (focus) byId('label').focus();
 }
+/** Twenty-nine days from now: a lease ending inside this window is «نزدیک به پایان». */
+const SOON = 30 * 86400;
+function summarize(list) {
+  const at = now();
+  let valid = 0,
+    soon = 0,
+    revoked = 0;
+  for (const r of list) {
+    if (r.revoked) revoked += 1;
+    else if (r.validThrough <= at) continue;
+    else {
+      valid += 1;
+      if (r.validThrough - at <= SOON) soon += 1;
+    }
+  }
+  byId('stat-total').textContent = fa.format(list.length);
+  byId('stat-valid').textContent = fa.format(valid);
+  byId('stat-soon').textContent = fa.format(soon);
+  byId('stat-revoked').textContent = fa.format(revoked);
+}
 function display() {
   const term = byId('search').value.trim().toLowerCase();
   const filtered = records.filter(
     (x) => x.label.toLowerCase().includes(term) || x.machineKey.toLowerCase().includes(term),
   );
+  summarize(records);
   byId('count').textContent = fa.format(filtered.length);
   byId('empty').hidden = !!filtered.length;
   byId('empty').textContent = term ? 'مجوزی مطابق جست‌وجو نیست.' : 'هنوز مجوزی ثبت نشده است.';
@@ -72,6 +94,7 @@ function display() {
           customer = element('td'),
           status = element('td'),
           actions = element('td');
+        if (edit && edit.id === r.id) tr.className = 'selected';
         const prefix = element('code', r.machineKey.slice(0, 14) + '…');
         prefix.dir = 'ltr';
         prefix.title = r.machineKey;
@@ -330,6 +353,17 @@ form.addEventListener('submit', (event) => {
     );
   });
 });
+// Quick renewals: the office's everyday leases are 30 days, 90 days and a year, so the three chips
+// fill the date box instead of making the operator count months by hand.
+for (const [id, days] of [
+  ['extend-30', 30],
+  ['extend-90', 90],
+  ['extend-year', 365],
+]) {
+  byId(id).addEventListener('click', () => {
+    byId('valid').value = dateInput(now() + days * 86400);
+  });
+}
 byId('copy-text').addEventListener('click', () => void copyText(byId('license-text').value));
 byId('download-text').addEventListener('click', () =>
   downloadTextFile(

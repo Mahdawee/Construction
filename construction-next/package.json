@@ -23,6 +23,7 @@
     "format:check": "prettier --check \"{server,shared,src,scripts,tests,tools}/**/*.{ts,tsx,mjs,js}\" vite.config.ts",
     "icons": "tsx scripts/icons.ts",
     "license:manager": "tsx tools/license/server.ts",
+    "license:exe": "tsx scripts/license-exe.ts",
     "license:issuer": "tsx tools/license/issuer.ts",
     "license:installation": "tsx scripts/license-install.ts",
     "data:tool": "tsx tools/maintenance/server.ts",

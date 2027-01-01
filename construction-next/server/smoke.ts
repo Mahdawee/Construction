@@ -395,6 +395,19 @@ export async function fillSmokeOffice(
     //    days or hours of each month (here: the days the worker attends, and the hours a machine
     //    runs), and what is left to pay — posted into the party's account with source `settlement`.
     {
+      // The settlement sheet mints its own receipt out of the project's `receipts` series, so the
+      // counter has to stand where the scenario's receipts already are before the sheet is written
+      // (the counter sync at the end of the loop covers new saves, not a document the scenario
+      // itself inserts mid-way).
+      const [maxReceipt] = await sql.query<{ max: string | null }>(
+        `SELECT MAX(NULLIF(regexp_replace(doc_no,'\\D','','g'),'')::int)::text AS max FROM receipts WHERE project_id=$1`,
+        [pid],
+      );
+      if (maxReceipt?.max)
+        await sql.query(
+          'INSERT INTO counters(project_id,namespace,value) VALUES($1,$2,$3) ON CONFLICT(project_id,namespace) DO UPDATE SET value=greatest(counters.value,excluded.value)',
+          [pid, 'receipts', Number(maxReceipt.max)],
+        );
       const endDate = dayOffset(startDate, 150);
       const settle = async (
         partyType: 'employee' | 'machine',
@@ -415,19 +428,29 @@ export async function fillSmokeOffice(
         const totalDue = rows.reduce((sum, r) => sum + r.amount, 0n);
         const received = await sql.query<{ debit: string }>(
           `SELECT COALESCE(SUM(l.debit),0)::text AS debit FROM ledger l
+            LEFT JOIN receipts rc ON l.source='receipt' AND rc.id=l.source_id AND rc.project_id=l.project_id
             WHERE l.project_id=$1 AND l.account_id=$2
               AND l.debit>0 AND l.source<>'settlement'
+              AND (l.source<>'receipt' OR rc.settlement_id IS NULL)
               AND l.entry_date BETWEEN $3 AND $4`,
           [pid, partyAccount, startDate, endDate],
         );
         const taken = BigInt(received[0]?.debit ?? 0);
         const oilStored = BigInt(oil);
         const payable = totalDue - taken - (partyType === 'machine' ? oilStored : 0n);
+        // The same rule a save writes: the period is credited to the party in full, and the payable
+        // amount is a real receipt paid from the project's own funder (its first / named sarafi).
+        const [seq] = await sql.query<{ value: number }>(
+          `INSERT INTO counters(project_id,namespace,value) VALUES($1,'settlement_sheets',1)
+           ON CONFLICT (project_id,namespace) DO UPDATE SET value=counters.value+1 RETURNING value`,
+          [pid],
+        );
         const [sheet] = await sql.query<Row>(
-          `INSERT INTO settlement_sheets(project_id,party_type,party_id,party_account,party_name,start_date,end_date,total_days,monthly_rate,currency,total_due,received_field,received_center,oil_remainder,payable,created_by)
-           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'AFN',$10,$11,0,$12,$13,$14) RETURNING *`,
+          `INSERT INTO settlement_sheets(project_id,code,party_type,party_id,party_account,party_name,start_date,end_date,total_days,monthly_rate,currency,total_due,received_field,received_center,oil_remainder,payable,payment_source,funder_id,posting_version,created_by)
+           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'AFN',$11,$12,0,$13,$14,'funder',$15,2,$16) RETURNING *`,
           [
             pid,
+            String(seq?.value ?? 1),
             partyType,
             partyId,
             partyAccount,
@@ -440,6 +463,7 @@ export async function fillSmokeOffice(
             taken.toString(),
             oilStored.toString(),
             payable.toString(),
+            funders[pid]?.[0] ?? null,
             actor,
           ],
         );

@@ -968,6 +968,26 @@ export async function postMovements(sql: Sql, user: Actor, key: string, row: Row
         currency: row.equivalent_currency,
         actor: user.id,
       });
+    // A settlement receipt («تصفیه‌حساب») paid out of the project's own account: the sheet named no
+    // funder, so the paying side is the project's own account (`PR`) — the mirror of the money that
+    // reached the party's account. A receipt with a funder already credits that funder above; the
+    // two cases never write both, so the payable amount is never credited twice.
+    if (row.settlement_id && !row.sarafi_id) {
+      const projectAccount = await projectAccountOf(sql, user.id, pid);
+      if (Number(projectAccount) !== Number(row.account_id))
+        rows.push({
+          project: pid,
+          account: projectAccount,
+          date: row.entry_date,
+          source: 'receipt',
+          sourceId,
+          docNo: row.doc_no,
+          description: `تسویهٔ تصفیه‌حساب از حساب پروژه — ${row.receiver ?? ''}`.trim(),
+          credit: row.amount,
+          currency: row.currency,
+          actor: user.id,
+        });
+    }
     await repost(sql, pid, 'receipt', sourceId, rows);
   }
   if (key === 'expenses' && row.account_id) {

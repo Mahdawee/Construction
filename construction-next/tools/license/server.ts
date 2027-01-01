@@ -22,6 +22,7 @@ export function buildLicenseTool(dir: string, token: string, port = 4191) {
   const app = toolApp(token, port, {
     html: fileURLToPath(new URL('./ui.html', import.meta.url)),
     js: fileURLToPath(new URL('./ui.js', import.meta.url)),
+    css: fileURLToPath(new URL('./ui.css', import.meta.url)),
   });
   let authority: Authority | undefined,
     lastAttempt = 0,
@@ -189,8 +190,21 @@ export function buildLicenseTool(dir: string, token: string, port = 4191) {
   return app;
 }
 
-if (isEntrypoint(import.meta.url)) {
+// The standalone exe (`tools/license/exe-entry.ts`) starts the desk itself and never reaches this
+// block. The checkout's entry starts here — without top-level await, so the bundle for the exe can be
+// one CommonJS file.
+export function startLicenseDesk() {
   const port = portNumber(process.env.BONYAAD_LICENSE_TOOL_PORT, 4191),
     token = launchToken();
-  await launchTool(buildLicenseTool(authorityDir(), token, port), port, token);
+  return launchTool(buildLicenseTool(authorityDir(), token, port), port, token);
 }
+// A standalone exe (`exe-entry.ts`) sets the packed-assets map and starts the desk itself, even if
+// the bundled path makes it look like the entrypoint; the guard keeps one desk, not two.
+if (
+  isEntrypoint(import.meta.url) &&
+  !(globalThis as { __BONYAAD_SEA_ASSETS__?: unknown }).__BONYAAD_SEA_ASSETS__
+)
+  void startLicenseDesk().catch((error) => {
+    console.error(error instanceof Error ? error.message : error);
+    process.exitCode = 1;
+  });

@@ -18,7 +18,27 @@ export class ToolError extends Error {
 export const launchToken = () => randomBytes(32).toString('base64url');
 export const sharedUi = join(dirname(fileURLToPath(import.meta.url)), 'ui');
 
-export function toolApp(token: string, port: number, files: { html: string; js: string }) {
+/**
+ * One served file of a standalone exe. The licence manager's SEA entry packs the page, the scripts,
+ * the stylesheet and the font into the executable itself and leaves them in
+ * `globalThis.__BONYAAD_SEA_ASSETS__`; a tool run from a checkout has no such map and the routes
+ * read the file on disk instead. `binary` returns the raw bytes for the font.
+ */
+export function seaAsset(key: string): string | undefined;
+export function seaAsset(key: string, binary: true): Buffer | undefined;
+export function seaAsset(key: string, binary = false): string | Buffer | undefined {
+  const map = (globalThis as { __BONYAAD_SEA_ASSETS__?: Record<string, string | ArrayBuffer | Uint8Array> })
+    .__BONYAAD_SEA_ASSETS__;
+  const value = map?.[key];
+  if (value === undefined) return undefined;
+  const bytes = () =>
+    typeof value === 'string'
+      ? Buffer.from(value, 'utf8')
+      : Buffer.from(value instanceof ArrayBuffer ? new Uint8Array(value) : value);
+  return binary ? bytes() : bytes().toString('utf8');
+}
+
+export function toolApp(token: string, port: number, files: { html: string; js: string; css?: string }) {
   if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw new Error('Invalid tool token.');
   const app = Fastify({ logger: false, bodyLimit: 24 * 1024, requestTimeout: 10_000 });
   app.addHook('onRequest', async (req, reply) => {
@@ -56,8 +76,10 @@ export function toolApp(token: string, port: number, files: { html: string; js: 
             : 'درخواست معتبر نیست.',
     });
   });
+  // A standalone exe carries its page and assets inside itself (Node SEA): `serve` reads the packed
+  // copy first, and only falls back to the file on disk when the tool runs from a checkout.
   app.get('/', async (_req, reply) =>
-    reply.type('text/html; charset=utf-8').send(await readFile(files.html)),
+    reply.type('text/html; charset=utf-8').send(seaAsset('html') ?? (await readFile(files.html))),
   );
   // Shared assets live once in tools/ui; each tool folder owns only its own page and script.
   // The tool CSP forbids external hosts, so the interface font is streamed from the app's own
@@ -67,28 +89,44 @@ export function toolApp(token: string, port: number, files: { html: string; js: 
       .type('font/woff2')
       .header('Cache-Control', 'public, max-age=31536000, immutable')
       .send(
-        await readFile(
-          join(
-            dirname(fileURLToPath(import.meta.url)),
-            '../node_modules/@fontsource-variable/vazirmatn/files/vazirmatn-arabic-wght-normal.woff2',
-          ),
-        ),
+        seaAsset('font', true) ??
+          (await readFile(
+            join(
+              dirname(fileURLToPath(import.meta.url)),
+              '../node_modules/@fontsource-variable/vazirmatn/files/vazirmatn-arabic-wght-normal.woff2',
+            ),
+          )),
       ),
   );
   app.get('/kit.css', async (_req, reply) =>
-    reply.type('text/css; charset=utf-8').send(await readFile(join(sharedUi, 'kit.css'))),
+    reply
+      .type('text/css; charset=utf-8')
+      .send(seaAsset('kit') ?? (await readFile(join(sharedUi, 'kit.css')))),
   );
+  // A tool's own stylesheet is served beside the shared kit, never from a CDN (the CSP forbids
+  // external hosts): the shared kit is the tokens and controls both tools read alike, and the
+  // page's own file is only the layout this one tool needs.
+  if (files.css)
+    app.get('/tool.css', async (_req, reply) =>
+      reply.type('text/css; charset=utf-8').send(seaAsset('css') ?? (await readFile(files.css!))),
+    );
   app.get('/i18n.js', async (_req, reply) =>
-    reply.type('text/javascript; charset=utf-8').send(await readFile(join(sharedUi, 'i18n.js'))),
+    reply
+      .type('text/javascript; charset=utf-8')
+      .send(seaAsset('i18n') ?? (await readFile(join(sharedUi, 'i18n.js')))),
   );
   app.get('/kit.js', async (_req, reply) =>
-    reply.type('text/javascript; charset=utf-8').send(await readFile(join(sharedUi, 'kit.js'))),
+    reply
+      .type('text/javascript; charset=utf-8')
+      .send(seaAsset('kitjs') ?? (await readFile(join(sharedUi, 'kit.js')))),
   );
   app.get('/client.js', async (_req, reply) =>
-    reply.type('text/javascript; charset=utf-8').send(await readFile(join(sharedUi, 'client.js'))),
+    reply
+      .type('text/javascript; charset=utf-8')
+      .send(seaAsset('client') ?? (await readFile(join(sharedUi, 'client.js')))),
   );
   app.get('/view.js', async (_req, reply) =>
-    reply.type('text/javascript; charset=utf-8').send(await readFile(files.js)),
+    reply.type('text/javascript; charset=utf-8').send(seaAsset('view') ?? (await readFile(files.js))),
   );
   return app;
 }

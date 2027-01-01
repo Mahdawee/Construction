@@ -726,10 +726,42 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           200,
           clerk,
         );
+        // «صفر کامل»: the sheet's own accrual is the period's `total_due` credited to the party (the
+        // project owes it), and the payable amount is a real receipt paid to the party — so the
+        // party's balance ends at zero. `saved.total_due` is 620000000 + 200000000.
         const posted = card.rows.filter((r: Row) => r.source === 'settlement');
         assert.equal(posted.length, 1);
-        assert.equal(posted[0].debit, saved.payable);
+        assert.equal(posted[0].credit, saved.total_due, 'the accrual credits the party the whole due');
+        assert.equal(posted[0].debit, '0');
         assert.equal(posted[0].entry_date, '2026-09-30');
+        assert.equal(saved.posting_version, 2);
+        assert.equal(saved.payment_source, 'funder', 'a sheet pays from a funder by default');
+        assert.ok(saved.payment_receipt, 'the sheet wrote a real receipt');
+        const receiptRow = await json(
+          'GET',
+          `/api/data/receipts/${saved.payment_receipt}?project=${p1}`,
+          200,
+          clerk,
+        );
+        assert.equal(receiptRow.settlement_id, saved.id);
+        assert.equal(receiptRow.amount, saved.payable);
+        assert.equal(receiptRow.account_id, worker.account_id);
+        assert.equal(receiptRow.entry_date, '2026-09-30');
+        assert.ok(
+          String(receiptRow.description).includes(String(saved.code)),
+          'the receipt names its sheet',
+        );
+        assert.ok(String(receiptRow.description).includes('نجیب تصفیه'), 'and the party it settles');
+        const paidBy = card.rows.filter((r: Row) => r.source === 'receipt');
+        assert.equal(paidBy.length, 3, 'two manual receipts plus the settlement one');
+        const partyBalance = card.rows.reduce(
+          (sum: bigint, r: Row) => sum + BigInt(r.credit ?? 0) - BigInt(r.debit ?? 0),
+          0n,
+        );
+        assert.equal(partyBalance, 0n, 'the settled party stands at exactly zero');
+        // The funder's account paid the settlement: money left it, so its balance rose by payable.
+        const afterFunder = await json('GET', `/api/lookup/sarafi?project=${p1}`, 200, clerk);
+        assert.ok(afterFunder.length > 0, 'the project has a funder to pay from');
         // Re-saving the same sheet never doubles its own money as «received».
         const again = await json('PATCH', `/api/settlement-sheets/${saved.id}?project=${p1}`, 200, clerk, {
           version: saved.version,
@@ -744,6 +776,13 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           },
         });
         assert.equal(again.received_field, '150000000', 'its own posting is not counted as received');
+        assert.equal(again.payment_receipt, saved.payment_receipt, 'a re-save keeps the same receipt');
+        const receiptsAfter = await json('GET', `/api/data/receipts?project=${p1}&limit=100`, 200, clerk);
+        assert.equal(
+          receiptsAfter.rows.filter((r: Row) => r.settlement_id === saved.id).length,
+          1,
+          'one settlement sheet, one receipt — never a second on a re-save',
+        );
         // A machine carries an oil remainder, and its hours are over the standard 252-hour month.
         const machine = await post('machinery', {
           name: 'لیدر تصفیه',
@@ -874,6 +913,131 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           await json('DELETE', `/api/data/receipts/${receipt.id}?project=${p1}`, 200, admin, {
             version: receipt.version,
           });
+      },
+    );
+
+    await t.test(
+      'a settlement pays from the project account on request, skips its receipt when nothing is payable, and archives the receipt with the sheet',
+      async () => {
+        // «صفر کامل» in its three edge shapes: paying out of the project's own account (`PR`), a
+        // party paid ahead (payable ≤ 0 ⇒ no receipt at all), and archiving a sheet that removes
+        // both the accrual pair and its own receipt.
+        const proj = (await json('GET', `/api/data/projects?project=${p1}`, 200, admin)).rows.find(
+          (r: Row) => Number(r.id) === p1,
+        ) as Row;
+        assert.ok(proj, 'the first project reads back');
+        const far = await json('GET', '/api/lookup/sarafi?project=' + p1, 200, clerk);
+        assert.ok(far.length > 0, 'the project keeps at least its own funder');
+        // A contract settled out of the project's own account: `PR` is credited with payable.
+        const contractor = await post('contracts', {
+          title: 'قرارداد حساب پروژه',
+          party_name: 'پیمانکار حساب پروژه',
+          start_date: '2026-03-01',
+          amount: '50000',
+          currency: 'AFN',
+        });
+        const fromProject = await json('POST', `/api/settlement-sheets?project=${p1}`, 201, admin, {
+          data: {
+            party_type: 'contract',
+            party_id: contractor.id,
+            end_date: '2026-04-01',
+            payment_source: 'project',
+          },
+        });
+        assert.equal(fromProject.payment_source, 'project');
+        assert.equal(fromProject.funder_id, null, 'the project pays, so no funder is named');
+        const prBefore = await json(
+          'GET',
+          `/api/lookup/accounts?project=${p1}&kind=P&limit=100`,
+          200,
+          admin,
+        );
+        const pr = (prBefore as Row[]).find((a: Row) => a.code === 'PR') as Row;
+        assert.ok(pr, 'the project account PR exists');
+        const receiptOf = await json(
+          'GET',
+          `/api/data/receipts/${fromProject.payment_receipt}?project=${p1}`,
+          200,
+          admin,
+        );
+        assert.equal(receiptOf.sarafi_id, null, 'a project-paid receipt names no funder');
+        assert.equal(receiptOf.amount, fromProject.payable);
+        const contractCard = await json(
+          'GET',
+          `/api/accounts/ledger?project=${p1}&account=${contractor.account_id}`,
+          200,
+          admin,
+        );
+        assert.equal(
+          contractCard.rows
+            .filter((r: Row) => r.source === 'settlement')
+            .reduce((sum: bigint, r: Row) => sum + BigInt(r.credit ?? 0) - BigInt(r.debit ?? 0), 0n),
+          BigInt(String(fromProject.total_due)),
+          'the accrual credits the contract the whole due',
+        );
+        assert.equal(
+          contractCard.rows
+            .filter((r: Row) => r.source === 'receipt')
+            .reduce((sum: bigint, r: Row) => sum + BigInt(r.debit ?? 0) - BigInt(r.credit ?? 0), 0n),
+          BigInt(String(fromProject.payable)),
+          'and the receipt debits it the payable amount',
+        );
+        const settled = contractCard.rows.reduce(
+          (sum: bigint, r: Row) => sum + BigInt(r.credit ?? 0) - BigInt(r.debit ?? 0),
+          0n,
+        );
+        assert.equal(settled, 0n, 'the contract stands at zero after its settlement');
+        // ── Nothing payable: a party was paid ahead, so no receipt is written at all. ──
+        const ahead = await post('contracts', {
+          title: 'قرارداد پرداخت پیشین',
+          party_name: 'پیمانکار پرداخت پیشین',
+          start_date: '2026-02-01',
+          amount: '1000',
+          currency: 'AFN',
+        });
+        await post(
+          'receipts',
+          {
+            entry_date: '2026-03-01',
+            sender: 'صرافی مرکزی',
+            receiver: 'پیمانکار پرداخت پیشین',
+            account_id: ahead.account_id,
+            amount: '5000',
+            currency: 'AFN',
+          },
+          admin,
+          p1,
+        );
+        const noPay = await json('POST', `/api/settlement-sheets?project=${p1}`, 201, admin, {
+          data: { party_type: 'contract', party_id: ahead.id, end_date: '2026-03-15' },
+        });
+        assert.ok(BigInt(String(noPay.payable)) < 0n, 'the party was paid more than the contract');
+        assert.equal(noPay.payment_receipt, null, 'no receipt is written when nothing is payable');
+        const noPayReceipts = await json('GET', `/api/data/receipts?project=${p1}&limit=100`, 200, admin);
+        assert.equal(
+          noPayReceipts.rows.filter((r: Row) => r.settlement_id === noPay.id).length,
+          0,
+          'the sheet wrote no receipt document',
+        );
+        // ── Archiving a sheet takes its receipt out of the register with it. ──
+        await json('DELETE', `/api/settlement-sheets/${fromProject.id}?project=${p1}`, 200, admin);
+        const afterArchive = await json('GET', `/api/data/receipts?project=${p1}&limit=100`, 200, admin);
+        assert.equal(
+          afterArchive.rows.filter((r: Row) => r.settlement_id === fromProject.id).length,
+          0,
+          'the settlement receipt leaves «رسیدات پول» with its sheet',
+        );
+        const gone = await json(
+          'GET',
+          `/api/accounts/ledger?project=${p1}&account=${contractor.account_id}`,
+          200,
+          admin,
+        );
+        assert.equal(
+          gone.rows.filter((r: Row) => r.source === 'settlement' || r.source === 'receipt').length,
+          0,
+          'the accrual pair and the receipt leave the account together',
+        );
       },
     );
 

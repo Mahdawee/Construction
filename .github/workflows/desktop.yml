@@ -20,6 +20,8 @@ on:
       - 'construction-next/package.json'
       - 'construction-next/package-lock.json'
       - 'construction-next/publisher.pem'
+      - 'construction-next/tools/**'
+      - 'construction-next/tools/license/**'
       - '.github/workflows/desktop.yml'
   pull_request:
     paths:
@@ -35,6 +37,8 @@ on:
       - 'construction-next/package.json'
       - 'construction-next/package-lock.json'
       - 'construction-next/publisher.pem'
+      - 'construction-next/tools/**'
+      - 'construction-next/tools/license/**'
       - '.github/workflows/desktop.yml'
   workflow_dispatch:
     inputs:
@@ -51,6 +55,77 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # The standalone licence manager: ONE .exe, double-clickable, no Node and no console window.
+  #
+  # The operator signs licences with a browser page the tool serves; the exe packs that whole desk
+  # into Node's Single Executable Application support: esbuild bundles the tool into one file, the
+  # page/scripts/css/font are packed as SEA assets, `postject` injects the blob into node.exe and the
+  # PE subsystem is switched to GUI so no CMD window opens. Its data is portable beside the exe
+  # (`Bonyaad-License-Data`), created on first run. The same job publishes the file to the rolling
+  # `desktop-latest` release beside the Windows installer, under a stable name.
+  licence-exe:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: construction-next
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          architecture: x64
+          cache: npm
+          cache-dependency-path: construction-next/package-lock.json
+
+      - run: npm ci
+
+      # postject is the injection tool Node's SEA documentation names; it is installed here, in the
+      # job, rather than as a permanent dependency of the app.
+      - name: Install the SEA injector
+        run: npm i -D postject
+
+      - name: Build the licence manager exe
+        shell: bash
+        env:
+          CI_STEP_TITLE: Licence manager exe
+        run: bash ../.github/scripts/run-with-log.sh npm run license:exe
+
+      - name: Report the licence manager exe
+        shell: bash
+        run: |
+          shopt -s nullglob
+          exe=(dist-exe/*.exe)
+          for f in "${exe[@]}"; do
+            echo "Built: $(basename "$f") ($(du -h "$f" | cut -f1))"
+          done
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            { echo "### Licence manager exe"; echo; for f in "${exe[@]}"; do echo "- \`$(basename "$f")\` — $(du -h "$f" | cut -f1)"; done; } >>"$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Publish the licence manager exe to the latest release
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          exe=(dist-exe/*.exe)
+          if [ ${#exe[@]} -eq 0 ]; then echo "no licence manager was built"; exit 0; fi
+          tag=desktop-latest
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --prerelease --title "آخرین نصب‌کنندهٔ ویندوز (دفتر محلی)" \
+              --notes "این نسخه با هر تغییرِ تازه از نو ساخته و جایگزین می‌شود. نصب‌کنندهٔ ویندوز برای دفتر محلی (PGlite روی همین کمپیوتر)."
+          fi
+          gh release upload "$tag" "${exe[0]}" --clobber
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bonyaad-license-manager-windows
+          path: construction-next/dist-exe/Bonyaad-License-Manager.exe
+          if-no-files-found: error
+
   windows:
     runs-on: windows-latest
     defaults:

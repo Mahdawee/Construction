@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
 import {
   CalendarClock,
   AlertCircle,
@@ -7,21 +6,13 @@ import {
   Clock3,
   Globe2,
   Languages,
-  LayoutGrid,
   Palette,
   RotateCcw,
-  ShieldCheck,
   SlidersHorizontal,
   Sun,
   SunMedium,
   Moon,
   Monitor,
-  Landmark,
-  Users,
-  Building2,
-  FolderKanban,
-  History,
-  Wrench,
   Type,
   Database,
   Paperclip,
@@ -480,16 +471,19 @@ function SettingsSection({
   icon,
   title,
   hint,
+  wide = false,
   children,
 }: {
   id: string;
   icon: React.ReactNode;
   title: string;
   hint: string;
+  /** A card that needs the whole board — the theme picker and the data band do. */
+  wide?: boolean;
   children: React.ReactNode;
 }) {
   return (
-    <section className="panel settings-card" id={`set-${id}`}>
+    <section className={`panel settings-card${wide ? ' wide' : ''}`} id={`set-${id}`}>
       <header>
         {icon}
         <div>
@@ -533,14 +527,11 @@ export function AppSettings({ session }: { session: Session }) {
     // The page list, the backups and the sample-data screen are the administrator's. The rail only
     // offers what this reader can open, so a bookkeeper is never sent to a section that would answer
     // «دسترسی ندارید»; their own account is one click away in the header menu.
-    ...(isAdmin
-      ? [
-          { id: 'pages', label: t('settings.pagesTitle'), icon: <LayoutGrid size={17} /> },
-          { id: 'data', label: t('settings.dataTitle'), icon: <Database size={17} /> },
-        ]
-      : []),
+    ...(isAdmin ? [{ id: 'data', label: t('settings.dataTitle'), icon: <Database size={17} /> }] : []),
   ];
+  const [atSection, setAtSection] = useState('look');
   const jump = (id: string) => {
+    setAtSection(id);
     const target = document.getElementById(`set-${id}`);
     target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     target?.querySelector<HTMLElement>('h2')?.focus?.();
@@ -577,309 +568,250 @@ export function AppSettings({ session }: { session: Session }) {
       )}
 
       <div className="settings-layout">
+        {/* The rail is a small index, not a menu: it says what the page holds and jumps to it. */}
         <nav className="settings-rail" aria-label={t('settings.title')}>
+          <p className="settings-rail-title">{t('settings.onThisPage')}</p>
           {sections.map((s) => (
-            <button key={s.id} type="button" onClick={() => jump(s.id)}>
+            <button
+              key={s.id}
+              type="button"
+              className={atSection === s.id ? 'active' : undefined}
+              aria-current={atSection === s.id ? 'true' : undefined}
+              onClick={() => jump(s.id)}
+            >
               {s.icon}
               <span>{s.label}</span>
             </button>
           ))}
         </nav>
 
-        <div className="settings-grid" id="settings-cards">
-          <div className="settings-flow">
-            <SettingsSection
-              id="look"
-              icon={<Palette size={18} />}
-              title={t('settings.appearance')}
-              hint={t('settings.appearanceHint')}
-            >
-              {/* The theme is chosen by looking at it: each option draws the canvas, the rail and a
+        <div className="settings-board" id="settings-cards">
+          <SettingsSection
+            id="look"
+            wide
+            icon={<Palette size={18} />}
+            title={t('settings.appearance')}
+            hint={t('settings.appearanceHint')}
+          >
+            {/* The theme is chosen by looking at it: each option draws the canvas, the rail and a
                 few lines in its own colours under the name. */}
-              <div className="theme-grid" role="group" aria-label={t('settings.theme')}>
-                {THEMES.map((th) => {
-                  const Icon = THEME_ICONS[th.icon];
-                  const on = prefs.theme === th.id;
-                  return (
-                    <button
-                      key={th.id}
-                      type="button"
-                      aria-pressed={on}
-                      className={`theme-card ${on ? 'selected' : ''}`}
-                      onClick={() => change({ theme: th.id })}
-                    >
-                      <ThemePreview id={th.id} />
-                      <span className="theme-meta">
-                        <strong>
-                          <Icon size={14} /> {t(th.label as Key)}
-                        </strong>
-                        <small>{t(th.hint as Key)}</small>
-                      </span>
-                      {on && <Check className="theme-check" size={15} />}
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="setting inline">
-                <span>
-                  <Palette size={15} /> {t('settings.accent')}
-                </span>
-                <div className="swatches">
-                  {ACCENTS.map((a) => (
-                    <button
-                      key={a.id}
-                      type="button"
-                      className={`swatch ${a.id} ${prefs.accent === a.id ? 'selected' : ''}`}
-                      aria-label={a.label}
-                      aria-pressed={prefs.accent === a.id}
-                      title={a.label}
-                      onClick={() => change({ accent: a.id })}
-                    >
-                      {prefs.accent === a.id && <Check size={14} />}
-                    </button>
-                  ))}
-                </div>
-              </div>
-              <div className="setting-row">
-                <div className="setting">
-                  <span>
-                    <Type size={15} /> {t('settings.fontSize')}
-                  </span>
-                  <Segmented
-                    label={t('settings.fontSize')}
-                    value={prefs.fontSize}
-                    onChange={(fontSize) => change({ fontSize })}
-                    options={[
-                      { value: 13, label: t('settings.fontSize.small') },
-                      { value: 14, label: t('settings.fontSize.normal') },
-                      { value: 16, label: t('settings.fontSize.large') },
-                    ]}
-                  />
-                </div>
-                <div className="setting">
-                  <span>{t('settings.density')}</span>
-                  <Segmented
-                    label={t('settings.density')}
-                    value={prefs.density}
-                    onChange={(density) => change({ density })}
-                    options={[
-                      { value: 'comfortable', label: t('settings.density.comfortable') },
-                      { value: 'compact', label: t('settings.density.compact') },
-                    ]}
-                  />
-                </div>
-              </div>
-            </SettingsSection>
-
-            <SettingsSection
-              id="language"
-              icon={<Languages size={18} />}
-              title={t('settings.language')}
-              hint={t('settings.languageHint')}
-            >
-              <div className="lang-grid">
-                {LANGS.map((l) => (
+            <div className="theme-grid" role="group" aria-label={t('settings.theme')}>
+              {THEMES.map((th) => {
+                const Icon = THEME_ICONS[th.icon];
+                const on = prefs.theme === th.id;
+                return (
                   <button
-                    key={l.id}
+                    key={th.id}
                     type="button"
-                    className={`lang-card ${prefs.lang === l.id ? 'selected' : ''}`}
-                    aria-pressed={prefs.lang === l.id}
-                    onClick={() => change({ lang: l.id as Lang })}
+                    aria-pressed={on}
+                    className={`theme-card ${on ? 'selected' : ''}`}
+                    onClick={() => change({ theme: th.id })}
                   >
-                    <strong>{l.native}</strong>
-                    <small>
-                      {l.dir === 'rtl' ? t('settings.direction.rtl') : t('settings.direction.ltr')}
-                    </small>
-                    {prefs.lang === l.id && <Check size={15} />}
+                    <ThemePreview id={th.id} />
+                    <span className="theme-meta">
+                      <strong>
+                        <Icon size={14} /> {t(th.label as Key)}
+                      </strong>
+                      <small>{t(th.hint as Key)}</small>
+                    </span>
+                    {on && <Check className="theme-check" size={15} />}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="setting inline">
+              <span>
+                <Palette size={15} /> {t('settings.accent')}
+              </span>
+              <div className="swatches">
+                {ACCENTS.map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    className={`swatch ${a.id} ${prefs.accent === a.id ? 'selected' : ''}`}
+                    aria-label={a.label}
+                    aria-pressed={prefs.accent === a.id}
+                    title={a.label}
+                    onClick={() => change({ accent: a.id })}
+                  >
+                    {prefs.accent === a.id && <Check size={14} />}
                   </button>
                 ))}
               </div>
+            </div>
+            <div className="setting-row">
               <div className="setting">
                 <span>
-                  <Globe2 size={15} /> {t('settings.digits')}
+                  <Type size={15} /> {t('settings.fontSize')}
                 </span>
                 <Segmented
-                  label={t('settings.digits')}
-                  value={prefs.digits}
-                  onChange={(digits) => change({ digits })}
+                  label={t('settings.fontSize')}
+                  value={prefs.fontSize}
+                  onChange={(fontSize) => change({ fontSize })}
                   options={[
-                    { value: 'native', label: t('settings.digits.native') },
-                    { value: 'latin', label: t('settings.digits.latin') },
+                    { value: 13, label: t('settings.fontSize.small') },
+                    { value: 14, label: t('settings.fontSize.normal') },
+                    { value: 16, label: t('settings.fontSize.large') },
                   ]}
                 />
-                {prefs.lang === 'en' && <small className="muted">{t('settings.digits.englishHint')}</small>}
               </div>
-            </SettingsSection>
+              <div className="setting">
+                <span>{t('settings.density')}</span>
+                <Segmented
+                  label={t('settings.density')}
+                  value={prefs.density}
+                  onChange={(density) => change({ density })}
+                  options={[
+                    { value: 'comfortable', label: t('settings.density.comfortable') },
+                    { value: 'compact', label: t('settings.density.compact') },
+                  ]}
+                />
+              </div>
+            </div>
+          </SettingsSection>
 
-            <SettingsSection
-              id="time"
-              icon={<CalendarClock size={18} />}
-              title={t('settings.datetime')}
-              hint={t('settings.datetimeHint')}
-            >
-              {/* The calendar has two jobs, and they were being done by one switch. How a date is
+          <SettingsSection
+            id="language"
+            icon={<Languages size={18} />}
+            title={t('settings.language')}
+            hint={t('settings.languageHint')}
+          >
+            <div className="lang-grid">
+              {LANGS.map((l) => (
+                <button
+                  key={l.id}
+                  type="button"
+                  className={`lang-card ${prefs.lang === l.id ? 'selected' : ''}`}
+                  aria-pressed={prefs.lang === l.id}
+                  onClick={() => change({ lang: l.id as Lang })}
+                >
+                  <strong>{l.native}</strong>
+                  <small>
+                    {l.dir === 'rtl' ? t('settings.direction.rtl') : t('settings.direction.ltr')}
+                  </small>
+                  {prefs.lang === l.id && <Check size={15} />}
+                </button>
+              ))}
+            </div>
+            <div className="setting">
+              <span>
+                <Globe2 size={15} /> {t('settings.digits')}
+              </span>
+              <Segmented
+                label={t('settings.digits')}
+                value={prefs.digits}
+                onChange={(digits) => change({ digits })}
+                options={[
+                  { value: 'native', label: t('settings.digits.native') },
+                  { value: 'latin', label: t('settings.digits.latin') },
+                ]}
+              />
+              {prefs.lang === 'en' && <small className="muted">{t('settings.digits.englishHint')}</small>}
+            </div>
+          </SettingsSection>
+
+          <SettingsSection
+            id="time"
+            icon={<CalendarClock size={18} />}
+            title={t('settings.datetime')}
+            hint={t('settings.datetimeHint')}
+          >
+            {/* The calendar has two jobs, and they were being done by one switch. How a date is
                   *written* is the reader's choice; which *days* a month contains decides money, so it
                   is the company's and is set in «مشخصات شرکت». Two clerks with different display
                   preferences must still bill, mark and pay the same month the same way. */}
+            <div className="setting">
+              <span>{t('settings.calendar')}</span>
+              <Segmented
+                label={t('settings.calendar')}
+                value={prefs.dates}
+                onChange={(dates) => change({ dates })}
+                options={[
+                  { value: 'jalali', label: t('settings.calendar.jalali') },
+                  { value: 'gregorian', label: t('settings.calendar.gregorian') },
+                ]}
+              />
+              <small className="setting-note">{t('settings.calendarOffice')}</small>
+            </div>
+            <div className="setting-row">
               <div className="setting">
-                <span>{t('settings.calendar')}</span>
+                <span>
+                  <Globe2 size={15} /> {t('settings.timezone')}
+                </span>
+                <Select
+                  label={t('settings.timezone')}
+                  value={prefs.timezone}
+                  onChange={(v) => change({ timezone: v })}
+                  align="end"
+                  options={TIMEZONES.map((z): [string, string] => [z, z.replace('_', ' ')])}
+                />
+              </div>
+              <div className="setting">
+                <span>
+                  <Clock3 size={15} /> {t('settings.clock')}
+                </span>
                 <Segmented
-                  label={t('settings.calendar')}
-                  value={prefs.dates}
-                  onChange={(dates) => change({ dates })}
+                  label={t('settings.clock')}
+                  value={prefs.clock}
+                  onChange={(clock) => change({ clock })}
                   options={[
-                    { value: 'jalali', label: t('settings.calendar.jalali') },
-                    { value: 'gregorian', label: t('settings.calendar.gregorian') },
+                    { value: 24 as const, label: t('settings.clock.24') },
+                    { value: 12 as const, label: t('settings.clock.12') },
                   ]}
                 />
-                <small className="setting-note">{t('settings.calendarOffice')}</small>
               </div>
-              <div className="setting-row">
-                <div className="setting">
-                  <span>
-                    <Globe2 size={15} /> {t('settings.timezone')}
-                  </span>
-                  <Select
-                    label={t('settings.timezone')}
-                    value={prefs.timezone}
-                    onChange={(v) => change({ timezone: v })}
-                    align="end"
-                    options={TIMEZONES.map((z): [string, string] => [z, z.replace('_', ' ')])}
-                  />
-                </div>
-                <div className="setting">
-                  <span>
-                    <Clock3 size={15} /> {t('settings.clock')}
-                  </span>
-                  <Segmented
-                    label={t('settings.clock')}
-                    value={prefs.clock}
-                    onChange={(clock) => change({ clock })}
-                    options={[
-                      { value: 24 as const, label: t('settings.clock.24') },
-                      { value: 12 as const, label: t('settings.clock.12') },
-                    ]}
-                  />
-                </div>
-              </div>
-              <div className="live-sample">
-                <small>{t('settings.previewHint')}</small>
-                <strong>
-                  {date(sample)} <small className="date-alt">{otherDate(sample)}</small>
-                </strong>
-                <span>{dateTime(sample)}</span>
-                {/* The year in the sample is the office's own year, read from the same clock as the
+            </div>
+            <div className="live-sample">
+              <small>{t('settings.previewHint')}</small>
+              <strong>
+                {date(sample)} <small className="date-alt">{otherDate(sample)}</small>
+              </strong>
+              <span>{dateTime(sample)}</span>
+              {/* The year in the sample is the office's own year, read from the same clock as the
                     date above it. It was written as a literal ۱۴۰۴, so a Jalali office in ۱۴۰۵ read a
                     year that was not the one its documents carried. */}
-                <span>
-                  {monthName(i18n.prefs.dates === 'jalali' ? 8 : 11)} ·{' '}
-                  {i18n.prefs.dates === 'jalali' ? `${n(jalaliYear(sample))} · ` : ''}
-                  {n(1250000)}
-                </span>
-              </div>
-            </SettingsSection>
+              <span>
+                {monthName(i18n.prefs.dates === 'jalali' ? 8 : 11)} ·{' '}
+                {i18n.prefs.dates === 'jalali' ? `${n(jalaliYear(sample))} · ` : ''}
+                {n(1250000)}
+              </span>
+            </div>
+          </SettingsSection>
 
-            <SettingsSection
-              id="behaviour"
-              icon={<SlidersHorizontal size={18} />}
-              title={t('settings.logic')}
-              hint={t('settings.logicHint')}
-            >
-              <div className="setting">
-                <span>{t('settings.startPage')}</span>
-                <Segmented
-                  label={t('settings.startPage')}
-                  value={prefs.startPage}
-                  onChange={(startPage) => change({ startPage })}
-                  options={[
-                    { value: 'remember', label: t('settings.startPage.remember') },
-                    { value: 'dashboard', label: t('settings.startPage.dashboard') },
-                  ]}
-                />
-              </div>
-              <div className="setting switch-row">
-                <span>{t('settings.notifyLicense')}</span>
-                <button
-                  type="button"
-                  className={`switch ${prefs.licenseBanner ? 'on' : ''}`}
-                  role="switch"
-                  aria-checked={prefs.licenseBanner}
-                  aria-label={t('settings.notifyLicense')}
-                  onClick={() => change({ licenseBanner: !prefs.licenseBanner })}
-                >
-                  <i />
-                </button>
-              </div>
-            </SettingsSection>
-
-            {isAdmin && (
-              <SettingsSection
-                id="pages"
-                icon={<LayoutGrid size={18} />}
-                title={t('settings.pagesTitle')}
-                hint={t('settings.pagesHint')}
+          <SettingsSection
+            id="behaviour"
+            wide
+            icon={<SlidersHorizontal size={18} />}
+            title={t('settings.logic')}
+            hint={t('settings.logicHint')}
+          >
+            <div className="setting">
+              <span>{t('settings.startPage')}</span>
+              <Segmented
+                label={t('settings.startPage')}
+                value={prefs.startPage}
+                onChange={(startPage) => change({ startPage })}
+                options={[
+                  { value: 'remember', label: t('settings.startPage.remember') },
+                  { value: 'dashboard', label: t('settings.startPage.dashboard') },
+                ]}
+              />
+            </div>
+            <div className="setting switch-row">
+              <span>{t('settings.notifyLicense')}</span>
+              <button
+                type="button"
+                className={`switch ${prefs.licenseBanner ? 'on' : ''}`}
+                role="switch"
+                aria-checked={prefs.licenseBanner}
+                aria-label={t('settings.notifyLicense')}
+                onClick={() => change({ licenseBanner: !prefs.licenseBanner })}
               >
-                <div className="settings-links">
-                  <Link to="/m/company">
-                    <Building2 size={18} />
-                    <span>
-                      <strong>{t('nav.company')}</strong>
-                      <small>{t('nav.companySettings')}</small>
-                    </span>
-                  </Link>
-                  <Link to="/m/sarafi">
-                    <Landmark size={18} />
-                    <span>
-                      <strong>{t('nav.sarafi')}</strong>
-                      <small>{t('settings.sarafiHint')}</small>
-                    </span>
-                  </Link>
-                  <Link to="/m/categories">
-                    <SlidersHorizontal size={18} />
-                    <span>
-                      <strong>{t('nav.categories')}</strong>
-                      <small>{t('nav.ledger')}</small>
-                    </span>
-                  </Link>
-                  <Link to="/m/projects">
-                    <FolderKanban size={18} />
-                    <span>
-                      <strong>{t('nav.projects')}</strong>
-                      <small>{t('nav.accessSettings')}</small>
-                    </span>
-                  </Link>
-                  <Link to="/users">
-                    <Users size={18} />
-                    <span>
-                      <strong>{t('nav.users')}</strong>
-                      <small>{t('nav.accessSettings')}</small>
-                    </span>
-                  </Link>
-                  <Link to="/audit">
-                    <History size={18} />
-                    <span>
-                      <strong>{t('nav.audit')}</strong>
-                      <small>{t('nav.activities')}</small>
-                    </span>
-                  </Link>
-                  <Link to="/license">
-                    <ShieldCheck size={18} />
-                    <span>
-                      <strong>{t('nav.license')}</strong>
-                      <small>{t('license.title')}</small>
-                    </span>
-                  </Link>
-                  <a href="bonyaad://tools/data">
-                    <Wrench size={18} />
-                    <span>
-                      <strong>{t('settings.dataTool')}</strong>
-                      <small>{t('settings.docsHint')}</small>
-                    </span>
-                  </a>
-                </div>
-              </SettingsSection>
-            )}
-          </div>
+                <i />
+              </button>
+            </div>
+          </SettingsSection>
+
           {isAdmin && (
             <section className="settings-section wide" id="set-data">
               <h2 className="settings-band">

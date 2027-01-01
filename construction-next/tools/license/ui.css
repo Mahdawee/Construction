@@ -1,0 +1,356 @@
+/* The licence manager: the operator's one screen for the signing desk.
+   It shares `kit.css` tokens (colors, fonts, buttons, inputs) so both operator tools read alike,
+   and adds only what this page needs: a hero with the three steps of the work, a stats row, a
+   list/editor split that collapses on narrow windows, and the handover panel. */
+
+.licence-main {
+  display: grid;
+  gap: 16px;
+}
+
+/* ── Hero ─────────────────────────────────────────────────────────────────────────────────────── */
+.intro.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(240px, 0.7fr);
+  gap: 20px;
+  align-items: center;
+  margin-block: 4px 6px;
+  padding: clamp(16px, 2.4vw, 26px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background:
+    radial-gradient(
+      120% 140% at 100% 0%,
+      color-mix(in srgb, var(--accent) 12%, transparent),
+      transparent 58%
+    ),
+    var(--surface);
+  box-shadow: var(--shadow);
+}
+.hero-text {
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+}
+.hero-text p {
+  max-width: 68ch;
+}
+.hero-steps {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hero-steps li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--canvas) 50%, var(--surface));
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.hero-steps .step-n {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 26px;
+  block-size: 26px;
+  border-radius: 8px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+/* ── Unlock gate ──────────────────────────────────────────────────────────────────────────────── */
+.panel.gate {
+  max-width: 560px;
+  margin-inline: auto;
+  gap: 16px;
+}
+.gate-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 13px;
+}
+.gate-badge {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 44px;
+  block-size: 44px;
+  border-radius: 13px;
+  background: var(--accent-soft);
+  font-size: 20px;
+}
+.gate-head > div {
+  display: grid;
+  gap: 3px;
+  min-inline-size: 0;
+}
+.gate-form {
+  margin-top: 0;
+  gap: 10px;
+}
+.gate-form button.block,
+form button.block {
+  inline-size: 100%;
+  min-height: 43px;
+  font-size: 13.5px;
+}
+.gate-note {
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+/* ── Workspace head ───────────────────────────────────────────────────────────────────────────── */
+.licence-toolbar {
+  margin-block-end: 0;
+  gap: 14px;
+}
+.identity {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+.identity code {
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.identity small {
+  overflow-wrap: anywhere;
+}
+
+/* ── Summary row ──────────────────────────────────────────────────────────────────────────────── */
+.stats.licence-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  text-align: start;
+}
+.licence-stats > div {
+  display: grid;
+  gap: 2px;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.licence-stats dt {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.licence-stats dd {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.3px;
+  font-variant-numeric: tabular-nums;
+}
+.licence-stats > div.ok dd {
+  color: var(--accent);
+}
+.licence-stats > div.soon dd {
+  color: var(--gold);
+}
+.licence-stats > div.off dd {
+  color: var(--danger);
+}
+
+/* ── Two-column board ─────────────────────────────────────────────────────────────────────────── */
+.licence-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
+  gap: 15px;
+  align-items: start;
+}
+.licence-columns.tools-columns {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.licence-columns > .panel {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+}
+.licence-columns .section-head {
+  margin-block-end: 2px;
+}
+
+/* ── Search box ───────────────────────────────────────────────────────────────────────────────── */
+.search-field {
+  margin: 0;
+}
+.search-field input {
+  min-height: 42px;
+  padding-inline-start: 14px;
+  background: color-mix(in srgb, var(--canvas) 40%, var(--surface));
+  font-size: 13px;
+}
+.search-field input:focus {
+  background: var(--surface);
+}
+
+/* ── The list table ───────────────────────────────────────────────────────────────────────────── */
+.records .table-wrap {
+  margin-top: 2px;
+  max-block-size: 520px;
+}
+.records tbody tr {
+  transition: background 0.12s ease;
+}
+.records tbody tr.selected {
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.records td small,
+.records td code {
+  color: var(--muted);
+  font-size: 11px;
+}
+.records td code {
+  margin-block-start: 2px;
+  direction: ltr;
+  text-align: start;
+}
+/* The row's actions: a primary one («متن مجوز») and the rest quiet, wrapping on narrow rows. */
+.records .actions.slim {
+  gap: 4px;
+}
+.records .actions.slim button {
+  min-height: 30px;
+  padding-inline: 8px;
+  font-size: 11.5px;
+}
+.empty-note {
+  margin: 4px 2px 0;
+  text-align: center;
+  padding-block: 14px;
+}
+
+/* ── Editor ───────────────────────────────────────────────────────────────────────────────────── */
+.editor {
+  position: sticky;
+  inset-block-start: 14px;
+}
+.editor form {
+  margin-top: 0;
+  gap: 9px;
+}
+.editor .extend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-block-start: -2px;
+}
+.chip {
+  min-height: 30px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent-ink);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+.chip:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  color: var(--accent-ink);
+}
+.editor .inset {
+  margin-block: 2px 4px;
+}
+.editor label textarea {
+  min-height: 130px;
+}
+.editor #copy-warning {
+  margin: 0;
+}
+
+/* ── Key panels ───────────────────────────────────────────────────────────────────────────────── */
+.tools-columns .panel h2 {
+  margin-block-end: 2px;
+}
+.tools-columns .panel > p.muted {
+  line-height: 1.65;
+}
+.tools-columns .inset {
+  margin-block: 4px;
+}
+.tools-columns form {
+  margin-top: 4px;
+  gap: 9px;
+}
+.tools-columns #publisher-warning {
+  margin-block-start: 4px;
+}
+.tools-columns .actions button.primary {
+  min-height: 38px;
+}
+
+/* ── Empty / locked transitions ───────────────────────────────────────────────────────────────── */
+#unlock-panel,
+#workspace {
+  animation: licence-in 0.18s ease-out;
+}
+@keyframes licence-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ── Narrow windows ───────────────────────────────────────────────────────────────────────────── */
+@media (max-width: 1040px) {
+  .licence-columns,
+  .licence-columns.tools-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .editor {
+    position: static;
+    grid-row: 1;
+  }
+  .licence-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .intro.hero {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hero-steps {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .hero-steps li {
+    align-items: flex-start;
+    font-size: 11.5px;
+  }
+}
+@media (max-width: 640px) {
+  .hero-steps {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .records .actions.slim button {
+    flex: 1 1 auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #unlock-panel,
+  #workspace {
+    animation: none;
+  }
+  .records tbody tr {
+    transition: none;
+  }
+}

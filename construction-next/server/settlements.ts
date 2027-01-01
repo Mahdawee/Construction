@@ -11,7 +11,7 @@ import {
   writer,
   type Actor,
 } from './guard';
-import { post, projectAccountOf, repost, unpost } from './ledger';
+import { projectAccountOf, repost, unpost } from './ledger';
 import { type Calendar } from '../shared/months';
 import { inclusiveDays, parseFixed } from '../shared/values';
 import {
@@ -20,7 +20,7 @@ import {
   settlementUnit,
   type SettlementParty,
 } from '../shared/settlement';
-import { machineLabel, nextCounter } from './records';
+import { machineLabel, nextCounter, postMovements } from './records';
 
 /**
  * «تصفیه‌حساب» — the settlement sheet of one party.
@@ -154,6 +154,11 @@ export async function settlementReceived(
        LEFT JOIN receipts rc ON l.source='receipt' AND rc.id=l.source_id AND rc.project_id=l.project_id
       WHERE l.project_id=$1 AND l.account_id=$2
         AND l.debit>0 AND l.source<>'settlement'
+        -- The settlement sheet own receipt is the money this sheet is about to settle with: it is
+        -- not a payment the party took before the sheet, and counting it would make a re-saved
+        -- sheet pay itself twice. Its accrual side is the settlement row above; its receipt is
+        -- read off the sheet, not off «what the party already received».
+        AND (l.source<>'receipt' OR rc.settlement_id IS NULL)
         AND l.entry_date <= $3
       ORDER BY l.entry_date, l.id`,
     [pid, accountId, to],
@@ -308,6 +313,13 @@ export async function settlementPreview(sql: Sql, user: Actor, q: Row, calendar:
       ? party.currency
       : 'AFN';
   const received = await settlementReceived(sql, pid, party.account_id, String(end ?? ''), sheetCurrency);
+  // The project's own funder — the one its settlement pays from unless the office picks another.
+  const [house] = await sql.query<{ id: number; code: string | null; name: string }>(
+    `SELECT s.id, s.code, s.name FROM projects p
+       JOIN sarafi s ON s.id = COALESCE(p.sarafi_id, (SELECT id FROM sarafi WHERE project_id=p.id AND archived_at IS NULL ORDER BY id LIMIT 1))
+      WHERE p.id=$1 AND s.project_id=p.id AND s.archived_at IS NULL`,
+    [pid],
+  );
   const rows = readRows(q.rows);
   const computed = start && end ? settlementRowAmounts(partyType, rate, start, end, rows, calendar) : [];
   const totalDue = partyType === 'contract' ? rate : computed.reduce((sum, r) => sum + r.amount, 0n);
@@ -329,6 +341,14 @@ export async function settlementPreview(sql: Sql, user: Actor, q: Row, calendar:
     received_center: received.center.toString(),
     received_rows: received.rows,
     received_other: received.other,
+    funder: house
+      ? {
+          id: house.id,
+          code: house.code,
+          name: house.name,
+          label: house.code ? `${house.code} · ${house.name}` : house.name,
+        }
+      : null,
   };
 }
 
@@ -381,7 +401,201 @@ async function settlementAccount(
  * payroll and credit documents write, so the party's card and the project's balance both agree
  * with the sheet. A negative remainder is the mirror: the party owes the project (it drew ahead).
  */
+/**
+ * The description of a settlement's receipt and of its two sides. The sheet's own code, the party
+ * and the project are named on every row, so a reader of «رسیدات پول» or of the account statement
+ * can say what the money was — the sheet that settles the period, not a payment without a reason.
+ */
+function settlementWords(sheet: Row, projectName: string) {
+  const code = sheet.code ? `شمارهٔ ${sheet.code}` : `شناسهٔ ${sheet.id}`;
+  const party = String(sheet.party_name ?? '');
+  const period = `${sheet.start_date} تا ${sheet.end_date}`;
+  const project = projectName ? `پروژهٔ ${projectName}` : 'پروژه';
+  return { code, party, period, project };
+}
+
+/**
+ * The two effects of a saved settlement sheet, under the rule the office chose («صفر کامل»):
+ *
+ *   1. **The period's work accrues.** The party's account is credited for the whole `total_due`
+ *      and the project's own account is debited for the same — the pair `credits` writes. `credit`
+ *      is the office's «کارکرد طرفِ پروژه»: the project owes the party, so the party's balance goes
+ *      up. No funder is touched by this side.
+ *   2. **The payable amount is paid by a real receipt.** A `receipts` document is written for the
+ *      party's account with `amount = payable`, so the money leaves the chosen payment source
+ *      (credited) and arrives in the party's account (debited). The source is a funder's account by
+ *      default — the project's own named funder unless the sheet picked another — or the project's
+ *      own account `PR` when the sheet says `payment_source = 'project'`. This is the *same*
+ *      receipt the office reads in «رسیدات پول», with its own number from the project's `receipts`
+ *      series; `settlementReceived` skips it so re-saving never counts it as money received.
+ *
+ * After both, the party's balance is exactly zero — it was credited `total_due` and debited what was
+ * already paid plus the payable amount = `total_due − oil_remainder`. A machine keeps its oil
+ * remainder (`+oil_remainder` stays on the account: the office fed the machine's fuel, so it owes
+ * that much back).
+ *
+ * A non-positive `payable` writes **no receipt**: the party was paid ahead, and the account keeps
+ * the negative figure as money the party owes the project.
+ *
+ * Sheets saved before this rule (`posting_version = 1`) keep the original single pair until the
+ * office re-saves them — a ledger repair walks them through their own version, so the past is never
+ * rewritten behind the office's back.
+ */
 export async function postSettlement(sql: Sql, user: Actor, pid: number, sheet: Row): Promise<void> {
+  const legacy = Number(sheet.posting_version ?? 1) < 2;
+  if (legacy) {
+    await postSettlementLegacy(sql, user, pid, sheet);
+    return;
+  }
+  const sid = Number(sheet.id);
+  const partyAccount = Number(sheet.party_account);
+  const currency = String(sheet.currency ?? 'AFN');
+  const totalDue = BigInt(String(sheet.total_due ?? 0));
+  const payable = BigInt(String(sheet.payable ?? 0));
+  const projectAccount = await projectAccountOf(sql, user.id, pid);
+  const [company] = await sql.query<{ name: string }>('SELECT name FROM projects WHERE id=$1', [pid]);
+  const words = settlementWords(sheet, String(company?.name ?? ''));
+
+  // ── 1. The accrual pair: the party earned the period, the project owes it. ──
+  if (totalDue !== 0n) {
+    const due = totalDue > 0n ? totalDue : -totalDue;
+    const works = `کارکرد تصفیه‌حساب ${words.code} — ${words.party} (${words.period}) — ${words.project}`;
+    const owe = `بدهی پروژه از تصفیه‌حساب ${words.code} — ${words.party} (${words.period})`;
+    await repost(sql, pid, 'settlement', sid, [
+      {
+        project: pid,
+        account: partyAccount,
+        date: String(sheet.end_date),
+        source: 'settlement',
+        sourceId: sid,
+        description: works,
+        ...(totalDue > 0n ? { credit: due.toString() } : { debit: due.toString() }),
+        currency,
+        actor: user.id,
+      },
+      {
+        project: pid,
+        account: projectAccount,
+        date: String(sheet.end_date),
+        source: 'settlement',
+        sourceId: sid,
+        description: owe,
+        ...(totalDue > 0n ? { debit: due.toString() } : { credit: due.toString() }),
+        currency,
+        actor: user.id,
+      },
+    ]);
+  } else await unpost(sql, pid, 'settlement', sid);
+
+  // ── 2. The settlement receipt: the payable amount really paid to the party. ──
+  if (payable > 0n) {
+    // Which account pays: the project's own, or one of the project's funders. A funder the sheet
+    // names must be this project's — a funder of another site is never a payment source here.
+    let funderId: number | null = null;
+    if (String(sheet.payment_source ?? 'funder') === 'project') funderId = null;
+    else {
+      funderId = sheet.funder_id ? Number(sheet.funder_id) : null;
+      if (funderId === null) {
+        const [named] = await sql.query<{ id: number }>(
+          `SELECT COALESCE(p.sarafi_id, (SELECT id FROM sarafi WHERE project_id=p.id AND archived_at IS NULL ORDER BY id LIMIT 1)) AS id
+             FROM projects p WHERE p.id=$1`,
+          [pid],
+        );
+        funderId = named?.id ?? null;
+      } else {
+        const [owned] = await sql.query<{ id: number }>(
+          'SELECT id FROM sarafi WHERE id=$1 AND project_id=$2 AND archived_at IS NULL',
+          [funderId, pid],
+        );
+        if (!owned) fail(400, 'حساب تمویل‌کننده معتبر نیست.');
+      }
+    }
+    const description =
+      `تصفیه‌حساب ${words.code} — ${words.party} (${words.period}) — ` +
+      `تسویهٔ برگهٔ ${words.code} از ${funderId ? 'حساب تمویل‌کننده' : 'حساب پروژه'} — ${words.project}`;
+    const receiptData: Row = {
+      project_id: pid,
+      entry_date: String(sheet.end_date),
+      sender: funderId ? await funderName(sql, funderId, pid) : words.project,
+      receiver: words.party,
+      account_id: partyAccount,
+      sarafi_id: funderId,
+      amount: payable.toString(),
+      currency,
+      description,
+      notes: description,
+      source_kind: 'funder',
+      revenue_kind: null,
+      invoice_no: null,
+      side: 'site',
+      settlement_id: sid,
+      created_by: user.id,
+    };
+    // One receipt per sheet: a re-save rewrites the same document (its number stays, its amount and
+    // account follow the sheet), so the office never finds two receipts for one settlement.
+    const existingReceipt = sheet.payment_receipt ? Number(sheet.payment_receipt) : null;
+    let receipt: Row;
+    if (existingReceipt) {
+      const keys = Object.keys(receiptData).filter((k) => k !== 'project_id' && k !== 'created_by');
+      const params: unknown[] = [];
+      for (const k of keys) params.push(receiptData[k]);
+      params.push(existingReceipt, pid);
+      [receipt] = await sql.query<Row>(
+        `UPDATE receipts SET ${keys.map((k, i) => `${k}=$${i + 1}`).join(',')},
+           version=version+1, updated_at=now(), archived_at=NULL
+         WHERE id=$${keys.length + 1} AND project_id=$${keys.length + 2} RETURNING *`,
+        params,
+      );
+      if (!receipt) fail(409, 'رسید تصفیه‌حساب دیگر در دسترس نیست؛ برگه را دوباره ثبت کنید.');
+    } else {
+      receiptData.doc_no = await nextCounter(sql, pid, 'receipts');
+      const keys = Object.keys(receiptData);
+      const params = keys.map((k) => receiptData[k]);
+      [receipt] = await sql.query<Row>(
+        `INSERT INTO receipts (${keys.join(',')}) VALUES (${keys.map((_, i) => `$${i + 1}`).join(',')}) RETURNING *`,
+        params,
+      );
+      await sql.query('UPDATE settlement_sheets SET payment_receipt=$1 WHERE id=$2 AND project_id=$3', [
+        receipt.id,
+        sid,
+        pid,
+      ]);
+    }
+    // The ledger rows are the receipt's own — written by the same routine every receipt is, so the
+    // funder's (or the project's) account is credited and the party's debited exactly once.
+    await postMovements(sql, user, 'receipts', receipt, pid);
+    await audit(
+      sql,
+      user.id,
+      existingReceipt ? 'update' : 'create',
+      'receipts',
+      Number(receipt.id),
+      pid,
+      null,
+      receipt,
+    );
+  } else {
+    // Nothing payable: no receipt is written. A receipt this sheet had made earlier (from an older
+    // save with a positive payable) is archived with the sheet, and its money drops out of the book.
+    const prior = await sql.query<Row>(
+      'SELECT id, version FROM receipts WHERE settlement_id=$1 AND project_id=$2 AND archived_at IS NULL',
+      [sid, pid],
+    );
+    for (const r of prior) await archiveSettlementReceipt(sql, user, pid, Number(r.id));
+    if (sheet.payment_receipt)
+      await sql.query('UPDATE settlement_sheets SET payment_receipt=NULL WHERE id=$1 AND project_id=$2', [
+        sid,
+        pid,
+      ]);
+  }
+}
+
+/**
+ * A sheet saved before this rule: its payable remainder was one pair — the party debited and the
+ * project credited. A repair walks it through here so the past keeps the figures it was written
+ * with; re-saving the sheet brings it to the new rule.
+ */
+async function postSettlementLegacy(sql: Sql, user: Actor, pid: number, sheet: Row): Promise<void> {
   const payable = BigInt(String(sheet.payable ?? 0));
   if (payable === 0n) {
     await unpost(sql, pid, 'settlement', Number(sheet.id));
@@ -415,7 +629,38 @@ export async function postSettlement(sql: Sql, user: Actor, pid: number, sheet: 
       actor: user.id,
     },
   ]);
-  void post;
+}
+
+/** The funder's name for a receipt's «فرستنده». */
+async function funderName(sql: Sql, funderId: number, pid: number): Promise<string> {
+  const [row] = await sql.query<{ name: string }>('SELECT name FROM sarafi WHERE id=$1 AND project_id=$2', [
+    funderId,
+    pid,
+  ]);
+  return String(row?.name ?? '');
+}
+
+/**
+ * Archive a settlement's own receipt: the document leaves «رسیدات پول» and its ledger rows come
+ * out with it. Archives rather than deletes, so the number stays used and an undo can bring it back.
+ */
+async function archiveSettlementReceipt(
+  sql: Sql,
+  user: Actor,
+  pid: number,
+  receiptId: number,
+): Promise<void> {
+  const [receipt] = await sql.query<Row>(
+    'SELECT * FROM receipts WHERE id=$1 AND project_id=$2 FOR UPDATE',
+    [receiptId, pid],
+  );
+  if (!receipt) return;
+  await sql.query(
+    'UPDATE receipts SET archived_at=now(), version=version+1, updated_at=now() WHERE id=$1 AND project_id=$2',
+    [receiptId, pid],
+  );
+  await unpost(sql, pid, 'receipt', receiptId);
+  await audit(sql, user.id, 'archive', 'receipts', receiptId, pid, receipt, null);
 }
 
 /** The saved sheet as the detail card, its printed document and its edit form read it. */
@@ -611,6 +856,32 @@ export async function saveSettlement(
     const payable = totalDue - received.field - received.center - oil;
     const totalDays = inclusiveDays(start, endDate);
 
+    // ── Where the payable amount is paid from (the sheet's choice) ──
+    // A funder's account by default; the project's own account `PR` on request. A funder named by
+    // the sheet has to be this project's own, and a sheet that names none takes the project's own
+    // funder (`projects.sarafi_id`, the one every project opens with).
+    const paymentSource = String(input.payment_source ?? '').trim() === 'project' ? 'project' : 'funder';
+    let funderId: number | null = null;
+    if (paymentSource === 'funder') {
+      const namedRaw = String(input.funder_id ?? '').trim();
+      if (namedRaw) {
+        if (!/^\d+$/.test(namedRaw)) fail(400, 'حساب تمویل‌کننده معتبر نیست.');
+        funderId = Number(namedRaw);
+        const [owned] = await sql.query<{ id: number }>(
+          'SELECT id FROM sarafi WHERE id=$1 AND project_id=$2 AND archived_at IS NULL',
+          [funderId, pid],
+        );
+        if (!owned) fail(400, 'حساب تمویل‌کننده معتبر نیست.');
+      } else {
+        const [named] = await sql.query<{ id: number }>(
+          `SELECT COALESCE(p.sarafi_id, (SELECT id FROM sarafi WHERE project_id=p.id AND archived_at IS NULL ORDER BY id LIMIT 1)) AS id
+             FROM projects p WHERE p.id=$1`,
+          [pid],
+        );
+        funderId = named?.id ?? null;
+      }
+    }
+
     const existing = input.id ? Number(input.id) : null;
     const data: Row = {
       project_id: pid,
@@ -628,6 +899,11 @@ export async function saveSettlement(
       received_center: received.center.toString(),
       oil_remainder: oil.toString(),
       payable: payable.toString(),
+      payment_source: paymentSource,
+      funder_id: funderId,
+      // The posting rule this save writes: the accrual pair (`total_due`) plus the settlement
+      // receipt (`payable`). A sheet saved before it keeps `1` until it is saved again.
+      posting_version: 2,
       notes: text(input.notes, 4000) ?? null,
     };
     let sheet: Row;
@@ -665,6 +941,13 @@ export async function saveSettlement(
     }
     await saveSettlementRows(sql, user, pid, Number(sheet.id), computed);
     await postSettlement(sql, user, pid, sheet);
+    // The posting may have written (or archived) the sheet's receipt and linked it on the row: the
+    // reply the form reads carries the link, so it does not need a second read to find it.
+    const [posted] = await sql.query<Row>(
+      'SELECT payment_receipt FROM settlement_sheets WHERE id=$1 AND project_id=$2',
+      [Number(sheet.id), pid],
+    );
+    sheet.payment_receipt = posted?.payment_receipt ?? null;
     await audit(
       sql,
       user.id,
@@ -695,6 +978,13 @@ export async function archiveSettlement(db: Database, user: Actor, q: Row, sid: 
       [sid, pid],
     );
     await unpost(sql, pid, 'settlement', sid);
+    // The sheet's own receipt leaves the book with it: an archived settlement is not part of the
+    // office's money any more, and a receipt standing alone would be a payment for no sheet.
+    const receipts = await sql.query<{ id: number }>(
+      'SELECT id FROM receipts WHERE settlement_id=$1 AND project_id=$2 AND archived_at IS NULL',
+      [sid, pid],
+    );
+    for (const r of receipts) await archiveSettlementReceipt(sql, user, pid, Number(r.id));
     await audit(sql, user.id, 'archive', 'settlement_sheets', sid, pid, row, null);
     return { ok: true };
   });
