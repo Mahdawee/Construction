@@ -205,7 +205,6 @@ export type Movement = {
   debit?: string | bigint | number;
   credit?: string | bigint | number;
   currency: string;
-  approval?: string;
   actor: number;
 };
 
@@ -218,11 +217,11 @@ export async function post(sql: Sql, m: Movement, position = 0) {
   const credit = String(m.credit ?? 0);
   if (BigInt(debit) === 0n && BigInt(credit) === 0n) return;
   await sql.query(
-    `INSERT INTO ledger(project_id,account_id,entry_date,source,source_id,doc_no,description,debit,credit,currency,approval_status,direction,position,created_by)
-     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+    `INSERT INTO ledger(project_id,account_id,entry_date,source,source_id,doc_no,description,debit,credit,currency,direction,position,created_by)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
      ON CONFLICT (project_id,source,source_id,position) WHERE source_id IS NOT NULL
      DO UPDATE SET entry_date=excluded.entry_date,doc_no=excluded.doc_no,description=excluded.description,
-       debit=excluded.debit,credit=excluded.credit,currency=excluded.currency,approval_status=excluded.approval_status`,
+       debit=excluded.debit,credit=excluded.credit,currency=excluded.currency`,
     [
       m.project,
       m.account,
@@ -234,7 +233,6 @@ export async function post(sql: Sql, m: Movement, position = 0) {
       debit,
       credit,
       m.currency,
-      m.approval ?? 'approved',
       BigInt(debit) > 0n ? 'in' : 'out',
       position,
       m.actor,

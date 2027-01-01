@@ -53,25 +53,25 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
       WHERE r.project_id=ANY($1::integer[]) AND r.archived_at IS NULL${range('r.entry_date')}
         AND NOT EXISTS (SELECT 1 FROM kahta k WHERE k.project_id=r.project_id AND k.id=r.account_id
           AND (k.owner_type='project' OR (k.kind='P' AND k.owner_type IS NULL)))
-    UNION ALL SELECT project_id,'expense',currency,amount FROM expenses WHERE approval_status='approved' AND ${cond}
+    UNION ALL SELECT project_id,'expense',currency,amount FROM expenses WHERE ${cond}
     UNION ALL SELECT project_id,'revenue',currency,amount FROM revenue WHERE ${cond}
     UNION ALL SELECT project_id,'advance_'||source,currency,amount FROM advances WHERE ${cond}
     UNION ALL SELECT project_id,'equivalent',equivalent_currency,equivalent_amount FROM receipts WHERE equivalent_amount IS NOT NULL AND ${cond}
     UNION ALL SELECT project_id,'credit',currency,amount FROM credits WHERE kind='credit' AND ${cond}
     UNION ALL SELECT l.project_id,'opening',l.currency,l.credit-l.debit
       FROM ledger l
-      WHERE l.project_id=ANY($1::integer[]) AND l.source='opening' AND l.approval_status='approved'
+      WHERE l.project_id=ANY($1::integer[]) AND l.source='opening'
         AND l.account_id=l.source_id${upto}
     UNION ALL SELECT l.project_id,'sarafi_balance',l.currency,l.credit-l.debit
       FROM ledger l JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id AND k.owner_type='sarafi'
-      WHERE l.project_id=ANY($1::integer[]) AND l.approval_status='approved'${upto}`;
+      WHERE l.project_id=ANY($1::integer[])${upto}`;
   const currency = q.currency === 'USD' ? 'USD' : 'AFN';
   const chartParams = [...params];
   const curToken = bind(chartParams, currency);
   // One round trip per group of statements: PGlite runs a multi-statement query in a single
   // message, so the dashboard no longer waits for four sequential trips (and still gets exactly
   // the same rows in the same order).
-  const [totals, chart, categories, pending, byAccountType] = await Promise.all([
+  const [totals, chart, categories, byAccountType] = await Promise.all([
     sql.query<FlowTotal>(
       `SELECT project_id,kind,currency,SUM(amount) AS total FROM (${union}) flows GROUP BY project_id,kind,currency`,
       params,
@@ -82,28 +82,18 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
       COALESCE(SUM(amount) FILTER (WHERE kind='receipt'),0) AS receipt,
       COALESCE(SUM(amount) FILTER (WHERE kind='expense'),0) AS expense
       FROM (SELECT entry_date,'receipt' AS kind,amount FROM receipts WHERE ${cond} AND currency=${curToken}
-        UNION ALL SELECT entry_date,'expense',amount FROM expenses WHERE ${cond} AND currency=${curToken} AND approval_status='approved') flows
+        UNION ALL SELECT entry_date,'expense',amount FROM expenses WHERE ${cond} AND currency=${curToken}) flows
       GROUP BY bucket ORDER BY bucket DESC LIMIT ${daily ? 62 : 12}`,
           chartParams,
         )
       : Promise.resolve([]),
     sql.query(
       `SELECT COALESCE(c.name,'بدون کتگوری') AS name,e.currency,SUM(e.amount) AS total
-    FROM (SELECT project_id,category_id,currency,amount FROM expenses WHERE ${cond} AND approval_status='approved'${dashboard ? ` AND currency=${curToken}` : ''}) e
+    FROM (SELECT project_id,category_id,currency,amount FROM expenses WHERE ${cond}${dashboard ? ` AND currency=${curToken}` : ''}) e
     LEFT JOIN categories c ON c.id=e.category_id AND c.project_id=e.project_id
     GROUP BY COALESCE(c.name,'بدون کتگوری'),e.currency ORDER BY SUM(e.amount) DESC,name,e.currency`,
       dashboard ? chartParams : params,
     ),
-    dashboard
-      ? sql.query<{ count: number }>(
-          // The tile is a work queue, not a figure of the chosen period: a bill waiting for review
-          // still waits next month, and the list the tile opens is every pending bill of the scope.
-          // Counted inside the date range it said «۲» while that list showed five, and it went to
-          // zero the moment the reader looked at an old month — the very bills nobody had reviewed.
-          `SELECT COUNT(*)::integer AS count FROM expenses WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL AND approval_status='pending'`,
-          [pids],
-        )
-      : Promise.resolve([{ count: 0 }]),
     dashboard
       ? Promise.resolve([])
       : sql.query(
@@ -124,7 +114,7 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
      JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id AND k.owner_type='sarafi'
      JOIN sarafi s ON s.id=k.owner_id AND s.project_id=k.project_id
      JOIN projects p ON p.id=s.project_id
-     WHERE l.project_id=ANY($1::integer[]) AND l.approval_status='approved'
+     WHERE l.project_id=ANY($1::integer[])
        AND l.entry_date <= COALESCE($2::date,'2199-12-31')
      GROUP BY s.id,s.project_id,p.name,s.name,l.currency ORDER BY p.name,s.name,l.currency`,
     [pids, to],
@@ -135,7 +125,6 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
     chart: chart.reverse(),
     categories,
     currency,
-    pending: pending[0]?.count ?? 0,
     byAccountType,
     sarafi,
     from,
@@ -156,14 +145,14 @@ export async function accountSummary(sql: Sql, user: Actor, project: unknown, ac
   const [sums, history] = await Promise.all([
     sql.query(
       `SELECT currency,'advance' AS kind,COALESCE(SUM(debit),0) AS total FROM ledger
-        WHERE project_id=$1 AND account_id=$2 AND approval_status='approved' GROUP BY currency
+        WHERE project_id=$1 AND account_id=$2 GROUP BY currency
       UNION ALL SELECT currency,'expense',COALESCE(SUM(credit),0) FROM ledger
-        WHERE project_id=$1 AND account_id=$2 AND approval_status='approved' GROUP BY currency`,
+        WHERE project_id=$1 AND account_id=$2 GROUP BY currency`,
       [p, a],
     ),
     sql.query(
       `SELECT id,entry_date,source AS kind,debit,credit,currency,
-        COALESCE(description, doc_no) AS description,approval_status AS status
+        COALESCE(description, doc_no) AS description
       FROM ledger WHERE project_id=$1 AND account_id=$2
       ORDER BY entry_date DESC,id DESC LIMIT 500`,
       [p, a],
@@ -351,28 +340,6 @@ export async function fuelReport(
     end,
   };
 }
-/**
- * How many bills are waiting for a review in the header's scope.
- *
- * The bell in the header used to carry a dot that was drawn whether or not anything waited, so every
- * reader was told there was work and found none. It asks this instead — one count over the same set
- * the link opens (`/m/expenses?status=pending`), so a dot that is lit means a bill is really there.
- * Reading the whole dashboard to learn one number was the alternative, and it counts currencies,
- * categories and a twelve-week chart to answer a question with one digit in it.
- */
-export async function pendingReviews(sql: Sql, user: Actor, q: Row = {}) {
-  const projects = await visibleProjects(sql, user);
-  const pids =
-    q.project && q.project !== 'all'
-      ? [await projectAccess(sql, user, q.project)]
-      : projects.map((p) => p.id);
-  const [row] = await sql.query<{ count: number }>(
-    `SELECT COUNT(*)::integer AS count FROM expenses
-     WHERE project_id=ANY($1::integer[]) AND archived_at IS NULL AND approval_status='pending'`,
-    [pids],
-  );
-  return { pending: row?.count ?? 0 };
-}
 
 /**
  * The account's own page: every movement of one account in date order with a running balance, the
@@ -447,7 +414,7 @@ export async function accountLedger(
   const size = limit(q.limit, 50, cap);
   // An export asks for the whole statement, not a page of it: the caller names the cap (the export
   // route caps at the same 50,000 rows the other sheets do).
-  const where = ['l.project_id=$1', 'l.account_id=$2', "l.approval_status='approved'"];
+  const where = ['l.project_id=$1', 'l.account_id=$2'];
   const args: unknown[] = [p, account];
   // What a statement is read through: a currency, a kind of document, a search, and a date window.
   // They are filters of the *rows*, so the totals above them keep describing the whole account — the
@@ -512,13 +479,13 @@ export async function accountLedger(
   // window therefore walks the account's own book (one project, one account, approved rows) and the
   // page simply picks the rows it asked for from it.
   const rows = await sql.query(
-    `SELECT l.id,l.entry_date,l.source,l.source_id,l.doc_no,l.description,l.debit,l.credit,l.currency,l.approval_status,
+    `SELECT l.id,l.entry_date,l.source,l.source_id,l.doc_no,l.description,l.debit,l.credit,l.currency,
        b.running
      FROM ledger l
      JOIN (
        SELECT w.id,
          SUM(w.credit-w.debit) OVER (PARTITION BY w.currency ORDER BY w.entry_date,w.id) AS running
-       FROM ledger w WHERE w.project_id=$1 AND w.account_id=$2 AND w.approval_status='approved'
+       FROM ledger w WHERE w.project_id=$1 AND w.account_id=$2
      ) b ON b.id=l.id
      WHERE ${where.join(' AND ')}
      ORDER BY ${order} LIMIT ${pageSize}`,
@@ -527,7 +494,7 @@ export async function accountLedger(
   const [totals] = await Promise.all([
     sql.query(
       `SELECT currency,SUM(debit) AS debit,SUM(credit) AS credit,SUM(credit-debit) AS balance
-     FROM ledger WHERE project_id=$1 AND account_id=$2 AND approval_status='approved' GROUP BY currency ORDER BY currency`,
+     FROM ledger WHERE project_id=$1 AND account_id=$2 GROUP BY currency ORDER BY currency`,
       [p, account],
     ),
   ]);
@@ -587,7 +554,7 @@ export async function cashBook(sql: Sql, user: Actor, q: Row, max = 5000): Promi
   // The period is asked as `$3`/`$4` and the account as `$5`, so both statements below can share the
   // same argument list — binding a value twice wrote a statement whose parameter count and count of
   // `$n` did not match, and the page answered with a 500 for every period.
-  const base = ['l.project_id=$1', 'l.currency=$2', "l.approval_status='approved'"];
+  const base = ['l.project_id=$1', 'l.currency=$2'];
   // Each statement carries exactly the arguments it references: a prepared statement refuses a list
   // with a parameter it never uses, which is what made every request a 500.
   // The window is closed at both ends: the opening figure is everything before `start`, and the lines

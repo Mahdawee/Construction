@@ -3,7 +3,6 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 import {
   Archive,
   Check,
-  ClipboardCheck,
   Copy,
   Download,
   Eye,
@@ -779,16 +778,6 @@ function RecordView({
                 </div>
               ))}
           </dl>
-          {kind === 'expenses' && row.reviewed_at && (
-            <p className="help">
-              {t('records.reviewer')}: {row.reviewer_label ?? '—'} · <DateNode date={row.reviewed_at} />
-            </p>
-          )}
-          {row.approval_note && (
-            <p className="help">
-              {t('records.reviewNote')}: {row.approval_note}
-            </p>
-          )}
           {row.machines?.length > 0 && (
             <div className="table-scroll">
               <table>
@@ -885,83 +874,6 @@ function RecordView({
           <Printer size={17} /> {t('records.printPdf')}
         </button>
       </div>
-    </Dialog>
-  );
-}
-function ReviewDialog({
-  row,
-  project,
-  onClose,
-  onSaved,
-}: {
-  row: Row;
-  project: number | null;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const { t } = useI18n();
-  // The dialog opens on the state the bill is actually in. It started on «تأیید» for every bill, so a
-  // reviewer opening a bill that was already approved had only to press the confirm button to move
-  // it — and a bill they had rejected could be approved by a second press of the same button without
-  // ever choosing to. A bill waiting for review has no state yet, and then approval is the answer.
-  const [state, set] = useState(
-      ['approved', 'rejected', 'recheck'].includes(String(row.approval_status))
-        ? String(row.approval_status)
-        : 'approved',
-    ),
-    [note, setNote] = useState(row.approval_note ?? ''),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState('');
-  return (
-    <Dialog
-      title={t('records.review')}
-      hint={row.doc_no ? `${t('records.bill')} ${row.doc_no}` : undefined}
-      onClose={onClose}
-    >
-      <form
-        onSubmit={async (e) => {
-          e.preventDefault();
-          setBusy(true);
-          setError('');
-          try {
-            await api(`/api/expenses/${row.id}/review` + query({ project }), 'POST', {
-              status: state,
-              note,
-              version: row.version,
-            });
-            onSaved();
-          } catch (e) {
-            setError(message(e));
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        <div className="dialog-body stack">
-          {error && <ErrorBox text={error} />}
-          <Money value={row.amount} currency={row.currency} />
-          <FormField label={t('records.reviewResult')} required>
-            <Select
-              label={t('records.reviewResult')}
-              value={state}
-              onChange={set}
-              options={[
-                ['approved', t('records.approve')],
-                ['rejected', t('records.reject')],
-                ['recheck', t('records.recheck')],
-              ]}
-            />
-          </FormField>
-          <FormField label={t('records.note')}>
-            <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={3} />
-          </FormField>
-        </div>
-        <div className="dialog-foot">
-          <button className="btn primary" disabled={busy}>
-            <Check size={16} /> {t('records.submitResult')}
-          </button>
-        </div>
-      </form>
     </Dialog>
   );
 }
@@ -1546,7 +1458,7 @@ export function Records({
     // screen, and if a bookmarked `/m/kahta` does, `m` is undefined and the reader gets the
     // «چنین صفحه‌ای نیست» answer below instead of a list built from a section that no longer exists.
     allowed = m && (m.scope ? role === 'super_admin' : project !== null),
-    // A document belongs to one project. Every form here — a new record, a review, an archive, an
+    // A document belongs to one project. Every form here — a new record, an archive, an
     // account card, an import — acts inside one project, and while the reader is in the merged view
     // there is no honest answer to «which one». Rather than quietly filing it under whichever
     // project the header showed last, the page asks for a project first.
@@ -1702,7 +1614,7 @@ export function Records({
       : null,
     rev,
   );
-  // The page just read can lose its last row to an archive, a review or a delete. The listing then
+  // The page just read can lose its last row to an archive or a delete. The listing then
   // reloads an empty page whose cursor points at a row that no longer exists, and «قبلی» is the only
   // way out — which looks like the list itself lost its rows. When a page comes back empty and it is
   // not the first page, the list steps back one page.
@@ -1779,14 +1691,14 @@ export function Records({
   };
 
   // Which project a dialog is about. A row read from the merged list belongs to its own project, so
-  // every action on it — review, archive, the account card — asks the server about that project and
+  // every action on it — archive, the account card — asks the server about that project and
   // not about whichever one the header happens to show. Acting in the wrong project used to answer
   // «رکورد یافت نشد» and look like a missing document.
   const ownsRow = (row: Row): number | null => rowProject(row);
   const rowAction = async (action: string, row: Row) => {
     setError('');
     const owner = ownsRow(row);
-    if (['archive', 'review', 'account', 'sarafi'].includes(action)) {
+    if (['archive', 'account', 'sarafi'].includes(action)) {
       setModal({ action, row, project: owner ?? picked });
       return;
     }
@@ -2229,16 +2141,6 @@ export function Records({
                               <Pencil size={16} />
                             </button>
                           )}
-                          {kind === 'expenses' && role === 'super_admin' && (
-                            <button
-                              className="icon-btn"
-                              aria-label={t('records.review')}
-                              title={t('records.review')}
-                              onClick={() => void rowAction('review', row)}
-                            >
-                              <ClipboardCheck size={16} />
-                            </button>
-                          )}
                           {canArchive(role) && !m.readOnly && kind !== 'company' && (
                             <button
                               className="icon-btn"
@@ -2309,9 +2211,6 @@ export function Records({
           project={m.scope ? null : (modal.project ?? picked)}
           session={session}
         />
-      )}
-      {modal?.action === 'review' && modal.row && (
-        <ReviewDialog project={modal.project ?? picked} row={modal.row} onClose={close} onSaved={saved} />
       )}
       {modal?.action === 'archive' && modal.row && (
         <ArchiveDialog

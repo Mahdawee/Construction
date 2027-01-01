@@ -350,7 +350,6 @@ const tones: Record<string, string> = {
   false: 'gray',
   inactive: 'gray',
   pending: 'amber',
-  recheck: 'amber',
   maintenance: 'amber',
   holiday: 'blue',
   payment: 'blue',
@@ -373,9 +372,7 @@ export function Cell({ module: m, name, row }: { module: Module; name: string; r
   if (v == null || v === '') return <>—</>;
   if (f.type === 'option') {
     const label = tt(f.options?.find(([value]) => value === v)?.[1] ?? String(v));
-    return name === 'status' ||
-      name === 'approval_status' ||
-      (name === 'kind' && m.table === 'settlements') ? (
+    return name === 'status' || (name === 'kind' && m.table === 'settlements') ? (
       <Badge value={v} label={label} />
     ) : (
       <>{label}</>

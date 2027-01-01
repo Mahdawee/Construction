@@ -17,7 +17,7 @@ export const financeLines = [
   // its desks) is money that never entered the project's book: it sits in that other account and is
   // spent from there, so it counts with the expenses and not with the project's own money.
   ['receipt_other', 'رسیدات به حساب‌های دیگر (در مصارف)'],
-  ['expense', 'مصارف تأییدشده'],
+  ['expense', 'مصارف'],
   ['balance', 'پول باقیماندهٔ پروژه'],
   ['advance_center', 'پرداخت به کهاته از مرکز'],
   ['advance_site', 'پرداخت به کهاته از ساحه'],

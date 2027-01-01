@@ -84,7 +84,7 @@ export async function seedDemo(sql: Sql, samples: boolean) {
 }
 /**
  * The sample ledger every section of the app can be tried against: two active projects with
- * receipts, expenses in both approval states, an exchange-rate receipt, accounts of every kind,
+ * receipts, expenses, an exchange-rate receipt, accounts of every kind,
  * machines and logbook rows, contracts with rental lines, settlements, revenue and advances. Shared by the demo launcher, the maintenance tool and the temporary data screen in
  * Settings, so "fill with samples" and "start the demo" produce the same office.
  */
@@ -184,8 +184,8 @@ export async function fillSamples(sql: Sql, actor: number) {
       await postMovements(sql, user, 'receipts', posted, project.id);
       const expense = String(Math.round(Number(value) * [0.64, 0.51, 0.72, 0.65, 0.58, 0.59][j]));
       const [postedExpense] = await sql.query(
-        `INSERT INTO expenses(project_id,doc_no,entry_date,payer,description,account_id,category_id,amount,currency,approval_status,reviewed_by,reviewed_at,created_by,pay_side)
-          VALUES($1,$2,$3,'دفتر ساحه',$4,$5,$6,$7,'AFN','approved',$8,now(),$8,'site') RETURNING *`,
+        `INSERT INTO expenses(project_id,doc_no,entry_date,payer,description,account_id,category_id,amount,currency,created_by,pay_side)
+          VALUES($1,$2,$3,'دفتر ساحه',$4,$5,$6,$7,'AFN',$8,'site') RETURNING *`,
         [
           project.id,
           String(220 - j),
@@ -245,8 +245,8 @@ export async function fillSamples(sql: Sql, actor: number) {
   // The machine's own account is paid for its work: six rented days of the contract above, so the
   // machine account shows what it earned instead of standing empty.
   const [rent] = await sql.query(
-    `INSERT INTO expenses(project_id,doc_no,entry_date,payer,description,account_id,category_id,amount,currency,approval_status,reviewed_by,reviewed_at,created_by,pay_side)
-      VALUES($1,'223',$2,'دفتر ساحه','کرایهٔ بیل مکانیکی — ۶ روز',$3,$5,9900000,'AFN','approved',$4,now(),$4,'site') RETURNING *`,
+    `INSERT INTO expenses(project_id,doc_no,entry_date,payer,description,account_id,category_id,amount,currency,created_by,pay_side)
+      VALUES($1,'223',$2,'دفتر ساحه','کرایهٔ بیل مکانیکی — ۶ روز',$3,$5,9900000,'AFN',$4,'site') RETURNING *`,
     [pid, offset(-1), machAcc.id, user.id, cats[pid]![2]],
   );
   await postMovements(sql, user, 'expenses', rent, pid);
@@ -758,18 +758,16 @@ async function fillMoreSamples(
     );
     await postMovements(sql, user, 'receipts', receipt, ctx.pid);
     const [expense] = await sql.query(
-      `INSERT INTO expenses(project_id,doc_no,entry_date,payer,description,account_id,category_id,amount,currency,approval_status,reviewed_by,reviewed_at,created_by,pay_side)
-       VALUES($1,$2,$3,'دفتر ساحه',$4,$5,$6,$7,'AFN',$8,$9,now(),$9,'site') RETURNING *`,
+      `INSERT INTO expenses(project_id,doc_no,entry_date,payer,description,account_id,category_id,amount,currency,created_by,pay_side)
+       VALUES($1,$2,$3,'دفتر ساحه',$4,$5,$6,$7,'AFN',$8,'site') RETURNING *`,
       [
         ctx.pid,
         String(500 + i),
         date,
-        ['خرید مواد', 'کرایهٔ وسایل', 'تیل ماشینآلات', 'اجرت کارگران روزمزد', 'مصارف دفتری'][i % 5],
+        ['خرید مواد', 'کرایهٔ وسایل', 'تیل ماشین‌آلات', 'اجرت کارگران روزمزد', 'مصارف دفتری'][i % 5],
         ctx.k2,
         ctx.cats![([1, 2, 4, 3, 5][i % 5] ?? 1) - 1],
         String(Math.round(amount * 0.62)),
-        // Two rows are left waiting for review on purpose: the approval screen needs something to act on.
-        i % 9 === 0 ? 'pending' : 'approved',
         user.id,
       ],
     );

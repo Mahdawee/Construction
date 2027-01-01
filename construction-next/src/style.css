@@ -1082,19 +1082,6 @@ html[data-width~='min1180'] .project-picker {
   white-space: nowrap;
   border: 0;
 }
-.bell {
-  position: relative;
-}
-.bell i {
-  position: absolute;
-  top: 7px;
-  right: 9px;
-  inline-size: 6px;
-  block-size: 6px;
-  border-radius: 50%;
-  background: #d99846;
-  outline: 2px solid white;
-}
 .user-button {
   display: flex;
   gap: 8px;
@@ -1588,22 +1575,6 @@ html[data-width~='max1150'] .dash-body {
 .deck-note strong {
   color: var(--ink);
 }
-.deck-pending {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  padding: 10px 13px;
-  border-radius: 12px;
-  border: 1px solid color-mix(in srgb, var(--warn) 26%, var(--line));
-  background: var(--warn-soft);
-  color: var(--warn-ink);
-  font-size: 12.5px;
-  font-weight: 650;
-}
-.deck-pending a {
-  color: inherit;
-}
 /* The dashboard's own header.
    A wide photograph the office uploaded, the company's name written over it in large type, and the
    date and project scope on the same strip. It is the first thing the office sees when it opens the
@@ -1775,7 +1746,6 @@ html[data-width~='max620'] .deck {
 @media print {
   .deck,
   .deck-note,
-  .deck-pending,
   .dash-banner,
   .dash-banner-note {
     display: none;
@@ -3710,9 +3680,6 @@ html[data-width~='max660'] .user-button .avatar {
   inline-size: 33px;
   block-size: 33px;
 }
-html[data-width~='max660'] .bell {
-  inline-size: 32px;
-}
 html[data-width~='max660'] .metrics {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
@@ -3807,8 +3774,7 @@ html[data-width~='max660'] .login-mobile-brand {
 html[data-width~='max660'] .login-icon {
   display: none;
 }
-html[data-width~='max365'] .breadcrumb strong,
-html[data-width~='max365'] .bell {
+html[data-width~='max365'] .breadcrumb strong {
   display: none;
 }
 html[data-width~='max365'] .project-picker {

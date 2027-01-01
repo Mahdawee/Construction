@@ -173,8 +173,7 @@ export async function fillSmokeOffice(
   // leave them: a form's «next number» must never be one the scenario already used.
   const series: Record<string, number> = {};
   const nextOf = (key: string) => String((series[key] = (series[key] ?? 0) + 1));
-  let pending = 0,
-    people = 0,
+  let people = 0,
     documents = 0;
 
   for (const [pi, pid] of projectIds.entries()) {
@@ -272,7 +271,7 @@ export async function fillSmokeOffice(
         documents += 1;
       }
 
-      // Expenses against the parties, most approved, some waiting for the reviewer.
+      // Expenses against the parties.
       for (let k = 0; k < rnd.int(8, 14); k++) {
         const amount = String(rnd.int(2, 90) * 10_000);
         const date = dayIn(rnd.int(1, length));
@@ -281,10 +280,9 @@ export async function fillSmokeOffice(
         // account is never credited with a bill. `pay_side` and `income_side` are written here exactly
         // as a save writes them, so the scenario reads like a year of real bills.
         const account = rnd.next() < 0.75 ? site : office;
-        const waiting = rnd.next() < 0.18;
         const [row] = await sql.query<Row>(
-          `INSERT INTO expenses(project_id,doc_no,entry_date,payer,description,account_id,category_id,amount,currency,approval_status,reviewed_by,reviewed_at,created_by,pay_side,income_side)
-           VALUES($1,$2,$3,'دفتر ساحه',$4,$5,$6,$7,'AFN',$8,$9,$10,$11,$12,$13) RETURNING *`,
+          `INSERT INTO expenses(project_id,doc_no,entry_date,payer,description,account_id,category_id,amount,currency,created_by,pay_side,income_side)
+           VALUES($1,$2,$3,'دفتر ساحه',$4,$5,$6,$7,'AFN',$8,$9,$10) RETURNING *`,
           [
             pid,
             nextOf('expenses'),
@@ -293,18 +291,13 @@ export async function fillSmokeOffice(
             account,
             catIds[pid]![rnd.int(0, CATEGORIES.length - 1)],
             amount,
-            waiting ? 'pending' : 'approved',
-            waiting ? null : actor,
-            waiting ? null : date + 'T09:00:00Z',
             actor,
             'site',
             'project',
           ],
         );
         documents += 1;
-        if (waiting) pending += 1;
-        // A bill is in the ledger from the moment it is written, waiting or not — the balance simply
-        // only counts the approved ones. That is exactly what a save does, so the scenario posts both.
+        // A bill is in the ledger from the moment it is written, exactly as a save posts it.
         await postMovements(sql, user, 'expenses', row, pid);
       }
 
@@ -486,7 +479,7 @@ export async function fillSmokeOffice(
         const totalDue = rows.reduce((sum, r) => sum + r.amount, 0n);
         const received = await sql.query<{ debit: string }>(
           `SELECT COALESCE(SUM(l.debit),0)::text AS debit FROM ledger l
-            WHERE l.project_id=$1 AND l.account_id=$2 AND l.approval_status='approved'
+            WHERE l.project_id=$1 AND l.account_id=$2
               AND l.debit>0 AND l.source<>'settlement'
               AND l.entry_date BETWEEN $3 AND $4`,
           [pid, partyAccount, startDate, endDate],
@@ -588,5 +581,5 @@ export async function fillSmokeOffice(
         [row.id, pid],
       );
   }
-  return { projects: projectIds.length, staff: people, documents, pending };
+  return { projects: projectIds.length, staff: people, documents };
 }

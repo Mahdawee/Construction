@@ -131,7 +131,6 @@ const psMessages: Record<string, string> = {
   'برای ماشین غیرفعال نمی‌توان حاضری نوشت؛ فقط پاک‌کردن روزها ممکن است.':
     'غیر فعال ماشین ته حاضري نه شي لیکل کیدای؛ یوازې د ورځو پاکول ممکن دي.',
   'واحد پولی معادل را انتخاب کنید.': 'د معادل اسعار واحد وټاکه.',
-  'وضعیت تأیید معتبر نیست.': 'د تایید حالت معتبر نه دی.',
   'وضعیت حاضری معتبر نیست.': 'د حاضرۍ حالت معتبر نه دی.',
   'کد حساب آزاد پیدا نشد.': 'د حساب خالي کوډ ونه موندل شو.',
   'کد حساب ساخته نشد.': 'د حساب کوډ جوړ نه شو.',
@@ -324,7 +323,6 @@ const enMessages: Record<string, string> = {
   'برای ماشین غیرفعال نمی‌توان حاضری نوشت؛ فقط پاک‌کردن روزها ممکن است.':
     'Attendance cannot be written for an inactive machine; only clearing a day is allowed.',
   'واحد پولی معادل را انتخاب کنید.': 'Choose the equivalent currency.',
-  'وضعیت تأیید معتبر نیست.': 'The approval status is not valid.',
   'وضعیت حاضری معتبر نیست.': 'The attendance status is not valid.',
   'کد حساب آزاد پیدا نشد.': 'No free account code was found.',
   'کد حساب ساخته نشد.': 'The account code could not be made.',

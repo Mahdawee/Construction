@@ -154,17 +154,7 @@ test('the clock follows the chosen time zone, clock and numerals', () => {
 // The audit trail stores machine keys; a missing key would silently fall back to the server's Dari
 // label and leak Dari into the English and Pashto screens.
 test('every audit action and entity has a label in all three languages', () => {
-  const actions = [
-    'create',
-    'update',
-    'archive',
-    'login',
-    'logout',
-    'login_failed',
-    'review',
-    'upsert',
-    'generate',
-  ];
+  const actions = ['create', 'update', 'archive', 'login', 'logout', 'login_failed', 'upsert', 'generate'];
   for (const action of actions) {
     const key = `audit.action.${action}` as keyof typeof fa;
     assert.ok(fa[key]?.trim(), `fa is missing ${key}`);

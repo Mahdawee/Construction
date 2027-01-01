@@ -40,12 +40,6 @@ export const currencies: [Currency, string][] = [
   ['AFN', 'افغانی'],
   ['USD', 'دالر'],
 ];
-export const approval = [
-  ['pending', 'در انتظار تأیید'],
-  ['approved', 'تأییدشده'],
-  ['rejected', 'ردشده'],
-  ['recheck', 'نیازمند بازبینی'],
-] as const;
 export const sources = [
   ['site', 'ساحه'],
   ['center', 'مرکز'],
@@ -402,7 +396,6 @@ export const modules: Record<string, Module> = {
     singular: 'مصرف',
     hint: 'هر بل با کتگوری، گیرنده و حساب پروژه‌ای که آن را پرداخت ثبت می‌شود؛ اسناد و عکس بل هم به آن ضمیمه می‌شود.',
     date: 'entry_date',
-    status: 'approval_status',
     counter: 'doc_no',
     print: true,
     fields: [
@@ -444,24 +437,15 @@ export const modules: Record<string, Module> = {
         frozen: true,
       },
       { ...num('equivalent_amount', 'مبلغ معادل'), retired: true, frozen: true },
-      // A wage and a hire are not billed from this form any more: they are written on «معاشات و کرایه
-      // ماشین‌ها», where the party is picked from the file and the money is computed from the month.
-      // The two boxes that said which month a bill belonged to are therefore gone with the section
-      // they were added for, and so is the slip's own copy of the scan.
+      // A wage and a hire are not billed from this form: they are written on «تصفیه‌حساب», where the
+      // party is picked from the file and the money is computed from the month. The two boxes that
+      // said which month a bill belonged to went with the deleted payslip section, and so did the
+      // slip's own copy of the scan.
       // One explanation box: the bill's scan papers live in the «اسناد و عکس‌های بل» panel below
       // (`scans`), not in a second single-file attachment — `attach` is off for this section.
       area('notes', 'ملاحظات'),
     ],
-    columns: [
-      'doc_no',
-      'entry_date',
-      'description',
-      'payer',
-      'receiver',
-      'category_id',
-      'amount',
-      'approval_status',
-    ],
+    columns: ['doc_no', 'entry_date', 'description', 'payer', 'receiver', 'category_id', 'amount'],
     search: ['doc_no', 'description', 'payer', 'receiver', 'bill_no', 'via'],
   },
   advances: {
@@ -606,9 +590,9 @@ export const modules: Record<string, Module> = {
   },
   // «حاضری و کارکرد» is gone.
   //
-  // The office asked for the page to be deleted, not hidden: the wage is «from such a month, for these
-  // days present» and the hire is «for these hours», both typed on «معاشات و کرایه ماشین‌ها», and a
-  // second page that counted the same days was a second answer to one question. The `timesheets`
+  // The office asked for the page to be deleted, not hidden: the days and the hours are typed on
+  // «تصفیه‌حساب», and a second page that counted the same days was a second answer to one question.
+  // The `timesheets`
   // table stays in the schema (`022_office_rebuild.sql`) because a bill saved before this may still
   // name a sheet; nothing in the interface opens, lists, imports or reports one.
   // A currency deal with a sarafi: the office hands over one currency and receives the other. Both
@@ -1073,14 +1057,12 @@ export const extraFields: Record<string, Field> = {
     'site',
   ),
   party_label: text('party_label', 'طرف قرارداد'),
-  reviewer_label: text('reviewer_label', 'بررسی‌کننده'),
   adv_afn: num('adv_afn', 'دریافتی (AFN)'),
   adv_usd: num('adv_usd', 'دریافتی (USD)'),
-  exp_afn: num('exp_afn', 'مصرف تأییدشده (AFN)'),
-  exp_usd: num('exp_usd', 'مصرف تأییدشده (USD)'),
+  exp_afn: num('exp_afn', 'مصرف (AFN)'),
+  exp_usd: num('exp_usd', 'مصرف (USD)'),
   balance_afn: num('balance_afn', 'مانده (AFN)'),
   balance_usd: num('balance_usd', 'مانده (USD)'),
-  approval_status: pick('approval_status', 'وضعیت تأیید', approval),
   opening_side: { ...num('opening_side', 'بیلانس اولیه (خارج + / داخل −)'), signed: true },
   days: num('days', 'تعداد روز', 'int'),
   gross: num('gross', 'ناخالص'),

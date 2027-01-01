@@ -9,7 +9,6 @@ export const AUDIT_ACTIONS = {
   login: { fa: 'ورود', ps: 'ننوتل', en: 'Sign in' },
   logout: { fa: 'خروج', ps: 'وتل', en: 'Sign out' },
   login_failed: { fa: 'ورود ناموفق', ps: 'ناکامه ننوتل', en: 'Failed sign-in' },
-  review: { fa: 'بررسی مصرف', ps: 'د لګښت کتنه', en: 'Expense review' },
   upsert: { fa: 'ثبت گروهی', ps: 'په ډله ثبت', en: 'Bulk save' },
   generate: { fa: 'بازسازی', ps: 'بیا جوړول', en: 'Rebuild' },
   data_reset: { fa: 'پاک‌سازی داده‌های نمونه', ps: 'د نمونې معلومات پاکول', en: 'Sample data reset' },

@@ -56,18 +56,6 @@ test('a year of an office ties out and the ledger repair is a no-op', { timeout:
   );
   assert.equal(unexplained[0].n, 0, 'ledger rows with no document behind them');
 
-  // ── A bill waiting for review is in the books, carries its own approval state, and is the only
-  //    thing allowed to carry one: a receipt or an advance is approved the moment it is written. ──
-  const waiting = await db.query<Row>(
-    `SELECT source,COUNT(*)::int AS n FROM ledger WHERE approval_status<>'approved' GROUP BY 1 ORDER BY 1`,
-  );
-  assert.deepEqual(
-    waiting.map((row) => row.source),
-    ['expense'],
-    `only a bill waits for approval, found ${JSON.stringify(waiting)}`,
-  );
-  assert.equal(waiting[0].n, summary.pending, 'every pending bill is in the ledger, once');
-
   // ── The books balance: what came in equals what went out plus what is still held. ──
   const flow = await db.transaction((sql) => overview(sql, actor, { project: 'all' }));
   const total = (kind: string, currency = 'AFN') =>
@@ -82,12 +70,12 @@ test('a year of an office ties out and the ledger repair is a no-op', { timeout:
   const sarafiDrift = await db.query<Row>(
     `SELECT k.code,c.currency,
        COALESCE((SELECT SUM(l.debit-l.credit) FROM ledger l WHERE l.project_id=k.project_id
-         AND l.account_id=k.id AND l.currency=c.currency AND l.approval_status='approved'),0)::text AS ledger,
+         AND l.account_id=k.id AND l.currency=c.currency),0)::text AS ledger,
        ((SELECT COALESCE(SUM(v.amount),0) FROM revenue v WHERE v.project_id=k.project_id AND v.sarafi_id=k.owner_id AND v.archived_at IS NULL AND v.currency=c.currency)
       + (SELECT COALESCE(SUM(x.from_amount),0) FROM exchange x WHERE x.project_id=k.project_id AND x.sarafi_id=k.owner_id AND x.archived_at IS NULL AND x.from_currency=c.currency)
       - (SELECT COALESCE(SUM(r.amount),0) FROM receipts r WHERE r.project_id=k.project_id AND r.sarafi_id=k.owner_id AND r.archived_at IS NULL AND r.currency=c.currency)
       - (SELECT COALESCE(SUM(x.to_amount),0) FROM exchange x WHERE x.project_id=k.project_id AND x.sarafi_id=k.owner_id AND x.archived_at IS NULL AND x.to_currency=c.currency)
-      - (SELECT COALESCE(SUM(e.amount),0) FROM expenses e WHERE e.project_id=k.project_id AND e.account_id=k.id AND e.archived_at IS NULL AND e.currency=c.currency AND e.approval_status='approved'))::text AS documents
+      - (SELECT COALESCE(SUM(e.amount),0) FROM expenses e WHERE e.project_id=k.project_id AND e.account_id=k.id AND e.archived_at IS NULL AND e.currency=c.currency))::text AS documents
      FROM kahta k CROSS JOIN (SELECT 'AFN' AS currency UNION ALL SELECT 'USD') c
      WHERE k.owner_type='sarafi' AND k.archived_at IS NULL
        AND (EXISTS (SELECT 1 FROM revenue v WHERE v.project_id=k.project_id AND v.sarafi_id=k.owner_id AND v.archived_at IS NULL)

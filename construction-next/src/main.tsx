@@ -166,11 +166,10 @@ function App() {
     if (p === null) localStorage.removeItem('bonyaad_project');
     else localStorage.setItem('bonyaad_project', String(p));
   }, []);
-  // A link can name the scope it wants — the bell's «نیازمند بازبینی» opens the pending bills of the
-  // project the header is showing. Without reading it, opening that link in a fresh tab landed on
-  // whichever project the store remembered, a list that was not the set the tile had counted. It is
-  // read on the first render only: after that the header's picker is the one place that decides, and
-  // the address keeps carrying the scope the reader arrived with.
+  // A link can name the scope it wants. Without reading it, opening such a link in a fresh tab
+  // landed on whichever project the store remembered — a list that was not the one the link meant.
+  // It is read on the first render only: after that the header's picker is the one place that
+  // decides, and the address keeps carrying the scope the reader arrived with.
   const firstSearch = useRef(useLocation().search);
   useEffect(() => {
     const asked = new URLSearchParams(firstSearch.current).get('project');

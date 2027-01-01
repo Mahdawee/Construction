@@ -144,18 +144,10 @@ test('RTL browser flows, XLSX/print, and no cached accounting data', { timeout: 
       expense.getByRole('button', { name: 'ذخیرهٔ رکورد' }),
       201,
     );
-    assert.equal(e.approval_status, 'pending');
+    // A bill carries no review state: the row is the office's paper the moment it is saved.
+    assert.equal('approval_status' in e, false);
     const expenseRow = page.getByRole('row').filter({ hasText: 'مصرف آزمایش مرورگر' });
-    await expenseRow.getByRole('button', { name: 'بررسی مصرف' }).click();
-    const review = page.getByRole('dialog', { name: 'بررسی مصرف' });
-    const ok = await expectMutation(
-      page,
-      'POST',
-      `/api/expenses/${e.id}/review`,
-      review.getByRole('button', { name: 'ثبت نتیجه' }),
-    );
-    assert.equal(ok.approval_status, 'approved');
-    await expenseRow.getByText('تأییدشده', { exact: true }).waitFor();
+    await expenseRow.waitFor();
     await expenseRow.getByRole('button', { name: 'ویرایش' }).click();
     const edit = page.getByRole('dialog', { name: 'ویرایش مصرف' });
     await edit.getByLabel('مبلغ', { exact: true }).fill('219');
@@ -165,8 +157,7 @@ test('RTL browser flows, XLSX/print, and no cached accounting data', { timeout: 
       `/api/data/expenses/${e.id}`,
       edit.getByRole('button', { name: 'ذخیرهٔ رکورد' }),
     );
-    assert.equal(updated.approval_status, 'pending');
-    await expenseRow.getByText('در انتظار تأیید', { exact: true }).waitFor();
+    assert.equal(updated.amount, '21900');
     await page.locator('.side-nav').getByRole('link', { name: 'راپورها', exact: true }).click();
     await page.getByRole('heading', { name: 'راپور مالی پروژه', exact: true }).waitFor();
     assert.ok(await page.getByText('طرف تمویل‌کننده: صرافی اعتبار', { exact: true }).isVisible());

@@ -15,8 +15,8 @@ import type { Sql } from './db';
  * The categories the office files a bill under — its own twenty-four, in its own order.
  *
  * The order is the office's: the works first, then the site's own daily needs, then the plants and
- * the materials, and the two categories that take a scanned sheet («معاشات», «کرایه وسایط») among
- * them.
+ * the materials, and the categories the office files a scanned sheet under among them.
+ * («معاشات» and «کرایه وسایط» keep their names: a category is the office's own word, not a section.)
  */
 export const DEFAULT_CATEGORIES = [
   'پروژه',

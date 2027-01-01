@@ -316,42 +316,27 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       },
       clerk,
     );
-    let approved = exp;
-    await t.test('FX, approved-only amounts, kahta balance, archiving, and stale updates', async () => {
+    let edited: Row;
+    await t.test('FX, bill amounts, kahta balance, archiving, and stale updates', async () => {
       assert.equal(r1.doc_no, '1');
       assert.equal(r1.amount, '1200000');
       assert.equal(r1.equivalent_amount, '12000');
       assert.equal(r1.exchange_rate, '100');
       assert.equal(otherReceipt.equivalent_amount, '123');
       assert.equal(exp.doc_no, '1');
-      assert.equal(exp.approval_status, 'pending');
+      // A bill is a fact the moment it is saved: it is in the ledger and in the reports at once, with
+      // no review state standing between the paper and the money. The «در انتظار تأیید» queue is gone.
       let sums = await readFinance();
-      assert.equal(sums('balance', 'AFN'), 1200000n);
+      assert.equal(sums('balance', 'AFN'), 1169950n);
+      assert.equal(sums('expense', 'AFN'), 30050n);
+      assert.equal(sums('advance', 'AFN'), 100000n);
       // The project opened with its own funder, and the only document naming it — the revenue
       // delivered to it — puts 15 USD in its hands: −1,500 in hundredths on the funder's account.
       assert.equal(sums('sarafi', 'USD'), -1500n);
-      await json('POST', `/api/expenses/${exp.id}/review?project=${p1}`, 403, clerk, {
-        version: exp.version,
-        status: 'approved',
-      });
       // Archiving is the manager's as well — the supervisor's is a reading seat.
       await json('DELETE', `/api/data/advances/${advance.id}?project=${p1}`, 403, viewer, {
         version: advance.version,
       });
-      const review = (status: string, version: number) =>
-        json('POST', `/api/expenses/${exp.id}/review?project=${p1}`, 200, admin, {
-          status,
-          version,
-          note: 'تست بررسی',
-        });
-      const rejected = await review('rejected', exp.version);
-      assert.equal((await readFinance())('expense', 'AFN'), 0n);
-      const rechecked = await review('recheck', rejected.version);
-      assert.equal((await readFinance())('expense', 'AFN'), 0n);
-      approved = await review('approved', rechecked.version);
-      sums = await readFinance();
-      assert.equal(sums('balance', 'AFN'), 1169950n);
-      assert.equal(sums('advance', 'AFN'), 100000n);
       // What the office used to read off one party's account card is now the account's own ledger
       // page — the same rows, reached from the account rather than from a party list that is gone.
       const detail = await json(
@@ -370,24 +355,24 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       // (money leaving an account is positive) that is +30050. The advance that used to be counted
       // here names a person, so it is posted to that person's own account, not to this desk.
       assert.equal(detail.totals.find((b: Row) => b.currency === 'AFN').balance, '30050');
-      const reviewedTotals = await json(
+      const categoryTotal = await json(
         'GET',
-        `/api/totals/expenses?project=${p1}&status=pending&category=${cat1}`,
+        `/api/totals/expenses?project=${p1}&category=${cat1}`,
         200,
         viewer,
       );
-      assert.equal(reviewedTotals[0].total, '30050');
+      assert.equal(categoryTotal[0].total, '30050');
+      edited = await patch('expenses', exp, { amount: '301.09' }, clerk);
+      assert.equal(edited.amount, '30109');
+      // The edit replaced the amount the account paid: the ledger followed the document.
+      assert.equal((await readFinance())('balance', 'AFN'), 1169891n);
+      sums = await readFinance();
+      assert.equal(sums('expense', 'AFN'), 30109n);
+      // A save against the version the reader was looking at, after the record moved on, is refused.
       await json('PATCH', `/api/data/expenses/${exp.id}?project=${p1}`, 409, clerk, {
         version: exp.version,
         data: { amount: '310' },
       });
-      const edit = await patch('expenses', approved, { amount: '301.09' }, clerk);
-      assert.equal(edit.approval_status, 'pending');
-      assert.equal(edit.reviewed_by, null);
-      assert.equal(edit.approval_note, null);
-      assert.equal((await readFinance())('balance', 'AFN'), 1200000n);
-      approved = await review('approved', edit.version);
-      assert.equal((await readFinance())('balance', 'AFN'), 1169891n);
     });
 
     await t.test('number allocation under concurrent writes, search, cursor, and actual XLSX', async () => {
@@ -441,7 +426,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(matches.worksheets[0].rowCount, 8);
       const big = await excel(`/api/export/receipts?project=${p2}`, admin);
       assert.ok((big.worksheets[0].getRow(2).values as unknown[]).includes('9999999999999999.99'));
-      const selective = await excel(`/api/export/expenses?project=${p1}&category=${cat1}&status=approved`);
+      const selective = await excel(`/api/export/expenses?project=${p1}&category=${cat1}`);
       assert.equal(selective.worksheets[0].rowCount, 2);
       assert.ok((selective.worksheets[0].getRow(2).values as unknown[]).includes(301.09));
       const report = await excel(`/api/report-export/finance?project=${p1}`);
@@ -452,11 +437,11 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       // The project's own funder received the 15 USD revenue delivered to it: −15 in the sheet's
       // own unit of dollars.
       assert.equal(reportRow?.getCell(4).value, -15);
-      await json('DELETE', `/api/data/expenses/${approved.id}?project=${p1}`, 200, manager, {
-        version: approved.version,
+      await json('DELETE', `/api/data/expenses/${edited.id}?project=${p1}`, 200, manager, {
+        version: edited.version,
       });
       assert.equal((await readFinance())('expense', 'AFN'), 0n);
-      await json('GET', `/api/data/expenses/${approved.id}?project=${p1}`, 404, viewer);
+      await json('GET', `/api/data/expenses/${edited.id}?project=${p1}`, 404, viewer);
     });
 
     await t.test('retrying a create after a lost reply does not duplicate a document', async () => {
@@ -1390,9 +1375,8 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
     });
 
     await t.test('a list can span the projects the reader sees, and never anyone else’s', async () => {
-      // The dashboard counts pending bills across the whole office, so the page it links to must be
-      // able to list the same set — otherwise the number clicked and the rows shown disagree.
-      // Two bills, one in each project, so the office-wide list has something to span.
+      // A list can span every project the reader sees — otherwise the office-wide figure and the
+      // rows behind it disagree. Two bills, one in each project, so the list has something to span.
       const acc = center;
       await post(
         'expenses',
@@ -1412,20 +1396,15 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         admin,
         p2,
       );
-      const office = await json(
-        'GET',
-        `/api/data/expenses?project=all&status=pending&totals=1`,
-        200,
-        admin,
-      );
-      const single = await json('GET', `/api/data/expenses?project=${p1}&status=pending`, 200, admin);
+      const office = await json('GET', `/api/data/expenses?project=all&totals=1`, 200, admin);
+      const single = await json('GET', `/api/data/expenses?project=${p1}`, 200, admin);
       assert.ok(office.rows.length >= single.rows.length);
       assert.ok(
         office.rows.some((r: Row) => r.project_id === p2),
         'the other project is included',
       );
       // A reader who only holds one project sees only that one, whatever they ask for.
-      const mine = await json('GET', `/api/data/expenses?project=all&status=pending&totals=1`, 200, viewer);
+      const mine = await json('GET', `/api/data/expenses?project=all&totals=1`, 200, viewer);
       assert.ok(mine.rows.length > 0);
       assert.ok(mine.rows.every((r: Row) => r.project_id === p1));
       const ledger = await json('GET', `/api/data/receipts?project=all&totals=1`, 200, viewer);
@@ -1556,12 +1535,12 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.deepEqual(
         combined.totals,
         await json('GET', `/api/totals/expenses?project=${p1}`, 200, admin),
-        'the totals match the dedicated endpoint, approved-only expenses included',
+        'the totals match the dedicated endpoint',
       );
       // The totals follow the same filters as the page, not just the same project.
       assert.deepEqual(
-        (await list('expenses', admin, p1, '&totals=1&status=pending')).totals,
-        await json('GET', `/api/totals/expenses?project=${p1}&status=pending`, 200, admin),
+        (await list('expenses', admin, p1, `&totals=1&category=${cat1}`)).totals,
+        await json('GET', `/api/totals/expenses?project=${p1}&category=${cat1}`, 200, admin),
       );
       // A section with no totals definition simply reports none instead of failing the page.
       const machines = await list('machinery', admin, p1, '&totals=1');
@@ -1655,27 +1634,6 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.ok(books.length >= 5, 'the desks, the project and the broker');
       for (const kind of ['S', 'M', 'P', 'C', 'U', 'X', 'H'])
         assert.ok(typeof kind === 'string' && ['S', 'M', 'P', 'C', 'U', 'X', 'H'].includes(kind));
-    });
-
-    await t.test('the waiting bill count is the list it opens, not the chosen period', async () => {
-      // A bill waiting for review waits next month too, and the tile opens every pending bill of the
-      // scope. Counting inside the date range made the tile say «۱» beside a list of three, and zero
-      // for an old month — the very bills nobody had looked at yet.
-      const all = await json('GET', `/api/overview?project=${p1}&currency=AFN`, 200, admin);
-      const window = await json(
-        'GET',
-        `/api/overview?project=${p1}&currency=AFN&from=1999-01-01&to=1999-01-31`,
-        200,
-        admin,
-      );
-      const pending = await json(
-        'GET',
-        `/api/data/expenses?project=${p1}&status=pending&limit=100`,
-        200,
-        admin,
-      );
-      assert.equal(all.pending, pending.rows.length);
-      assert.equal(window.pending, pending.rows.length, 'the queue does not depend on the period');
     });
 
     await t.test('the accounts page lists and totals what the card reads', async () => {
@@ -1955,8 +1913,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       await json('POST', `/api/undo/${entry.activity_id}`, 409, admin, {});
       const [orphan] = await db.query<{ c: number }>(
         `SELECT COUNT(*)::integer AS c FROM ledger
-          WHERE project_id=$1 AND account_id=$2 AND source='receipt' AND source_id=$3
-            AND approval_status='approved'`,
+          WHERE project_id=$1 AND account_id=$2 AND source='receipt' AND source_id=$3`,
         [p1, account.id, receipt.id],
       );
       assert.equal(orphan.c, 0, 'nothing was posted against the archived account');
@@ -1966,7 +1923,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       const [posted] = await db.query<{ c: number }>(
         `SELECT COUNT(*)::integer AS c FROM ledger
           WHERE project_id=$1 AND account_id=$2 AND source='receipt' AND source_id=$3
-            AND approval_status='approved' AND debit>0`,
+            AND debit>0`,
         [p1, account.id, receipt.id],
       );
       assert.equal(posted.c, 1, 'the receipt posts once the account is back');
@@ -2020,14 +1977,15 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         // other caller: the endpoint went with the card, so a link to it is a link to nothing.
         const plain = await json('GET', `/api/overview?project=${p1}`, 200, admin);
         assert.equal('setup' in plain, false, 'the dashboard reply carries only the figures it draws');
-        assert.ok(Array.isArray(plain.projects) && typeof plain.pending === 'number');
+        assert.ok(Array.isArray(plain.projects) && Array.isArray(plain.totals));
+        assert.equal('pending' in plain, false, 'the review queue is gone from the dashboard');
         await json('GET', '/api/setup/progress', 404, admin);
         await json('GET', `/api/overview?project=${p1}`, 401);
       },
     );
 
     await t.test(
-      'a cursor page reports the whole filter and the header bell counts what it opens',
+      'a cursor page reports the whole filter, and the review queue is gone from the API',
       async () => {
         // The pager names the size of the filter, the range the reader is inside and the page count, so
         // it has to come from the server: a cursor page cannot know how many pages follow it.
@@ -2046,33 +2004,27 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         // claim the office has fewer documents than it has.
         assert.equal(second.total, total, 'the filter is counted once, not once per page');
         // A narrowed filter counts its own rows.
-        const pending = await json(
+        const firstCategory = await json(
           'GET',
-          `/api/data/expenses?project=${p1}&status=pending&limit=1`,
+          `/api/data/expenses?project=${p1}&category=${cat1}&limit=1`,
           200,
           admin,
         );
-        const [pendingDb] = await db.query<{ c: number }>(
-          `SELECT COUNT(*)::integer AS c FROM expenses WHERE project_id=$1 AND archived_at IS NULL AND approval_status='pending'`,
-          [p1],
+        const [categoryDb] = await db.query<{ c: number }>(
+          `SELECT COUNT(*)::integer AS c FROM expenses WHERE project_id=$1 AND archived_at IS NULL AND category_id=$2`,
+          [p1, cat1],
         );
-        assert.equal(pending.total, pendingDb.c);
+        assert.equal(firstCategory.total, categoryDb.c);
         // And the merged view counts every project's rows.
         const merged = await json('GET', '/api/data/receipts?project=all&limit=1', 200, admin);
         const [mergedDb] = await db.query<{ c: number }>(
           'SELECT COUNT(*)::integer AS c FROM receipts WHERE archived_at IS NULL',
         );
         assert.equal(merged.total, mergedDb.c);
-        // The bell's dot is drawn from this count, so it must agree with the dashboard tile and with
-        // the list its link opens — one scope, one number.
-        const bell = await json('GET', `/api/pending-reviews?project=${p1}`, 200, admin);
-        assert.equal(bell.pending, pendingDb.c);
-        const tile = await json('GET', `/api/overview?project=${p1}`, 200, admin);
-        assert.equal(bell.pending, tile.pending, 'the bell and the dashboard count the same bills');
-        assert.equal(
-          (await json('GET', '/api/pending-reviews?project=all', 200, admin)).pending,
-          (await json('GET', '/api/overview?project=all', 200, admin)).pending,
-        );
+        // The review queue was deleted, not hidden: its route, its count and the bell that drew it
+        // are all gone, and a bill carries no state to wait in.
+        await json('GET', `/api/pending-reviews?project=${p1}`, 404, admin);
+        await json('POST', `/api/expenses/1/review?project=${p1}`, 404, admin, { status: 'approved' });
       },
     );
 
@@ -2122,10 +2074,10 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(undo.total, undoCount.c);
       assert.ok(undo.total >= 1, 'the archived receipt is offered back');
 
-      // The statement counts the account's approved movements, not the page of them.
+      // The statement counts the account's movements, not the page of them.
       const [busy] = await db.query<{ account_id: number; c: number }>(
         `SELECT account_id,COUNT(*)::integer AS c FROM ledger
-         WHERE project_id=$1 AND approval_status='approved' GROUP BY account_id ORDER BY c DESC LIMIT 1`,
+         WHERE project_id=$1 GROUP BY account_id ORDER BY c DESC LIMIT 1`,
         [p1],
       );
       const firstPage = await json(
@@ -2213,8 +2165,8 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(again[0].debit, '700000');
       // The desk's balance as it stands before the bill below reaches it.
       const stood = (await ledgerFor(center.id)).totals.find((t: Row) => t.currency === 'AFN');
-      // An advance is money in, an approved expense is money out, and the pocket of the account is
-      // the difference — in the currency each row was written in.
+      // An advance is money in, an expense is money out, and the pocket of the account is the
+      // difference — in the currency each row was written in.
       const advance = await post('advances', {
         entry_date: date,
         payee: 'همکار نمونه',
@@ -2230,35 +2182,19 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         amount: '1000',
         description: 'خرید سمنت',
       });
-      // A bill is money out only once it is approved: until then it is a document, not a movement.
-      const pending = (await ledgerFor(center.id)).totals.find((t: Row) => t.currency === 'AFN');
-      assert.equal(pending.credit, stood.credit, 'an unapproved bill moves no money');
-      await json('POST', `/api/expenses/${bill.id}/review?project=${p1}`, 200, admin, {
-        version: bill.version,
-        status: 'approved',
-      });
+      // A bill is money out from the moment it is saved: there is no queue to wait in.
+      assert.equal(bill.amount, '100000');
       const totals = (await ledgerFor(center.id)).totals.find((t: Row) => t.currency === 'AFN');
       // The account already held money from the earlier cases, so the bill is added to what was
       // there: a thousand afghani, stored in hundredths. The advance above is not on this desk — it
       // named a person, and a person's money is their own account.
-      assert.equal(BigInt(totals.credit), BigInt(pending.credit) + 100000n);
+      assert.equal(BigInt(totals.credit), BigInt(stood.credit) + 100000n);
       // Money out of the desk is positive, money in is negative: balance = credit − debit.
       assert.equal(BigInt(totals.balance), BigInt(totals.credit) - BigInt(totals.debit));
-      // A rejected bill leaves the account alone: the money did not leave.
-      const approved = await json('GET', `/api/data/expenses/${bill.id}?project=${p1}`, 200, admin);
-      await json('POST', `/api/expenses/${bill.id}/review?project=${p1}`, 200, admin, {
-        version: approved.version,
-        status: 'rejected',
-      });
-      const afterReview = (await ledgerFor(center.id)).totals.find((t: Row) => t.currency === 'AFN');
-      // The bill went back to where it was before approval — the desk's outgoings are the ones that
-      // were already there — and the balance follows the rows exactly.
-      assert.equal(afterReview.credit, pending.credit);
-      assert.equal(BigInt(afterReview.balance), BigInt(pending.credit) - BigInt(afterReview.debit));
       // A party's account card is gone with the party page; the statement is the account's own page,
       // and its total is the figure the balance sheet reads.
       const stated = await ledgerFor(center.id);
-      assert.equal(stated.totals.find((t: Row) => t.currency === 'AFN').balance, afterReview.balance);
+      assert.equal(stated.totals.find((t: Row) => t.currency === 'AFN').balance, totals.balance);
 
       // A currency deal with a sarafi moves both sides: paid out of the account, received from the sarafi.
       const sarafi = await json('POST', `/api/data/sarafi?project=${p1}`, 201, admin, {
@@ -2565,11 +2501,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         admin,
         project,
       );
-      await json('POST', `/api/expenses/${bill.id}/review?project=${project}`, 200, admin, {
-        version: (await json('GET', `/api/data/expenses/${bill.id}?project=${project}`, 200, admin))
-          .version,
-        status: 'approved',
-      });
+      assert.equal(bill.amount, '10000000');
       assert.equal(
         await projectBalance(project),
         '-40000000',
@@ -2617,11 +2549,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         admin,
         other,
       );
-      await json('POST', `/api/expenses/${secondBill.id}/review?project=${other}`, 200, admin, {
-        version: (await json('GET', `/api/data/expenses/${secondBill.id}?project=${other}`, 200, admin))
-          .version,
-        status: 'approved',
-      });
+      assert.equal(secondBill.amount, '10000000');
       // The shop's name is an account of the project, so the bill settles into its card as well:
       // 600,000 of the office's money left the shop's account, and the project paid 100,000 of its own.
       assert.equal(await shopBalance(), '-60000000', 'the shop account is −600,000');
@@ -3212,10 +3140,9 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.ok(stale.error, 'a stale version is refused, not silently written over');
       assert.ok(first.id);
 
-      // — An approved bill keeps its review through an edit that does not touch its money, and goes
-      //   back to «در انتظار» when the money changes.
+      // — A bill carries no review state at all: it is the office's paper the moment it is saved.
       const bill = await post('expenses', {
-        description: 'بل آزمون تأیید',
+        description: 'بل آزمون',
         entry_date: '2026-08-05',
         payer: 'دفتر',
         amount: '500',
@@ -3223,21 +3150,17 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         category_id: (await json('GET', `/api/data/categories?project=${p1}&limit=100`, 200, admin)).rows[0]
           .id,
       });
-      await json('POST', `/api/expenses/${bill.id}/review?project=${p1}`, 200, admin, {
-        version: (await json('GET', `/api/data/expenses/${bill.id}?project=${p1}`, 200, admin)).version,
-        status: 'approved',
-      });
-      const reviewed = await json('GET', `/api/data/expenses/${bill.id}?project=${p1}`, 200, admin);
+      assert.equal('approval_status' in bill, false, 'a bill no longer waits for a review');
       const patched = await json('PATCH', `/api/data/expenses/${bill.id}?project=${p1}`, 200, admin, {
-        version: reviewed.version,
-        data: { description: 'بل آزمون تأیید — تفصیل درست' },
+        version: bill.version,
+        data: { description: 'بل آزمون — تفصیل درست' },
       });
-      assert.equal(patched.approval_status, 'approved', 'a corrected description keeps the review');
+      assert.equal(patched.description, 'بل آزمون — تفصیل درست');
       const remoney = await json('PATCH', `/api/data/expenses/${bill.id}?project=${p1}`, 200, admin, {
         version: patched.version,
         data: { amount: '700' },
       });
-      assert.equal(remoney.approval_status, 'pending', 'a changed amount asks for a fresh review');
+      assert.equal(remoney.amount, '70000', 'the amount is the number the office typed');
     });
 
     await t.test('guards hold: settlement archive, unknown order, prefs merge, file pruning', async () => {

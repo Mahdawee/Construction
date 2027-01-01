@@ -3,7 +3,6 @@ import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
   ArrowRight,
-  Bell,
   ChevronDown,
   CircleHelp,
   Gauge,
@@ -19,7 +18,7 @@ import {
   X,
 } from 'lucide-react';
 import { roles } from '../shared/catalog';
-import { api, message, query, scopeValue, useRemote, type Scope, type Session } from './api';
+import { api, message, type Scope, type Session } from './api';
 import { Brand, ErrorBox, FormField, initials, OnwardArrow, PasswordField, Select } from './ui';
 import { useI18n } from './i18n';
 import { canOpen, icons, pages, railFor, sectionOf, titles } from './nav';
@@ -160,30 +159,9 @@ export function Shell({
   }, []);
   const i18n = useI18n();
   const { t, tt } = i18n;
-  const todayLabel = i18n.date(new Date());
   // The licence badge reads the state the boundary already polls and keeps current (it refreshes
   // on focus and on expiry). Asking the gate a second time from here was the same question twice.
   const { status: license } = useLicenseStatus();
-  // The bell's dot means «a bill is waiting for a review», so it is drawn from a count, never from
-  // the fact that the bell exists. The count follows the header's scope — the same variables the
-  // link below carries — and is re-read on every move through the workspace, so a bill reviewed on
-  // the expenses page does not leave the dot lit behind it.
-  // `waitingAt` counts the moves through the workspace: `useRemote` re-reads whenever it changes, so
-  // the dot is right after a review, an archive or a new bill without the header polling on a timer.
-  const [waitingAt, setWaitingAt] = useState(0);
-  const firstVisit = useRef(true);
-  useEffect(() => {
-    if (firstVisit.current) {
-      firstVisit.current = false;
-      return;
-    }
-    setWaitingAt((n) => n + 1);
-  }, [pathname, search]);
-  const waiting = useRemote<{ pending: number }>(
-    `/api/pending-reviews${query({ project: scopeValue(project) })}`,
-    waitingAt,
-  );
-  const pendingCount = waiting.data?.pending ?? 0;
   const user = session.user!,
     rail = groups(user.role),
     // `all` (or no project at all) is the merged view: the reader is looking at the whole company,
@@ -443,24 +421,6 @@ export function Shell({
               />
             </div>
             <button
-              className="icon-btn bell"
-              aria-label={t('top.notifications')}
-              aria-expanded={menu === 'bell'}
-              onClick={() => setMenu((v) => (v === 'bell' ? '' : 'bell'))}
-            >
-              <Bell size={19} />
-              {/* The dot is a fact, not decoration: it appears only while the queue is non-empty,
-                  and the same number is read out to a screen reader. */}
-              {pendingCount > 0 && (
-                <>
-                  <i />
-                  <span className="visually-hidden">
-                    {t('top.pendingCount').replace('{n}', String(pendingCount))}
-                  </span>
-                </>
-              )}
-            </button>
-            <button
               className="user-button"
               aria-label={t('top.account')}
               aria-expanded={menu === 'user'}
@@ -493,23 +453,6 @@ export function Shell({
                   <LogOut size={17} /> {t('top.signOut')}
                 </button>
                 {err && <ErrorBox text={err} />}
-              </div>
-            )}
-            {menu === 'bell' && (
-              <div className="top-pop notify">
-                <div className="pop-note">{t('top.followUp')}</div>
-                {/* The bell follows the header's scope. The link carries that scope with it: the
-                    records page reads its project from the header, and a reader who opens this
-                    link in a tab of its own used to land on whichever project the store remembered
-                    — a list that is not the set the tile counted. */}
-                <Link
-                  to={`/m/expenses?status=pending&project=${project === 'all' ? 'all' : (project ?? '')}`}
-                >
-                  <Bell size={16} /> {t('top.pendingReviews')} <OnwardArrow size={15} />
-                </Link>
-                <span className="pop-note">
-                  {todayLabel} <small className="date-alt">{i18n.otherDate(new Date())}</small>
-                </span>
               </div>
             )}
           </div>

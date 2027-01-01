@@ -4,7 +4,6 @@ import {
   Building2,
   CalendarDays,
   ChartNoAxesCombined,
-  ClipboardList,
   HandCoins,
   ImagePlus,
   NotebookPen,
@@ -37,7 +36,6 @@ export interface Overview {
   totals: Row[];
   chart: Row[];
   categories: Row[];
-  pending: number;
   currency: string;
   byAccountType: Row[];
   from: string | null;
@@ -69,7 +67,7 @@ interface QuickAction {
  * they carry a second door that opens the form straight away. The rest are how the month is read
  * and closed: the day book, the reports, the revenue, the accounts. Each one borrows its words from
  * the section itself (`modules[kind].hint`), so a card can never describe a page differently from
- * the page it opens. «اجراأت و جمع» is set aside for now, like «معاشات», so its card is gone too.
+ * the page it opens. The sections that were deleted — «اجراأت و جمع» among them — have no card.
  */
 /**
  * A card's description is either a catalogue label (a module's own hint, written in Dari and
@@ -237,16 +235,7 @@ export function Dashboard({
   const writes = canWrite(role);
   const one = typeof project === 'number' ? project : null;
   const merged = project === 'all' || project === null;
-  // The one figure the deck carries: the bills waiting for approval, drawn as a line under the deck
-  // that opens the list it counts. Every card is a door; this is the only number on the page, and it
-  // is the one that asks to be acted on.
-  // The pending tile reads the same overview for the chosen scope, single project or «همه پروژه‌ها»:
-  // the server already accepts `all` and counts the signed-in reader's visible projects, so the deck
-  // used to hide a real work queue behind a missing message the moment the reader widened the scope.
-  const { data, error } = useRemote<{ pending: number }>(
-    '/api/overview' + query({ project: scopeValue(project) }),
-    refresh,
-  );
+  const { error } = useRemote<Overview>('/api/overview' + query({ project: scopeValue(project) }), refresh);
   return (
     <main className="page dashboard">
       {/* The office's own heading: its name written large over a wide photograph it chose, with the
@@ -442,14 +431,6 @@ export function Dashboard({
                 ))}
               </ul>
             </article>
-            {data && data.pending > 0 && (
-              <p className="deck-pending no-print">
-                <ClipboardList size={16} />
-                <Link to="/m/expenses?status=pending">
-                  {t('dashboard.pendingBills', { n: String(data.pending) })}
-                </Link>
-              </p>
-            )}
           </aside>
         </div>
       </section>

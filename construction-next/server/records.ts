@@ -201,15 +201,13 @@ function aliases(m: Module) {
             : ' AND r.project_id=t.project_id';
       return `(SELECT ${refLabel(f)} FROM ${target.table} r WHERE r.id=t.${f.key}${sameProject}) AS ${f.key}_label`;
     });
-  if (m.table === 'expenses')
-    parts.push('(SELECT name FROM users u WHERE u.id=t.reviewed_by) AS reviewer_label');
   // The book of parties is read for one figure before any other: what each of them stands at. It is
   // summed here rather than joined, so the listing keeps one row per account and its page cursor and
   // count are unaffected by how many movements the account holds.
   if (m.table === 'kahta')
     parts.push(
-      `(SELECT COALESCE(SUM(l.credit-l.debit),0) FROM ledger l WHERE l.project_id=t.project_id AND l.account_id=t.id AND l.currency='AFN' AND l.approval_status='approved')::text AS afn`,
-      `(SELECT COALESCE(SUM(l.credit-l.debit),0) FROM ledger l WHERE l.project_id=t.project_id AND l.account_id=t.id AND l.currency='USD' AND l.approval_status='approved')::text AS usd`,
+      `(SELECT COALESCE(SUM(l.credit-l.debit),0) FROM ledger l WHERE l.project_id=t.project_id AND l.account_id=t.id AND l.currency='AFN')::text AS afn`,
+      `(SELECT COALESCE(SUM(l.credit-l.debit),0) FROM ledger l WHERE l.project_id=t.project_id AND l.account_id=t.id AND l.currency='USD')::text AS usd`,
       // Which form edits this account: the employee file when the party is a person on the staff, the
       // account form itself when it is a party the office added by hand. The page does not guess —
       // the row says where it is edited.
@@ -222,9 +220,9 @@ function aliases(m: Module) {
   if (m.table === 'sarafi')
     parts.push(
       `(SELECT COALESCE(SUM(l.credit-l.debit),0) FROM ledger l JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id
-        WHERE k.project_id=t.project_id AND k.owner_type='sarafi' AND k.owner_id=t.id AND k.archived_at IS NULL AND l.currency='AFN' AND l.approval_status='approved')::text AS afn`,
+        WHERE k.project_id=t.project_id AND k.owner_type='sarafi' AND k.owner_id=t.id AND k.archived_at IS NULL AND l.currency='AFN')::text AS afn`,
       `(SELECT COALESCE(SUM(l.credit-l.debit),0) FROM ledger l JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id
-        WHERE k.project_id=t.project_id AND k.owner_type='sarafi' AND k.owner_id=t.id AND k.archived_at IS NULL AND l.currency='USD' AND l.approval_status='approved')::text AS usd`,
+        WHERE k.project_id=t.project_id AND k.owner_type='sarafi' AND k.owner_id=t.id AND k.archived_at IS NULL AND l.currency='USD')::text AS usd`,
       `(SELECT COUNT(*)::integer FROM kahta k WHERE k.project_id=t.project_id AND k.owner_type='sarafi' AND k.owner_id=t.id AND k.archived_at IS NULL) AS account_count`,
     );
   if (m.attach) parts.push('(SELECT name FROM files f WHERE f.id=t.file_id) AS attachment_name');
@@ -555,15 +553,9 @@ export async function recordTotals(
 ) {
   if (!Object.hasOwn(totalled, m.table)) fail(404, 'جمع برای این بخش تعریف نشده است.');
   // The total beside a listing is the accounting figure, not a sum of whatever rows are on screen:
-  // an expense total counts the approved money even while the reader is looking at the bills still
-  // waiting for review, and the heading above it says so («جمع مصارف تأییدشده»). A status filter
-  // therefore never narrows this figure — it narrows the rows.
-  const { conditions, p } = filter(
-    m,
-    pid,
-    { ...q, status: m.table === 'expenses' ? 'approved' : q.status },
-    allowed,
-  );
+  // a status filter narrows the rows and never this figure. A bill carries no review state any more,
+  // so the expense total is simply the money of the bills the filter names.
+  const { conditions, p } = filter(m, pid, q, allowed);
   return sql.query(
     `SELECT t.currency,SUM(t.amount) AS total FROM ${m.table} t WHERE ${conditions.join(' AND ')} GROUP BY t.currency`,
     p,
@@ -1013,7 +1005,6 @@ export async function postMovements(sql: Sql, user: Actor, key: string, row: Row
         description: row.description,
         credit: row.amount,
         currency: row.currency,
-        approval: row.approval_status,
         actor: user.id,
       },
     ];
@@ -1030,7 +1021,6 @@ export async function postMovements(sql: Sql, user: Actor, key: string, row: Row
         description: `دریافتی از بل ${row.doc_no ?? ''} — ${row.receiver ?? ''}`.trim(),
         debit: row.amount,
         currency: row.currency,
-        approval: row.approval_status,
         actor: user.id,
       });
     // A second amount in another currency is the bill reckoned in the other currency: the same
@@ -1046,7 +1036,6 @@ export async function postMovements(sql: Sql, user: Actor, key: string, row: Row
         description: `معادل ارزی بل (${row.equivalent_currency})`,
         debit: row.equivalent_amount,
         currency: row.equivalent_currency,
-        approval: row.approval_status,
         actor: user.id,
       });
     await repost(sql, pid, 'expense', sourceId, rows);
@@ -1541,18 +1530,6 @@ export async function recordSave(
     }
     if (['expenses', 'revenue', 'advances'].includes(key)) positive(data.amount, 'مبلغ');
     if (key === 'expenses') {
-      // A *new* bill waits for review. An *edit* of an approved bill used to be thrown back into
-      // «در انتظار» on every save — even for a corrected typo, which pulled an already-approved
-      // expense out of every report and the ledger without anyone asking. The edit keeps the
-      // review it had, exactly as long as the money it moves is the same money; changing the
-      // amount, the currency or the equivalent asks for a fresh review and clears the old one.
-      if (!before)
-        Object.assign(data, {
-          approval_status: 'pending',
-          reviewed_by: null,
-          reviewed_at: null,
-          approval_note: null,
-        });
       // A bill is paid out of the project's own book and to somebody: «پرداخت از» is gone, and no
       // bill moves a funder's account.
       //
@@ -1580,24 +1557,6 @@ export async function recordSave(
         if (!found || found.owner_type === 'sarafi') desk = null;
       }
       data.account_id = desk ?? (await projectAccountOf(sql, user.id, pid!));
-      if (before) {
-        const moneySame =
-          String(before.amount ?? '0') === String(data.amount ?? '0') &&
-          String(before.currency ?? 'AFN') === String(data.currency ?? 'AFN') &&
-          String(before.equivalent_amount ?? '') === String(data.equivalent_amount ?? '') &&
-          String(before.equivalent_currency ?? '') === String(data.equivalent_currency ?? '');
-        Object.assign(
-          data,
-          moneySame
-            ? {
-                approval_status: before.approval_status ?? 'pending',
-                reviewed_by: before.reviewed_by ?? null,
-                reviewed_at: before.reviewed_at ?? null,
-                approval_note: before.approval_note ?? null,
-              }
-            : { approval_status: 'pending', reviewed_by: null, reviewed_at: null, approval_note: null },
-        );
-      }
       // «گیرنده» is either a free-typed name (a shop that holds no account of the book) or a party of
       // the project that already has one — and then the bill settles into that party's statement. An
       // account picked in the box wins; a name that already is an account of this project is adopted,
@@ -1645,10 +1604,9 @@ export async function recordSave(
         fail(400, 'واحد پولی معادل را انتخاب کنید.');
       if (data.equivalent_amount != null && data.equivalent_currency === data.currency)
         fail(400, 'واحد پولی معادل باید با واحد پولی خود بل متفاوت باشد.');
-      // A wage and a hire used to be billed from this form against a scanned attendance sheet. They
-      // are written on «معاشات و کرایه ماشین‌ها» now, where the party is picked from the file and the
-      // money is computed from the month — so a bill in those two categories asks for no sheet and no
-      // month, and what is left of that rule is where the money lands.
+      // A wage and a hire are written on «تصفیه‌حساب» now, where the party is picked from the file and
+      // the money is computed from the month — so a bill in those two categories asks for no sheet and
+      // no month, and what is left of that rule is where the money lands.
       const category = await categoryName(sql, data.category_id, pid!);
       const needsSheet = ['معاشات', 'کرایه وسایط'].includes(category);
       // A wage and a hire are paid *to a party of the project*: «معاشات» settles into the worker's own
@@ -1966,31 +1924,5 @@ export async function recordArchive(
     // answer `all` and leave the ledger rows behind while the document was gone.
     if (source && pid !== null) await unpost(sql, pid, source, rid);
     return { ok: true };
-  });
-}
-export async function reviewExpense(
-  db: Database,
-  user: Actor,
-  project: unknown,
-  rid: number,
-  raw: unknown,
-) {
-  admin(user);
-  const b = obj(raw),
-    status = b.status,
-    note = text(b.note, 2000, 'یادداشت');
-  if (!['approved', 'rejected', 'recheck'].includes(status)) fail(400, 'وضعیت تأیید معتبر نیست.');
-  return db.transaction(async (sql) => {
-    const pid = await projectAccess(sql, user, project);
-    const before = await recordGet(sql, modules.expenses, rid, pid, true);
-    if (validVersion(b) !== before.version) fail(409, 'مصرف تغییر کرده است؛ دوباره آن را باز کنید.');
-    const [row] = await sql.query(
-      'UPDATE expenses SET approval_status=$1,approval_note=$2,reviewed_by=$3,reviewed_at=now(),version=version+1,updated_at=now() WHERE id=$4 RETURNING *',
-      [status, note, user.id, rid],
-    );
-    // The balance of an account follows the review: a rejected bill leaves the account alone.
-    await postMovements(sql, user, 'expenses', row, pid);
-    await audit(sql, user.id, 'review', 'expenses', rid, pid, before, row);
-    return row;
   });
 }

@@ -88,21 +88,12 @@ import {
   oneProject,
   recordTotals,
   peekCounter,
-  reviewExpense,
   scope,
   refSpec,
   spec,
   specFor,
 } from './records';
-import {
-  accountLedger,
-  accountSummary,
-  cashBook,
-  contractLedger,
-  fuelReport,
-  overview,
-  pendingReviews,
-} from './reports';
+import { accountLedger, accountSummary, cashBook, contractLedger, fuelReport, overview } from './reports';
 
 const params = (req: FastifyRequest) => req.params as Record<string, string>;
 /** The folder the office can open in its file manager, shown on the backup screen. */
@@ -114,9 +105,12 @@ const UPLOAD_LIMIT = 12 * 1024 * 1024;
 const USER_FIELDS = 'id,username,name,email,phone,role,active,last_login,version';
 // The activity log's wording lives in `shared/audit.ts` so the interface and the server's search
 // agree on it; this alias keeps the Dari copy that the log has always returned.
-const actions: Record<string, string> = Object.fromEntries(
-  Object.entries(AUDIT_ACTIONS).map(([key, labels]) => [key, labels.fa]),
-);
+const actions: Record<string, string> = {
+  ...Object.fromEntries(Object.entries(AUDIT_ACTIONS).map(([key, labels]) => [key, labels.fa])),
+  // The review queue was deleted: a log row written by it before that keeps a readable label, so
+  // an old entry does not surface as a bare machine key.
+  review: 'بررسی مصرف (سیستم حذف‌شده)',
+};
 /** Keys whose wording in any language contains the search term, so search matches what is read. */
 const matchedKeys = (table: Record<string, Record<string, string>>, term: string | null) => {
   // `searchTerm` wraps the term in `%` wildcards and escapes LIKE metacharacters; the wording is
@@ -1343,16 +1337,9 @@ export async function buildApp(db: Database, opts: AppOptions) {
       u = await actor(req);
     return recordArchive(db, u, key, specFor(u, key), query(req).project, id(params(req).id), req.body);
   });
-  app.post('/api/expenses/:id/review', async (req) =>
-    reviewExpense(db, await actor(req), query(req).project, id(params(req).id), req.body),
-  );
   app.get('/api/overview', async (req) => {
     const u = await actor(req);
     return inSnapshot((sql) => overview(sql, u, query(req)));
-  });
-  app.get('/api/pending-reviews', async (req) => {
-    const u = await actor(req);
-    return pendingReviews(db, u, query(req));
   });
   // The account page: every movement of one which account, and a repair that recomputes its balance
   // from the documents.
