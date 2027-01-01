@@ -1,4 +1,4 @@
-import { fail, storeUpload, type Actor } from './guard';
+import { fail, pruneFile, storeUpload, type Actor } from './guard';
 import { type Database, type Row, type Sql } from './db';
 
 /**
@@ -38,26 +38,6 @@ export async function scansOf(sql: Sql, projectId: number, expenseId: number): P
     'SELECT id, expense_id, file_id, position, name, mime, size_bytes FROM expense_scans WHERE project_id=$1 AND expense_id=$2 ORDER BY position, id',
     [projectId, expenseId],
   );
-}
-
-/** The scans of many bills in one round trip, grouped by bill. */
-export async function scansByBill(
-  sql: Sql,
-  projectId: number,
-  expenseIds: number[],
-): Promise<Map<number, Row[]>> {
-  const out = new Map<number, Row[]>();
-  if (!expenseIds.length) return out;
-  const rows = await sql.query(
-    'SELECT id, expense_id, file_id, position, name, mime, size_bytes FROM expense_scans WHERE project_id=$1 AND expense_id=ANY($2::integer[]) ORDER BY position, id',
-    [projectId, expenseIds],
-  );
-  for (const row of rows) {
-    const list = out.get(row.expense_id) ?? [];
-    list.push(row);
-    out.set(row.expense_id, list);
-  }
-  return out;
 }
 
 /**
@@ -123,7 +103,7 @@ export async function saveScans(
   for (const s of existing)
     if (!kept.has(Number(s.id))) {
       await sql.query('DELETE FROM expense_scans WHERE id=$1', [s.id]);
-      await sql.query('DELETE FROM files WHERE id=$1', [s.file_id]);
+      await pruneFile(sql, s.file_id);
     }
   // Append the new files after the kept ones, in the order the form sent them.
   let position = 0;

@@ -19,6 +19,7 @@ import {
   limit,
   obj,
   projectAccess,
+  pruneFile,
   searchTerm,
   storeFile,
   text,
@@ -337,8 +338,19 @@ const AMOUNT_FIELD = (m: Module) =>
   m.fields.find((f) => f.key === 'net' && f.type === 'money');
 const NAME_FIELD = (m: Module) =>
   m.fields.find((f) => ['name', 'title', 'party_name'].includes(f.key) && f.type === 'text');
+const SORT_VALUES = new Set([
+  'date_asc',
+  'date_desc',
+  'amount_asc',
+  'amount_desc',
+  'name_asc',
+  'name_desc',
+]);
 export function parseSort(m: Module, raw: unknown): SortKey {
   const value = typeof raw === 'string' ? raw : '';
+  // The order the reader asked for must be an order this section can walk. An unknown word used to
+  // fall through to the default silently — a link with `?sort=datedesc` looked sorted and was not.
+  if (value && !SORT_VALUES.has(value)) fail(400, 'ترتیب درخواستی معتبر نیست.');
   if (value === 'date_asc' && m.date) return { kind: 'date', dir: 'asc' };
   if (value === 'date_desc' && m.date) return { kind: 'date', dir: 'desc' };
   if (value === 'amount_asc' && AMOUNT_FIELD(m)) return { kind: 'amount', dir: 'asc' };
@@ -2110,7 +2122,7 @@ export async function recordSave(
       { reversible: Boolean(before) },
     );
     if (m.attach && before?.file_id && before.file_id !== current.file_id)
-      await sql.query('DELETE FROM files WHERE id=$1', [before.file_id]);
+      await pruneFile(sql, before.file_id);
     if (requestId)
       await sql.query('UPDATE create_requests SET record_id=$1 WHERE user_id=$2 AND request_id=$3', [
         current.id,
@@ -2132,6 +2144,10 @@ export async function recordArchive(
 ) {
   archiver(user);
   if (key === 'company') fail(405, 'شرکت قابل بایگانی نیست.');
+  // «تصفیه‌حساب» archives through its own route, which also removes the movement the sheet posted:
+  // the generic archive used to hide the sheet while its money stayed in the account card, so a
+  // party's balance went on counting a settlement nobody could see any more.
+  if (key === 'settlement_sheets') fail(405, 'تصفیه‌حساب از مسیر خودش بایگانی می‌شود.');
   // A project is not one of the site's documents: closing it takes the whole office out of view for
   // everybody working in it, so it stays the super admin's decision even though the manager keeps
   // the list it is drawn from.

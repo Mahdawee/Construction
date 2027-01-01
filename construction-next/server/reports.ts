@@ -13,6 +13,7 @@ import {
   id,
   projectAccess,
   searchTerm,
+  sortKey,
   text,
   visibleProjects,
   type Actor,
@@ -217,7 +218,7 @@ export async function contractLedger(
   // lines are printed — `entry_date, id`, the direction a statement is read in — so the two
   // «newest first» orders are offered too, and each page's column still adds up from the page's
   // own first line on: the page's opening figure is what the statement held before the page.
-  const sortValue = String(q.sort ?? ''),
+  const sortValue = sortKey(q.sort, ['date_asc', 'date_desc', 'amount_asc', 'amount_desc'], 'date_asc'),
     desc = sortValue === 'date_desc',
     amountSort = sortValue === 'amount_desc' || sortValue === 'amount_asc',
     asc = sortValue === 'amount_asc' || (!desc && !amountSort),
@@ -640,7 +641,7 @@ export async function cashBook(sql: Sql, user: Actor, q: Row, max = 5000): Promi
   // The order the reader asked for: oldest first is the way a day book is kept, and newest first is
   // the way the office checks the latest day. The cursor walks that same order, so page two is the
   // page that follows the one on screen in either direction.
-  const descending = String(q.sort ?? '') === 'date_desc';
+  const descending = sortKey(q.sort, ['date_asc', 'date_desc'], 'date_asc') === 'date_desc';
   // Where the page's balance starts: oldest first starts before its first line, newest first at its
   // first (newest) line. Either way the figure beside a movement is the account's balance at that
   // movement, which is what a day book promises down the page.

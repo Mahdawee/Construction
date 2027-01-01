@@ -3750,6 +3750,76 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(remoney.approval_status, 'pending', 'a changed amount asks for a fresh review');
     });
 
+    await t.test('guards hold: settlement archive, unknown order, prefs merge, file pruning', async () => {
+      // A settlement sheet archives through its own route only — the generic one used to hide the
+      // sheet while its money stayed in the account card.
+      const worker = await post('employees', {
+        name: 'کارگر آزمون بایگانی',
+        position: 'کارگر',
+        hire_date: '2026-08-01',
+        salary: '100',
+      });
+      const sheet = await json('POST', `/api/settlement-sheets?project=${p1}`, 201, admin, {
+        data: { party_type: 'employee', party_id: worker.id, end_date: '2026-08-31' },
+      });
+      await json('DELETE', `/api/data/settlement_sheets/${sheet.id}?project=${p1}`, 405, admin, {
+        version: sheet.version,
+      });
+      // An order a list cannot walk is refused, not quietly replaced by the default.
+      await json('GET', `/api/data/receipts?project=${p1}&sort=datedesc`, 400, admin);
+      await json('GET', `/api/settlement-sheets?project=${p1}&sort=nonsense`, 400, admin);
+      // A preferences save merges into what is stored: it never wipes a setting it did not name.
+      await json('PUT', '/api/prefs', 200, admin, { prefs: { lang: 'ps', theme: 'dark' } });
+      await json('PUT', '/api/prefs', 200, admin, { prefs: { zoom: 1.5 } });
+      const prefs = (await json('GET', '/api/prefs', 200, admin)).prefs;
+      assert.equal(prefs.zoom, 1.5);
+      assert.equal(prefs.lang, 'ps', 'a partial save keeps the settings it did not touch');
+      assert.equal(prefs.theme, 'dark');
+      // The count travels with the page, and a cursor never shrinks it to what is left.
+      const firstPage = await json('GET', `/api/data/receipts?project=${p1}&limit=2`, 200, admin);
+      assert.ok(firstPage.total >= 2);
+      if (firstPage.next) {
+        const second = await json(
+          'GET',
+          `/api/data/receipts?project=${p1}&limit=2&before=${encodeURIComponent(firstPage.next)}`,
+          200,
+          admin,
+        );
+        assert.equal(second.total, firstPage.total, 'page two counts the same filter as page one');
+      }
+      // — A file another record points at is never deleted under it.
+      const bill = await post('expenses', {
+        description: 'بل آزمون سند',
+        entry_date: '2026-09-01',
+        payer: 'دفتر',
+        amount: '50',
+        currency: 'AFN',
+        category_id: (await json('GET', `/api/data/categories?project=${p1}&limit=100`, 200, admin)).rows[0]
+          .id,
+      });
+      const png = Buffer.from('89504e470d0a1a0a', 'hex');
+      const withScan = await json('PATCH', `/api/data/expenses/${bill.id}?project=${p1}`, 200, admin, {
+        version: bill.version,
+        data: { description: 'بل آزمون سند' },
+        scans: [{ name: 'سند.png', base64: png.toString('base64') }],
+      });
+      const fileId = withScan.scans[0].file_id;
+      // A second save that keeps the scan must leave its bytes alone and readable.
+      const kept = await json('PATCH', `/api/data/expenses/${bill.id}?project=${p1}`, 200, admin, {
+        version: withScan.version,
+        data: { description: 'بل آزمون سند — بازبینی' },
+        scans: [{ id: withScan.scans[0].id }],
+      });
+      assert.equal(kept.scans.length, 1);
+      assert.equal(kept.scans[0].file_id, fileId);
+      const scanFile = await send(
+        'GET',
+        `/api/scans/${kept.scans[0].id}/file?project=${p1}&expense=${bill.id}`,
+        admin,
+      );
+      assert.equal(scanFile.statusCode, 200, 'the kept scan still has its bytes');
+    });
+
     // ── Changing your own password keeps you signed in here and ends every other session. The save
     //    used to answer «done» while the screen behind it had already been signed out. This runs last
     //    because it replaces the password every other check signs in with. ──

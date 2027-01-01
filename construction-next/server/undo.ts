@@ -40,7 +40,7 @@ export interface UndoEntry {
 
 const HIDDEN = new Set(['password_hash', 'bytes', 'token_hash']);
 
-/** The row as it stands now, without binary or secret columns. */
+/** The row as it stands now, without binary or secret columns — one row, for one restore. */
 async function currentRow(sql: Sql, entity: string, recordId: number) {
   const m = Object.hasOwn(specTable(), entity) ? spec(entity) : null;
   if (!m) return null;
@@ -95,8 +95,12 @@ export async function undoList(sql: Sql, q: Row) {
       : /^\d{1,10}$/.test(String(q.project))
         ? Number(q.project)
         : fail(400, 'پروژه معتبر نیست.');
+  // The log's own payload rides with the page instead of a second query per line, and every row a
+  // line needs in order to be compared is read once per table below rather than once per line: a
+  // page of twenty-five entries used to cost up to fifty round trips to draw.
   const rows = await sql.query<Row>(
     `SELECT a.id, a.action, a.entity, a.record_id, a.project_id, a.created_at, a.undone_at,
+            a.before_data, a.after_data,
             u.name AS actor, d.id AS deleted_id, d.restored_at
        FROM activity a
        LEFT JOIN users u ON u.id = a.actor_id
@@ -110,14 +114,31 @@ export async function undoList(sql: Sql, q: Row) {
     [before, n + 1],
   );
   const page = rows.slice(0, n);
+  // One read per table for every record the page names, in place of `SELECT * … WHERE id=$1` per
+  // line. An id whose table refuses the read (a table of another installation) simply has no row.
+  const wantedByEntity = new Map<string, number[]>();
+  for (const r of page) {
+    const m = Object.hasOwn(specTable(), r.entity) ? spec(r.entity) : null;
+    if (!m) continue;
+    const ids = wantedByEntity.get(r.entity) ?? [];
+    ids.push(Number(r.record_id));
+    wantedByEntity.set(r.entity, ids);
+  }
+  const currentByEntity = new Map<string, Map<number, Row>>();
+  for (const [entity, ids] of wantedByEntity) {
+    const m = spec(entity);
+    const found = await sql
+      .query<Row>(`SELECT * FROM ${m.table} WHERE id = ANY($1::integer[])`, [ids])
+      .catch(() => []);
+    currentByEntity.set(entity, new Map(found.map((row) => [Number(row.id), redact(row)])));
+  }
   const entries: UndoEntry[] = [];
   for (const r of page) {
     const m = Object.hasOwn(specTable(), r.entity) ? spec(r.entity) : null;
     if (!m) continue;
-    const [log] = await sql.query<Row>('SELECT before_data, after_data FROM activity WHERE id=$1', [r.id]);
-    const values = log?.before_data ?? null;
-    const after = log?.after_data ?? null;
-    const current = await currentRow(sql, r.entity, r.record_id);
+    const values = r.before_data ?? null;
+    const after = r.after_data ?? null;
+    const current = currentByEntity.get(r.entity)?.get(Number(r.record_id)) ?? null;
     // A deletion is applied to the row as it is now (archived); an edit must still match the values
     // the log recorded, otherwise the office would overwrite a newer change.
     const stale = current == null ? true : r.action === 'archive' ? false : !matches(current, after);

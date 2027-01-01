@@ -16,6 +16,7 @@ import {
   type Session,
 } from './api';
 import { useI18n } from './i18n';
+import { movementLabel } from './movements';
 import { DatePicker } from './datepicker';
 import { DocumentHeading, Signatures } from './records';
 import {
@@ -62,16 +63,6 @@ const PARTY_TARGET: Record<PartyType, string> = {
 };
 
 /** The sentence a ledger movement is named by, for the «رسیدات ثبت‌شده» list. */
-const SOURCE_LABEL: Record<string, string> = {
-  receipt: 'رسید پول',
-  expense: 'مصرف',
-  advance: 'پیش‌پرداخت',
-  revenue: 'عاید تسلیم‌شده',
-  payroll: 'معاش',
-  credit: 'اجرا / جمع',
-  opening: 'بیلانس اولیه',
-};
-
 /** Money text in stored hundredths, forgiving of a half-typed figure. */
 function parseAmount(text: string): bigint {
   const clean = digits(String(text ?? ''))
@@ -676,7 +667,7 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
                     {receivedRows.map((r) => (
                       <tr key={String(r.id)}>
                         <td>{dateNode(r.entry_date)}</td>
-                        <td>{tt(SOURCE_LABEL[String(r.source)] ?? String(r.source))}</td>
+                        <td>{movementLabel(r.source, tt)}</td>
                         <td>{String(r.description ?? '—')}</td>
                         <td>{tt(r.side === 'center' ? 'مرکز' : 'ساحه')}</td>
                         <td>

@@ -3291,13 +3291,6 @@ html[data-width~='min700'] .dialog.wide .form-grid > .span3 {
   padding: 2px 7px;
   border-radius: 999px;
 }
-.datalab-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-block: 10px 8px;
-}
-
 .help {
   color: var(--muted);
   font-size: 11.5px;

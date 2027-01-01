@@ -26,6 +26,7 @@ import {
 import type { FlowTotal } from '../shared/finance';
 import { type Overview } from './dashboard';
 import { useI18n } from './i18n';
+import { movementLabel } from './movements';
 import { DatePicker } from './datepicker';
 import { financeLines, financeReader } from '../shared/finance';
 import { DocumentHeading, Signatures } from './records';
@@ -354,16 +355,8 @@ function Ledger({ data }: { data: Row }) {
  * closing figure of a day is the opening figure of the next, so the page adds up on its own.
  */
 function CashBook({ data }: { data: Row }) {
-  const { t } = useI18n();
+  const { t, tt } = useI18n();
   const days = (data.days ?? []) as Row[];
-  const sourceLabel: Record<string, string> = {
-    receipt: t('nav.receipts'),
-    expense: t('nav.expenses'),
-    advance: t('nav.advances'),
-    revenue: t('nav.revenue'),
-    credit: t('nav.credits'),
-    opening: t('ops.openingRow'),
-  };
   return (
     <div className="report-tables">
       <p className="help">{t('ops.cashbookHint')}</p>
@@ -398,7 +391,7 @@ function CashBook({ data }: { data: Row }) {
                   <tr key={line.id}>
                     <td>{dateNode(line.entry_date)}</td>
                     <td>{line.account}</td>
-                    <td>{sourceLabel[line.source as string] ?? line.source}</td>
+                    <td>{movementLabel(line.source, tt)}</td>
                     {/* A movement names its paper: the document number is what a reader looks up. */}
                     <td>{[line.doc_no, line.description].filter(Boolean).join(' · ') || '—'}</td>
                     <td>

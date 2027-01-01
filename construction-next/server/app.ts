@@ -5,10 +5,9 @@ import staticFiles from '@fastify/static';
 import { existsSync } from 'node:fs';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
-import { basename, join, relative, resolve, sep } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { openAsBlob } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { PassThrough } from 'node:stream';
 import type ExcelJS from 'exceljs';
 import type { FastifyReply, FastifyRequest } from 'fastify';
@@ -22,10 +21,11 @@ import {
   type Module,
 } from '../shared/catalog';
 import { AUDIT_ACTIONS, AUDIT_ENTITIES } from '../shared/audit';
+import { MOVEMENT_LABEL } from '../shared/movements';
 import { financeLines, financeReader } from '../shared/finance';
 import { digits, formatFixed } from '../shared/values';
-import { audit, bind, openDb, type Database, type Row, type Sql } from './db';
-import { clearData, createFirstAdmin } from './seed';
+import { audit, bind, type Database, type Row, type Sql } from './db';
+import { createFirstAdmin } from './seed';
 import { SMOKE_USER } from './smoke';
 import {
   inspectBackup,
@@ -55,9 +55,11 @@ import {
   logoutSession,
   obj,
   officeCalendar,
+  pruneFile,
   projectAccess,
   requireActor,
   searchTerm,
+  sortKey,
   storeBanner,
   text,
   username,
@@ -189,17 +191,6 @@ function fieldsForExport(key: string, m: Module) {
     ]),
   ];
 }
-/** The kind of document a ledger row came from, in the words the office reads. */
-const MOVEMENT_LABEL: Record<string, string> = {
-  receipt: 'رسید پول',
-  expense: 'مصرف',
-  advance: 'پیش‌پرداخت',
-  revenue: 'عاید',
-  exchange: 'تبدیل ارز با تمویل‌کننده',
-  credit: 'اجرا / جمع',
-  opening: 'بیلانس اولیه',
-  settlement: 'تصفیه‌حساب',
-};
 /** A document written by a machine, not a list to be filled from a sheet. */
 const importable = (key: string) =>
   ![
@@ -675,7 +666,11 @@ export async function buildApp(db: Database, opts: AppOptions) {
       // often as it liked, for nothing. A shared server therefore asks the caller to be signed in; a
       // local installation keeps the one anonymous caller it needs, the activation screen, which
       // comes before any session exists.
+      // A local installation keeps the anonymous caller the activation screen needs — and only
+      // that one: once the licence is active there is no activation screen to speak for, and a
+      // renewal is a signed-in administrator's request.
       if (!local) await requireActor(db, req);
+      else if (status().active) admin(await requireActor(db, req));
       await opts.license?.renew(true);
       return status();
     },
@@ -707,7 +702,9 @@ export async function buildApp(db: Database, opts: AppOptions) {
         // produce one. Installing it decides how long the office keeps working, so a signed-in reader
         // must be an administrator to hand one over — while the activation screen, which has no
         // session yet, is the one caller that may do it anonymously.
-        if (req.cookies[cookieName]) admin(await requireActor(db, req));
+        // The anonymous caller is the activation screen, which only exists while the licence is
+        // inactive. An active installation answers an import to a signed-in administrator alone.
+        if (req.cookies[cookieName] || status().active) admin(await requireActor(db, req));
         await opts.license!.activate(obj(req.body).file);
         return status();
       },
@@ -721,57 +718,6 @@ export async function buildApp(db: Database, opts: AppOptions) {
       },
     );
   }
-  // ── Temporary build-phase data screen ────────────────────────────────────────────────────────
-  // Installs a sample ledger that covers every section, clears it again, or empties the whole
-  // installation, so the app can be tried and demonstrated before it is finished. It is reachable
-  // only on a local installation (the installed app or `start:embedded`), needs the administrator's
-  // own password for anything destructive, and takes a verified backup before it touches a row.
-  // Remove this block together with the Settings page once the build phase is over.
-  const labRoutes = local && db.engine === 'embedded' && db.path;
-  const dataLab = async (
-    req: FastifyRequest,
-    action: 'fill' | 'clear' | 'reset',
-  ): Promise<{ backup: string | null; samples: boolean }> => {
-    const u = await actor(req);
-    // Emptying or refilling an installation is the owner's decision, not every bookkeeper's.
-    admin(u);
-    if (!labRoutes) fail(403, 'بخش داده‌های نمونه فقط در نصب محلی در دسترس است.');
-    const body = obj(req.body);
-    if (String(body.confirm ?? '') !== 'DATALAB') fail(400, 'تأیید عملیات ارسال نشد.');
-    // A password, not just a click: emptying an installation cannot be undone by accident.
-    const [account] = await db.query('SELECT password_hash FROM users WHERE id=$1', [u.id]);
-    if (!(await verifyPassword(body.password, account?.password_hash)))
-      fail(403, 'رمز عبور شما درست نیست.');
-    const directory = join(homedir(), 'Bonyaad', 'backups');
-    await mkdir(directory, { recursive: true, mode: 0o700 });
-    const file = join(
-      directory,
-      `bonyaad-before-${action}-${new Date().toISOString().replace(/[:.]/g, '-')}.tar.gz`,
-    );
-    // The archive is written and read back before anything changes: a failed backup stops the reset.
-    const archive = await db.dumpDataDir!();
-    await writeFile(file, Buffer.from(await archive.arrayBuffer()), { mode: 0o600 });
-    const check = await openDb({
-      path: join(directory, `.verify-${process.pid}`),
-      loadDataDir: await openAsBlob(file),
-    });
-    try {
-      await check.query('SELECT 1 FROM schema_migrations LIMIT 1');
-    } finally {
-      await check.close();
-      await rm(join(directory, `.verify-${process.pid}`), { recursive: true, force: true });
-    }
-    // «نصب نمونه» empties first and then writes a fresh ledger; «حذف نمونه» empties the ledger and
-    // keeps the company card; «صفر کردن» empties everything and puts the company card back to blank,
-    // so the office starts on the first-run screen instead of on a filled sample ledger.
-    const samples = action === 'fill';
-    await db.transaction((sql) => clearData(sql, { samples, company: action === 'reset' }));
-    await audit(db, u.id, 'data_reset', 'installation', null, null, null, { samples, action });
-    return { backup: basename(file), samples };
-  };
-  app.post('/api/data-lab/fill', async (req) => dataLab(req, 'fill'));
-  app.post('/api/data-lab/clear', async (req) => dataLab(req, 'clear'));
-  app.post('/api/data-lab/reset', async (req) => dataLab(req, 'reset'));
   // The office's own interface settings. The window keeps a copy in localStorage and posts it here
   // after each change; on start the interface asks for this copy first, so the language, calendar and
   // theme survive a new browser profile, a reinstalled window or a recycled loopback port.
@@ -802,17 +748,34 @@ export async function buildApp(db: Database, opts: AppOptions) {
       // `clean` means every value was unknown or out of range, and that is refused rather than
       // quietly accepted as «nothing to do».
       if (!Object.keys(clean).length) fail(400, 'تنظیمات معتبر نیست.');
-      await db.query(
-        `INSERT INTO ui_prefs("user",prefs) VALUES($1,$2)
-         ON CONFLICT ("user") DO UPDATE SET prefs=$2, updated_at=now()`,
-        [user.id, JSON.stringify(clean)],
-      );
+      // The request names the settings it changed; a setting it does not name keeps what it had.
+      // The row used to be replaced whole, so a save from one screen — a language, a calendar —
+      // quietly wiped every other choice stored beside it.
+      await db.transaction(async (sql) => {
+        const [row] = await sql.query<{ prefs?: Record<string, unknown> | null }>(
+          'SELECT prefs FROM ui_prefs WHERE "user"=$1 FOR UPDATE',
+          [user.id],
+        );
+        const stored =
+          row?.prefs && typeof row.prefs === 'object' && !Array.isArray(row.prefs) ? row.prefs : {};
+        const merged: Record<string, unknown> = { ...stored };
+        for (const [key, value] of Object.entries(clean)) merged[key] = value;
+        await sql.query(
+          `INSERT INTO ui_prefs("user",prefs) VALUES($1,$2)
+           ON CONFLICT ("user") DO UPDATE SET prefs=$2, updated_at=now()`,
+          [user.id, JSON.stringify(merged)],
+        );
+      });
       return { ok: true };
     },
   );
   app.get('/api/session', async (req) => {
     const user = await currentActor(db, req);
     // Public so the UI can ask whether a first admin exists; it never carries data while locked.
+    // «اولین مدیر» is a local-installation screen only: on a shared server the flag is always false
+    // (its first admin is made by the installer), so an anonymous caller learns nothing about
+    // whether the user table is empty. The key is always present — the locked screen reads it first.
+    const setupRequired = async () => local && !(await db.query('SELECT 1 FROM users LIMIT 1')).length;
     if (!status().active)
       return {
         user: null,
@@ -820,7 +783,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
         projects: [],
         company: null,
         locked: true,
-        setupRequired: local && !(await db.query('SELECT 1 FROM users LIMIT 1')).length,
+        setupRequired: await setupRequired(),
       };
     if (!user)
       return {
@@ -828,7 +791,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
         demo: Boolean(opts.demo),
         projects: [],
         company: null,
-        setupRequired: local && !(await db.query('SELECT 1 FROM users LIMIT 1')).length,
+        setupRequired: await setupRequired(),
       };
     // The shell needs both the company header and the project list; neither depends on the other.
     // The office's calendar rides with the session: it decides which *days* a month means, so every
@@ -905,7 +868,8 @@ export async function buildApp(db: Database, opts: AppOptions) {
       await audit(sql, u.id, 'update', 'users', u.id, null, before, after);
       return { user: after, passwordChanged };
     });
-    if (hash) await loginSession(db, req, res, u.id);
+    // The fresh session carries the same cookie shape as the one the reader signed in with.
+    if (hash) await loginSession(db, req, res, u.id, Boolean(opts.demo));
     return result;
   });
   app.get('/api/users', async (req) => {
@@ -923,7 +887,11 @@ export async function buildApp(db: Database, opts: AppOptions) {
     // the person's name, a login order walks the username, and the default is newest first on the
     // id. The cursor breaks ties on the id in the same direction as the order — the text token is
     // `<value>:<id>`, with the id as its last piece because a name may hold a colon.
-    const wanted = String(q.sort ?? ''),
+    const wanted = sortKey(
+        q.sort,
+        ['name_asc', 'name_desc', 'login_asc', 'login_desc', 'date_asc', 'date_desc'],
+        '',
+      ),
       byName = wanted === 'name_asc' || wanted === 'name_desc',
       byLogin = wanted === 'login_asc' || wanted === 'login_desc',
       byText = byName || byLogin,
@@ -1088,7 +1056,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
     // same rows the other way, and the two actor orders sort by the person who made the change.
     // The log's id is the tie-breaker on every order, so the cursor is the last row's id in all of
     // them — one shape, and a token that is not an id is refused as everywhere else.
-    const wanted = String(q.sort ?? ''),
+    const wanted = sortKey(q.sort, ['date_asc', 'date_desc', 'actor_asc', 'actor_desc'], ''),
       asc = wanted === 'date_asc' || wanted === 'actor_asc',
       dir = wanted.endsWith('_asc') ? 'ASC' : 'DESC',
       byActor = wanted === 'actor_asc' || wanted === 'actor_desc',
@@ -1435,7 +1403,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
       await sql.query('UPDATE company SET banner_id=$1,version=version+1,updated_at=now() WHERE id=1', [
         id,
       ]);
-      if (before[0]?.banner_id) await sql.query('DELETE FROM files WHERE id=$1', [before[0].banner_id]);
+      if (before[0]?.banner_id) await pruneFile(sql, before[0].banner_id);
       return id;
     });
     await audit(db, u.id, 'update', 'company', 1, null, null, { banner: true });
@@ -1450,7 +1418,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
     );
     await db.transaction(async (sql) => {
       await sql.query('UPDATE company SET banner_id=NULL,version=version+1,updated_at=now() WHERE id=1');
-      if (before?.banner_id) await sql.query('DELETE FROM files WHERE id=$1', [before.banner_id]);
+      if (before?.banner_id) await pruneFile(sql, before.banner_id);
     });
     await audit(db, u.id, 'update', 'company', 1, null, null, { banner: false });
     return { banner: false, banner_key: '' };

@@ -107,6 +107,16 @@ export function cursorToken(v: unknown): string | null {
   if (pair && (pair[1] === 'none' || isDate(pair[1]))) return token;
   return fail(400, 'نشانگر صفحه معتبر نیست.');
 }
+/**
+ * The order a report was asked for, out of the words that report can walk. An unknown word used to
+ * fall through to the default: a link with `?sort=datedesc` looked sorted and was not, with nothing
+ * on the page to say so. Every list now names its orders and refuses anything else.
+ */
+export function sortKey(v: unknown, allowed: readonly string[], fallback = ''): string {
+  if (v == null || v === '') return fallback;
+  if (typeof v !== 'string' || !allowed.includes(v)) fail(400, 'ترتیب درخواستی معتبر نیست.');
+  return String(v);
+}
 export function searchTerm(v: unknown) {
   const s = text(v, 100, 'جست‌وجو');
   return s ? `%${s.replace(/[\\%_]/g, '\\$&')}%` : null;
@@ -304,6 +314,38 @@ export async function storeUpload(
     b64,
   ]);
   return { id: fileId, name: filename, mime: types[ext], size: b.length };
+}
+/**
+ * Every document column that can point at a stored file. A file row is deleted only when nothing
+ * quotes it: the four callers that used to run `DELETE FROM files WHERE id=$1` straight after
+ * replacing a logo, a banner or a bill's scan could leave a live row with a dangling `file_id`
+ * (and the foreign key then turned the next move of that row into a 500), or remove an attachment
+ * another record had adopted as its own.
+ */
+const FILE_REFERENCES: [table: string, column: string][] = [
+  ['company', 'file_id'],
+  ['company', 'banner_id'],
+  ['customers', 'file_id'],
+  ['machinery', 'file_id'],
+  ['contracts', 'file_id'],
+  ['timesheets', 'file_id'],
+  ['expenses', 'file_id'],
+  ['payroll', 'file_id'],
+  ['expense_scans', 'file_id'],
+];
+/**
+ * Delete a stored file when, and only when, no row of the office points at it any more. Returns
+ * whether the bytes were removed.
+ */
+export async function pruneFile(db: Sql, fileId: unknown): Promise<boolean> {
+  const fid = typeof fileId === 'string' && /^[0-9a-f-]{36}$/i.test(fileId) ? fileId : null;
+  if (!fid) return false;
+  for (const [table, column] of FILE_REFERENCES) {
+    const [used] = await db.query(`SELECT 1 FROM ${table} WHERE ${column}=$1 LIMIT 1`, [fid]);
+    if (used) return false;
+  }
+  await db.query('DELETE FROM files WHERE id=$1', [fid]);
+  return true;
 }
 export async function storeFile(db: Sql, upload: unknown, logo: boolean) {
   const stored = await storeUpload(db, upload, {

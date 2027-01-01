@@ -70,6 +70,7 @@ import {
 import { fileSize, useDownload } from './download';
 import { DatePicker } from './datepicker';
 import { useI18n } from './i18n';
+import { MOVEMENT_LABEL, movementLabel } from './movements';
 
 /** Sections that accept a filled sheet; the rest are documents, not lists. */
 const importable = (kind: string) =>
@@ -1114,16 +1115,6 @@ function AccountDialog({
       setRebuilding(false);
     }
   }
-  const sourceLabel: Record<string, string> = {
-    receipt: tt('رسید پول'),
-    expense: tt('مصرف'),
-    advance: tt('پیش‌پرداخت'),
-    revenue: tt('عاید تسلیم‌شده'),
-    payroll: tt('معاش'),
-    credit: tt('اجرا / جمع'),
-    settlement: tt('تصفیه‌حساب'),
-    opening: tt('بیلانس اولیه'),
-  };
   return (
     <Dialog title={`${row.code} · ${row.name}`} hint={t('records.kahtaHint')} onClose={onClose} wide>
       {/* The account card prints, and this wrapper is what makes that work. The print rule shows the
@@ -1203,7 +1194,7 @@ function AccountDialog({
                       <td>
                         <DateNode date={m.entry_date} />
                       </td>
-                      <td>{sourceLabel[m.source] ?? m.source}</td>
+                      <td>{movementLabel(m.source, tt)}</td>
                       <td dir="ltr">{m.doc_no ?? '—'}</td>
                       <td>{m.description ?? '—'}</td>
                       <td>{BigInt(m.debit) > 0n && <Money value={m.debit} currency={m.currency} />}</td>
@@ -2515,16 +2506,6 @@ export function AccountStatement({ project }: { project: Scope }) {
     setCursor((a) => [...a, r.data!.next ?? null]);
   }, [targetPage, cursor.length, r.data, r.loading]);
   const detail = (r.data?.detail ?? {}) as Row;
-  const sourceLabel: Record<string, string> = {
-    receipt: tt('رسید پول'),
-    expense: tt('مصرف'),
-    advance: tt('پیش‌پرداخت'),
-    revenue: tt('عاید تسلیم‌شده'),
-    payroll: tt('معاش'),
-    credit: tt('اجرا / جمع'),
-    settlement: tt('تصفیه‌حساب'),
-    opening: tt('بیلانس اولیه'),
-  };
   const kindsOf = (row: Row) => {
     const own = accountKinds.find(([k]) => k === row.kind);
     return own ? tt(own[1]) : String(row.kind ?? '');
@@ -2646,7 +2627,7 @@ export function AccountStatement({ project }: { project: Scope }) {
                 onChange={(next) => set('source', next)}
                 options={[
                   ['', t('records.allSources')],
-                  ...Object.entries(sourceLabel).map(([k, v]): [string, string] => [k, v]),
+                  ...Object.keys(MOVEMENT_LABEL).map((k): [string, string] => [k, movementLabel(k, tt)]),
                 ]}
               />
               <Select
@@ -2696,7 +2677,7 @@ export function AccountStatement({ project }: { project: Scope }) {
                       <td>
                         <DateNode date={m.entry_date} />
                       </td>
-                      <td>{sourceLabel[m.source] ?? m.source}</td>
+                      <td>{movementLabel(m.source, tt)}</td>
                       <td dir="ltr">{m.doc_no ?? '—'}</td>
                       <td>{m.description ?? '—'}</td>
                       <td>{m.currency}</td>

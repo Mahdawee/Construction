@@ -1,5 +1,16 @@
 import { audit, bind, type Row, type Sql, type Database } from './db';
-import { checkedDate, fail, id, limit, projectAccess, searchTerm, text, writer, type Actor } from './guard';
+import {
+  checkedDate,
+  fail,
+  id,
+  limit,
+  projectAccess,
+  searchTerm,
+  sortKey,
+  text,
+  writer,
+  type Actor,
+} from './guard';
 import { post, projectAccountOf, repost, unpost } from './ledger';
 import { type Calendar } from '../shared/months';
 import { inclusiveDays, parseFixed } from '../shared/values';
@@ -457,7 +468,11 @@ export async function listSettlements(sql: Sql, user: Actor, q: Row): Promise<Ro
   // The order the reader chose. «newest» and «oldest» walk the settlement's end day; the two money
   // orders walk the payable figure; the two name orders walk the party's name. Unknown words fall
   // back to the default rather than failing the list.
-  const sortValue = String(q.sort ?? '');
+  const sortValue = sortKey(
+    q.sort,
+    ['date_asc', 'date_desc', 'amount_asc', 'amount_desc', 'name_asc', 'name_desc'],
+    'date_desc',
+  );
   const sort = ['date_desc', 'date_asc', 'amount_desc', 'amount_asc', 'name_asc', 'name_desc'].includes(
     sortValue,
   )

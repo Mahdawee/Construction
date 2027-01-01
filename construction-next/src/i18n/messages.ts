@@ -319,18 +319,6 @@ export const fa = {
   'records.rebuild': 'بازسازی بیلانس از اسناد',
   'records.rebuilt': 'بیلانس از روی اسناد دوباره محاسبه شد.',
   'records.auto': 'خودکار در زمان ثبت',
-  'dataLab.title': 'داده‌های نمونه و صفر کردن برنامه',
-  'dataLab.temp': 'موقت',
-  'dataLab.hint':
-    'این بخش برای دورهٔ ساخت برنامه است: با یک کلیک همهٔ بخش‌ها را با داده‌های نمونه پر کنید، نمونه‌ها را پاک کنید یا برنامه را برای آغاز کار واقعی صفر کنید.',
-  'dataLab.fill': 'نصب داده‌های نمونه',
-  'dataLab.clear': 'حذف داده‌های نمونه',
-  'dataLab.reset': 'صفر کردن برنامه',
-  'dataLab.keep':
-    'قبل از هر عملیات یک نسخهٔ پشتیبان کامل و بررسی‌شده در پوشهٔ Bonyaad/backups ساخته می‌شود. کاربران، رمزها، تنظیمات، مجوز و مشخصات شرکت دست‌نخورده می‌مانند.',
-  'dataLab.confirmHint': 'برای انجام این عملیات رمز عبور خود را وارد کنید.',
-  'dataLab.password': 'رمز عبور شما',
-  'dataLab.done': 'عملیات انجام شد. نسخهٔ پشتیبان: {file}',
   'backup.title': 'نسخه‌های پشتیبان',
   'backup.hint':
     'یک نسخهٔ کامل از همین نصب — همهٔ اسناد، ضمیمه‌ها، مجوز و تنظیمات — در یک فایل فشرده. هر بار پس از نوشتن، فایل باز و بررسی می‌شود؛ نسخه‌ای که باز نشود در فهرست نمی‌آید.',
@@ -366,6 +354,7 @@ export const fa = {
   'backup.restoreWarn':
     'داده‌های کنونی جایگزین می‌شوند. نخست یک نسخهٔ پشتیبان از همین داده‌ها ساخته می‌شود و پوشهٔ کنونی هم کنار گذاشته می‌شود؛ بازیابی پس از بسته و باز شدن برنامه انجام می‌گیرد.',
   'backup.confirmWord': 'برای تأیید، رمز عبور خود را وارد کنید؛ کلمهٔ تأیید «{word}» است.',
+  'backup.password': 'رمز عبور شما',
   'backup.restoreConfirm': 'بازیابی کن',
   'backup.kind.manual': 'دستی',
   'backup.kind.restore': 'پیش از بازیابی',
@@ -1234,18 +1223,6 @@ export const ps: Dict = {
   'records.rebuild': 'له اسنادو بیانس بیا جوړول',
   'records.rebuilt': 'بیانس له اسنادو بیا محاسبه شو.',
   'records.auto': 'د ثبت پر مهال اتومات',
-  'dataLab.title': 'نمونه معلومات او د پروګرام صفر کول',
-  'dataLab.temp': 'لنډمهاله',
-  'dataLab.hint':
-    'دا برخه د پروګرام د جوړېدو لپاره ده: ټولې برخې په نمونې معلوماتو ډک کړئ، نمونې پاکې کړئ یا پروګرام د ریښتیني کار لپاره صفر کړئ.',
-  'dataLab.fill': 'نمونې معلومات نصبول',
-  'dataLab.clear': 'نمونې معلومات حذفول',
-  'dataLab.reset': 'پروګرام صفر کول',
-  'dataLab.keep':
-    'له هر عملیات مخکې په Bonyaad/backups کې بشپړ او کتنل‌شوی بیک‌اپ جوړېږي. کاروونکي، پټ‌نومونه، تنظیمات، جواز او د شرکت معلومات نه بدلېږي.',
-  'dataLab.confirmHint': 'د دې عملیات لپاره خپل پټ‌نوم ولیکئ.',
-  'dataLab.password': 'ستاسو پټ‌نوم',
-  'dataLab.done': 'عملیات ترسره شو. بیک‌اپ: {file}',
   'backup.title': 'بیک‌اپونه',
   'backup.hint':
     'د همدې نصب بشپړه نسخه — ټول اسناد، ضمیمې، جواز او تنظیمات — په یو فشرده فایل کې. هر ځل د لیکلو وروسته فایل پرانیستل او کتل کېږي؛ کوم بیک‌اپ چې نه پرانیستل شي په لیست کې نه راځي.',
@@ -1281,6 +1258,7 @@ export const ps: Dict = {
   'backup.restoreWarn':
     'اوسني معلومات بدلېږي. لومړی د همدې معلوماتو بیک‌اپ جوړېږي او اوسنی فولډر هم اړخ ته کېښودل کېږي؛ راګرځول د برنامې له بندېدو او خلاصېدو وروسته ترسره کېږي.',
   'backup.confirmWord': 'د تأیید لپاره خپل پټ‌نوم ولیکئ؛ د تأیید کلمه «{word}» ده.',
+  'backup.password': 'ستاسو پټ‌نوم',
   'backup.restoreConfirm': 'راګرځول ترسره کړه',
   'backup.kind.manual': 'لاسي',
   'backup.kind.restore': 'د راګرځولو دمخه',
@@ -2124,18 +2102,6 @@ export const en: Dict = {
   'records.rebuild': 'Rebuild balance from documents',
   'records.rebuilt': 'The balance was recomputed from the documents.',
   'records.auto': 'Automatic on save',
-  'dataLab.title': 'Sample data and app reset',
-  'dataLab.temp': 'Temporary',
-  'dataLab.hint':
-    'A build-phase screen: fill every section with a sample ledger in one click, remove the samples again, or empty the app before real work starts.',
-  'dataLab.fill': 'Install sample data',
-  'dataLab.clear': 'Remove sample data',
-  'dataLab.reset': 'Reset the app',
-  'dataLab.keep':
-    'Every action first writes a full, verified backup to Bonyaad/backups. Users, passwords, settings, the licence and the company card are left alone.',
-  'dataLab.confirmHint': 'Enter your own password to run this.',
-  'dataLab.password': 'Your password',
-  'dataLab.done': 'Done. Backup: {file}',
   'backup.title': 'Backups',
   'backup.hint':
     'A complete copy of this installation — every document, attachment, the licence and the settings — in one archive. After each write the file is opened and checked; a copy that cannot be opened never appears in this list.',
@@ -2171,6 +2137,7 @@ export const en: Dict = {
   'backup.restoreWarn':
     'The current data will be replaced. A backup of it is written first and the current folder is kept aside; the swap happens when the program is closed and opened again.',
   'backup.confirmWord': 'Type your password to confirm; the confirmation word is “{word}”.',
+  'backup.password': 'Your password',
   'backup.restoreConfirm': 'Restore now',
   'backup.kind.manual': 'Manual',
   'backup.kind.restore': 'Before a restore',
