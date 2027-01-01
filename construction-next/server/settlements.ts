@@ -1,5 +1,5 @@
-import { audit, type Row, type Sql, type Database } from './db';
-import { checkedDate, fail, id, projectAccess, text, writer, type Actor } from './guard';
+import { audit, bind, type Row, type Sql, type Database } from './db';
+import { checkedDate, fail, id, limit, projectAccess, searchTerm, text, writer, type Actor } from './guard';
 import { post, projectAccountOf, repost, unpost } from './ledger';
 import { type Calendar } from '../shared/months';
 import { inclusiveDays, parseFixed } from '../shared/values';
@@ -9,7 +9,7 @@ import {
   settlementUnit,
   type SettlementParty,
 } from '../shared/settlement';
-import { machineLabel } from './records';
+import { machineLabel, nextCounter } from './records';
 
 /**
  * «تصفیه‌حساب» — the settlement sheet of one party.
@@ -369,21 +369,107 @@ export async function settlementDetail(sql: Sql, user: Actor, q: Row, sid: numbe
   return row;
 }
 
-/** The listing of a project's settlement sheets. */
+/**
+ * The listing of a project's settlement sheets, read like every other list in the book.
+ *
+ * It walks one cursor (`before`), counts the whole filter (`total`) so the pager can name the page
+ * count, searches the code and the party's name, and narrows by party type, by a date window on the
+ * settlement's end day and by the order the reader asked for. The server answers `next` so the page
+ * that is on screen is always the page that was asked for — the client never sorts a page of 25 and
+ * calls it page one.
+ */
 export async function listSettlements(sql: Sql, user: Actor, q: Row): Promise<Row> {
   const pid = await projectAccess(sql, user, q.project);
+  const size = limit(q.limit);
   const where = ['project_id=$1', 'archived_at IS NULL'];
   const p: unknown[] = [pid];
-  const term = text(q.q, 120);
-  if (term) where.push(`party_name ILIKE '%' || $${p.push(term)} || '%'`);
-  if (typeof q.kind === 'string' && PARTIES.includes(q.kind as SettlementParty)) {
-    where.push(`party_type=$${p.push(q.kind)}`);
+  const term = searchTerm(q.q);
+  if (term) {
+    // The code the office writes on the paper, the party's name and the sheet's own note: one box
+    // searches all three, so «۲» finds sheet 2 and «احمد» finds Ahmed's sheet.
+    const like = bind(p, term);
+    where.push(
+      `(coalesce(code,'') ILIKE ${like} OR coalesce(party_name,'') ILIKE ${like} OR coalesce(notes,'') ILIKE ${like})`,
+    );
   }
+  if (typeof q.kind === 'string' && PARTIES.includes(q.kind as SettlementParty)) {
+    where.push(`party_type=${bind(p, q.kind)}`);
+  }
+  const from = q.from ? checkedDate(q.from, 'از تاریخ') : null;
+  const to = q.to ? checkedDate(q.to, 'تا تاریخ') : null;
+  if (from && to && from > to) fail(400, 'بازهٔ تاریخ درست نیست.');
+  if (from) where.push(`end_date>=${bind(p, from)}::date`);
+  if (to) where.push(`end_date<=${bind(p, to)}::date`);
+  // The order the reader chose. «newest» and «oldest» walk the settlement's end day; the two money
+  // orders walk the payable figure; the two name orders walk the party's name. Unknown words fall
+  // back to the default rather than failing the list.
+  const sortValue = String(q.sort ?? '');
+  const sort = ['date_desc', 'date_asc', 'amount_desc', 'amount_asc', 'name_asc', 'name_desc'].includes(
+    sortValue,
+  )
+    ? sortValue
+    : 'date_desc';
+  // Every order ends in `id` in the same direction, because that is the column the cursor breaks
+  // ties on: `(end_date, id) < (…)` walks exactly what `ORDER BY end_date DESC, id DESC` printed.
+  const order =
+    sort === 'date_asc'
+      ? 'end_date ASC, id ASC'
+      : sort === 'amount_desc'
+        ? 'payable DESC, id DESC'
+        : sort === 'amount_asc'
+          ? 'payable ASC, id ASC'
+          : sort === 'name_asc'
+            ? 'party_name ASC, id ASC'
+            : sort === 'name_desc'
+              ? 'party_name DESC, id DESC'
+              : 'end_date DESC, id DESC';
+  const countedWhere = where.join(' AND '),
+    countedArgs = p.slice();
+  // The cursor is the last row of the page just read, in the shape `next` was handed out in: the
+  // sort column's own value, a colon, then the row id. The id is the last piece, because a party's
+  // name may hold a colon. A token that does not parse is a request the list can answer with a
+  // sentence rather than a 500.
+  if (q.before) {
+    if (typeof q.before !== 'string' && typeof q.before !== 'number') fail(400, 'نشانگر صفحه معتبر نیست.');
+    const token = String(q.before);
+    const cut = token.lastIndexOf(':');
+    if (cut < 0) fail(400, 'نشانگر صفحه معتبر نیست.');
+    const value = token.slice(0, cut),
+      cursorId = id(token.slice(cut + 1)),
+      asc = sort === 'date_asc' || sort === 'name_asc' || sort === 'amount_asc',
+      cmp = asc ? '>' : '<';
+    if (sort === 'date_asc' || sort === 'date_desc') {
+      where.push(
+        `(end_date,id)${cmp}(${bind(p, checkedDate(value, 'نشانگر صفحه'))}::date,${bind(p, cursorId)}::integer)`,
+      );
+    } else if (sort === 'amount_asc' || sort === 'amount_desc') {
+      if (!/^-?\d{1,20}$/.test(value)) fail(400, 'نشانگر صفحه معتبر نیست.');
+      where.push(`(payable,id)${cmp}(${bind(p, value)}::bigint,${bind(p, cursorId)}::integer)`);
+    } else {
+      where.push(`(party_name,id)${cmp}(${bind(p, value)},${bind(p, cursorId)}::integer)`);
+    }
+  }
+  const pageArgs = p.slice(),
+    pageSize = bind(pageArgs, size + 1);
   const rows = await sql.query<Row>(
-    `SELECT * FROM settlement_sheets WHERE ${where.join(' AND ')} ORDER BY end_date DESC, id DESC LIMIT 200`,
-    p,
+    `SELECT * FROM settlement_sheets WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT ${pageSize}`,
+    pageArgs,
   );
-  return { rows };
+  const [counted] = await sql.query<{ total: number }>(
+    `SELECT COUNT(*)::integer AS total FROM settlement_sheets WHERE ${countedWhere}`,
+    countedArgs,
+  );
+  const page = rows.slice(0, size),
+    last = page.at(-1);
+  const next =
+    rows.length > size && last
+      ? sort === 'date_asc' || sort === 'date_desc'
+        ? `${last.end_date}:${last.id}`
+        : sort === 'amount_asc' || sort === 'amount_desc'
+          ? `${last.payable}:${last.id}`
+          : `${last.party_name}:${last.id}`
+      : null;
+  return { rows: page, next, size, total: counted?.total ?? 0 };
 }
 
 /**
@@ -496,6 +582,9 @@ export async function saveSettlement(
       );
     } else {
       data.created_by = user.id;
+      // «کد یا نمبر تصفیه‌حساب»: the project's own series — the same way a receipt's `doc_no` is
+      // minted — so every sheet has a number the office can write on the paper and search by.
+      data.code = await nextCounter(sql, pid, 'settlement_sheets');
       const keys = Object.keys(data);
       const params = keys.map((k) => data[k]);
       [sheet] = await sql.query<Row>(

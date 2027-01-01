@@ -566,6 +566,15 @@ export function Pager({
   // back one.
   const [jump, setJump] = useState('');
   const canJump = Boolean(onGoTo) && pages !== null && pages > 1;
+  // One quick step of ±5 or ±10 pages. It is the same jump as the box — it lands on a page by
+  // number — and the caller is told which way to walk: backwards from the cursors already in hand,
+  // forwards by reading the pages in between. A step that would leave the list is clamped, so the
+  // button is a real step and never a dead end.
+  const step = (by: number) => {
+    if (!onGoTo || !pages) return;
+    const wanted = Math.min(pages - 1, Math.max(0, page + by));
+    if (wanted !== page) onGoTo(wanted, wanted < page ? 'back' : 'forward');
+  };
   const goTo = () => {
     const wanted = Number(jump);
     if (!canJump || !pages || !Number.isInteger(wanted) || wanted < 1 || wanted > pages) {
@@ -642,6 +651,50 @@ export function Pager({
               options={pageSizes.map((s): [string, string] => [String(s), n(s)])}
             />
           </label>
+        )}
+        {canJump && pages !== null && pages > 1 && (
+          <span className="page-steps">
+            <button
+              type="button"
+              className="btn compact"
+              disabled={busy || page < 5}
+              onClick={() => step(-5)}
+              aria-label={t('common.jumpBack5')}
+              title={t('common.jumpBack5')}
+            >
+              −5
+            </button>
+            <button
+              type="button"
+              className="btn compact"
+              disabled={busy || page < 10}
+              onClick={() => step(-10)}
+              aria-label={t('common.jumpBack10')}
+              title={t('common.jumpBack10')}
+            >
+              −10
+            </button>
+            <button
+              type="button"
+              className="btn compact"
+              disabled={busy || page + 5 >= pages}
+              onClick={() => step(5)}
+              aria-label={t('common.jumpForward5')}
+              title={t('common.jumpForward5')}
+            >
+              +5
+            </button>
+            <button
+              type="button"
+              className="btn compact"
+              disabled={busy || page + 10 >= pages}
+              onClick={() => step(10)}
+              aria-label={t('common.jumpForward10')}
+              title={t('common.jumpForward10')}
+            >
+              +10
+            </button>
+          </span>
         )}
         {canJump && (
           <label className="page-jump">

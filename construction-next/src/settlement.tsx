@@ -1,13 +1,26 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Check, Printer, Trash2 } from 'lucide-react';
+import { Check, Filter, Pencil, Plus, Printer, Trash2 } from 'lucide-react';
 import { canWrite, currencies } from '../shared/catalog';
 import { digits, formatFixed } from '../shared/values';
-import { api, message, query, useRemote, type Row, type Scope, type Session } from './api';
+import {
+  api,
+  message,
+  query,
+  readPageSize,
+  useDebounce,
+  useRemote,
+  writePageSize,
+  type Row,
+  type Scope,
+  type Session,
+} from './api';
 import { useI18n } from './i18n';
 import { DatePicker } from './datepicker';
 import { DocumentHeading, Signatures } from './records';
 import {
+  Dates,
+  Dialog,
   Empty,
   ErrorBox,
   FormField,
@@ -16,7 +29,10 @@ import {
   Money,
   NoProject,
   PageTitle,
+  Pager,
+  SearchBox,
   Select,
+  TableSkeleton,
   dateNode,
   monthNode,
 } from './ui';
@@ -77,6 +93,9 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
   const [sheetId, setSheetId] = useState<number | null>(
     /^\d+$/.test(params.get('sheet') ?? '') ? Number(params.get('sheet')) : null,
   );
+  // The form is opened by its own button («ایجاد یک تصفیه جدید»), and by «ویرایش» on a row: it used
+  // to stand open over the list on every visit, so the page was a form first and a register second.
+  const [formOpen, setFormOpen] = useState(() => params.get('new') === '1' || params.has('sheet'));
   const [partyType, setPartyType] = useState<PartyType>(() => {
     const from = params.get('partyType');
     return from === 'machine' || from === 'contract' ? from : 'employee';
@@ -93,6 +112,15 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
   const [notes, setNotes] = useState('');
   const [entered, setEntered] = useState<Record<string, string>>({});
   const [search, setSearch] = useState('');
+  const q = useDebounce(search);
+  const [kind, setKind] = useState('');
+  const [sort, setSort] = useState('date_desc');
+  const [dates, setDates] = useState({ from: '', to: '' });
+  const [dateFilter, setDateFilter] = useState(false);
+  const [cursor, setCursor] = useState<(string | number | null)[]>([null]);
+  const [targetPage, setTargetPage] = useState<number | null>(null);
+  const [size, setSize] = useState<number>(readPageSize);
+  const [removing, setRemoving] = useState<Row | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState('');
@@ -140,7 +168,7 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
   // must stay on screen while the answer travels. Without it the month rows disappeared between one
   // keystroke and the next, the caret went with them, and a day or an hour could not be typed at all.
   const preview = useRemote<Row>(
-    picked !== null && partyId
+    picked !== null && formOpen && partyId
       ? '/api/settlement-sheets/preview' +
           query({
             project: picked,
@@ -181,10 +209,65 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
     if (own && sheetId === null) setCurrency(own);
   }, [p, sheetId]);
 
-  const list = useRemote<{ rows: Row[] }>(
-    picked !== null ? '/api/settlement-sheets' + query({ project: picked, q: search || undefined }) : null,
+  // Every narrowing starts the walk again: a cursor from the unfiltered register would page into
+  // rows the new filter never chose.
+  useEffect(() => {
+    setCursor([null]);
+    setTargetPage(null);
+  }, [q, kind, sort, dates.from, dates.to, size]);
+  // A size chosen in one list is the reader's choice in the next one too.
+  const changeSize = (next: number) => {
+    setSize(next);
+    writePageSize(next);
+  };
+
+  const list = useRemote<{ rows: Row[]; next?: string | number | null; total?: number }>(
+    picked !== null
+      ? '/api/settlement-sheets' +
+          query({
+            project: picked,
+            q: q || undefined,
+            kind: kind || undefined,
+            sort,
+            from: dates.from || undefined,
+            to: dates.to || undefined,
+            before: cursor.at(-1),
+            limit: size,
+          })
+      : null,
     rev,
   );
+  // One page per arrival when the pager walks forward: the cursor of the next page is only known
+  // once this page has answered.
+  useEffect(() => {
+    if (targetPage === null) return;
+    const at = cursor.length - 1;
+    if (at === targetPage) return setTargetPage(null);
+    if (at > targetPage) {
+      setCursor((a) => a.slice(0, targetPage + 1));
+      return setTargetPage(null);
+    }
+    if (list.loading || !list.data) return;
+    const after = list.data.next;
+    if (!after) return setTargetPage(null);
+    setCursor((a) => [...a, after]);
+  }, [targetPage, cursor.length, list.data, list.loading]);
+  const goTo = (wanted: number, direction: 'back' | 'forward') => {
+    if (direction === 'back') {
+      setCursor((a) => a.slice(0, wanted + 1));
+      setTargetPage(null);
+      return;
+    }
+    setTargetPage(wanted);
+  };
+
+  const clearFilters = () => {
+    setSearch('');
+    setKind('');
+    setSort('date_desc');
+    setDates({ from: '', to: '' });
+  };
+  const filtered = Boolean(search || kind || dates.from || dates.to);
 
   const reset = () => {
     setSheetId(null);
@@ -205,13 +288,22 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
       setParams(next, { replace: true });
     }
   };
+  const openNew = () => {
+    reset();
+    setFormOpen(true);
+  };
   const open = (row: Row) => {
     setSaved('');
     setError('');
     setSheetId(Number(row.id));
+    setFormOpen(true);
     const next = new URLSearchParams(params);
     next.set('sheet', String(row.id));
     setParams(next, { replace: true });
+  };
+  const closeForm = () => {
+    setFormOpen(false);
+    reset();
   };
 
   const remove = async (row: Row) => {
@@ -221,6 +313,7 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
     try {
       await api(`/api/settlement-sheets/${row.id}` + query({ project: picked }), 'DELETE');
       if (sheetId === Number(row.id)) reset();
+      setRemoving(null);
       setRev((v) => v + 1);
     } catch (e) {
       setError(message(e));
@@ -276,6 +369,7 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
   const current = session.projects.find((x) => x.id === picked);
   const unit = partyType === 'machine' ? t('settle.hoursWorked') : t('settle.daysWorked');
   const partyName = String(p?.party?.name ?? partyLabel);
+  const sheetCode = detail.data?.code ? String(detail.data.code) : '';
 
   return (
     <main className="page">
@@ -286,9 +380,9 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
           detail={t('settle.hint')}
           actions={
             <>
-              {canEdit && (
-                <button className="btn" type="button" onClick={reset}>
-                  {t('settle.new')}
+              {canEdit && !formOpen && (
+                <button className="btn primary" type="button" onClick={openNew}>
+                  <Plus size={18} /> {t('settle.create')}
                 </button>
               )}
               <button className="btn" type="button" onClick={() => window.print()}>
@@ -312,10 +406,33 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
         )}
 
         {/* The form: the party, the two days, the typed wage/hire, the month rows of days or hours,
-              the oil remainder of a machine and the notes. */}
-        {canEdit && (
-          <section className="panel pad no-print">
+              the oil remainder of a machine and the notes. Opened by its button, closed by «بستن». */}
+        {canEdit && formOpen && (
+          <section className="panel pad no-print settle-form">
+            <div className="section-head">
+              <div>
+                <h2>{sheetId === null ? t('settle.create') : t('settle.edit')}</h2>
+                <p>
+                  {sheetId === null ? t('settle.monthsHint') : `${t('settle.code')}: ${sheetCode || '—'}`}
+                </p>
+              </div>
+              <button className="btn compact" type="button" onClick={closeForm}>
+                {t('common.close')}
+              </button>
+            </div>
             <div className="form-grid">
+              <FormField label={t('settle.code')}>
+                {/* The number is the server's: it is minted on the first save (like a receipt's
+                    `doc_no`) and never typed. A new sheet says what will happen instead of
+                    offering an empty box that looks like it must be filled. */}
+                <input
+                  dir="ltr"
+                  readOnly
+                  aria-label={t('settle.code')}
+                  value={sheetCode}
+                  placeholder={t('records.auto')}
+                />
+              </FormField>
               <FormField label={t('settle.partyType')} required>
                 <Select
                   label={t('settle.partyType')}
@@ -352,7 +469,9 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
                   }}
                 />
               </FormField>
-              <FormField label={t('settle.startDate')} required hint={t('settle.startHint')}>
+              {/* The date picker draws its own caption, so the field band is passed no label: the
+                  caption used to be rendered twice, once above the band and once over the field. */}
+              <FormField hint={t('settle.startHint')}>
                 <DatePicker
                   label={t('settle.startDate')}
                   required
@@ -375,7 +494,7 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
                   onChange={(e) => setRate(e.target.value)}
                 />
               </FormField>
-              <FormField label={t('settle.endDate')} required>
+              <FormField>
                 <DatePicker label={t('settle.endDate')} required value={endDate} onChange={setEndDate} />
               </FormField>
               {partyType === 'machine' && (
@@ -446,17 +565,34 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
                 </div>
               </>
             )}
+            <div className="settle-actions">
+              <button
+                className="btn primary"
+                type="button"
+                onClick={() => void save()}
+                disabled={busy || !partyId || !startDate || !endDate}
+              >
+                <Check size={17} /> {busy ? t('common.saving') : t('settle.save')}
+              </button>
+              <button className="btn" type="button" onClick={closeForm}>
+                {t('common.cancel')}
+              </button>
+            </div>
           </section>
         )}
 
-        {p && (
+        {p && formOpen && (
           <article className="panel document print-sheet report-sheet">
             <DocumentHeading
-              title={`${t('settle.title')} — ${partyName}`}
+              title={`${t('settle.title')}${sheetCode ? ` № ${sheetCode}` : ''} — ${partyName}`}
               company={session.company}
               project={current?.name}
             />
             <dl className="detail-grid">
+              <div>
+                <dt>{t('settle.code')}</dt>
+                <dd dir="ltr">{sheetCode || '—'}</dd>
+              </div>
               <div>
                 <dt>{t('settle.partyType')}</dt>
                 <dd>{partyTypeName(partyType)}</dd>
@@ -594,85 +730,208 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
           </article>
         )}
 
-        {canEdit && (
-          <div className="no-print">
-            <button
-              className="btn primary"
-              type="button"
-              onClick={() => void save()}
-              disabled={busy || !partyId || !startDate || !endDate}
-            >
-              <Check size={17} /> {busy ? t('common.saving') : t('settle.save')}
-            </button>
+        {/* The saved sheets of this project: one register, searched, narrowed and paged like every
+            other list in the book. */}
+        <section className="panel listing">
+          <div className="tool-row">
+            <SearchBox value={search} onChange={setSearch} label={t('settle.codeSearch')} />
+            <div className="row-actions">
+              <Select
+                label={t('settle.kindFilter')}
+                value={kind}
+                onChange={setKind}
+                options={[
+                  ['', t('settle.allKinds')],
+                  ['employee', t('settle.employee')],
+                  ['machine', t('settle.machine')],
+                  ['contract', t('settle.contract')],
+                ]}
+              />
+              <Select
+                label={t('records.sort')}
+                value={sort}
+                onChange={setSort}
+                options={[
+                  ['date_desc', t('records.sortDateDesc')],
+                  ['date_asc', t('records.sortDateAsc')],
+                  ['amount_desc', t('records.sortAmountDesc')],
+                  ['amount_asc', t('records.sortAmountAsc')],
+                  ['name_asc', t('records.sortNameAsc')],
+                  ['name_desc', t('records.sortNameDesc')],
+                ]}
+              />
+              <button
+                className={'btn ' + (dateFilter ? 'active-btn' : '')}
+                type="button"
+                onClick={() => setDateFilter((v) => !v)}
+              >
+                <Filter size={16} /> {t('records.dateFilter')}
+              </button>
+            </div>
           </div>
-        )}
-
-        {/* The saved sheets of this project, so a settled party is found again. */}
-        <section className="panel pad no-print">
-          <h3 className="section-title">{t('settle.sheets')}</h3>
-          <input
-            type="search"
-            aria-label={t('common.search')}
-            placeholder={t('common.search')}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          {list.loading && <Loading />}
-          {list.error && <ErrorBox text={list.error} />}
-          {list.data && !list.data.rows.length ? (
-            <Empty description={t('settle.noSheets')} />
-          ) : (
-            <div className="table-scroll">
-              <table>
+          {dateFilter && (
+            <div className="list-dates">
+              <Dates from={dates.from} to={dates.to} onChange={(from, to) => setDates({ from, to })} />
+              <button className="btn compact" type="button" onClick={() => setDates({ from: '', to: '' })}>
+                {t('records.clearFilters')}
+              </button>
+            </div>
+          )}
+          {list.loading && !list.data ? (
+            <TableSkeleton
+              rows={5}
+              cells={8}
+              head={
                 <thead>
                   <tr>
+                    <th>{t('settle.code')}</th>
                     <th>{t('settle.party')}</th>
                     <th>{t('settle.partyType')}</th>
                     <th>{t('settle.endDate')}</th>
                     <th>{t('settle.totalDue')}</th>
                     <th>{t('settle.payable')}</th>
-                    <th />
+                    <th>{tt('عملیات')}</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {(list.data?.rows ?? []).map((r: Row) => (
-                    <tr key={String(r.id)}>
-                      <td>{String(r.party_name ?? '')}</td>
-                      <td>{partyTypeName(String(r.party_type ?? ''))}</td>
-                      <td>{dateNode(r.end_date)}</td>
-                      <td>
-                        <Money value={r.total_due} currency={String(r.currency ?? 'AFN')} />
-                      </td>
-                      <td>
-                        <Money value={r.payable} currency={String(r.currency ?? 'AFN')} />
-                      </td>
-                      <td>
-                        <div className="row-actions">
-                          <button className="btn compact" type="button" onClick={() => open(r)}>
-                            {t('settle.open')}
-                          </button>
-                          {canEdit && (
-                            <button
-                              className="icon-btn"
-                              type="button"
-                              aria-label={t('settle.delete')}
-                              title={t('settle.delete')}
-                              disabled={busy}
-                              onClick={() => void remove(r)}
-                            >
-                              <Trash2 size={16} />
-                            </button>
-                          )}
-                        </div>
-                      </td>
+              }
+            />
+          ) : list.error ? (
+            <ErrorBox text={list.error} onRetry={() => setRev((v) => v + 1)} />
+          ) : !list.data?.rows.length ? (
+            filtered ? (
+              <Empty
+                title={t('records.noMatch')}
+                description={t('records.noMatchHint')}
+                action={
+                  <button className="btn" type="button" onClick={clearFilters}>
+                    {t('records.clearFilters')}
+                  </button>
+                }
+              />
+            ) : (
+              <Empty
+                description={t('settle.noSheets')}
+                action={
+                  canEdit ? (
+                    <button className="btn primary" type="button" onClick={openNew}>
+                      <Plus size={18} /> {t('settle.create')}
+                    </button>
+                  ) : undefined
+                }
+              />
+            )
+          ) : (
+            <>
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>{t('settle.code')}</th>
+                      <th>{t('settle.party')}</th>
+                      <th>{t('settle.partyType')}</th>
+                      <th>{t('settle.endDate')}</th>
+                      <th>{t('settle.totalDue')}</th>
+                      <th>{t('settle.payable')}</th>
+                      <th>{tt('عملیات')}</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {list.data.rows.map((r: Row) => (
+                      <tr key={String(r.id)} className={sheetId === Number(r.id) ? 'selected' : undefined}>
+                        <td dir="ltr">
+                          <strong>{String(r.code ?? '—')}</strong>
+                        </td>
+                        <td>{String(r.party_name ?? '')}</td>
+                        <td>{partyTypeName(String(r.party_type ?? ''))}</td>
+                        <td>{dateNode(r.end_date)}</td>
+                        <td>
+                          <Money value={r.total_due} currency={String(r.currency ?? 'AFN')} />
+                        </td>
+                        <td>
+                          <Money value={r.payable} currency={String(r.currency ?? 'AFN')} />
+                        </td>
+                        <td>
+                          <div className="row-actions">
+                            <button className="btn compact" type="button" onClick={() => open(r)}>
+                              {t('settle.open')}
+                            </button>
+                            {canEdit && (
+                              <>
+                                <button
+                                  className="icon-btn"
+                                  type="button"
+                                  aria-label={t('settle.edit')}
+                                  title={t('settle.edit')}
+                                  onClick={() => open(r)}
+                                >
+                                  <Pencil size={16} />
+                                </button>
+                                <button
+                                  className="icon-btn danger"
+                                  type="button"
+                                  aria-label={t('settle.remove')}
+                                  title={t('settle.remove')}
+                                  disabled={busy}
+                                  onClick={() => {
+                                    setError('');
+                                    setRemoving(r);
+                                  }}
+                                >
+                                  <Trash2 size={16} />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <Pager
+                page={cursor.length - 1}
+                count={list.data.rows.length}
+                total={list.data.total}
+                size={size}
+                onSize={changeSize}
+                busy={list.loading}
+                onFirst={() => setCursor([null])}
+                hasMore={!!list.data.next}
+                previous={() => setCursor((a) => a.slice(0, -1))}
+                next={() => setCursor((a) => [...a, list.data!.next ?? null])}
+                onGoTo={goTo}
+              />
+            </>
           )}
         </section>
       </div>
+
+      {removing && (
+        <Dialog
+          title={t('settle.remove')}
+          hint={t('settle.removeConfirm')}
+          onClose={() => setRemoving(null)}
+        >
+          <div className="dialog-body">
+            <p>
+              <strong dir="ltr">{String(removing.code ?? '')}</strong> — {String(removing.party_name ?? '')}
+            </p>
+          </div>
+          <div className="dialog-foot">
+            <button className="btn" type="button" onClick={() => setRemoving(null)}>
+              {t('common.cancel')}
+            </button>
+            <button
+              className="btn danger"
+              type="button"
+              disabled={busy}
+              onClick={() => void remove(removing)}
+            >
+              <Trash2 size={16} /> {t('settle.remove')}
+            </button>
+          </div>
+        </Dialog>
+      )}
     </main>
   );
 

@@ -57,8 +57,7 @@ function UserForm({
       row ?? { name: '', username: '', role: 'viewer', active: true, projects: [] },
     ),
     [error, setError] = useState(''),
-    [busy, setBusy] = useState(false),
-    [find, setFind] = useState('');
+    [busy, setBusy] = useState(false);
   const value = (k: string, v: unknown) => set((d) => ({ ...d, [k]: v }));
   const self = row?.id === session.user?.id;
   return (
@@ -172,27 +171,26 @@ function UserForm({
           {data.role !== 'super_admin' && (
             <div className="embedded-panel">
               <h3>{t('admin.assignProjects')}</h3>
-              <SearchBox label={t('admin.searchProject')} value={find} onChange={setFind} />
+              {/* No search box here: the office has few enough projects to read the whole list, and a
+                  second search field inside a form was one more thing to fill in. */}
               <div className="check-list">
-                {session.projects
-                  .filter((p) => p.name.includes(find))
-                  .map((p) => (
-                    <label className="check-line" key={p.id}>
-                      <input
-                        type="checkbox"
-                        checked={data.projects.includes(p.id)}
-                        onChange={(e) =>
-                          value(
-                            'projects',
-                            e.target.checked
-                              ? [...data.projects, p.id]
-                              : data.projects.filter((id: number) => id !== p.id),
-                          )
-                        }
-                      />
-                      {p.name}
-                    </label>
-                  ))}
+                {session.projects.map((p) => (
+                  <label className="check-line" key={p.id}>
+                    <input
+                      type="checkbox"
+                      checked={data.projects.includes(p.id)}
+                      onChange={(e) =>
+                        value(
+                          'projects',
+                          e.target.checked
+                            ? [...data.projects, p.id]
+                            : data.projects.filter((id: number) => id !== p.id),
+                        )
+                      }
+                    />
+                    {p.name}
+                  </label>
+                ))}
                 {!session.projects.length && <small>{t('admin.noProjects')}</small>}
               </div>
             </div>
@@ -214,6 +212,7 @@ export function Users({ session, onReload }: { session: Session; onReload: () =>
   const i18n = useI18n();
   const { t } = i18n;
   const [find, setFind] = useState(''),
+    [sort, setSort] = useState('date_desc'),
     [cursor, setCursor] = useState<(number | string | null)[]>([null]),
     [rev, setRev] = useState(0),
     [edit, setEdit] = useState<Row | null | undefined>(),
@@ -223,17 +222,32 @@ export function Users({ session, onReload }: { session: Session; onReload: () =>
   const [size, setSize] = useState<number>(readPageSize);
   const needle = useDebounce(find),
     admin = session.user?.role === 'super_admin';
-  // A new search or a new page size starts from the first page: a cursor taken under the old
-  // request points into a list that no longer exists.
-  useEffect(() => setCursor([null]), [needle, size]);
+  // A new search, a new order or a new page size starts from the first page: a cursor taken under
+  // the old request points into a list that no longer exists.
+  useEffect(() => setCursor([null]), [needle, sort, size]);
   const r = useRemote<PageRows>(
-    admin ? '/api/users' + query({ q: needle, before: cursor.at(-1), limit: size }) : null,
+    admin ? '/api/users' + query({ q: needle, sort, before: cursor.at(-1), limit: size }) : null,
     rev,
   );
   const changeSize = (next: number) => {
     setSize(next);
     writePageSize(next);
   };
+  // A jump forward is one page read per arrival — the next page's cursor is only known once this
+  // page has answered — so the target page is remembered and an effect walks to it.
+  const [jumpTo, setJumpTo] = useState<number | null>(null);
+  useEffect(() => {
+    if (jumpTo === null) return;
+    const at = cursor.length - 1;
+    if (at === jumpTo) return setJumpTo(null);
+    if (at > jumpTo) {
+      setCursor((a) => a.slice(0, jumpTo + 1));
+      return setJumpTo(null);
+    }
+    if (r.loading || !r.data) return;
+    if (!r.data.next) return setJumpTo(null);
+    setCursor((a) => [...a, r.data!.next as number | string]);
+  }, [jumpTo, cursor.length, r.data, r.loading]);
   if (!admin)
     return (
       <main className="page">
@@ -256,6 +270,21 @@ export function Users({ session, onReload }: { session: Session; onReload: () =>
       <div className="panel listing">
         <div className="tool-row">
           <SearchBox value={find} onChange={setFind} />
+          <div className="row-actions">
+            <Select
+              label={t('records.sort')}
+              value={sort}
+              onChange={setSort}
+              options={[
+                ['date_desc', t('admin.sortNewest')],
+                ['date_asc', t('admin.sortOldest')],
+                ['name_asc', t('records.sortNameAsc')],
+                ['name_desc', t('records.sortNameDesc')],
+                ['login_asc', t('admin.sortLoginAsc')],
+                ['login_desc', t('admin.sortLoginDesc')],
+              ]}
+            />
+          </div>
         </div>
         {r.loading && !r.data ? (
           <TableSkeleton
@@ -345,7 +374,11 @@ export function Users({ session, onReload }: { session: Session; onReload: () =>
               busy={r.loading}
               onFirst={() => setCursor([null])}
               previous={() => setCursor((a) => a.slice(0, -1))}
-              next={() => setCursor((a) => [...a, r.data!.next])}
+              next={() => setCursor((a) => [...a, r.data!.next as number | string])}
+              onGoTo={(wanted, direction) => {
+                if (direction === 'back') return setCursor((a) => a.slice(0, wanted + 1));
+                setJumpTo(wanted);
+              }}
             />
           </>
         ) : (
@@ -479,6 +512,7 @@ export function Audit({ session }: { session: Session }) {
   const i18n = useI18n();
   const { t, tt, lang, dateTime, n } = i18n;
   const [find, setFind] = useState(''),
+    [sort, setSort] = useState('date_desc'),
     [cursor, setCursor] = useState<(number | string | null)[]>([null]),
     [modal, setModal] = useState<Row | null>(null),
     [rev, setRev] = useState(0);
@@ -492,13 +526,13 @@ export function Audit({ session }: { session: Session }) {
   const [size, setSize] = useState<number>(readPageSize);
   const needle = useDebounce(find),
     allowed = session.user?.role === 'super_admin';
-  useEffect(() => setCursor([null]), [needle, only, size]);
+  useEffect(() => setCursor([null]), [needle, only, sort, size]);
   const changeSize = (next: number) => {
     setSize(next);
     writePageSize(next);
   };
   const r = useRemote<PageRows>(
-    allowed ? '/api/audit' + query({ q: needle, before: cursor.at(-1), limit: size }) : null,
+    allowed ? '/api/audit' + query({ q: needle, sort, before: cursor.at(-1), limit: size }) : null,
     rev,
   );
   // The reversible view used to be a fixed list of sixty entries with no pager at all: once a line
@@ -560,6 +594,19 @@ export function Audit({ session }: { session: Session }) {
             </button>
           </div>
           {only === '' && <SearchBox value={find} onChange={setFind} label={t('admin.searchUserModule')} />}
+          {only === '' && (
+            <Select
+              label={t('records.sort')}
+              value={sort}
+              onChange={setSort}
+              options={[
+                ['date_desc', t('admin.sortNewest')],
+                ['date_asc', t('admin.sortOldest')],
+                ['actor_asc', t('admin.sortActorAsc')],
+                ['actor_desc', t('admin.sortActorDesc')],
+              ]}
+            />
+          )}
         </div>
         {flash && (
           <div role="status" className="feedback success">

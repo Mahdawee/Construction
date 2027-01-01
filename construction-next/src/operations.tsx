@@ -12,7 +12,17 @@ import {
 } from 'lucide-react';
 import { accountKinds, currencies, modules } from '../shared/catalog';
 import { formatWhole } from '../shared/values';
-import { message, query, scopeValue, useRemote, type Row, type Scope, type Session } from './api';
+import {
+  message,
+  query,
+  readPageSize,
+  scopeValue,
+  useRemote,
+  writePageSize,
+  type Row,
+  type Scope,
+  type Session,
+} from './api';
 import type { FlowTotal } from '../shared/finance';
 import { type Overview } from './dashboard';
 import { useI18n } from './i18n';
@@ -29,11 +39,36 @@ import {
   Money,
   NoProject,
   PageTitle,
+  Pager,
   Select,
   dateNode,
   Dates,
 } from './ui';
 
+/**
+ * The pager's own state for a report that is read page by page.
+ *
+ * The cursor is the last line of the page just read (`next` from the server); going back is a slice
+ * of the cursors already in hand and going forward reads one page per arrival, because the token
+ * for the page after this one is only known once this page has answered. Every narrowing — a new
+ * sort, a new size, a new date window — starts the walk again from the first page, so a cursor
+ * taken under the old request never pages into rows the new filter did not choose.
+ */
+function useReportPager(reset: unknown[]) {
+  const [cursor, setCursor] = useState<(string | number | null)[]>([null]),
+    [size, setSize] = useState<number>(readPageSize),
+    [target, setTarget] = useState<number | null>(null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    setCursor([null]);
+    setTarget(null);
+  }, [...reset, size]);
+  const changeSize = (next: number) => {
+    setSize(next);
+    writePageSize(next);
+  };
+  return { cursor, setCursor, size, changeSize, target, setTarget };
+}
 function Finance({ data }: { data: Overview }) {
   const { t, tt } = useI18n();
   const read = financeReader(data.totals as FlowTotal[]);
@@ -429,6 +464,7 @@ export function CashBookPage({ project, session }: { project: Scope; session: Se
     // day is one click that fills the window rather than two dates typed into it.
     [day, setDay] = useState('');
   const merged = project === 'all' || project === null;
+  const pager = useReportPager([project, from, to, account, currency]);
   const r = useRemote<Row>(
     !merged && project
       ? '/api/reports/cashbook' +
@@ -438,9 +474,32 @@ export function CashBookPage({ project, session }: { project: Scope; session: Se
             to: to || null,
             account: account || null,
             currency,
+            before: pager.cursor.at(-1),
+            limit: pager.size,
           })
       : null,
+    0,
+    true,
   );
+  useEffect(() => {
+    if (pager.target === null) return;
+    const at = pager.cursor.length - 1;
+    if (at === pager.target) return pager.setTarget(null);
+    if (at > pager.target) {
+      pager.setCursor((a) => a.slice(0, pager.target! + 1));
+      return pager.setTarget(null);
+    }
+    if (!r.data || r.data.next == null) return pager.setTarget(null);
+    pager.setCursor((a) => [...a, r.data!.next as string]);
+  }, [pager.target, pager.cursor.length, r.data]);
+  const jumpTo = (wanted: number, direction: 'back' | 'forward') => {
+    if (direction === 'back') {
+      pager.setCursor((a) => a.slice(0, wanted + 1));
+      pager.setTarget(null);
+      return;
+    }
+    pager.setTarget(wanted);
+  };
   const current = session.projects.find((p) => p.id === project);
   return (
     <main className="page">
@@ -538,6 +597,26 @@ export function CashBookPage({ project, session }: { project: Scope; session: Se
           </article>
         )
       )}
+      {!merged && r.data && (
+        <div className="panel listing">
+          <Pager
+            page={pager.cursor.length - 1}
+            count={((r.data.days ?? []) as Row[]).reduce(
+              (sum, d) => sum + ((d.rows ?? []) as Row[]).length,
+              0,
+            )}
+            total={typeof r.data.total === 'number' ? r.data.total : undefined}
+            size={pager.size}
+            onSize={pager.changeSize}
+            busy={r.loading}
+            onFirst={() => pager.setCursor([null])}
+            hasMore={!!r.data.next}
+            previous={() => pager.setCursor((a) => a.slice(0, -1))}
+            next={() => pager.setCursor((a) => [...a, r.data!.next ?? null])}
+            onGoTo={jumpTo}
+          />
+        </div>
+      )}
     </main>
   );
 }
@@ -555,7 +634,11 @@ export function Reports({ project, session }: { project: Scope; session: Session
     [from, setFrom] = useState(''),
     [to, setTo] = useState(''),
     [cashAccount, setCashAccount] = useState(''),
-    [cashCurrency, setCashCurrency] = useState('AFN');
+    [cashCurrency, setCashCurrency] = useState('AFN'),
+    [sort, setSort] = useState('date_asc');
+  // The statement and the day book page like every other list: the cursor stack, the reader's page
+  // size and the forward walk live here, and every narrowing starts the walk again.
+  const pager = useReportPager([tab, contract, from, to, cashAccount, cashCurrency, sort, project]);
   // Switching from a contract statement to a machine's logbook (or back) used to keep the other tab's
   // choice in state: the sheet then asked the server for a machine in a contract's slot, and the
   // report that appeared was the previous subject's until the reader picked again. A contract and a
@@ -574,22 +657,51 @@ export function Reports({ project, session }: { project: Scope; session: Session
     account: tab === 'cashbook' && cashAccount ? cashAccount : null,
     currency: tab === 'cashbook' ? cashCurrency : null,
   };
+  // The file is the whole report, not the page on screen: the cursor and the size belong to the
+  // reader's screen. The sheet's own order goes with the export, so the file and the page agree.
+  const exportQuery = query({ ...filters, sort: tab === 'ledger' || tab === 'cashbook' ? sort : null });
+  const pageQuery = query({
+    ...filters,
+    sort: tab === 'ledger' || tab === 'cashbook' ? sort : null,
+    before: pager.cursor.at(-1),
+    limit: pager.size,
+  });
   // Every saved file says so, and a failed export says why instead of writing an error page.
   const saveReport = async () => {
     setFileError('');
     setSavedFile(null);
     try {
-      setSavedFile(await download.run('report', `/api/report-export/${tab}` + qs));
+      setSavedFile(await download.run('report', `/api/report-export/${tab}` + exportQuery));
     } catch (e) {
       setFileError(message(e));
     }
   };
-  const qs = query(filters),
-    path = `/api/reports/${tab}`;
+  const path = `/api/reports/${tab}`;
   // A contract statement and a machine's logbook are one contract's and one machine's: they need a
   // single project, and in the merged view the picker above the sheet asks for one.
   const ready = (merged || !!project) && (tab === 'finance' || tab === 'cashbook' || !!contract);
-  const r = useRemote<Row>(ready ? path + qs : null);
+  const r = useRemote<Row>(ready ? path + pageQuery : null, 0, tab !== 'finance');
+  // One page read per arrival on a forward jump: the next page's cursor is only known once this
+  // page has answered, so the target is kept and the effect below walks to it.
+  useEffect(() => {
+    if (pager.target === null) return;
+    const at = pager.cursor.length - 1;
+    if (at === pager.target) return pager.setTarget(null);
+    if (at > pager.target) {
+      pager.setCursor((a) => a.slice(0, pager.target! + 1));
+      return pager.setTarget(null);
+    }
+    if (!r.data || r.data.next == null) return pager.setTarget(null);
+    pager.setCursor((a) => [...a, r.data!.next as string]);
+  }, [pager.target, pager.cursor.length, r.data]);
+  const jumpTo = (wanted: number, direction: 'back' | 'forward') => {
+    if (direction === 'back') {
+      pager.setCursor((a) => a.slice(0, wanted + 1));
+      pager.setTarget(null);
+      return;
+    }
+    pager.setTarget(wanted);
+  };
   const current = session.projects.find((p) => p.id === project);
   const title =
     tab === 'finance'
@@ -694,6 +806,16 @@ export function Reports({ project, session }: { project: Scope; session: Session
                     onChange={setCashCurrency}
                     options={currencies.map(([code, name]) => [code, tt(name)] as [string, string])}
                   />
+                  <Select
+                    label={t('records.sort')}
+                    value={sort}
+                    onChange={setSort}
+                    align="end"
+                    options={[
+                      ['date_asc', t('records.sortDateAsc')],
+                      ['date_desc', t('records.sortDateDesc')],
+                    ]}
+                  />
                 </>
               ) : tab === 'finance' ? (
                 <Dates
@@ -714,6 +836,18 @@ export function Reports({ project, session }: { project: Scope; session: Session
                     label={t('ops.contract')}
                     value={contract}
                     onChange={setContract}
+                  />
+                  <Select
+                    label={t('records.sort')}
+                    value={sort}
+                    onChange={setSort}
+                    align="end"
+                    options={[
+                      ['date_asc', t('records.sortDateAsc')],
+                      ['date_desc', t('records.sortDateDesc')],
+                      ['amount_asc', t('records.sortAmountAsc')],
+                      ['amount_desc', t('records.sortAmountDesc')],
+                    ]}
                   />
                 </>
               )}
@@ -755,6 +889,30 @@ export function Reports({ project, session }: { project: Scope; session: Session
                 )}
               </article>
             )
+          )}
+          {ready && r.data && (tab === 'ledger' || tab === 'cashbook') && (
+            <div className="panel listing">
+              <Pager
+                page={pager.cursor.length - 1}
+                count={
+                  tab === 'ledger'
+                    ? ((r.data.rows ?? []) as Row[]).length
+                    : ((r.data.days ?? []) as Row[]).reduce(
+                        (sum, d) => sum + ((d.rows ?? []) as Row[]).length,
+                        0,
+                      )
+                }
+                total={typeof r.data.total === 'number' ? r.data.total : undefined}
+                size={pager.size}
+                onSize={pager.changeSize}
+                busy={r.loading}
+                onFirst={() => pager.setCursor([null])}
+                hasMore={!!r.data.next}
+                previous={() => pager.setCursor((a) => a.slice(0, -1))}
+                next={() => pager.setCursor((a) => [...a, r.data!.next ?? null])}
+                onGoTo={jumpTo}
+              />
+            </div>
           )}
         </>
       )}

@@ -132,7 +132,7 @@ test('RTL browser flows, XLSX/print, and no cached accounting data', { timeout: 
     await page.getByRole('button', { name: 'مصرف جدید', exact: true }).click();
     const expense = page.getByRole('dialog', { name: 'ثبت مصرف', exact: true });
     await expense.getByLabel('مبلغ', { exact: true }).fill('218.90');
-    await expense.getByLabel('مصرف‌کننده / پرداخت‌کننده', { exact: true }).fill('دفتر ساحه');
+    await expense.getByLabel('پرداخت‌کننده', { exact: true }).fill('دفتر ساحه');
     // A category is what the expense reports are grouped by, so it is no longer optional.
     await expense.locator('[aria-label="کتگوری مصرف"]').click();
     await expense.locator('.picker-list button').first().click();

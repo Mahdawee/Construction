@@ -17,7 +17,6 @@ import {
   Pencil,
   Plus,
   Printer,
-  Receipt,
   RefreshCw,
   Upload,
   X,
@@ -1544,6 +1543,9 @@ export function Records({
     // The book of parties is narrowed by kind («کارمندان»، «ماشین‌ری»، «صرافی»), which is a column of
     // the row rather than a status. Kept beside the status so the two clear together.
     [kindFilter, setKindFilter] = useState(params.get('kind') ?? ''),
+    // The order the reader asked for. Server-side, like every other list in the book: a page of 25
+    // sorted in the browser would only sort the 25 already on screen and pass it off as the list.
+    [sort, setSort] = useState(params.get('sort') ?? 'date_desc'),
     [find, setFind] = useState(''),
     [dates, setDates] = useState({ from: '', to: '' }),
     [dateFilter, setDateFilter] = useState(false),
@@ -1574,9 +1576,6 @@ export function Records({
     editId = params.get('edit'),
     payee = params.get('payee'),
     receiver = params.get('receiver'),
-    fromReceipt = params.get('fromReceipt'),
-    prefillDescription = params.get('description'),
-    prefillCurrency = params.get('currency'),
     party = params.get('party'),
     // Which kind of party the link names — a worker's file opens a worker's wage, a machine's (or a
     // rented vehicle's) a hire.
@@ -1629,6 +1628,7 @@ export function Records({
   useEffect(() => {
     setFilter(params.get('status') ?? '');
     setKindFilter(params.get('kind') ?? '');
+    setSort(params.get('sort') ?? 'date_desc');
     setFind('');
     setDates({ from: '', to: '' });
     setDateFilter(false);
@@ -1638,6 +1638,7 @@ export function Records({
   useEffect(() => {
     setFilter(params.get('status') ?? '');
     setKindFilter(params.get('kind') ?? '');
+    setSort(params.get('sort') ?? 'date_desc');
   }, [url.search]);
   useEffect(() => {
     setCursor([null]);
@@ -1645,6 +1646,7 @@ export function Records({
     q,
     filter,
     kindFilter,
+    sort,
     dates.from,
     dates.to,
     month,
@@ -1671,9 +1673,20 @@ export function Records({
     setKindFilter('');
     setDates({ from: '', to: '' });
     setCategory('');
+    setSort('date_desc');
     setMonth(kind === 'payroll' ? currentMonthKey(officeCalendar) : '');
     const next = new URLSearchParams(params);
-    for (const key of ['status', 'kind', 'account', 'contract', 'machine', 'from', 'to', 'category'])
+    for (const key of [
+      'status',
+      'kind',
+      'account',
+      'contract',
+      'machine',
+      'from',
+      'to',
+      'category',
+      'sort',
+    ])
       next.delete(key);
     setParams(next, { replace: true });
   };
@@ -1727,6 +1740,7 @@ export function Records({
     contract,
     machine,
     category,
+    sort,
   };
   const titles: Record<string, string> = {
     receipts: t('records.totalReceipts'),
@@ -1988,6 +2002,25 @@ export function Records({
         <div className="tool-row">
           <SearchBox value={find} onChange={setFind} />
           <div className="row-actions">
+            <Select
+              label={t('records.sort')}
+              value={sort}
+              onChange={(next) => {
+                setSort(next);
+                const p = new URLSearchParams(params);
+                if (next && next !== 'date_desc') p.set('sort', next);
+                else p.delete('sort');
+                setParams(p, { replace: true });
+              }}
+              options={[
+                ['date_desc', t('records.sortDateDesc')],
+                ['date_asc', t('records.sortDateAsc')],
+                ['amount_desc', t('records.sortAmountDesc')],
+                ['amount_asc', t('records.sortAmountAsc')],
+                ['name_asc', t('records.sortNameAsc')],
+                ['name_desc', t('records.sortNameDesc')],
+              ]}
+            />
             {statuses && (
               <Select
                 label={t('records.statusFilter')}
@@ -2273,32 +2306,6 @@ export function Records({
                               <Pencil size={16} />
                             </button>
                           )}
-                          {/* «مصرف» on a receipt: what came in leaves the project against this one
-                              document. The bill's form opens with the receipt's receiver as its
-                              payee and its own currency, so the money is spent out of exactly the
-                              account the receipt filled and the party's card shows both sides. */}
-                          {kind === 'receipts' && canWrite(role) && (
-                            <button
-                              className="icon-btn"
-                              aria-label={tt('مصرف')}
-                              title={tt('مصرف')}
-                              onClick={() => {
-                                const owner = ownsRow(row) ?? picked;
-                                const next = new URLSearchParams({
-                                  new: '1',
-                                  payee: String(row.account_id ?? ''),
-                                  receiver: String(row.receiver ?? ''),
-                                  currency: String(row.currency ?? 'AFN'),
-                                  fromReceipt: String(row.id),
-                                  description: String(row.purpose ?? row.description ?? ''),
-                                  ...(owner ? { project: String(owner) } : {}),
-                                });
-                                go(`/m/expenses?${next.toString()}`);
-                              }}
-                            >
-                              <Receipt size={16} />
-                            </button>
-                          )}
                           {kind === 'expenses' && role === 'super_admin' && (
                             <button
                               className="icon-btn"
@@ -2359,9 +2366,6 @@ export function Records({
             // payee account named: the money leaves the account the receipt filled.
             ...(payee ? { payee_account: payee } : {}),
             ...(receiver ? { receiver } : {}),
-            ...(fromReceipt ? { bill_no: `رسید ${fromReceipt}` } : {}),
-            ...(prefillDescription ? { description: prefillDescription } : {}),
-            ...(prefillCurrency ? { currency: prefillCurrency } : {}),
             // «معاش برای این کارمند»: the wage form arrives with the party already picked — the file
             // row the link was on — so recording a month's wage from the employee's own page is one
             // save and no retyping of a name the page already knows.
@@ -2465,6 +2469,18 @@ export function AccountStatement({ project }: { project: Scope }) {
   // Every narrowing starts the walk again: a cursor from the unfiltered list would page into rows the
   // new filter never chose.
   useEffect(() => setCursor([null]), [currency, source, from, to, sort, q, size, accountId]);
+  // A jump forward is one page read per arrival: the cursor of the next page is only known once
+  // this one has answered. Going back is a slice of the cursors already in hand. The statement's
+  // pager offers ±5 / ±10 like every other list, so it needs the same walk.
+  const [targetPage, setTargetPage] = useState<number | null>(null);
+  const jumpTo = (wanted: number, direction: 'back' | 'forward') => {
+    if (direction === 'back') {
+      setCursor((a) => a.slice(0, wanted + 1));
+      setTargetPage(null);
+      return;
+    }
+    setTargetPage(wanted);
+  };
   // The address names the account, and a hand-typed `/m/accounts/abc` is not one: the page says so
   // without asking the server for `account=NaN` first.
   const valid = Number.isInteger(accountId) && accountId > 0;
@@ -2486,6 +2502,18 @@ export function AccountStatement({ project }: { project: Scope }) {
           }),
     0,
   );
+  useEffect(() => {
+    if (targetPage === null) return;
+    const at = cursor.length - 1;
+    if (at === targetPage) return setTargetPage(null);
+    if (at > targetPage) {
+      setCursor((a) => a.slice(0, targetPage + 1));
+      return setTargetPage(null);
+    }
+    if (r.loading || !r.data) return;
+    if (!r.data.next) return setTargetPage(null);
+    setCursor((a) => [...a, r.data!.next ?? null]);
+  }, [targetPage, cursor.length, r.data, r.loading]);
   const detail = (r.data?.detail ?? {}) as Row;
   const sourceLabel: Record<string, string> = {
     receipt: tt('رسید پول'),
@@ -2706,6 +2734,7 @@ export function AccountStatement({ project }: { project: Scope }) {
                 hasMore={!!r.data.next}
                 previous={() => setCursor((a) => a.slice(0, -1))}
                 next={() => setCursor((a) => [...a, r.data!.next ?? null])}
+                onGoTo={jumpTo}
               />
             )}
           </section>

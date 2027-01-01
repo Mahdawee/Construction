@@ -405,15 +405,15 @@ export const modules: Record<string, Module> = {
     status: 'approval_status',
     counter: 'doc_no',
     print: true,
-    attach: true,
     fields: [
       doc,
       entry,
       // This form asks both questions the paper bill asks: what it was for, and anything else the
       // reader needs. Elsewhere the two boxes were merged; here the office asked for both.
       area('description', 'تفصیل'),
-      // Who paid it out: the person on the site who handed the money over.
-      text('payer', 'مصرف‌کننده / پرداخت‌کننده', true),
+      // Who paid it out: a plain typed name — the person on the site who handed the money over.
+      // The account picker that used to sit below it is gone; see `account_id` retired below.
+      text('payer', 'پرداخت‌کننده', true),
       // Who received it — a shop, a driver, a labourer — or nothing, and then a party of the book
       // (`payee_account`) is the receiver and the bill settles into that party's account.
       text('receiver', 'گیرنده / حساب'),
@@ -425,21 +425,32 @@ export const modules: Record<string, Module> = {
       // receipt from it, money returned to it, or a currency deal made with it.
       // Which drawer of the project's own book paid, when the office knows it — «دفتر مرکزی»،
       // «دفتر ساحه». Left empty, the project's own account pays the bill.
-      ref('account_id', 'حساب پرداخت‌کننده (اختیاری)', 'accounts'),
+      // «حساب پرداخت‌کننده (اختیاری)» is retired from the bill: the money always leaves the project's
+      // own account (its desk or the project account itself), and the box was a picker that opened
+      // the whole book for a choice the office makes nowhere — the server still reads an account an
+      // older row carries.
+      { ...ref('account_id', 'حساب پرداخت‌کننده (اختیاری)', 'accounts'), retired: true, frozen: true },
       ref('category_id', 'کتگوری', 'categories', true),
       amount,
       cash,
-      // A bill paid in another currency, or paid in one and reckoned in the other: the rate and the
-      // second amount are on the same paper, exactly as a receipt carries them.
-      num('exchange_rate', 'نرخ تبدیل', 'rate'),
-      pick('equivalent_currency', 'واحد پولی معادل', currencies, undefined, false),
-      num('equivalent_amount', 'مبلغ معادل'),
+      // «نرخ تبدیل»، «واحد پولی معادل» and «مبلغ معادل» are retired from the bill: every deal is in
+      // afghanis or dollars, and the bill's own currency is the one its amount is in. A receipt keeps
+      // its own equivalent boxes — they are a different paper. The columns stay (an old bill keeps
+      // the figures it was saved with) and the labels stay translated.
+      { ...num('exchange_rate', 'نرخ تبدیل', 'rate'), retired: true, frozen: true },
+      {
+        ...pick('equivalent_currency', 'واحد پولی معادل', currencies, undefined, false),
+        retired: true,
+        frozen: true,
+      },
+      { ...num('equivalent_amount', 'مبلغ معادل'), retired: true, frozen: true },
       // A wage and a hire are not billed from this form any more: they are written on «معاشات و کرایه
       // ماشین‌ها», where the party is picked from the file and the money is computed from the month.
       // The two boxes that said which month a bill belonged to are therefore gone with the section
       // they were added for, and so is the slip's own copy of the scan.
+      // One explanation box: the bill's scan papers live in the «اسناد و عکس‌های بل» panel below
+      // (`scans`), not in a second single-file attachment — `attach` is off for this section.
       area('notes', 'ملاحظات'),
-      // One scan per bill: the paper receipt behind it.
     ],
     columns: [
       'doc_no',
@@ -735,7 +746,10 @@ export const modules: Record<string, Module> = {
       // reads the two and reckons the machine's hours against 252 hours of a month — a contract of
       // 120,000 for a month pays 476 afghanis an hour, and a machine that ran 180 hours is owed 85,714.
       num('monthly_rate', 'کرایهٔ ماهانه'),
-      num('hire_months', 'مدت (ماه)', 'int'),
+      // «مدت (ماه)» is gone from the card: the hire is settled month by month on «تصفیه‌حساب», so a
+      // fixed term typed once on the card was a second answer to a question the settlement asks.
+      // The column keeps its default for old rows (see `server/records.ts`).
+      { ...num('hire_months', 'مدت (ماه)', 'int'), retired: true, frozen: true },
       // The day the hire contract started. The end date is not on the card: it is chosen when the
       // machine is settled (see «تصفیه‌حساب»), exactly as a worker's hire date starts his contract.
       date('contract_start_date', 'تاریخ شروع قرارداد'),
@@ -967,7 +981,10 @@ export const modules: Record<string, Module> = {
     fields: [
       text('name', 'نام پروژه', true),
       text('location', 'موقعیت'),
-      ref('sarafi_id', 'حساب تمویل‌کننده', 'sarafi'),
+      // «حساب تمویل‌کننده» is retired from the project form: a project may deal with more than one
+      // funder, and the funder is chosen on each document (receipt, revenue, exchange) instead of
+      // being fixed once for the whole project. The column keeps what a saved row already names.
+      { ...ref('sarafi_id', 'حساب تمویل‌کننده', 'sarafi'), retired: true, frozen: true },
       date('start_date', 'تاریخ آغاز'),
       date('end_date', 'تاریخ ختم'),
       pick(
@@ -982,7 +999,7 @@ export const modules: Record<string, Module> = {
       ),
       desc,
     ],
-    columns: ['name', 'location', 'sarafi_id', 'status'],
+    columns: ['name', 'location', 'status'],
     search: ['name', 'location'],
   },
   categories: {

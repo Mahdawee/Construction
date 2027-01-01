@@ -24,7 +24,7 @@ import {
 import { AUDIT_ACTIONS, AUDIT_ENTITIES } from '../shared/audit';
 import { financeLines, financeReader } from '../shared/finance';
 import { digits, formatFixed } from '../shared/values';
-import { audit, openDb, type Database, type Row, type Sql } from './db';
+import { audit, bind, openDb, type Database, type Row, type Sql } from './db';
 import { clearData, createFirstAdmin } from './seed';
 import { SMOKE_USER } from './smoke';
 import {
@@ -47,7 +47,6 @@ import {
   admin,
   cookieName,
   currentActor,
-  cursorToken,
   fail,
   hashPassword,
   id,
@@ -911,16 +910,48 @@ export async function buildApp(db: Database, opts: AppOptions) {
     const q = query(req),
       size = limit(q.limit),
       term = searchTerm(q.q),
-      // One paging rule for every list: the same `before` token, the same sentence when it is not a
-      // row identifier, and the same cap. A page size is the reader's choice, not each route's.
-      cursor = cursorToken(q.before);
+      // One paging rule for every list: the same sentence when a token is not one this list handed
+      // out, and the same cap. A page size is the reader's choice, not each route's.
+      raw = q.before == null || q.before === '' ? null : q.before;
+    if (raw !== null && typeof raw !== 'string' && typeof raw !== 'number')
+      fail(400, 'نشانگر صفحه معتبر نیست.');
+    // The order the reader chose, in the same vocabulary as every other list. A name order walks
+    // the person's name, a login order walks the username, and the default is newest first on the
+    // id. The cursor breaks ties on the id in the same direction as the order — the text token is
+    // `<value>:<id>`, with the id as its last piece because a name may hold a colon.
+    const wanted = String(q.sort ?? ''),
+      byName = wanted === 'name_asc' || wanted === 'name_desc',
+      byLogin = wanted === 'login_asc' || wanted === 'login_desc',
+      byText = byName || byLogin,
+      column = byName ? 'u.name' : byLogin ? 'u.username' : 'u.id',
+      dir = wanted.endsWith('_asc') ? 'ASC' : 'DESC',
+      cmp = wanted.endsWith('_asc') ? '>' : '<';
+    // Each statement carries exactly the arguments it references: a prepared statement refuses a
+    // list with a parameter it never uses.
+    const args: unknown[] = [],
+      where = ['u.archived_at IS NULL'];
+    if (term) where.push(`(u.name ILIKE ${bind(args, term)} OR u.username ILIKE ${bind(args, term)})`);
+    if (raw !== null) {
+      const text = String(raw);
+      const cut = text.lastIndexOf(':');
+      if (byText) {
+        if (cut < 0) fail(400, 'نشانگر صفحه معتبر نیست.');
+        where.push(
+          `(${column},u.id)${cmp}(${bind(args, text.slice(0, cut))}::text,${bind(args, id(text.slice(cut + 1)))}::integer)`,
+        );
+      } else {
+        where.push(`u.id${cmp}${bind(args, id(text))}::integer`);
+      }
+    }
+    const limitArg = bind(args, size + 1);
     const rows = await db.query(
       `SELECT ${USER_FIELDS.split(',')
         .map((f) => 'u.' + f)
         .join(',')},ARRAY(SELECT up.project_id FROM user_projects up JOIN projects p ON p.id=up.project_id
         WHERE up.user_id=u.id AND p.archived_at IS NULL ORDER BY up.project_id) AS projects
-      FROM users u WHERE u.archived_at IS NULL AND ($1::int IS NULL OR u.id<$1) AND ($2::text IS NULL OR u.name ILIKE $2 OR u.username ILIKE $2) ORDER BY u.id DESC LIMIT $3`,
-      [cursor ? Number(cursor) : null, term, size + 1],
+      FROM users u WHERE ${where.join(' AND ')}
+      ORDER BY ${column} ${dir},u.id ${dir} LIMIT ${limitArg}`,
+      args,
     );
     // The size of the user list, for a pager that can name the page count rather than only offering
     // «next» until it runs out.
@@ -930,9 +961,15 @@ export async function buildApp(db: Database, opts: AppOptions) {
     );
     return {
       rows: rows.slice(0, size),
-      next: rows.length > size ? rows[size - 1].id : null,
+      next:
+        rows.length > size
+          ? byText
+            ? `${String(rows[size - 1][byName ? 'name' : 'username'] ?? '')}:${rows[size - 1].id}`
+            : rows[size - 1].id
+          : null,
       size,
       total: counted?.total ?? 0,
+      sort: wanted || 'date_desc',
     };
   });
   async function lockAdministrator(sql: import('./db').Sql, u: Actor) {
@@ -1042,13 +1079,46 @@ export async function buildApp(db: Database, opts: AppOptions) {
     admin(u);
     const q = query(req),
       n = limit(q.limit),
-      term = searchTerm(q.q),
-      cursor = cursorToken(q.before);
+      term = searchTerm(q.q);
+    // The order the reader chose. The log's own default is newest first; «قدیمی‌ترین» walks the
+    // same rows the other way, and the two actor orders sort by the person who made the change.
+    // The log's id is the tie-breaker on every order, so the cursor is the last row's id in all of
+    // them — one shape, and a token that is not an id is refused as everywhere else.
+    const wanted = String(q.sort ?? ''),
+      asc = wanted === 'date_asc' || wanted === 'actor_asc',
+      dir = wanted.endsWith('_asc') ? 'ASC' : 'DESC',
+      byActor = wanted === 'actor_asc' || wanted === 'actor_desc',
+      column = byActor ? "COALESCE(u.name,'')" : 'a.id',
+      cmp = asc ? '>' : '<';
+    let afterId: number | null = null,
+      afterValue: string | null = null;
+    if (q.before != null && q.before !== '') {
+      if (typeof q.before !== 'string' && typeof q.before !== 'number')
+        fail(400, 'نشانگر صفحه معتبر نیست.');
+      const text = String(q.before);
+      if (byActor) {
+        const cut = text.lastIndexOf(':');
+        if (cut < 0) fail(400, 'نشانگر صفحه معتبر نیست.');
+        afterValue = text.slice(0, cut);
+        afterId = id(text.slice(cut + 1));
+      } else afterId = id(text);
+    }
+    const args: unknown[] = [],
+      where = [
+        '($1::text IS NULL OR a.entity ILIKE $1 OR u.name ILIKE $1 OR a.action ILIKE $1 OR a.action = ANY($2::text[]) OR a.entity = ANY($3::text[]))',
+      ];
+    args.push(term, matchedActions(term), matchedEntities(term));
+    if (afterId !== null) {
+      where.push(
+        byActor
+          ? `(${column},a.id)${cmp}(${bind(args, afterValue ?? '')}::text,${bind(args, afterId)}::integer)`
+          : `a.id${cmp}${bind(args, afterId)}::integer`,
+      );
+    }
     const rows = await db.query(
       `SELECT a.*,u.name AS actor FROM activity a LEFT JOIN users u ON u.id=a.actor_id
-      WHERE ($1::bigint IS NULL OR a.id<$1) AND ($2::text IS NULL OR a.entity ILIKE $2 OR u.name ILIKE $2 OR a.action ILIKE $2
-        OR a.action = ANY($4::text[]) OR a.entity = ANY($5::text[])) ORDER BY a.id DESC LIMIT $3`,
-      [cursor, term, n + 1, matchedActions(term), matchedEntities(term)],
+      WHERE ${where.join(' AND ')} ORDER BY ${column} ${dir},a.id ${dir} LIMIT ${bind(args, n + 1)}`,
+      args,
     );
     // `action` stays the machine key the client translates; `action_label` is the Dari fallback
     // for any key this build does not know yet. Searching accepts either spelling.
@@ -1061,11 +1131,14 @@ export async function buildApp(db: Database, opts: AppOptions) {
         OR a.action = ANY($2::text[]) OR a.entity = ANY($3::text[]))`,
       [term, matchedActions(term), matchedEntities(term)],
     );
+    const page = rows.slice(0, n);
+    const last = page.at(-1);
     return {
-      rows: rows.slice(0, n).map((r) => ({ ...r, action_label: actions[r.action] ?? r.action })),
-      next: rows.length > n ? rows[n - 1].id : null,
+      rows: page.map((r) => ({ ...r, action_label: actions[r.action] ?? r.action })),
+      next: rows.length > n && last ? (byActor ? `${String(last.actor ?? '')}:${last.id}` : last.id) : null,
       size: n,
       total: counted?.total ?? 0,
+      sort: wanted || 'date_desc',
     };
   });
   // ── Undo ─────────────────────────────────────────────────────────────────────────────────────

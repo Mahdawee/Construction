@@ -5526,3 +5526,53 @@ thead th {
   font-size: 11px;
   margin: 7px 0 0;
 }
+/* The settlement page: the form and its printed sheet, one under the other, with the register of
+   saved sheets last. The form is only drawn when it was asked for, so its own head and footer carry
+   the actions that close and save it. */
+.settle-form {
+  display: grid;
+  gap: 14px;
+}
+.settle-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  align-items: center;
+  padding-block-start: 12px;
+  border-top: 1px solid var(--line);
+}
+.settle-form .section-head {
+  margin-bottom: 0;
+}
+.settle-form .section-head p {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+/* The sheet whose form is open is marked in the register, so the row and the document above it are
+   obviously the same record. */
+.listing tbody tr.selected td {
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+}
+/* The quick page steps (±5, ±10) sit beside the jump box: one group of numbers, one weight. */
+.page-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--canvas) 60%, var(--surface));
+}
+.page-steps .btn {
+  min-block-size: 26px;
+  padding: 2px 7px;
+  font-size: 10.5px;
+  font-weight: 650;
+  border-radius: 6px;
+  border-color: transparent;
+  background: transparent;
+  font-variant-numeric: tabular-nums;
+}
+.page-steps .btn:hover:not(:disabled) {
+  background: var(--accent-soft);
+}

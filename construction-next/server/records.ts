@@ -301,24 +301,101 @@ export function filter(
   if (q.machine && m.table === 'machine_logs') conditions.push(`t.machine_id=${bind(p, id(q.machine))}`);
   return { conditions, p };
 }
-function recordOrder(m: Module) {
-  return `${m.date ? `t.${m.date} DESC NULLS LAST, ` : ''}t.id DESC`;
+/**
+ * The order a list was asked for.
+ *
+ * Every section's default is «newest first» on its own date column, and the page that walk is one
+ * cursor behind it. The office also reads a list by its largest or smallest figure, by a party's
+ * name, or by its own oldest document first — so «ترتیب» is a request parameter the server answers
+ * with the same walk, not a sort of the page in the browser (that would sort 25 rows and say «صفحهٔ
+ * ۱» over rows that belong to page four).
+ *
+ * Only the keys a section actually has are accepted: a date sort needs `m.date`, an amount sort a
+ * money column, a name sort a `name` or `title` column. Anything else falls back to the default —
+ * a spelling the server does not know is not a reason to stop drawing the list.
+ */
+type SortKey = { kind: 'date' | 'amount' | 'name' | 'id'; dir: 'asc' | 'desc' };
+const AMOUNT_FIELD = (m: Module) =>
+  m.fields.find((f) => f.key === 'amount' && (f.type === 'money' || f.type === 'decimal')) ??
+  m.fields.find((f) => f.key === 'net' && f.type === 'money');
+const NAME_FIELD = (m: Module) =>
+  m.fields.find((f) => ['name', 'title', 'party_name'].includes(f.key) && f.type === 'text');
+export function parseSort(m: Module, raw: unknown): SortKey {
+  const value = typeof raw === 'string' ? raw : '';
+  if (value === 'date_asc' && m.date) return { kind: 'date', dir: 'asc' };
+  if (value === 'date_desc' && m.date) return { kind: 'date', dir: 'desc' };
+  if (value === 'amount_asc' && AMOUNT_FIELD(m)) return { kind: 'amount', dir: 'asc' };
+  if (value === 'amount_desc' && AMOUNT_FIELD(m)) return { kind: 'amount', dir: 'desc' };
+  if (value === 'name_asc' && NAME_FIELD(m)) return { kind: 'name', dir: 'asc' };
+  if (value === 'name_desc' && NAME_FIELD(m)) return { kind: 'name', dir: 'desc' };
+  if (m.date) return { kind: 'date', dir: 'desc' };
+  return { kind: 'id', dir: 'desc' };
 }
-function addCursor(m: Module, token: unknown, conditions: string[], p: unknown[]) {
-  if (!m.date) {
+/** The column expression a sort walks, and whether its values can be null. */
+function sortColumn(m: Module, sort: SortKey): { expr: string; typed: 'date' | 'bigint' | 'text' | 'id' } {
+  if (sort.kind === 'date' && m.date) return { expr: `t.${m.date}`, typed: 'date' };
+  if (sort.kind === 'amount') {
+    const f = AMOUNT_FIELD(m)!;
+    return { expr: `COALESCE(t.${f.key},0)`, typed: 'bigint' };
+  }
+  if (sort.kind === 'name') {
+    const f = NAME_FIELD(m)!;
+    return { expr: `COALESCE(t.${f.key},'')`, typed: 'text' };
+  }
+  return { expr: 't.id', typed: 'id' };
+}
+function recordOrder(m: Module, sort: SortKey) {
+  if (sort.kind === 'id') return 't.id DESC';
+  const { expr, typed } = sortColumn(m, sort);
+  const dir = sort.dir.toUpperCase();
+  // Date columns may be null on old rows (a contract saved before the start date was required). The
+  // nulls go last in both directions so «newest» and «oldest» both start with a real date, and the
+  // cursor below knows how to step past them.
+  const nulls = typed === 'date' ? ' NULLS LAST' : '';
+  return `${expr} ${dir}${nulls}, t.id ${dir}`;
+}
+function addCursor(m: Module, token: unknown, conditions: string[], p: unknown[], sort: SortKey) {
+  if (sort.kind === 'id') {
     conditions.push(`t.id<${bind(p, id(token))}`);
     return;
   }
-  if (typeof token !== 'string') return fail(400, 'نشانگر صفحه معتبر نیست.');
-  const [date, rawId, ...rest] = token.split(':');
-  if (rest.length) return fail(400, 'نشانگر صفحه معتبر نیست.');
-  const column = `t.${m.date}`,
-    cursorId = id(rawId);
-  if (date === 'none') conditions.push(`${column} IS NULL AND t.id<${bind(p, cursorId)}`);
-  else {
-    const pair = `(${column},t.id)<(${bind(p, checkedDate(date))}::date,${bind(p, cursorId)}::integer)`;
-    conditions.push(m.table === 'contracts' ? `(${pair} OR ${column} IS NULL)` : pair);
+  if (typeof token !== 'string' && typeof token !== 'number') return fail(400, 'نشانگر صفحه معتبر نیست.');
+  const raw = String(token);
+  // The id is the last piece: a name cursor is free text and may itself hold a colon.
+  const cut = raw.lastIndexOf(':');
+  const value = cut < 0 ? raw : raw.slice(0, cut),
+    rawId = cut < 0 ? undefined : raw.slice(cut + 1);
+  const cursorId = id(rawId),
+    cmp = sort.dir === 'asc' ? '>' : '<';
+  const { expr, typed } = sortColumn(m, sort);
+  if (typed === 'date' && value === 'none')
+    return conditions.push(`${expr} IS NULL AND t.id${cmp}${bind(p, cursorId)}`);
+  if (typed === 'date') {
+    const pair = `(${expr},t.id)${cmp}(${bind(p, checkedDate(value))}::date,${bind(p, cursorId)}::integer)`;
+    // A null date sits after every dated row in both directions, so a walk that reaches the nulls
+    // must include them rather than stop at the last dated row.
+    conditions.push(`(${pair} OR ${expr} IS NULL)`);
+    return;
   }
+  if (typed === 'bigint') {
+    if (!/^-?\d{1,20}$/.test(value)) return fail(400, 'نشانگر صفحه معتبر نیست.');
+    conditions.push(`(${expr},t.id)${cmp}(${bind(p, value)}::bigint,${bind(p, cursorId)}::integer)`);
+    return;
+  }
+  // A name cursor is the text itself (a label can hold a colon, so the id is the last piece). The
+  // walk is by (name, id) in the same direction and the same collation as `ORDER BY`.
+  conditions.push(`((${expr},t.id)${cmp}(${bind(p, value)},${bind(p, cursorId)}::integer))`);
+}
+/** The token the next page starts after, in the shape `addCursor` reads for the same sort. */
+function nextToken(m: Module, sort: SortKey, last: Row): string | number {
+  if (sort.kind === 'id') return last.id;
+  if (sort.kind === 'date') return `${last[m.date!] ?? 'none'}:${last.id}`;
+  if (sort.kind === 'amount') {
+    const f = AMOUNT_FIELD(m)!;
+    return `${last[f.key] ?? 0}:${last.id}`;
+  }
+  const f = NAME_FIELD(m)!;
+  return `${String(last[f.key] ?? '')}:${last.id}`;
 }
 /**
  * The accounts a document's money can land in: the three the project owns.
@@ -413,9 +490,10 @@ export async function recordList(
   calendar: Calendar = 'gregorian',
 ) {
   const { conditions, p } = filter(m, pid, q, allowed, calendar);
-  if (q.before) addCursor(m, q.before, conditions, p);
+  const sort = parseSort(m, q.sort);
+  if (q.before) addCursor(m, q.before, conditions, p, sort);
   const size = limit(q.limit, 25, max),
-    order = recordOrder(m);
+    order = recordOrder(m, sort);
   const page = `SELECT ${aliases(m)} FROM ${m.table} t WHERE ${conditions.join(' AND ')} ORDER BY ${order} LIMIT ${bind(p, size + 1)}`;
   const statement = page;
   const wants = withTotals && Object.hasOwn(totalled, m.table);
@@ -429,8 +507,7 @@ export async function recordList(
     last = data.at(-1);
   const result: { rows: Row[]; next: string | number | null; total?: number } = {
     rows: data,
-    next:
-      pageRows.length > size && last ? (m.date ? `${last[m.date] ?? 'none'}:${last.id}` : last.id) : null,
+    next: pageRows.length > size && last ? nextToken(m, sort, last) : null,
   };
   // The pager used to be able to say only «rows on this page» and «is there a next one», so a reader
   // who wanted page seven of nine had to press «next» six times with no idea how far the end was. A
@@ -558,7 +635,8 @@ export async function lookup(sql: Sql, user: Actor, key: string, q: Row) {
     p,
   );
 }
-async function next(sql: Sql, pid: number, key: string, explicit?: bigint) {
+/** The next number of a project's own series (`doc_no`, the settlement code), claimed in one call. */
+export async function nextCounter(sql: Sql, pid: number, key: string, explicit?: bigint) {
   const p = [pid, key, explicit?.toString() ?? '1'];
   const [r] = await sql.query(
     `INSERT INTO counters(project_id,namespace,value) VALUES($1,$2,$3) ON CONFLICT(project_id,namespace) DO UPDATE SET value=${explicit ? 'greatest(counters.value,excluded.value)' : 'counters.value+1'} RETURNING value`,
@@ -604,10 +682,10 @@ export async function peekCounter(
   return null;
 }
 async function allocate(sql: Sql, pid: number, key: string, manual: string | null, prefix = '') {
-  if (!manual) return prefix + (await next(sql, pid, key));
+  if (!manual) return prefix + (await nextCounter(sql, pid, key));
   const normalized = digits(manual);
   const n = prefix && !normalized.startsWith(prefix) ? '' : normalized.slice(prefix.length);
-  if (/^[0-9]{1,15}$/.test(n) && BigInt(n) > 0n) await next(sql, pid, key, BigInt(n));
+  if (/^[0-9]{1,15}$/.test(n) && BigInt(n) > 0n) await nextCounter(sql, pid, key, BigInt(n));
   return normalized;
 }
 /**
@@ -1530,8 +1608,12 @@ export async function recordSave(
       //   * «گیرنده» is either a free-typed name (a shop, a driver) or a party that already holds an
       //     account — and then the bill settles into that party's statement.
       data.income_side = 'project';
-      const named =
-        (data.account_id ?? before?.account_id) ? Number(data.account_id ?? before?.account_id) : null;
+      // The account picker («حساب پرداخت‌کننده (اختیاری)») is retired from the bill's form, so the
+      // generic loop above does not carry `account_id` — but an importer, an older client or a
+      // spreadsheet may still name the desk the money left, and the ledger must post to that desk.
+      // Read it from the request when it is there; otherwise the project's own account pays.
+      const pickedDesk = input.account_id ?? data.account_id ?? before?.account_id;
+      const named = pickedDesk == null || pickedDesk === '' ? null : Number(pickedDesk);
       let desk = named;
       if (named) {
         const [found] = await sql.query<{ owner_type: string | null }>(

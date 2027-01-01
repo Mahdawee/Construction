@@ -196,24 +196,77 @@ export async function contractLedger(
     FROM settlements WHERE ${base} GROUP BY currency ORDER BY currency`,
     params,
   );
+  // The statement is read page by page, the way every other list in the book is: a cursor
+  // (`before`), a size the reader chose, a total so the pager can name the page count, and the
+  // order the reader asked for. The running balance is carried down the page in the order the
+  // lines are printed — `entry_date, id`, the direction a statement is read in — so the two
+  // «newest first» orders are offered too, and each page's column still adds up from the page's
+  // own first line on: the page's opening figure is what the statement held before the page.
+  const sortValue = String(q.sort ?? ''),
+    desc = sortValue === 'date_desc',
+    amountSort = sortValue === 'amount_desc' || sortValue === 'amount_asc',
+    asc = sortValue === 'amount_asc' || (!desc && !amountSort),
+    dir = asc ? 'ASC' : 'DESC',
+    column = amountSort ? 'amount' : 'entry_date',
+    cmp = asc ? '>' : '<';
+  // The export path asks for a whole-statement read (`max` above the page cap): that is not a
+  // page, so no cursor and no cap apply — the server hands over every line, the way it always did.
+  const whole = max >= 50000;
+  const size = whole ? max : limit(q.limit, 25);
+  const pageArgs = [...params];
+  // The cursor is the last line of the page just read in the shape `next` was handed out in: the
+  // sort column's own value, a colon, the row id. The id is the last piece, and a token that does
+  // not parse is refused with the sentence the rest of the book uses.
+  const rawBefore = q.before == null || q.before === '' ? null : q.before;
+  if (rawBefore !== null && typeof rawBefore !== 'string' && typeof rawBefore !== 'number')
+    fail(400, 'نشانگر صفحه معتبر نیست.');
+  let cursorClause = '';
+  if (rawBefore !== null) {
+    const token = String(rawBefore),
+      cut = token.lastIndexOf(':');
+    if (cut < 0) fail(400, 'نشانگر صفحه معتبر نیست.');
+    const value = token.slice(0, cut),
+      cursorId = id(token.slice(cut + 1));
+    if (amountSort) {
+      if (!/^-?\d{1,20}$/.test(value)) fail(400, 'نشانگر صفحه معتبر نیست.');
+      cursorClause = ` AND (amount,id)${cmp}(${bind(pageArgs, value)}::bigint,${bind(pageArgs, cursorId)}::integer)`;
+    } else {
+      cursorClause = ` AND (entry_date,id)${cmp}(${bind(pageArgs, checkedDate(value, 'نشانگر صفحه'))}::date,${bind(pageArgs, cursorId)}::integer)`;
+    }
+  }
+  const limitToken = bind(pageArgs, Number(size) + 1);
   const page = await sql.query(
     `SELECT id,entry_date,kind,description,quantity,unit,unit_price,amount,currency,notes
-    FROM settlements WHERE ${base} AND entry_date>=$3 ORDER BY entry_date,id LIMIT $5`,
-    [...params, max + 1],
+    FROM settlements WHERE ${base} AND entry_date>=$3${cursorClause}
+    ORDER BY ${column} ${dir},id ${dir} LIMIT ${limitToken}`,
+    pageArgs,
   );
+  const [counted] = await sql.query<{ total: number }>(
+    `SELECT COUNT(*)::integer AS total FROM settlements WHERE ${base} AND entry_date>=$3`,
+    params,
+  );
+  const shown = page.slice(0, size),
+    last = shown.at(-1);
   const running = new Map(totals.map((r) => [r.currency, BigInt(r.opening)]));
-  const rows = page.slice(0, max).map((r) => {
+  const rows = shown.map((r) => {
     const balance = (running.get(r.currency) ?? 0n) + BigInt(r.amount) * (r.kind === 'work' ? 1n : -1n);
     running.set(r.currency, balance);
     return { ...r, balance: balance.toString() } as Row;
   });
+  const next =
+    !whole && page.length > size && last
+      ? `${last[amountSort ? 'amount' : 'entry_date']}:${last.id}`
+      : null;
   // A buyer contract has no settlement lines of its own — the money on it is the receipts of the
   // project — so the statement says so instead of showing an empty book that looks broken.
   return {
     detail,
     totals,
     rows,
-    truncated: page.length > max,
+    next,
+    size,
+    total: counted?.total ?? 0,
+    truncated: (counted?.total ?? 0) > size,
     start,
     end,
     settlements: detail.party_type === 'kahta',
@@ -521,6 +574,27 @@ export async function cashBook(sql: Sql, user: Actor, q: Row, max = 5000): Promi
   const openingArgs: unknown[] = [p, currency, start];
   const lineArgs: unknown[] = [p, currency, start, end];
   const accountClause = (args: unknown[]) => (account ? ` AND l.account_id=${bind(args, account)}` : '');
+  // The day book is read page by page like every other list: a cursor is the last movement's own
+  // `entry_date:id`, the size is the reader's, and the count lets the pager name the page count.
+  // The page's running balance starts from what the book held up to the line just before it, so the
+  // figures still add down the page even though the page began in the middle of the period. A
+  // cursor is written `entry_date:id` — the date is read back as a date, an id that is not a row is
+  // refused with the same sentence the rest of the book uses.
+  // The export path reads the whole book (`max` above the page cap): no cursor and no cap there.
+  const whole = max >= 50000;
+  const size = whole ? max : limit(q.limit, 20);
+  const rawBefore = q.before == null || q.before === '' ? null : q.before;
+  if (rawBefore !== null && typeof rawBefore !== 'string' && typeof rawBefore !== 'number')
+    fail(400, 'نشانگر صفحه معتبر نیست.');
+  let cursorDate: string | null = null,
+    cursorId: number | null = null;
+  if (rawBefore !== null) {
+    const token = String(rawBefore),
+      cut = token.lastIndexOf(':');
+    if (cut < 0) fail(400, 'نشانگر صفحه معتبر نیست.');
+    cursorDate = checkedDate(token.slice(0, cut), 'نشانگر صفحه');
+    cursorId = id(token.slice(cut + 1));
+  }
   // What the book already held when the period opened. The opening figure is read from the ledger
   // before `start` and not from the documents: a receipt whose entry date is the first of the month
   // is part of the period, and everything earlier is the opening balance, whichever section made it.
@@ -529,22 +603,51 @@ export async function cashBook(sql: Sql, user: Actor, q: Row, max = 5000): Promi
       WHERE ${base.join(' AND ')}${accountClause(openingArgs)} AND l.entry_date<$3`,
     openingArgs,
   );
+  // The page's own opening figure: everything the book held before the page's first line, in the
+  // book's own printed order (`entry_date, id`). On the first page that is the period's opening.
+  let pageOpening = BigInt(opening?.balance ?? 0);
+  if (cursorDate !== null && cursorId !== null) {
+    const priorArgs: unknown[] = [p, currency, start, end];
+    const [prior] = await sql.query<{ balance: string }>(
+      `SELECT COALESCE(SUM(l.credit-l.debit),0) AS balance FROM ledger l
+        WHERE ${base.join(' AND ')}${accountClause(priorArgs)}
+          AND l.entry_date>=$3 AND l.entry_date<=$4
+          AND (l.entry_date,l.id)<(${bind(priorArgs, cursorDate)}::date,${bind(priorArgs, cursorId)}::integer)`,
+      priorArgs,
+    );
+    pageOpening += BigInt(prior?.balance ?? 0);
+  }
   // The day's lines, oldest first, so the running balance grows down the page the way a day book is
   // read. A day's own total is worked out below from its lines rather than by a second query.
+  const lineArgs2: unknown[] = [...lineArgs];
+  const cursorClause =
+    cursorDate === null || cursorId === null
+      ? ''
+      : ` AND (l.entry_date,l.id)>(${bind(lineArgs2, cursorDate)}::date,${bind(lineArgs2, cursorId)}::integer)`;
   const lines = await sql.query<Row>(
     `SELECT l.id,l.entry_date,l.account_id,k.name AS account,l.source,l.source_id,l.doc_no,
        COALESCE(l.description,'') AS description,l.debit,l.credit,(l.credit-l.debit) AS change
      FROM ledger l JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id
-     WHERE ${base.join(' AND ')}${accountClause(lineArgs)} AND l.entry_date>=$3 AND l.entry_date<=$4
-     ORDER BY l.entry_date,l.id LIMIT ${Number(max) + 1}`,
-    lineArgs,
+     WHERE ${base.join(' AND ')}${accountClause(lineArgs2)} AND l.entry_date>=$3 AND l.entry_date<=$4
+       ${cursorClause}
+     ORDER BY l.entry_date,l.id LIMIT ${Number(size) + 1}`,
+    lineArgs2,
+  );
+  // The count is the same period and the same account as the lines, without the cursor. Its own
+  // argument list, because a prepared statement refuses an argument it never references.
+  const countArgs: unknown[] = [p, currency, start, end];
+  const [counted] = await sql.query<{ total: number }>(
+    `SELECT COUNT(*)::integer AS total FROM ledger l
+      WHERE ${base.join(' AND ')}${accountClause(countArgs)}
+        AND l.entry_date>=$3 AND l.entry_date<=$4`,
+    countArgs,
   );
   // One page per day: the rows of a day, and the day's three figures. The running balance is carried
   // across the days, so the last figure of a day is the first figure of the next one — which is the
   // whole point of the book.
   const days: Row[] = [];
-  let running = BigInt(opening?.balance ?? 0);
-  for (const line of lines.slice(0, max)) {
+  let running = pageOpening;
+  for (const line of lines.slice(0, size)) {
     const change = BigInt(String(line.change ?? 0));
     running += change;
     let day = days.at(-1);
@@ -570,6 +673,7 @@ export async function cashBook(sql: Sql, user: Actor, q: Row, max = 5000): Promi
     }),
     { debit: 0n, credit: 0n },
   );
+  const lastLine = lines[size - 1];
   return {
     currency,
     account,
@@ -580,6 +684,9 @@ export async function cashBook(sql: Sql, user: Actor, q: Row, max = 5000): Promi
     debit: totals.debit.toString(),
     credit: totals.credit.toString(),
     days,
-    truncated: lines.length > max,
+    next: !whole && lines.length > size && lastLine ? `${lastLine.entry_date}:${lastLine.id}` : null,
+    size,
+    total: counted?.total ?? 0,
+    truncated: (counted?.total ?? 0) > size,
   };
 }
