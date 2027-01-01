@@ -1961,7 +1961,9 @@ export async function buildApp(db: Database, opts: AppOptions) {
           sheet
             .addRow([
               r.entry_date,
-              r.source,
+              // The movement in the words the office reads, exactly as the screen names it: the raw
+              // source key («receipt», «settlement») is not a word any reader of the sheet knows.
+              MOVEMENT_LABEL[String(r.source)] ?? r.source,
               r.doc_no,
               r.description,
               asNumber(r.debit),

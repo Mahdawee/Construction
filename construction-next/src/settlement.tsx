@@ -177,6 +177,7 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
             start_date: startDate || undefined,
             monthly_rate: rate || undefined,
             end_date: endDate || undefined,
+            currency,
             rows: rowsParam,
           })
       : null,
@@ -189,6 +190,11 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
   const totalDue = BigInt(String(p?.total_due ?? 0));
   const receivedField = BigInt(String(p?.received_field ?? 0));
   const receivedCenter = BigInt(String(p?.received_center ?? 0));
+  // Money of the other currency the party also took: it is never added into this sheet's payable,
+  // but the office must be able to see it, so the sheet says it in its own line.
+  const other = (p?.received_other ?? null) as { currency?: string; count?: number } | null;
+  const otherCount = Number(other?.count ?? 0);
+  const otherCurrency = String(other?.currency ?? '');
   const oilStored = partyType === 'machine' ? parseAmount(oil) : 0n;
   const payable = totalDue - receivedField - receivedCenter - oilStored;
   const shownCurrency = String(p?.currency ?? currency);
@@ -651,6 +657,7 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
 
             {/* What the party already took, read off the recorded documents — every receipt listed. */}
             <h3>{t('settle.receipts')}</h3>
+            <p className="help">{t('settle.receiptsHint')}</p>
             {!receivedRows.length ? (
               <p className="help">{t('settle.noneReceived')}</p>
             ) : (
@@ -706,6 +713,14 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
                   <dt>{t('settle.oil')}</dt>
                   <dd>
                     <Money value={oilStored.toString()} currency={shownCurrency} />
+                  </dd>
+                </div>
+              )}
+              {otherCount > 0 && (
+                <div>
+                  <dt>{t('settle.otherCurrency')}</dt>
+                  <dd>
+                    {n(otherCount)} {tt('گردش')} — {tt(otherCurrency === 'USD' ? 'دالر' : 'افغانی')}
                   </dd>
                 </div>
               )}

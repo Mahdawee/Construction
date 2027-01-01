@@ -89,17 +89,28 @@ export async function settlementParty(
  * site (ساحه) and from the centre (مرکز).
  *
  * The ledger is the truth here — the settlement posting itself is left out, so re-saving a sheet
- * never counts its own payable as money received.
+ * never counts its own payable as money received. Two readings used to go wrong and are fixed here:
+ *
+ * * **The window starts at the contract's first day, not the contract's first day of *money*.** A
+ *   party is settled for what he was paid over the whole of his engagement, so every movement up to
+ *   the end day counts — including a wage paid before the day typed into the file, which used to be
+ *   silently dropped from «رسیدات از ساحه» and left the sheet overstating what is still owed.
+ * * **A sheet is reckoned in one currency.** Money received in the other currency used to be added
+ *   to the same total — 500 afghanis and 5 dollars became 505 — which is not a number any office
+ *   can read. The ledger is read in the sheet's own currency, and the money of the other currency
+ *   is reported apart (`by_currency`) so the form can show it without mixing the two.
  */
 export async function settlementReceived(
   sql: Sql,
   pid: number,
   accountId: number | null,
-  from: string,
   to: string,
+  currency = 'AFN',
 ): Promise<{
   field: bigint;
   center: bigint;
+  currency: string;
+  other: { currency: string; field: string; center: string; count: number };
   rows: {
     id: number;
     entry_date: string;
@@ -110,7 +121,16 @@ export async function settlementReceived(
     currency: string;
   }[];
 }> {
-  if (!accountId) return { field: 0n, center: 0n, rows: [] };
+  const money = currency === 'USD' ? 'USD' : 'AFN';
+  const apart = money === 'USD' ? 'AFN' : 'USD';
+  if (!accountId)
+    return {
+      field: 0n,
+      center: 0n,
+      currency: money,
+      other: { currency: apart, field: '0', center: '0', count: 0 },
+      rows: [],
+    };
   const rows = await sql.query<Row>(
     `SELECT l.id,l.entry_date,l.source,l.description,l.debit,l.credit,l.currency,
             CASE
@@ -127,28 +147,50 @@ export async function settlementReceived(
        LEFT JOIN receipts rc ON l.source='receipt' AND rc.id=l.source_id AND rc.project_id=l.project_id
       WHERE l.project_id=$1 AND l.account_id=$2 AND l.approval_status='approved'
         AND l.debit>0 AND l.source<>'settlement'
-        AND l.entry_date BETWEEN $3 AND $4
+        AND l.entry_date <= $3
       ORDER BY l.entry_date, l.id`,
-    [pid, accountId, from, to],
+    [pid, accountId, to],
   );
   let field = 0n,
-    center = 0n;
-  const detail = rows.map((r) => {
-    const side = r.paid_side === 'center' ? 'center' : 'field';
+    center = 0n,
+    apartField = 0n,
+    apartCenter = 0n,
+    apartCount = 0;
+  const detail = rows
+    .filter((r) => String(r.currency) === money)
+    .map((r) => {
+      const side = r.paid_side === 'center' ? 'center' : 'field';
+      const amount = BigInt(String(r.debit ?? 0));
+      if (side === 'center') center += amount;
+      else field += amount;
+      return {
+        id: Number(r.id),
+        entry_date: String(r.entry_date),
+        source: String(r.source),
+        description: r.description == null ? null : String(r.description),
+        side: side as 'field' | 'center',
+        amount: amount.toString(),
+        currency: money,
+      };
+    });
+  for (const r of rows.filter((row) => String(row.currency) === apart)) {
     const amount = BigInt(String(r.debit ?? 0));
-    if (side === 'center') center += amount;
-    else field += amount;
-    return {
-      id: Number(r.id),
-      entry_date: String(r.entry_date),
-      source: String(r.source),
-      description: r.description == null ? null : String(r.description),
-      side: side as 'field' | 'center',
-      amount: amount.toString(),
-      currency: String(r.currency),
-    };
-  });
-  return { field, center, rows: detail };
+    if (r.paid_side === 'center') apartCenter += amount;
+    else apartField += amount;
+    apartCount += 1;
+  }
+  return {
+    field,
+    center,
+    currency: money,
+    other: {
+      currency: apart,
+      field: apartField.toString(),
+      center: apartCenter.toString(),
+      count: apartCount,
+    },
+    rows: detail,
+  };
 }
 
 /** The months of a sheet plus the typed days/hours, with each month's money computed. */
@@ -163,36 +205,43 @@ export function settlementRowAmounts(
   const months = settlementMonths(start, end, calendar);
   const allowed = new Map(months.map((m) => [m.period, m]));
   const unit = settlementUnit(partyType);
-  return rows
-    .map((r) => (r && typeof r === 'object' ? r : ({} as Row)))
-    .filter((r) => String(r.period ?? '') !== '')
-    .map((r) => {
-      const period = String(r.period);
-      const month = allowed.get(period);
-      if (!month) fail(400, 'ماه ردیف تصفیه در بازهٔ قرارداد نیست.');
-      const monthDays: number = allowed.get(period)!.days;
-      const raw = String(r.units ?? '').trim();
-      let units = 0n;
-      if (raw) {
-        // The reader types days («24») or hours («180.5»); stored in hundredths like every count.
-        try {
-          units = /^-?\d+$/.test(raw) ? BigInt(raw) * 100n : parseFixed(raw, 2);
-        } catch {
-          fail(400, 'عدد یا تعداد اعشار معتبر نیست.');
-        }
-        if (units < 0n) fail(400, 'روزها و ساعت‌های کارکرد نمی‌تواند منفی باشد.');
-        if (unit === 'days' && units > BigInt(monthDays) * 100n)
-          fail(400, 'روزهای کارکرد نباید از روزهای ماه بیشتر باشد.');
-        if (unit === 'hours' && units > BigInt(monthDays) * 24n * 100n)
-          fail(400, 'ساعات کارکرد از ساعت‌های همین ماه بیشتر است.');
+  // One row per month: a request that carries the same month twice (a doubled form post, a merged
+  // list) used to pay that month's wage twice over — the second row added a second full amount to
+  // the sheet's total. The last row typed for a month is the one the reader meant.
+  const latest = new Map<string, Row>();
+  for (const r of rows) {
+    if (!r || typeof r !== 'object') continue;
+    const period = String(r.period ?? '');
+    if (period === '') continue;
+    latest.set(period, r as Row);
+  }
+  return [...latest.values()].map((r) => {
+    const period = String(r.period);
+    const month = allowed.get(period);
+    if (!month) fail(400, 'ماه ردیف تصفیه در بازهٔ قرارداد نیست.');
+    const monthDays: number = allowed.get(period)!.days;
+    const raw = String(r.units ?? '').trim();
+    let units = 0n;
+    if (raw) {
+      // The reader types days («24») or hours («180.5»); stored in hundredths like every count.
+      try {
+        units = /^-?\d+$/.test(raw) ? BigInt(raw) * 100n : parseFixed(raw, 2);
+      } catch {
+        fail(400, 'عدد یا تعداد اعشار معتبر نیست.');
       }
-      return {
-        period,
-        unit,
-        units,
-        amount: settlementMonthAmount(partyType, rate, units, monthDays),
-      };
-    });
+      if (units < 0n) fail(400, 'روزها و ساعت‌های کارکرد نمی‌تواند منفی باشد.');
+      if (unit === 'days' && units > BigInt(monthDays) * 100n)
+        fail(400, 'روزهای کارکرد نباید از روزهای ماه بیشتر باشد.');
+      if (unit === 'hours' && units > BigInt(monthDays) * 24n * 100n)
+        fail(400, 'ساعات کارکرد از ساعت‌های همین ماه بیشتر است.');
+    }
+    return {
+      period,
+      unit,
+      units,
+      amount: settlementMonthAmount(partyType, rate, units, monthDays),
+    };
+  });
 }
 
 /** The month rows a request carries, whether a JSON list or an already-parsed body. */
@@ -244,10 +293,14 @@ export async function settlementPreview(sql: Sql, user: Actor, q: Row, calendar:
   // has no window to read receipts over. Asking the ledger for money «between» two empty days used
   // to be handed to the database as two blank dates and came back as an internal error; a window
   // with no days simply has nothing received in it.
-  const received =
-    start && end
-      ? await settlementReceived(sql, pid, party.account_id, String(start), String(end))
-      : { field: 0n, center: 0n, rows: [] };
+  // The form's own currency box settles the sheet; a request that names none falls back to the
+  // party's file, so an old link keeps the reading it always had.
+  const sheetCurrency = String(q.currency ?? '').trim()
+    ? String(q.currency)
+    : ['AFN', 'USD'].includes(party.currency)
+      ? party.currency
+      : 'AFN';
+  const received = await settlementReceived(sql, pid, party.account_id, String(end ?? ''), sheetCurrency);
   const rows = readRows(q.rows);
   const computed = start && end ? settlementRowAmounts(partyType, rate, start, end, rows, calendar) : [];
   const totalDue = partyType === 'contract' ? rate : computed.reduce((sum, r) => sum + r.amount, 0n);
@@ -257,7 +310,7 @@ export async function settlementPreview(sql: Sql, user: Actor, q: Row, calendar:
     end_date: end,
     total_days: totalDays,
     monthly_rate: rate.toString(),
-    currency: party.currency,
+    currency: sheetCurrency,
     unit: settlementUnit(partyType),
     months: months.map((m) => ({
       ...m,
@@ -268,6 +321,7 @@ export async function settlementPreview(sql: Sql, user: Actor, q: Row, calendar:
     received_field: received.field.toString(),
     received_center: received.center.toString(),
     received_rows: received.rows,
+    received_other: received.other,
   };
 }
 
@@ -496,8 +550,6 @@ export async function saveSettlement(
   const endDateRaw = String(input.end_date ?? '').trim();
   if (!endDateRaw) fail(400, 'تاریخ ختم (تصفیه) را وارد کنید.');
   const endDate = checkedDate(endDateRaw, 'تاریخ ختم (تصفیه)');
-  const currency = String(input.currency ?? 'AFN');
-  if (!['AFN', 'USD'].includes(currency)) fail(400, 'واحد پولی معتبر نیست.');
   const oilRaw = String(input.oil_remainder ?? '').trim();
   let oil = 0n;
   if (oilRaw) {
@@ -512,6 +564,10 @@ export async function saveSettlement(
 
   return db.transaction(async (sql) => {
     const party = await settlementParty(sql, pid, partyType, partyId);
+    // A sheet is reckoned in one of the two currencies. An empty box falls back to the party's own
+    // file (a dollar contract stays in dollars), never silently to afghanis.
+    const currency = String(input.currency ?? '').trim() || party.currency;
+    if (!['AFN', 'USD'].includes(currency)) fail(400, 'واحد پولی معتبر نیست.');
     const startRaw = String(input.start_date ?? party.start ?? '').trim();
     if (!startRaw) fail(400, 'تاریخ شروع قرارداد را وارد کنید.');
     const start = checkedDate(startRaw, 'تاریخ شروع قرارداد');
@@ -540,7 +596,7 @@ export async function saveSettlement(
 
     // What the party already took, read off the ledger up to the end day (the settlement's own
     // posting is excluded, so re-saving never counts its own money as received).
-    const received = await settlementReceived(sql, pid, account, start, endDate);
+    const received = await settlementReceived(sql, pid, account, endDate, currency);
     const payable = totalDue - received.field - received.center - oil;
     const totalDays = inclusiveDays(start, endDate);
 
@@ -570,6 +626,10 @@ export async function saveSettlement(
         [existing, pid],
       );
       if (!before) fail(404, 'تصفیه‌حساب یافت نشد.');
+      // Two windows correcting the same sheet: the second one must know it is writing over the first
+      // reader's saved copy, the same rule every other record's edit follows.
+      if (input.version !== undefined && Number(input.version) !== Number(before.version))
+        fail(409, 'رکورد تغییر کرده است؛ فهرست را تازه کنید.');
       const keys = Object.keys(data).filter((k) => k !== 'project_id');
       const params: unknown[] = [];
       for (const k of keys) params.push(data[k]);

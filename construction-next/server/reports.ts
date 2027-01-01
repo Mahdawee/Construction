@@ -517,10 +517,21 @@ export async function accountLedger(
   // placeholders for — a 500 on every statement.
   const pageArgs = args.slice(),
     pageSize = bind(pageArgs, size + 1);
+  // The running balance is the account's whole balance at that movement, not the sum of the rows
+  // this page happens to show: a filtered or paged statement restarted its running figure at zero,
+  // so the top row of page two, or of «فقط رسیدها», disagreed with the balance sheet above it. The
+  // window therefore walks the account's own book (one project, one account, approved rows) and the
+  // page simply picks the rows it asked for from it.
   const rows = await sql.query(
     `SELECT l.id,l.entry_date,l.source,l.source_id,l.doc_no,l.description,l.debit,l.credit,l.currency,l.approval_status,
-       SUM(l.credit-l.debit) OVER (PARTITION BY l.currency ORDER BY l.entry_date,l.id) AS running
-     FROM ledger l WHERE ${where.join(' AND ')}
+       b.running
+     FROM ledger l
+     JOIN (
+       SELECT w.id,
+         SUM(w.credit-w.debit) OVER (PARTITION BY w.currency ORDER BY w.entry_date,w.id) AS running
+       FROM ledger w WHERE w.project_id=$1 AND w.account_id=$2 AND w.approval_status='approved'
+     ) b ON b.id=l.id
+     WHERE ${where.join(' AND ')}
      ORDER BY ${order} LIMIT ${pageSize}`,
     pageArgs,
   );

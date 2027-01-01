@@ -3616,6 +3616,140 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(descRows.at(-1)!.balance, ascRows[0].balance);
     });
 
+    await t.test("a running balance is the account's, and a settlement reads one currency", async () => {
+      // A statement narrowed by a document kind or paged to its second sheet keeps the account's own
+      // running balance: the top row of a filtered page used to restart at zero.
+      const party = (
+        await post('accounts', {
+          kind: 'C',
+          code: 'C900',
+          name: 'طرف آزمون اجرای حساب',
+        })
+      ).id;
+      const day1 = '2026-08-01',
+        day2 = '2026-08-02';
+      const first = await post('receipts', {
+        entry_date: day1,
+        amount: '1000',
+        currency: 'AFN',
+        sender: 'دفتر',
+        receiver: 'طرف آزمون اجرای حساب',
+        account_id: party,
+      });
+      await post('receipts', {
+        entry_date: day2,
+        amount: '250',
+        currency: 'AFN',
+        sender: 'دفتر',
+        receiver: 'طرف آزمون اجرای حساب',
+        account_id: party,
+      });
+      const whole = await json('GET', `/api/accounts/ledger?project=${p1}&account=${party}`, 200, admin);
+      const afnWhole = whole.totals.find((t: Row) => t.currency === 'AFN');
+      const filtered = await json(
+        'GET',
+        `/api/accounts/ledger?project=${p1}&account=${party}&source=receipt&limit=1`,
+        200,
+        admin,
+      );
+      assert.equal(filtered.rows.length, 1, 'one row per page');
+      // The single row shown is the newest receipt, and its running balance is that movement's own
+      // place in the account — the figure the unfiltered statement prints beside the same line.
+      const fullRow = whole.rows.find((r: Row) => r.id === filtered.rows[0].id);
+      assert.equal(filtered.rows[0].running, fullRow.running);
+      assert.equal(filtered.rows[0].running, afnWhole.balance);
+
+      // — A settlement reads the party's money of its own currency only, and everything up to the
+      //   closing day (a payment dated before the contract's typed start is still a payment).
+      const worker = await post('employees', {
+        name: 'کارگر آزمون تصفیه ارز',
+        position: 'کارگر',
+        hire_date: '2026-08-01',
+        salary: '3000000',
+      });
+      await post('advances', {
+        entry_date: '2026-07-20',
+        payee: 'کارگر آزمون تصفیه ارز',
+        source: 'site',
+        amount: '100000',
+        currency: 'AFN',
+      });
+      await post('advances', {
+        entry_date: '2026-08-10',
+        payee: 'کارگر آزمون تصفیه ارز',
+        source: 'site',
+        amount: '50',
+        currency: 'USD',
+      });
+      const preview = await json(
+        'GET',
+        `/api/settlement-sheets/preview?project=${p1}&party_type=employee&party_id=${worker.id}&end_date=2026-08-31&currency=AFN`,
+        200,
+        admin,
+      );
+      assert.equal(preview.received_field, '10000000', 'the afghanis paid, including the early one');
+      assert.equal(preview.received_other.currency, 'USD');
+      assert.equal(preview.received_other.count, 1, 'the dollar advance is reported apart');
+      // Saving the sheet with double-typed month rows pays the month once.
+      const saved = await json('POST', `/api/settlement-sheets?project=${p1}`, 201, admin, {
+        data: {
+          party_type: 'employee',
+          party_id: worker.id,
+          end_date: '2026-08-31',
+          rows: [
+            { period: '2026-08', units: '10' },
+            { period: '2026-08', units: '31' },
+          ],
+        },
+      });
+      assert.equal(saved.rows.length, 1, 'one row per month');
+      assert.equal(
+        saved.payable,
+        String(300000000 - 10000000),
+        'the payable is the wage less the afghanis received — never less a dollar sum mixed in',
+      );
+      // A second window correcting the sheet must name the version it read.
+      const stale = await json('POST', `/api/settlement-sheets?project=${p1}`, 409, admin, {
+        data: {
+          id: saved.id,
+          version: 0,
+          party_type: 'employee',
+          party_id: worker.id,
+          end_date: '2026-08-31',
+          rows: [{ period: '2026-08', units: '20' }],
+        },
+      });
+      assert.ok(stale.error, 'a stale version is refused, not silently written over');
+      assert.ok(first.id);
+
+      // — An approved bill keeps its review through an edit that does not touch its money, and goes
+      //   back to «در انتظار» when the money changes.
+      const bill = await post('expenses', {
+        description: 'بل آزمون تأیید',
+        entry_date: '2026-08-05',
+        payer: 'دفتر',
+        amount: '500',
+        currency: 'AFN',
+        category_id: (await json('GET', `/api/data/categories?project=${p1}&limit=100`, 200, admin)).rows[0]
+          .id,
+      });
+      await json('POST', `/api/expenses/${bill.id}/review?project=${p1}`, 200, admin, {
+        version: (await json('GET', `/api/data/expenses/${bill.id}?project=${p1}`, 200, admin)).version,
+        status: 'approved',
+      });
+      const reviewed = await json('GET', `/api/data/expenses/${bill.id}?project=${p1}`, 200, admin);
+      const patched = await json('PATCH', `/api/data/expenses/${bill.id}?project=${p1}`, 200, admin, {
+        version: reviewed.version,
+        data: { description: 'بل آزمون تأیید — تفصیل درست' },
+      });
+      assert.equal(patched.approval_status, 'approved', 'a corrected description keeps the review');
+      const remoney = await json('PATCH', `/api/data/expenses/${bill.id}?project=${p1}`, 200, admin, {
+        version: patched.version,
+        data: { amount: '700' },
+      });
+      assert.equal(remoney.approval_status, 'pending', 'a changed amount asks for a fresh review');
+    });
+
     // ── Changing your own password keeps you signed in here and ends every other session. The save
     //    used to answer «done» while the screen behind it had already been signed out. This runs last
     //    because it replaces the password every other check signs in with. ──

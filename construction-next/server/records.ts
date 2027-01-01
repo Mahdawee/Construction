@@ -434,8 +434,9 @@ export async function houseAccounts(
   );
   // A null project is the merged view or the housekeeping scope; neither names an account.
   if (!pid) fail(400, 'برای انتخاب حساب، یک پروژه را انتخاب کنید.');
+  // A picker is a read: the standing accounts are made with the project (see `recordSave`), so this
+  // used to write five accounts and five audit rows on a GET whenever a project lacked them.
   const project = pid as number;
-  await standingAccounts(sql, user.id, project);
   const rows = await sql.query<{ id: number; label: string }>(
     "SELECT id, name AS label FROM kahta WHERE project_id=$1 AND kind='P' AND archived_at IS NULL ORDER BY code,id",
     [project],
@@ -459,9 +460,8 @@ async function accountPicker(sql: Sql, user: Actor, q: Row) {
   if (!pid) fail(400, 'برای انتخاب حساب، یک پروژه را انتخاب کنید.');
   const project = pid as number,
     p: unknown[] = [project];
-  // The desks, the project's own account and the broker's are created on demand, so a project that has
-  // never moved money still offers the whole book.
-  await standingAccounts(sql, user.id, project);
+  // The desks, the project's own account and the broker's are made with the project itself, so a
+  // project that has never moved money still offers the whole book without this read writing to it.
   // The project is the one thing a picker never crosses: an account of another site is not a choice,
   // however it is asked for.
   const where = ['k.project_id=$1', 'k.archived_at IS NULL'];
@@ -508,17 +508,28 @@ export async function recordList(
 ) {
   const { conditions, p } = filter(m, pid, q, allowed, calendar);
   const sort = parseSort(m, q.sort);
+  // The count describes the filter, not the page: the cursor is added to copies below so the count
+  // is built from the conditions and arguments as they stood before it.
+  const countedConditions = conditions.slice(),
+    countedArgs = p.slice();
   if (q.before) addCursor(m, q.before, conditions, p, sort);
   const size = limit(q.limit, 25, max),
     order = recordOrder(m, sort);
   const page = `SELECT ${aliases(m)} FROM ${m.table} t WHERE ${conditions.join(' AND ')} ORDER BY ${order} LIMIT ${bind(p, size + 1)}`;
   const statement = page;
   const wants = withTotals && Object.hasOwn(totalled, m.table);
-  // The page and the totals describe the same filter but neither needs the other's result, so both
-  // statements are in flight together instead of one after the other.
-  const [pageRows, totals] = await Promise.all([
+  // The page, the totals and the count describe the same filter but none needs another's result, so
+  // all three are in flight together instead of the count waiting for the page it describes. The
+  // count is built from the filter before the cursor was added to it (`p` is copied further down),
+  // the same way a standalone count did.
+  const counted = sql.query<{ total: number }>(
+    `SELECT COUNT(*)::integer AS total FROM ${m.table} t WHERE ${countedConditions.join(' AND ')}`,
+    countedArgs,
+  );
+  const [pageRows, totals, [countedRow]] = await Promise.all([
     sql.query(statement, p),
     wants ? recordTotals(sql, m, pid, q, allowed) : Promise.resolve(null),
+    counted,
   ]);
   const data = pageRows.slice(0, size),
     last = data.at(-1);
@@ -530,7 +541,7 @@ export async function recordList(
   // who wanted page seven of nine had to press «next» six times with no idea how far the end was. A
   // cursor list cannot know that from the rows it has, so the filter is counted once here — the same
   // conditions, the same parameters, no cursor — and the count travels with the page.
-  result.total = await recordCount(sql, m, pid, q, allowed);
+  result.total = countedRow?.total ?? 0;
   // The totals beside a listing ignore the page cursor on purpose (they describe the whole filter).
   // Sections without a totals definition simply do not get one.
   if (!withTotals) return result;
@@ -544,28 +555,6 @@ const totalled: Record<string, true> = {
   revenue: true,
   payroll: true,
 };
-/**
- * How many rows the current filter holds, in total.
- *
- * `recordList` binds the cursor into `conditions` before this runs only for its own page, so the
- * count is built from a fresh filter: a list that is three pages deep still reports the number of
- * documents the office has, not the number left after its cursor.
- */
-export async function recordCount(
-  sql: Sql,
-  m: Module,
-  pid: number | null | 'all',
-  q: Row,
-  allowed: number[] = [],
-) {
-  const { conditions, p } = filter(m, pid, q, allowed);
-  const [row] = await sql.query<{ total: number }>(
-    `SELECT COUNT(*)::integer AS total FROM ${m.table} t WHERE ${conditions.join(' AND ')}`,
-    p,
-  );
-  return row?.total ?? 0;
-}
-
 export async function recordTotals(
   sql: Sql,
   m: Module,
@@ -1630,12 +1619,18 @@ export async function recordSave(
     }
     if (['expenses', 'revenue', 'advances'].includes(key)) positive(data.amount, 'مبلغ');
     if (key === 'expenses') {
-      Object.assign(data, {
-        approval_status: 'pending',
-        reviewed_by: null,
-        reviewed_at: null,
-        approval_note: null,
-      });
+      // A *new* bill waits for review. An *edit* of an approved bill used to be thrown back into
+      // «در انتظار» on every save — even for a corrected typo, which pulled an already-approved
+      // expense out of every report and the ledger without anyone asking. The edit keeps the
+      // review it had, exactly as long as the money it moves is the same money; changing the
+      // amount, the currency or the equivalent asks for a fresh review and clears the old one.
+      if (!before)
+        Object.assign(data, {
+          approval_status: 'pending',
+          reviewed_by: null,
+          reviewed_at: null,
+          approval_note: null,
+        });
       // A bill is paid out of the project's own book and to somebody: «پرداخت از» is gone, and no
       // bill moves a funder's account.
       //
@@ -1663,6 +1658,24 @@ export async function recordSave(
         if (!found || found.owner_type === 'sarafi') desk = null;
       }
       data.account_id = desk ?? (await projectAccountOf(sql, user.id, pid!));
+      if (before) {
+        const moneySame =
+          String(before.amount ?? '0') === String(data.amount ?? '0') &&
+          String(before.currency ?? 'AFN') === String(data.currency ?? 'AFN') &&
+          String(before.equivalent_amount ?? '') === String(data.equivalent_amount ?? '') &&
+          String(before.equivalent_currency ?? '') === String(data.equivalent_currency ?? '');
+        Object.assign(
+          data,
+          moneySame
+            ? {
+                approval_status: before.approval_status ?? 'pending',
+                reviewed_by: before.reviewed_by ?? null,
+                reviewed_at: before.reviewed_at ?? null,
+                approval_note: before.approval_note ?? null,
+              }
+            : { approval_status: 'pending', reviewed_by: null, reviewed_at: null, approval_note: null },
+        );
+      }
       // «گیرنده» is either a free-typed name (a shop that holds no account of the book) or a party of
       // the project that already has one — and then the bill settles into that party's statement. An
       // account picked in the box wins; a name that already is an account of this project is adopted,
@@ -2026,6 +2039,10 @@ export async function recordSave(
     if (key === 'projects' && !before) {
       await seedProjectCategories(sql, current.id);
       await seedProjectFunder(sql, current.id);
+      // The three desks, the project's own account and the broker's: made with the project, once,
+      // in the transaction that created it — instead of being written by whichever picker a reader
+      // happened to open, which put five INSERTs and five audit rows behind a read-only GET.
+      await standingAccounts(sql, user.id, current.id);
     }
     // The record now has an id, so its account can be linked (and named after it) in the same
     // transaction. Renaming a machine renames its account; the balance stays where it is.

@@ -240,8 +240,11 @@ export function Dashboard({
   // The one figure the deck carries: the bills waiting for approval, drawn as a line under the deck
   // that opens the list it counts. Every card is a door; this is the only number on the page, and it
   // is the one that asks to be acted on.
+  // The pending tile reads the same overview for the chosen scope, single project or «همه پروژه‌ها»:
+  // the server already accepts `all` and counts the signed-in reader's visible projects, so the deck
+  // used to hide a real work queue behind a missing message the moment the reader widened the scope.
   const { data, error } = useRemote<{ pending: number }>(
-    one ? '/api/overview' + query({ project: scopeValue(project) }) : null,
+    '/api/overview' + query({ project: scopeValue(project) }),
     refresh,
   );
   return (
