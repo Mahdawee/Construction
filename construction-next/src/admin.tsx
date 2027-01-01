@@ -1,5 +1,16 @@
 import { useEffect, useState } from 'react';
-import { Archive, Check, Eye, LockKeyhole, Pencil, Plus, RotateCcw, Save, UserRound } from 'lucide-react';
+import {
+  Archive,
+  Check,
+  Eye,
+  LockKeyhole,
+  Pencil,
+  Plus,
+  Printer,
+  RotateCcw,
+  Save,
+  UserRound,
+} from 'lucide-react';
 import { modules, roles } from '../shared/catalog';
 import {
   api,
@@ -21,6 +32,7 @@ import {
   FormField,
   PageTitle,
   Pager,
+  Lookup,
   PasswordField,
   SearchBox,
   Select,
@@ -158,6 +170,20 @@ function UserForm({
                 onChange={(next) => value('password', next)}
               />
             </FormField>
+            {/* A «ناظر» bound to one funder is that funder's rate keeper: «نرخ روز» is the one page
+                he writes on, and only his funder's rate. Left empty, his seat is read-only. */}
+            {data.role === 'viewer' && (
+              <FormField label={t('admin.funderBinding')} hint={t('admin.funderBindingHint')}>
+                <Lookup
+                  target="sarafi"
+                  project={null}
+                  label={t('admin.funderBinding')}
+                  value={String(data.sarafi_id ?? '')}
+                  initial={String(row?.sarafi_name ?? '')}
+                  onChange={(v) => value('sarafi_id', v)}
+                />
+              </FormField>
+            )}
             <label className="check-line">
               <input
                 type="checkbox"
@@ -284,6 +310,9 @@ export function Users({ session, onReload }: { session: Session; onReload: () =>
                 ['login_desc', t('admin.sortLoginDesc')],
               ]}
             />
+            <button className="btn" type="button" onClick={() => window.print()}>
+              <Printer size={16} /> {t('common.print')}
+            </button>
           </div>
         </div>
         {r.loading && !r.data ? (
@@ -607,6 +636,10 @@ export function Audit({ session }: { session: Session }) {
               ]}
             />
           )}
+          {/* The log prints as it stands: the same rows the screen shows, on paper. */}
+          <button className="btn" type="button" onClick={() => window.print()}>
+            <Printer size={16} /> {t('common.print')}
+          </button>
         </div>
         {flash && (
           <div role="status" className="feedback success">

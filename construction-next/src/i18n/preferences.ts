@@ -6,6 +6,8 @@ export type Theme = 'light' | 'dark' | 'system' | 'daylight';
 export type Digits = 'native' | 'latin';
 export type DateSystem = 'jalali' | 'gregorian';
 export type HourCycle = 24 | 12;
+export type FontFamily = 'vazirmatn' | 'noto-sans' | 'noto-naskh' | 'cairo';
+export type FontWeight = 400 | 500 | 700;
 
 export interface Preferences {
   lang: Lang;
@@ -16,6 +18,13 @@ export interface Preferences {
   dates: DateSystem;
   digits: Digits;
   fontSize: number;
+  /**
+   * The typeface the interface is written in. Every family is bundled with the programme, so a
+   * change of face never waits for the network.
+   */
+  fontFamily: FontFamily;
+  /** How heavy the body text is: a light, regular or bold reading of the chosen family. */
+  fontWeight: FontWeight;
   density: 'comfortable' | 'compact';
   startPage: 'remember' | 'dashboard';
   licenseBanner: boolean;
@@ -73,6 +82,8 @@ export const DEFAULTS: Preferences = {
   dates: 'jalali',
   digits: 'native',
   fontSize: 14,
+  fontFamily: 'vazirmatn',
+  fontWeight: 400,
   density: 'comfortable',
   startPage: 'remember',
   licenseBanner: true,
@@ -90,13 +101,43 @@ export function readPreferences(): Preferences {
   }
 }
 
+export const FONT_FAMILIES: { id: FontFamily; label: string; stack: string }[] = [
+  {
+    id: 'vazirmatn',
+    label: 'settings.fontFamily.vazirmatn',
+    stack: "'Vazirmatn Variable', Tahoma, Arial, sans-serif",
+  },
+  {
+    id: 'noto-sans',
+    label: 'settings.fontFamily.notoSans',
+    stack: "'Noto Sans Arabic Variable', Tahoma, Arial, sans-serif",
+  },
+  {
+    id: 'noto-naskh',
+    label: 'settings.fontFamily.notoNaskh',
+    stack: "'Noto Naskh Arabic Variable', Tahoma, Arial, serif",
+  },
+  { id: 'cairo', label: 'settings.fontFamily.cairo', stack: "'Cairo Variable', Tahoma, Arial, sans-serif" },
+];
+export const FONT_WEIGHTS: { id: FontWeight; label: string }[] = [
+  { id: 400, label: 'settings.fontWeight.normal' },
+  { id: 500, label: 'settings.fontWeight.medium' },
+  { id: 700, label: 'settings.fontWeight.bold' },
+];
 /**
- * A stored copy made safe to apply: the zoom is clamped to the ladder and rounded, and a copy saved
- * before the setting existed (or by something else) reads as ۱۰۰٪. The old `navHints` key, which a
- * saved copy from before this round still carries, simply falls off — it is no longer a setting.
+ * A stored copy made safe to apply: the zoom is clamped to the ladder and rounded, a copy saved
+ * before the setting existed (or by something else) reads as ۱۰۰٪, and an unknown family or weight
+ * falls back to the default so a hand-edited store cannot leave the interface in a face that is not
+ * shipped. The old `navHints` key, which a saved copy from before this round still carries, simply
+ * falls off — it is no longer a setting.
  */
 export function cleanPreferences(p: Preferences): Preferences {
-  return { ...p, zoom: cleanZoom((p as Preferences & { zoom?: unknown }).zoom ?? ZOOM_DEFAULT) };
+  return {
+    ...p,
+    zoom: cleanZoom((p as Preferences & { zoom?: unknown }).zoom ?? ZOOM_DEFAULT),
+    fontFamily: FONT_FAMILIES.some((f) => f.id === p.fontFamily) ? p.fontFamily : DEFAULTS.fontFamily,
+    fontWeight: FONT_WEIGHTS.some((w) => w.id === p.fontWeight) ? p.fontWeight : DEFAULTS.fontWeight,
+  };
 }
 
 export function writePreferences(p: Preferences) {

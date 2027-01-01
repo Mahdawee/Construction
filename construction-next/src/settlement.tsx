@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Check, Filter, Pencil, Plus, Printer, Trash2 } from 'lucide-react';
+import { Check, Filter, FileText, Paperclip, Pencil, Plus, Printer, Trash2, X } from 'lucide-react';
 import { canWrite, currencies } from '../shared/catalog';
+import { SCAN_MAX_BYTES, SCANS_PER_BILL, SCANS_PER_BILL_BYTES } from '../shared/scans';
 import { digits, formatFixed } from '../shared/values';
 import {
   api,
@@ -18,8 +19,10 @@ import {
 import { useI18n } from './i18n';
 import { movementLabel } from './movements';
 import { DatePicker } from './datepicker';
-import { DocumentHeading, Signatures } from './records';
+import { DocumentHeading, Signatures, scanPayload } from './records';
+import { fileSize } from './download';
 import {
+  Badge,
   Dates,
   Dialog,
   Empty,
@@ -107,6 +110,13 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
   const [funderLabel, setFunderLabel] = useState('');
   const [notes, setNotes] = useState('');
   const [entered, setEntered] = useState<Record<string, string>>({});
+  // The signed scan of the printed sheet: the paper comes back from the three signatories as a photo
+  // or a PDF, and it is filed against the sheet itself. The same limits as a bill's scans hold it.
+  type KeptScan = { id: number; name: string; size_bytes: number };
+  type FreshScan = { key: string; name: string; base64: string; size: number };
+  const [keptScans, setKeptScans] = useState<KeptScan[]>([]);
+  const [newScans, setNewScans] = useState<FreshScan[]>([]);
+  const [scanBusy, setScanBusy] = useState(false);
   const [search, setSearch] = useState('');
   const q = useDebounce(search);
   const [kind, setKind] = useState('');
@@ -149,6 +159,14 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
         ((row.rows as Row[]) ?? []).map((r) => [String(r.period ?? ''), formatFixed(r.units ?? 0, 2)]),
       ),
     );
+    setKeptScans(
+      ((row.scans as Row[]) ?? []).map((x) => ({
+        id: Number(x.id),
+        name: String(x.name ?? ''),
+        size_bytes: Number(x.size_bytes ?? 0),
+      })),
+    );
+    setNewScans([]);
   }, [detail.data]);
 
   // The month rows the reader typed, as the preview and the save read them.
@@ -295,6 +313,8 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
     setFunderLabel('');
     setNotes('');
     setEntered({});
+    setKeptScans([]);
+    setNewScans([]);
     setSaved('');
     setError('');
     if (params.has('sheet')) {
@@ -356,6 +376,10 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
           funder_id: paymentSource === 'funder' && funderId ? funderId : undefined,
           notes,
           rows: JSON.parse(rowsParam),
+          scans: [
+            ...keptScans.map((x) => ({ id: x.id, name: x.name })),
+            ...newScans.map((x) => ({ name: x.name, base64: x.base64 })),
+          ],
         },
       };
       const savedRow = await api<Row>(
@@ -368,6 +392,8 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
       setSheetId(Number(savedRow.id));
       setSaved(t('settle.saved'));
       setRev((v) => v + 1);
+      // The scans the server kept come back with the sheet; the fresh ones are now saved ones.
+      setNewScans([]);
     } catch (e) {
       setError(message(e));
     } finally {
@@ -568,6 +594,134 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
                   onChange={(e) => setNotes(e.target.value)}
                 />
               </FormField>
+            </div>
+            {/* The signed sheet's scan: printed, signed by the three people on the paper, and
+                photographed or scanned back in. It is filed against the sheet itself. */}
+            <div className="embedded-panel scan-panel">
+              <div className="panel-title">
+                <Paperclip size={18} />
+                <h3>{t('settle.scans')}</h3>
+              </div>
+              <p className="help">{t('settle.scansHint')}</p>
+              <div className="scan-add">
+                <label className="btn">
+                  <Plus size={17} /> {t('settle.scansAdd')}
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/png,image/jpeg,.png,.jpg,.jpeg,application/pdf,.pdf"
+                    aria-label={t('settle.scansAdd')}
+                    disabled={scanBusy}
+                    onChange={(e) => {
+                      const picked = [...(e.target.files ?? [])];
+                      e.currentTarget.value = '';
+                      if (!picked.length) return;
+                      setScanBusy(true);
+                      void (async () => {
+                        try {
+                          const room = SCANS_PER_BILL - keptScans.length - newScans.length;
+                          let weight =
+                            keptScans.reduce((sum, x) => sum + x.size_bytes, 0) +
+                            newScans.reduce((sum, x) => sum + x.size, 0);
+                          const accepted: FreshScan[] = [];
+                          let tooHeavy = false,
+                            tooLarge = false;
+                          for (const [i, f] of picked.slice(0, Math.max(0, room)).entries()) {
+                            if (!/\.(png|jpe?g|pdf)$/i.test(f.name)) continue;
+                            const sent = await scanPayload(f);
+                            const size = Math.floor(sent.base64.length * 0.75);
+                            if (size > SCAN_MAX_BYTES) {
+                              tooLarge = true;
+                              continue;
+                            }
+                            if (weight + size > SCANS_PER_BILL_BYTES) {
+                              tooHeavy = true;
+                              continue;
+                            }
+                            weight += size;
+                            accepted.push({
+                              key: `${Date.now()}-${i}-${f.name}`,
+                              name: sent.name,
+                              base64: sent.base64,
+                              size,
+                            });
+                          }
+                          setNewScans((old) => [...old, ...accepted]);
+                          setError(
+                            picked.length > room
+                              ? t('records.scansTooMany')
+                              : tooLarge
+                                ? t('records.scanTooLarge')
+                                : tooHeavy
+                                  ? t('records.scansTooHeavy')
+                                  : '',
+                          );
+                        } finally {
+                          setScanBusy(false);
+                        }
+                      })();
+                    }}
+                  />
+                </label>
+                <small className="help">
+                  {t('records.scansLimit')
+                    .replace('{n}', String(SCANS_PER_BILL))
+                    .replace('{mb}', String(Math.round(SCANS_PER_BILL_BYTES / (1024 * 1024))))}
+                </small>
+              </div>
+              {keptScans.length + newScans.length > 0 && (
+                <ul className="scan-list">
+                  {keptScans.map((x) => (
+                    <li key={'k' + x.id}>
+                      <FileText size={16} />
+                      <span className="scan-name">{x.name}</span>
+                      <small>{fileSize(x.size_bytes, t('common.kb'), t('common.mb'))}</small>
+                      {picked !== null && sheetId !== null && (
+                        <a
+                          className="btn compact"
+                          href={
+                            `/api/settlement-scans/${x.id}/file` +
+                            query({ project: picked, sheet: sheetId })
+                          }
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          {t('records.view')}
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label={t('records.scanRemove')}
+                        title={t('records.scanRemove')}
+                        onClick={() => setKeptScans((old) => old.filter((y) => y.id !== x.id))}
+                      >
+                        <X size={16} />
+                      </button>
+                    </li>
+                  ))}
+                  {newScans.map((x) => (
+                    <li key={x.key}>
+                      <FileText size={16} />
+                      <span className="scan-name">{x.name}</span>
+                      <small>{fileSize(x.size, t('common.kb'), t('common.mb'))}</small>
+                      <Badge value="ok" label={t('records.scanNew')} />
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label={t('records.scanRemove')}
+                        title={t('records.scanRemove')}
+                        onClick={() => setNewScans((old) => old.filter((y) => y.key !== x.key))}
+                      >
+                        <X size={16} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {!keptScans.length && !newScans.length && (
+                <small className="muted">{t('settle.scansNone')}</small>
+              )}
             </div>
             {!partyId && <p className="help">{t('settle.pickParty')}</p>}
             {partyId && !endDate && <p className="help">{t('settle.pickEnd')}</p>}
@@ -828,6 +982,10 @@ export function SettlementPage({ project, session }: { project: Scope; session: 
                 onClick={() => setDateFilter((v) => !v)}
               >
                 <Filter size={16} /> {t('records.dateFilter')}
+              </button>
+              {/* The list prints as it stands: the same rows the screen shows, on paper. */}
+              <button className="btn" type="button" onClick={() => window.print()}>
+                <Printer size={16} /> {t('common.print')}
               </button>
             </div>
           </div>

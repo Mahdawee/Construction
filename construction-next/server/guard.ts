@@ -331,6 +331,7 @@ const FILE_REFERENCES: [table: string, column: string][] = [
   ['timesheets', 'file_id'],
   ['expenses', 'file_id'],
   ['expense_scans', 'file_id'],
+  ['settlement_scans', 'file_id'],
 ];
 /**
  * Delete a stored file when, and only when, no row of the office points at it any more. Returns

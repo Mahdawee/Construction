@@ -29,8 +29,9 @@ import {
   type Module,
   type Role,
 } from '../shared/catalog';
-import { digits, formatFixed, formatWhole, parseFixed, roundDiv, today } from '../shared/values';
+import { digits, formatFixed, today } from '../shared/values';
 import { SCAN_MAX_BYTES, SCANS_PER_BILL, SCANS_PER_BILL_BYTES } from '../shared/scans';
+import { twoWay } from '../shared/rates';
 import {
   api,
   message,
@@ -120,7 +121,7 @@ async function attachment(file: File) {
  */
 export const SCAN_EDGE = 1800;
 export const SCAN_TARGET_BYTES = 2.4 * 1024 * 1024;
-async function scanPayload(file: File) {
+export async function scanPayload(file: File) {
   const plain = await attachment(file);
   const drawable = /^image\/(png|jpeg)$/i.test(file.type) || /\.(png|jpe?g)$/i.test(file.name);
   if (!drawable || file.size <= SCAN_TARGET_BYTES || typeof document === 'undefined') return plain;
@@ -316,6 +317,72 @@ function RecordEditor({
   const [requestId] = useState(() => globalThis.crypto?.randomUUID?.());
   const m = modules[kind];
   const [data, set] = useState<Record<string, FormValue>>(() => defaultForm(m, row, prefill));
+  /**
+   * The two boxes of a currency pair, in the column names this section gives them.
+   *
+   * A receipt writes its money in `amount`/`currency` with the other side in
+   * `equivalent_amount`/`equivalent_currency`; a currency deal writes the pair as
+   * `from_amount`/`from_currency` and `to_amount`/`to_currency`. Both forms read the rate as
+   * afghanis per dollar, so one rule — `twoWay` in `shared/rates.ts` — computes whichever side the
+   * reader did not type. «هر چیزی که دو بخش دارد، هر دو طرف را محاسبه کند».
+   */
+  const fx =
+    kind === 'receipts'
+      ? {
+          amount: 'amount',
+          currency: 'currency',
+          rate: 'exchange_rate',
+          equivalent: 'equivalent_amount',
+          equivalentCurrency: 'equivalent_currency',
+        }
+      : kind === 'exchange'
+        ? {
+            amount: 'from_amount',
+            currency: 'from_currency',
+            rate: 'rate',
+            equivalent: 'to_amount',
+            equivalentCurrency: 'to_currency',
+          }
+        : null;
+  // Which box of the pair the reader typed into last; the other one is the rate's answer.
+  const lastSide = useRef<'amount' | 'equivalent'>('amount');
+  /**
+   * The day's rate, read from «نرخ روز» and offered beside the rate box — a suggestion with a button,
+   * never a figure written behind the reader's back. A receipt reads the rate of the funder it names
+   * (the project's general rate when it names none); a currency deal reads the same book.
+   */
+  const [dayRate, setDayRate] = useState<{ rate: string; rate_date: string } | null>(null);
+  const needsRate = kind === 'receipts' || kind === 'exchange';
+  const funderKey = needsRate ? String(data.sarafi_id ?? '') : '';
+  const entryDay = String(data.entry_date ?? '');
+  useEffect(() => {
+    if (!needsRate || project === null) return;
+    let live = true;
+    const timer = setTimeout(
+      () => {
+        api<{ rate: Row | null }>(
+          '/api/rates/current' +
+            query({ project, sarafi_id: funderKey || undefined, on_date: entryDay || undefined }),
+          'GET',
+        )
+          .then((r) =>
+            live
+              ? setDayRate(
+                  r.rate ? { rate: String(r.rate.rate), rate_date: String(r.rate.rate_date) } : null,
+                )
+              : undefined,
+          )
+          .catch(() => {
+            /* No rate recorded yet, or the request failed: the form simply offers no suggestion. */
+          });
+      },
+      needsRate ? 120 : 0,
+    );
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [needsRate, project, funderKey, entryDay]);
   const [file, setFile] = useState<File | null>(null),
     [removeFile, setRemove] = useState(false),
     [busy, setBusy] = useState(false),
@@ -369,9 +436,48 @@ function RecordEditor({
    * value is never drawn twice and a save never overwrites a column nobody was shown.
    */
   const mirrorOf = (key: string) => m.fields.find((f) => f.key === key)?.mirror;
+  /**
+   * The pair of a currency form, kept in step as the reader types.
+   *
+   * Whichever side was typed into, the other is written from the rate. When the currency of one side
+   * is changed, the other side is turned to the opposite currency so the pair can still be computed:
+   * a dollar receipt's equivalent is afghanis, and an afghani receipt's equivalent is dollars.
+   */
+  const pairChange = (next: Record<string, FormValue>, changed: string): Record<string, FormValue> => {
+    if (!fx) return next;
+    if (changed === fx.currency || changed === fx.equivalentCurrency) {
+      const own = String(next[fx.currency] ?? 'AFN') === 'USD' ? 'USD' : 'AFN';
+      next = { ...next, [fx.equivalentCurrency]: own === 'AFN' ? 'USD' : 'AFN' };
+    }
+    if (changed === fx.amount) lastSide.current = 'amount';
+    else if (changed === fx.equivalent) lastSide.current = 'equivalent';
+    const result = twoWay({
+      amount: String(next[fx.amount] ?? ''),
+      currency: String(next[fx.currency] ?? 'AFN') === 'USD' ? 'USD' : 'AFN',
+      equivalentAmount: String(next[fx.equivalent] ?? ''),
+      equivalentCurrency: String(next[fx.equivalentCurrency] ?? ''),
+      touched: lastSide.current,
+      rate: String(next[fx.rate] ?? ''),
+    });
+    return { ...next, [fx.amount]: result.amount, [fx.equivalent]: result.equivalentAmount };
+  };
+  // The other side of the pair is the opposite currency, from the moment the form opens: a receipt
+  // typed in afghanis has its equivalent in dollars, and the other way round — so the two boxes can
+  // compute each other without the reader first choosing a currency that is not really a question.
+  useEffect(() => {
+    if (!fx) return;
+    set((d) => {
+      if (String(d[fx.equivalentCurrency] ?? '') !== '') return d;
+      const own = String(d[fx.currency] ?? 'AFN') === 'USD' ? 'USD' : 'AFN';
+      return { ...d, [fx.equivalentCurrency]: own === 'AFN' ? 'USD' : 'AFN' };
+    });
+  }, [fx?.equivalentCurrency, fx?.currency]);
   const valueChange = (key: string, v: FormValue) => {
     const mirror = mirrorOf(key);
-    set((d) => (mirror ? { ...d, [key]: v, [mirror]: v } : { ...d, [key]: v }));
+    set((d) => {
+      const next = mirror ? { ...d, [key]: v, [mirror]: v } : { ...d, [key]: v };
+      return pairChange(next, key);
+    });
   };
   /**
    * The boxes this form actually draws, in order.
@@ -386,25 +492,22 @@ function RecordEditor({
   const visible: Field[] = [];
   for (const f of m.fields) {
     if (f.retired) continue;
+    // The equivalent boxes are drawn only while a rate is being read: without the rate there is no
+    // answer to compute, and an empty pair of boxes above the save button is a question the reader
+    // cannot answer. A row that already carries an equivalent keeps its boxes.
+    if (
+      fx &&
+      (f.key === fx.equivalent || f.key === fx.equivalentCurrency) &&
+      !data[fx.rate] &&
+      row?.[f.key] == null
+    )
+      continue;
     if (f.when && !f.when.is.includes(String(data[f.when.key] ?? ''))) continue;
     // One box per key: a key that appears twice («کارمند» and «ماشین», both writing `party_id`) keeps
     // only the definition that is on screen, so the save reads the party the office actually chose.
     const seen = visible.find((x) => x.key === f.key);
     if (seen) visible.splice(visible.indexOf(seen), 1);
     visible.push(f);
-  }
-  let suggested = '';
-  try {
-    // The same reckoning the server does (both in stored hundredths), then written the way every
-    // figure on the screen is written: in whole units. The suggestion is what the box will hold if
-    // the office accepts it, so the two must be the same kind of number.
-    if (kind === 'receipts' && data.amount && data.exchange_rate)
-      suggested = formatWhole(
-        roundDiv(parseFixed(data.amount) * parseFixed(data.exchange_rate, 4), 10000n),
-        2,
-      );
-  } catch {
-    /* The server validates incomplete input. */
   }
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -455,7 +558,10 @@ function RecordEditor({
               // words beside the box and needs no band above it. Everything else takes the shared
               // caption.
               const own = f.type === 'date' || f.type === 'month' || f.type === 'bool';
-              const showSuggestion = suggested && kind === 'receipts' && f.key === 'equivalent_amount';
+              // The day's rate stands beside the rate box as a suggestion with a button — never
+              // written into the box behind the reader's back.
+              const rateKey = fx?.rate ?? '';
+              const showDayRate = Boolean(dayRate && f.key === rateKey);
               // A checkbox is placed as itself: a caption band above a checkbox would print the
               // field's name twice, once in bold and once beside the box.
               if (f.type === 'bool')
@@ -480,15 +586,15 @@ function RecordEditor({
                   required={f.required}
                   wide={f.wide}
                   hint={
-                    showSuggestion ? (
+                    showDayRate && dayRate ? (
                       <>
-                        {t('records.suggestion')} <bdi>{suggested}</bdi> · {t('records.suggestionHint')}{' '}
+                        {t('records.dayRate')} <bdi>{dayRate.rate}</bdi> — {dayRate.rate_date}{' '}
                         <button
                           type="button"
                           className="text-btn"
-                          onClick={() => valueChange(f.key, suggested)}
+                          onClick={() => valueChange(f.key, dayRate.rate)}
                         >
-                          {t('records.useAmount')}
+                          {t('records.useDayRate')}
                         </button>
                       </>
                     ) : undefined
@@ -1886,6 +1992,10 @@ export function Records({
                 {t('records.clearLink')}
               </Link>
             )}
+            {/* The list prints as it stands: the same rows the screen shows, on paper. */}
+            <button className="btn" type="button" onClick={() => window.print()}>
+              <Printer size={16} /> {t('common.print')}
+            </button>
           </div>
         </div>
         {dateFilter && (

@@ -12,6 +12,7 @@ import { useBrand } from './brand';
 import { I18nContext, createI18n, type I18n } from './i18n';
 import {
   DEFAULTS,
+  FONT_FAMILIES,
   langMeta,
   readPreferences,
   writePreferences,
@@ -67,6 +68,11 @@ function apply(prefs: Preferences) {
   root.lang = langMeta(prefs.lang).bcp;
   root.dir = langMeta(prefs.lang).dir;
   root.style.setProperty('--font-scale', String(prefs.fontSize / 14));
+  // The typeface and its body weight: one stack on the root, read by `html { font-family: … }`,
+  // and the body weight as a variable every rule that does not name its own weight inherits.
+  const family = FONT_FAMILIES.find((f) => f.id === prefs.fontFamily) ?? FONT_FAMILIES[0];
+  root.style.setProperty('--font-family', family.stack);
+  root.style.setProperty('--font-weight', String(prefs.fontWeight));
   root.style.colorScheme = dark ? 'dark' : 'light';
 }
 

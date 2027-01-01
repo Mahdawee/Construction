@@ -12,6 +12,9 @@ import {
 } from 'react-router-dom';
 import '@fontsource-variable/vazirmatn';
 import '@fontsource-variable/inter';
+import '@fontsource-variable/noto-sans-arabic';
+import '@fontsource-variable/noto-naskh-arabic';
+import '@fontsource-variable/cairo';
 import './style.css';
 import { api, message, type Scope, type Session } from './api';
 import { Brand, Empty, ErrorBoundary, ErrorBox, Loading } from './ui';
@@ -36,6 +39,7 @@ const Audit = lazy(() => import('./admin').then((m) => ({ default: m.Audit })));
 const Profile = lazy(() => import('./admin').then((m) => ({ default: m.Profile })));
 const AppSettings = lazy(() => import('./settings').then((m) => ({ default: m.AppSettings })));
 const SettlementPage = lazy(() => import('./settlement').then((m) => ({ default: m.SettlementPage })));
+const RatesPage = lazy(() => import('./rates').then((m) => ({ default: m.RatesPage })));
 
 function RecordRoute({
   project,
@@ -298,6 +302,11 @@ function App() {
             <Route
               path="/m/settlement"
               element={<SettlementPage key={String(project)} project={project} session={session} />}
+            />
+            {/* «نرخ روز»: the daily dollar rate book, read and written on its own page. */}
+            <Route
+              path="/rates"
+              element={<RatesPage key={String(project)} project={project} session={session} />}
             />
             <Route
               path="/reports"

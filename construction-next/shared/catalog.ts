@@ -16,6 +16,9 @@ export const PREF_KEYS = [
   'startPage',
   'licenseBanner',
   'zoom',
+  // The type: which family the interface is written in, and how heavy its body text is.
+  'fontFamily',
+  'fontWeight',
 ] as const;
 
 /**

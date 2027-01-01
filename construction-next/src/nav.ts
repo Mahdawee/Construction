@@ -15,6 +15,7 @@ import {
   Settings,
   ShieldCheck,
   SlidersHorizontal,
+  TrendingUp,
   Truck,
   UserRound,
   Wallet,
@@ -109,6 +110,10 @@ export const pages: Page[] = [
   // its own line in the rail beside the revenue, and the funder's own card still opens the same
   // form for the account the reader is looking at.
   page('/m/exchange', 'books', 'money', 'exchange'),
+  // «نرخ روز»: the daily dollar rate a funder — or the office — declares. It belongs with the
+  // project's money, beside the exchange it is read against, and every reader of the books may open
+  // it: the rate is a fact about the money, not a private note of the person who wrote it.
+  page('/rates', 'books', 'money'),
   page('/m/machinery', 'books', 'site', 'machinery'),
   page('/m/contracts', 'books', 'site', 'contracts'),
   // The accounts book is a reading of the money the office holds with each party, so it belongs to
@@ -255,6 +260,7 @@ export const icons: Record<string, LucideIcon> = {
   '/m/expenses': Receipt,
   '/m/revenue': Coins,
   '/m/exchange': ArrowLeftRight,
+  '/rates': TrendingUp,
   '/m/machinery': Truck,
   '/m/contracts': ClipboardCheck,
   '/m/accounts': Wallet,
@@ -280,6 +286,7 @@ export const titles: Record<string, Key> = {
   '/m/expenses': 'nav.expenses',
   '/m/revenue': 'nav.revenue',
   '/m/exchange': 'nav.exchange',
+  '/rates': 'nav.rates',
   '/m/machinery': 'nav.machinery',
   '/m/contracts': 'nav.contracts',
 
@@ -395,6 +402,13 @@ function managerRail(): NavGroup[] {
       label: 'nav.exchange',
       icon: ArrowLeftRight,
       entries: [_entry('/m/exchange', 'exchange', ArrowLeftRight)],
+    },
+    // «نرخ روز»: the day's dollar rate, recorded daily and read as a suggestion in the forms.
+    {
+      id: 'rates',
+      label: 'nav.rates',
+      icon: TrendingUp,
+      entries: [_entry('/rates', 'rates', TrendingUp)],
     },
   ];
   // Everything else he is responsible for still has to be reachable, and it was eleven more lines

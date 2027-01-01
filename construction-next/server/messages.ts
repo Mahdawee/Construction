@@ -199,6 +199,23 @@ const psMessages: Record<string, string> = {
   'سند مصرف یافت نشد.': 'د مصرف سند ونه موندل شو.',
   'یک خانه دو بار فرستاده شده است.': 'یوه خانه دوه ځله لېږل شوې ده.',
   'ماشینری معتبر نیست.': 'ماشینري معتبر نه دی.',
+  // A settlement sheet's signed scans (server/settlement-scans.ts) and the daily rate (server/rates.ts).
+  'فهرست اسناد تصفیه‌حساب معتبر نیست.': 'د تصفیې د اسنادو لیست معتبر نه دی.',
+  'سند تصفیه‌حساب معتبر نیست.': 'د تصفیې سند معتبر نه دی.',
+  'سند تصفیه‌حساب انتخاب‌شده معتبر نیست.': 'ټاکل شوی د تصفیې سند معتبر نه دی.',
+  'یک سند تصفیه‌حساب دو بار فرستاده شده است.': 'یو د تصفیې سند دوه ځله لېږل شوی دی.',
+  'نوع سند تصفیه‌حساب باید عکس (PNG، JPG) یا PDF باشد.': 'د تصفیې سند ډول دې عکس (PNG، JPG) یا PDF وي.',
+  'نوع سند تصفیه‌حساب باید عکس یا PDF باشد.': 'د تصفیې سند ډول دې عکس یا PDF وي.',
+  'سند تصفیه‌حساب یافت نشد.': 'د تصفیې سند ونه موندل شو.',
+  'برای دیدن سند تصفیه‌حساب، یک پروژه انتخاب کنید.': 'د تصفیې سند د لیدو لپاره یوه پروژه وټاکه.',
+  'نرخ فردا را نمی‌توان ثبت کرد؛ تاریخ نرخ تا امروز است.':
+    'د سبا نرخ نه شي ثبتېدای؛ د نرخ نېټه تر نن ورځې پورې ده.',
+  'نرخ هر تمویل‌کننده را فقط ناظر همان تمویل‌کننده ثبت می‌کند.':
+    'د هر تمویل کوونکي نرخ یوازې د هماغه تمویل کوونکي څارونکی ثبتوي.',
+  'نرخ تبدیل معتبر نیست؛ عددی بین ۱ و ۱٬۰۰۰٬۰۰۰ با حداکثر چهار رقم اعشار.':
+    'د تبادلې نرخ معتبر نه دی؛ د ۱ او ۱٬۰۰۰٬۰۰۰ ترمنځ عدد په څلورو اعشاریو ډیجیټونو پورې.',
+  'این نرخ در همین حال عوض شده است؛ صفحه را تازه کنید.': 'دا نرخ هم مهال بدل شوی؛ پاڼه تازه کړئ.',
+  'نرخ یافت نشد.': 'نرخ ونه موندل شو.',
 };
 
 const enMessages: Record<string, string> = {
@@ -397,6 +414,24 @@ const enMessages: Record<string, string> = {
   'نوع سند مصرف باید عکس یا PDF باشد.': 'A bill scan must be an image or a PDF.',
   'سند مصرف یافت نشد.': 'The bill scan was not found.',
   'ماشینری معتبر نیست.': 'That machine is not valid.',
+  // A settlement sheet's signed scans (server/settlement-scans.ts) and the daily rate (server/rates.ts).
+  'فهرست اسناد تصفیه‌حساب معتبر نیست.': 'The settlement scan list is not valid.',
+  'سند تصفیه‌حساب معتبر نیست.': 'That settlement scan is not valid.',
+  'سند تصفیه‌حساب انتخاب‌شده معتبر نیست.': 'The chosen settlement scan is not valid.',
+  'یک سند تصفیه‌حساب دو بار فرستاده شده است.': 'The same settlement scan was sent twice.',
+  'نوع سند تصفیه‌حساب باید عکس (PNG، JPG) یا PDF باشد.':
+    'A settlement scan must be an image (PNG, JPG) or a PDF.',
+  'نوع سند تصفیه‌حساب باید عکس یا PDF باشد.': 'A settlement scan must be an image or a PDF.',
+  'سند تصفیه‌حساب یافت نشد.': 'The settlement scan was not found.',
+  'برای دیدن سند تصفیه‌حساب، یک پروژه انتخاب کنید.': 'Choose a project to view a settlement scan.',
+  'نرخ فردا را نمی‌توان ثبت کرد؛ تاریخ نرخ تا امروز است.':
+    "Tomorrow's rate cannot be recorded; the rate date is up to today.",
+  'نرخ هر تمویل‌کننده را فقط ناظر همان تمویل‌کننده ثبت می‌کند.':
+    "A funder's rate is recorded only by that funder's supervisor.",
+  'نرخ تبدیل معتبر نیست؛ عددی بین ۱ و ۱٬۰۰۰٬۰۰۰ با حداکثر چهار رقم اعشار.':
+    'The rate is not valid; a number from 1 to 1,000,000 with up to four decimals.',
+  'این نرخ در همین حال عوض شده است؛ صفحه را تازه کنید.': 'This rate just changed; refresh the page.',
+  'نرخ یافت نشد.': 'The rate was not found.',
 };
 
 /** Extra sentences the error handler and licence gate emit outside `fail(…)`. */
@@ -524,6 +559,25 @@ const framePatterns: [RegExp, [string, string]][] = [
     [
       'د یوه مصرف د اسنادو ټول دې له $1 میګابایټو ډېر نه وي.',
       'The scans of one bill may not exceed $1 MB in total.',
+    ],
+  ],
+  // The same two ceilings for a settlement sheet's signed scans.
+  [
+    /^یک تصفیه‌حساب حداکثر (\d+) سند می‌تواند داشته باشد\.$/,
+    ['یو تصفیه‌حساب ډېر څه $1 سندونه کولی شي.', 'One settlement sheet may carry at most $1 scans.'],
+  ],
+  [
+    /^مجموع اسناد یک تصفیه‌حساب نباید از (\d+) مگابایت بیشتر باشد\.$/,
+    [
+      'د یوه تصفیه‌حساب د اسنادو ټول دې له $1 میګابایټو ډېر نه وي.',
+      'The scans of one settlement sheet may not exceed $1 MB in total.',
+    ],
+  ],
+  [
+    /^ناظر نرخ را تا (\d+) روز گذشته می‌تواند ثبت یا اصلاح کند\.$/,
+    [
+      'څارونکی نرخ تر $1 ورځو مخکې پورې ثبت یا سم کولی شي.',
+      'A supervisor may record or correct a rate up to $1 days back.',
     ],
   ],
   // The plain «row N: reason» form comes last: it matches anything, so the frames above must be

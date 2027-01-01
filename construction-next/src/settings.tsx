@@ -23,7 +23,16 @@ import {
 import { usePrefs } from './prefs';
 import { toJalali } from './i18n/jalali';
 import { useI18n, type Key } from './i18n';
-import { ACCENTS, LANGS, THEMES, TIMEZONES, type Lang, type Preferences } from './i18n/preferences';
+import {
+  ACCENTS,
+  FONT_FAMILIES,
+  FONT_WEIGHTS,
+  LANGS,
+  THEMES,
+  TIMEZONES,
+  type Lang,
+  type Preferences,
+} from './i18n/preferences';
 import { Dialog, Empty, ErrorBox, FormField, Loading, PageTitle, PasswordField, Select } from './ui';
 import { api, message, useRemote, type Row, type Session } from './api';
 import { fileSize } from './download';
@@ -667,6 +676,42 @@ export function AppSettings({ session }: { session: Session }) {
                   ]}
                 />
               </div>
+            </div>
+            {/* The typeface and its weight: four families ship with the programme, and each one is
+                shown in its own face on both cards, so the office picks by eye and not by name. */}
+            <div className="setting">
+              <span>
+                <Type size={15} /> {t('settings.fontFamily')}
+              </span>
+              <div className="font-grid" role="radiogroup" aria-label={t('settings.fontFamily')}>
+                {FONT_FAMILIES.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={prefs.fontFamily === f.id}
+                    className={`font-card ${prefs.fontFamily === f.id ? 'selected' : ''}`}
+                    style={{ fontFamily: f.stack }}
+                    onClick={() => change({ fontFamily: f.id })}
+                  >
+                    <strong>{t(f.label as never)}</strong>
+                    <small>{t('settings.fontSample')}</small>
+                    {prefs.fontFamily === f.id && <Check size={15} />}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="setting">
+              <span>{t('settings.fontWeight')}</span>
+              <Segmented
+                label={t('settings.fontWeight')}
+                value={prefs.fontWeight}
+                onChange={(fontWeight) => change({ fontWeight })}
+                options={FONT_WEIGHTS.map((w) => ({
+                  value: w.id,
+                  label: t(w.label as never),
+                }))}
+              />
             </div>
           </SettingsSection>
 

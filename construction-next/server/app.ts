@@ -12,7 +12,15 @@ import { PassThrough } from 'node:stream';
 import type ExcelJS from 'exceljs';
 import { openAsBlob } from 'node:fs';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { PREF_KEYS, currencies, fieldFor, roles, type Field, type Module } from '../shared/catalog';
+import {
+  PREF_KEYS,
+  canWrite,
+  currencies,
+  fieldFor,
+  roles,
+  type Field,
+  type Module,
+} from '../shared/catalog';
 import { AUDIT_ACTIONS, AUDIT_ENTITIES } from '../shared/audit';
 import { MOVEMENT_LABEL } from '../shared/movements';
 import { financeLines, financeReader } from '../shared/finance';
@@ -38,6 +46,7 @@ import type { LicenseStatus } from '../shared/licensing';
 import {
   AppError,
   admin,
+  checkedDate,
   cookieName,
   currentActor,
   fail,
@@ -62,6 +71,16 @@ import {
   type Actor,
 } from './guard';
 import { scanFile, scanSummary } from './scans';
+import { settlementScanFile } from './settlement-scans';
+import {
+  boundFunder,
+  canWriteRate,
+  currentRate,
+  kabulToday,
+  rateHistory,
+  removeRate,
+  saveRate,
+} from './rates';
 import {
   listSettlements,
   settlementDetail,
@@ -94,7 +113,7 @@ const query = (req: FastifyRequest) => req.query as Record<string, unknown>;
 const quoteName = (name: string) =>
   encodeURIComponent(name).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
 const UPLOAD_LIMIT = 12 * 1024 * 1024;
-const USER_FIELDS = 'id,username,name,email,phone,role,active,last_login,version';
+const USER_FIELDS = 'id,username,name,email,phone,role,active,sarafi_id,last_login,version';
 // The activity log's wording lives in `shared/audit.ts` so the interface and the server's search
 // agree on it; this alias keeps the Dari copy that the log has always returned.
 const actions: Record<string, string> = {
@@ -948,7 +967,8 @@ export async function buildApp(db: Database, opts: AppOptions) {
       `SELECT ${USER_FIELDS.split(',')
         .map((f) => 'u.' + f)
         .join(',')},ARRAY(SELECT up.project_id FROM user_projects up JOIN projects p ON p.id=up.project_id
-        WHERE up.user_id=u.id AND p.archived_at IS NULL ORDER BY up.project_id) AS projects
+        WHERE up.user_id=u.id AND p.archived_at IS NULL ORDER BY up.project_id) AS projects,
+        (SELECT f.name FROM sarafi f WHERE f.id=u.sarafi_id) AS sarafi_name
       FROM users u WHERE ${where.join(' AND ')}
       ORDER BY ${column} ${dir},u.id ${dir} LIMIT ${limitArg}`,
       args,
@@ -998,6 +1018,10 @@ export async function buildApp(db: Database, opts: AppOptions) {
     if (!Array.isArray(b.projects) || b.projects.length > 5000) fail(400, 'لیست پروژه‌ها نامعتبر است.');
     const projects = [...new Set<number>((b.projects as unknown[]).map((x) => id(x, 'پروژه')))];
     const pwHash = !rid || b.password ? await hashPassword(b.password) : null;
+    // A supervisor may be bound to one funder: that funder's daily rate is theirs to record, and
+    // nobody else's. The binding is only meaningful for a «ناظر»; any other role stores null.
+    const funderRaw = b.sarafi_id == null || b.sarafi_id === '' ? null : id(b.sarafi_id, 'تمویل‌کننده');
+    const sarafiId = role === 'viewer' ? funderRaw : null;
     if (u.id === rid && (role !== 'super_admin' || !b.active))
       fail(409, 'نمی‌توانید دسترسی یا وضعیت حساب خود را محدود کنید.');
     if (opts.demo && u.id === rid && uname !== 'demo') fail(409, 'نام حساب دمو قابل تغییر نیست.');
@@ -1016,6 +1040,13 @@ export async function buildApp(db: Database, opts: AppOptions) {
         ? await sql.query('SELECT * FROM users WHERE id=$1 AND archived_at IS NULL FOR UPDATE', [rid])
         : [];
       if (rid && !before) return fail(404, 'کاربر یافت نشد.');
+      if (sarafiId !== null) {
+        const [funder] = await sql.query<{ id: number }>(
+          'SELECT id FROM sarafi WHERE id=$1 AND archived_at IS NULL',
+          [sarafiId],
+        );
+        if (!funder) fail(400, 'حساب تمویل‌کننده معتبر نیست.');
+      }
       if (before && id(b.version, 'نسخهٔ رکورد') !== before.version) fail(409, 'کاربر تغییر کرده است.');
       const oldProjects = before
         ? (await sql.query('SELECT project_id FROM user_projects WHERE user_id=$1', [rid])).map(
@@ -1024,12 +1055,12 @@ export async function buildApp(db: Database, opts: AppOptions) {
         : [];
       const [after] = rid
         ? await sql.query(
-            `UPDATE users SET username=$1,name=$2,email=$3,phone=$4,role=$5,active=$6,password_hash=coalesce($7,password_hash),version=version+1,updated_at=now() WHERE id=$8 RETURNING ${USER_FIELDS}`,
-            [uname, name, email, phone, role, b.active, pwHash, rid],
+            `UPDATE users SET username=$1,name=$2,email=$3,phone=$4,role=$5,active=$6,password_hash=coalesce($7,password_hash),sarafi_id=$8,version=version+1,updated_at=now() WHERE id=$9 RETURNING ${USER_FIELDS}`,
+            [uname, name, email, phone, role, b.active, pwHash, sarafiId, rid],
           )
         : await sql.query(
-            `INSERT INTO users(username,name,email,phone,role,active,password_hash) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING ${USER_FIELDS}`,
-            [uname, name, email, phone, role, b.active, pwHash],
+            `INSERT INTO users(username,name,email,phone,role,active,password_hash,sarafi_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING ${USER_FIELDS}`,
+            [uname, name, email, phone, role, b.active, pwHash, sarafiId],
           );
       await sql.query('DELETE FROM user_projects WHERE user_id=$1', [after.id]);
       await sql.query('INSERT INTO user_projects(user_id,project_id) SELECT $1,unnest($2::int[])', [
@@ -1360,6 +1391,72 @@ export async function buildApp(db: Database, opts: AppOptions) {
   app.delete('/api/settlement-sheets/:id', async (req) => {
     const u = await actor(req);
     return archiveSettlement(db, u, query(req), id(params(req).id));
+  });
+  // The signed scan of a printed settlement sheet: the bytes of one paper, read in the same scope
+  // as the sheet it belongs to. A supervisor reads it too — the signed sheet is the paper.
+  app.get('/api/settlement-scans/:id/file', async (req, res) => {
+    const u = await actor(req),
+      q = query(req),
+      scoped = oneProject(
+        await scope(db, u, spec('settlement_sheets'), q.project),
+        'برای دیدن سند تصفیه‌حساب، یک پروژه انتخاب کنید.',
+      );
+    if (scoped === null) fail(400, 'برای دیدن سند تصفیه‌حساب، یک پروژه انتخاب کنید.');
+    const sheet = id(q.sheet, 'تصفیه‌حساب');
+    await settlementDetail(db, u, { ...q, project: scoped }, sheet);
+    const f = await settlementScanFile(db, scoped!, sheet, id(params(req).id, 'سند تصفیه‌حساب'));
+    return res
+      .type(f.mime)
+      .header('Content-Disposition', `inline; filename*=UTF-8''${quoteName(f.name)}`)
+      .send(Buffer.from(f.bytes));
+  });
+  // ── «نرخ روز»: the daily dollar rate a funder (or the office) declares ───────────────────────
+  // A supervisor bound to one funder records that funder's rate; a manager records any. The read
+  // is open to every signed-in reader of the project — the rate is a fact about the money.
+  app.get('/api/rates/current', async (req) => {
+    const u = await actor(req),
+      q = query(req);
+    const pid = await projectAccess(db, u, q.project);
+    const onDate = q.on_date ? checkedDate(String(q.on_date), 'تاریخ') : kabulToday();
+    const funderRaw = q.sarafi_id == null || q.sarafi_id === '' ? null : id(q.sarafi_id, 'تمویل‌کننده');
+    return { on_date: onDate, rate: await currentRate(db, pid, funderRaw, onDate) };
+  });
+  app.get('/api/rates', async (req) => {
+    const u = await actor(req),
+      q = query(req);
+    const pid = await projectAccess(db, u, q.project);
+    const bound = await boundFunder(db, u.id);
+    const asked = q.sarafi_id == null || q.sarafi_id === '' ? null : id(q.sarafi_id, 'تمویل‌کننده');
+    // A supervisor sees their own funder's history unless they name one to the manager's page;
+    // the manager may look at any funder and at the office's general rate.
+    const funder = canWrite(u.role) ? asked : (bound ?? asked);
+    return {
+      today: kabulToday(),
+      bound_funder: bound,
+      can_write: await canWriteRate(db, u, funder),
+      rates: await rateHistory(db, pid, funder),
+      current: await currentRate(db, pid, funder, kabulToday()),
+    };
+  });
+  app.post('/api/rates', async (req, res) => {
+    const u = await actor(req);
+    const row = await saveRate(db, u, query(req), obj(req.body), kabulToday());
+    return res.code(201).send(row);
+  });
+  app.patch('/api/rates/:id', async (req) => {
+    const u = await actor(req);
+    const body = obj(req.body);
+    return saveRate(
+      db,
+      u,
+      query(req),
+      { ...body, data: { ...(obj(body.data) as Row), id: id(params(req).id) } },
+      kabulToday(),
+    );
+  });
+  app.delete('/api/rates/:id', async (req) => {
+    const u = await actor(req);
+    return removeRate(db, u, query(req), id(params(req).id));
   });
   app.get('/api/reports/finance', async (req) => {
     const u = await actor(req);

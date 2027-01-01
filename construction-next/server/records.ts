@@ -24,6 +24,7 @@ import {
   type Actor,
 } from './guard';
 import { saveScans, scansOf } from './scans';
+import { boundFunder } from './rates';
 import { seedProjectCategories, seedProjectFunder } from './directories';
 import {
   ensureAccount,
@@ -562,7 +563,10 @@ export async function lookup(sql: Sql, user: Actor, key: string, q: Row) {
   // Reading the funder list is how a receipt, an exchange or a revenue names the house it was paid
   // through, so anyone allowed to write those forms has to be able to pick from it. Managing the
   // record itself — creating, editing, archiving — stays with the writers as well.
-  if (key === 'sarafi' && !canWrite(user.role)) fail(403, 'دسترسی شما فقط برای مشاهده است.');
+  // A «ناظر» bound to one funder still picks from the houses — on «نرخ روز», where the page is his
+  // to read — while managing a funder's own record stays with the writers.
+  if (key === 'sarafi' && !canWrite(user.role) && !(await boundFunder(sql, user.id)))
+    fail(403, 'دسترسی شما فقط برای مشاهده است.');
   const p: unknown[] = [];
   const where = ['t.archived_at IS NULL'];
   if (!m.scope) where.push(`t.project_id=${bind(p, await projectAccess(sql, user, q.project))}`);

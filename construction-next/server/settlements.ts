@@ -1,4 +1,5 @@
 import { audit, bind, type Row, type Sql, type Database } from './db';
+import { pruneFile } from './guard';
 import {
   checkedDate,
   fail,
@@ -21,6 +22,7 @@ import {
   type SettlementParty,
 } from '../shared/settlement';
 import { machineLabel, nextCounter, postMovements } from './records';
+import { saveSettlementScans, settlementScansOf } from './settlement-scans';
 
 /**
  * «تصفیه‌حساب» — the settlement sheet of one party.
@@ -667,11 +669,14 @@ async function archiveSettlementReceipt(
 export async function settlementDetail(sql: Sql, user: Actor, q: Row, sid: number): Promise<Row> {
   const pid = await projectAccess(sql, user, q.project);
   const [row] = await sql.query<Row>(
-    'SELECT * FROM settlement_sheets WHERE id=$1 AND project_id=$2 AND archived_at IS NULL',
+    `SELECT s.*, f.name AS funder_name
+       FROM settlement_sheets s LEFT JOIN sarafi f ON f.id = s.funder_id
+      WHERE s.id=$1 AND s.project_id=$2 AND s.archived_at IS NULL`,
     [sid, pid],
   );
   if (!row) fail(404, 'تصفیه‌حساب یافت نشد.');
   row.rows = await settlementRowsOf(sql, pid, sid);
+  row.scans = await settlementScansOf(sql, pid, sid);
   return row;
 }
 
@@ -941,6 +946,10 @@ export async function saveSettlement(
     }
     await saveSettlementRows(sql, user, pid, Number(sheet.id), computed);
     await postSettlement(sql, user, pid, sheet);
+    // The signed paper: the form sends the whole set (kept scans by id, new ones as base64). A
+    // sheet that was saved without the list keeps whatever scans it already carries.
+    if (input.scans !== undefined)
+      sheet.scans = await saveSettlementScans(sql, user, pid, Number(sheet.id), input.scans);
     // The posting may have written (or archived) the sheet's receipt and linked it on the row: the
     // reply the form reads carries the link, so it does not need a second read to find it.
     const [posted] = await sql.query<Row>(
@@ -959,6 +968,7 @@ export async function saveSettlement(
       sheet,
     );
     sheet.rows = await settlementRowsOf(sql, pid, Number(sheet.id));
+    if (sheet.scans === undefined) sheet.scans = await settlementScansOf(sql, pid, Number(sheet.id));
     return sheet;
   });
 }
@@ -985,6 +995,12 @@ export async function archiveSettlement(db: Database, user: Actor, q: Row, sid: 
       [sid, pid],
     );
     for (const r of receipts) await archiveSettlementReceipt(sql, user, pid, Number(r.id));
+    // The signed scans go with the sheet: a paper for a settlement nobody can see any more is an
+    // attachment nothing explains. The bytes are pruned only when no other row quotes them.
+    for (const sc of await settlementScansOf(sql, pid, sid)) {
+      await sql.query('DELETE FROM settlement_scans WHERE id=$1', [sc.id]);
+      await pruneFile(sql, sc.file_id);
+    }
     await audit(sql, user.id, 'archive', 'settlement_sheets', sid, pid, row, null);
     return { ok: true };
   });

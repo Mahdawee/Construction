@@ -1,9 +1,11 @@
 :root {
   /* Two families: Vazirmatn for the Dari/Pashto script, Inter for Latin when English is chosen.
      Both ship inside the bundle, so the installed app never waits for a web font. */
-  font-family: 'Vazirmatn Variable', 'Inter Variable', Tahoma, Arial, sans-serif;
+  font-family: var(--font-family, 'Vazirmatn Variable', 'Inter Variable', Tahoma, Arial, sans-serif);
   font-size: calc(14px * var(--font-scale, 1));
   --font-scale: 1;
+  /* Set by the reader's «قلم» choice (`src/prefs.tsx`): the family stack and the body weight. */
+  --font-weight: 400;
   /* The interface zoom (`src/zoom.ts`) and the two corrected viewport units. `zoom` on the root does
      not change the viewport a `vw`/`dvh` length is measured against, so `--vw`/`--vh` are the window
      divided by the zoom, and every rule below uses them wherever it means "the edge of the window". */
@@ -298,8 +300,11 @@
   --teal: #ae9bff;
   --teal-dark: #c6b8ff;
 }
+/* English keeps its own reading face for the Latin script, but a family the reader chose comes
+   first: «Noto Sans Arabic» carries Latin cleanly, and a chosen face that is ignored on the one
+   language it was picked for is a setting that lies. */
 :root[data-lang='en'] body {
-  font-family: 'Inter Variable', 'Vazirmatn Variable', system-ui, sans-serif;
+  font-family: var(--font-family, 'Inter Variable', 'Vazirmatn Variable', system-ui, sans-serif);
 }
 :root[data-density='compact'] {
   --row-pad: 7px;
@@ -318,6 +323,9 @@ body {
   min-width: 0;
   line-height: 1.55;
   font-size: 14px;
+  /* The reader's chosen body weight. A rule that names its own weight (a heading, a total, a caption)
+     still wins over this, so «ضخیم» thickens the prose without flattening the hierarchy. */
+  font-weight: var(--font-weight, 400);
 }
 ::selection {
   background: color-mix(in srgb, var(--accent) 30%, transparent);
@@ -4433,6 +4441,45 @@ html[data-width~='max430'] .license-times {
   inset-block-start: 9px;
   inset-inline-end: 9px;
   color: var(--accent);
+}
+/* The four typefaces, each card drawn in its own face so the choice is made by eye. */
+.font-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.font-card {
+  position: relative;
+  display: grid;
+  gap: 3px;
+  text-align: start;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface);
+}
+.font-card strong {
+  font-size: 15px;
+}
+.font-card small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.font-card.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.font-card svg {
+  position: absolute;
+  inset-block-start: 9px;
+  inset-inline-end: 9px;
+  color: var(--accent);
+}
+/* The day's rate, read at a glance on «نرخ روز». */
+.rate-figure {
+  font-size: 22px;
+  color: var(--accent-ink, var(--ink));
+  letter-spacing: 0.01em;
 }
 .live-sample {
   display: grid;

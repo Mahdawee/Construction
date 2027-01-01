@@ -765,9 +765,13 @@ const SAMPLE_TABLES = [
   'create_requests',
   'machine_logs',
   'settlement_rows',
+  // A settlement sheet's signed scans point at the sheet and at `files`, so they go first.
+  'settlement_scans',
   // A settlement sheet points at the receipt it paid with, so receipts go before the sheets do.
   'receipts',
   'settlement_sheets',
+  // The daily rates point at a project and at a funder: both go after this list.
+  'exchange_rates',
   'settlements',
   'contract_machines',
   'contracts',
