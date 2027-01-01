@@ -66,7 +66,7 @@ export function checkedDate(v: unknown, title = 'تاریخ'): string {
  * `gregorian` this is the plain month it always was.
  *
  * `keyOnly()` is for the callers that ask about *stored keys* rather than days (a payroll list, a
- * logbook month filter): those keep the Gregorian boundaries and the `month` string they filter on.
+ * month-based goods and the settlement sheet): those keep the Gregorian boundaries and the `month` string they filter on.
  */
 export function checkedMonth(v: unknown, calendar: Calendar = 'gregorian') {
   try {

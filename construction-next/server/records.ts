@@ -67,7 +67,7 @@ export function refSpec(key: string): Module {
 export function refLabel(f: Field): string {
   if (f.ref === 'contracts') return "concat(r.doc_no, ' · ', r.title)";
   // A machine is always written «type · name» — «تراکتور · کابل-۱». Two loaders on one site are told
-  // apart by their type first, and the office reads a logbook row without having to remember which
+  // apart by their type first, and the office reads an account without having to remember which
   // «لودر» was meant. Either half may be missing (both are optional now), and the one present is
   // written alone — never with a stray separator.
   if (f.ref === 'machinery') return machineLabel('r');
@@ -240,14 +240,7 @@ export async function recordGet(sql: Sql, m: Module, rid: number, pid: number | 
   );
   return row ?? fail(404, 'رکورد یافت نشد.');
 }
-export function filter(
-  m: Module,
-  pid: number | null | 'all',
-  q: Row,
-  allowed: number[] = [],
-  /** The office's calendar: it decides which days a stored month key covers for a dated section. */
-  calendar: Calendar = 'gregorian',
-) {
+export function filter(m: Module, pid: number | null | 'all', q: Row, allowed: number[] = []) {
   const p: unknown[] = [];
   const conditions = ['t.archived_at IS NULL'];
   // `all` means the projects this reader can see, never every project in the office.
@@ -275,14 +268,7 @@ export function filter(
     if (to) conditions.push(`t.${m.date}<=${bind(p, to)}`);
   }
   if (q.category && m.table === 'expenses') conditions.push(`t.category_id=${bind(p, id(q.category))}`);
-  // A logbook month is a span of *days*: in a Jalali office «قوس» is 22 Nov – 21 Dec, and the report
-  // for that machine already reads those days, so the listing beside it must too.
-  if (q.month && m.table === 'machine_logs') {
-    const { start, end } = checkedMonth(q.month, calendar);
-    conditions.push(`t.entry_date BETWEEN ${bind(p, start)} AND ${bind(p, end)}`);
-  }
-  if (q.account && ['expenses', 'advances', 'credits'].includes(m.table))
-    conditions.push(`t.account_id=${bind(p, id(q.account))}`);
+  if (q.account && m.table === 'expenses') conditions.push(`t.account_id=${bind(p, id(q.account))}`);
   // The book of parties is read by kind: «کارمندان» of the project is one list, the machines'
   // accounts another. It narrows the rows only, so the balance each row carries is still the
   // whole account's.
@@ -293,8 +279,6 @@ export function filter(
       conditions.push(`t.kind=${bind(p, kind)}`);
     }
   }
-  if (q.contract && m.table === 'settlements') conditions.push(`t.contract_id=${bind(p, id(q.contract))}`);
-  if (q.machine && m.table === 'machine_logs') conditions.push(`t.machine_id=${bind(p, id(q.machine))}`);
   return { conditions, p };
 }
 /**
@@ -494,9 +478,8 @@ export async function recordList(
   max = 100,
   withTotals = false,
   allowed: number[] = [],
-  calendar: Calendar = 'gregorian',
 ) {
-  const { conditions, p } = filter(m, pid, q, allowed, calendar);
+  const { conditions, p } = filter(m, pid, q, allowed);
   const sort = parseSort(m, q.sort);
   // The count describes the filter, not the page: the cursor is added to copies below so the count
   // is built from the conditions and arguments as they stood before it.
@@ -541,7 +524,6 @@ export async function recordList(
 const totalled: Record<string, true> = {
   receipts: true,
   expenses: true,
-  advances: true,
   revenue: true,
 };
 export async function recordTotals(
@@ -1040,56 +1022,6 @@ export async function postMovements(sql: Sql, user: Actor, key: string, row: Row
       });
     await repost(sql, pid, 'expense', sourceId, rows);
   }
-  if (key === 'credits') {
-    // اجراأت: a credit raises what the project owes the party (a credit row in its account), and the
-    // payment against it lowers the same balance. The project's own account carries the mirror, so
-    // the cost is on the project as well as the debt on the party.
-    const projectAccount = await projectAccountOf(sql, user.id, pid);
-    const party = row.kind === 'payment' ? row.amount : 0;
-    const owed = row.kind === 'credit' ? row.amount : 0;
-    await repost(sql, pid, 'credit', sourceId, [
-      {
-        project: pid,
-        account: row.account_id,
-        date: row.entry_date,
-        source: 'credit',
-        sourceId,
-        docNo: row.doc_no,
-        description: row.description,
-        credit: owed,
-        debit: party,
-        currency: row.currency,
-        actor: user.id,
-      },
-      {
-        project: pid,
-        account: projectAccount,
-        date: row.entry_date,
-        source: 'credit',
-        sourceId,
-        docNo: row.doc_no,
-        description: `${row.kind === 'credit' ? 'اجرا / جمع' : 'تادیه'} — ${row.party_name}`,
-        debit: owed,
-        credit: party,
-        currency: row.currency,
-        actor: user.id,
-      },
-    ]);
-  }
-  if (key === 'advances')
-    await repost(sql, pid, 'advance', sourceId, [
-      {
-        project: pid,
-        account: row.account_id,
-        date: row.entry_date,
-        source: 'advance',
-        sourceId,
-        description: row.notes,
-        debit: row.amount,
-        currency: row.currency,
-        actor: user.id,
-      },
-    ]);
   if (key === 'exchange') {
     // The office gives one currency and receives the other: the given side is a credit in the account
     // it was paid from, and the received side a debit of the sarafi's account in the other currency.
@@ -1202,7 +1134,7 @@ export async function postMovements(sql: Sql, user: Actor, key: string, row: Row
   }
 }
 /** The sections whose rows post to the ledger. */
-const POSTS = new Set(['receipts', 'expenses', 'advances', 'revenue', 'exchange', 'credits']);
+const POSTS = new Set(['receipts', 'expenses', 'revenue', 'exchange']);
 
 /**
  * The sections whose record carries its party's opening balance.
@@ -1409,17 +1341,6 @@ export async function recordSave(
       // so nothing already booked changes book.
       data.party_type = before?.party_type ?? data.party_type ?? 'kahta';
       if (!['customer', 'kahta'].includes(String(data.party_type))) data.party_type = 'kahta';
-      if (
-        before?.party_type === 'kahta' &&
-        data.party_type === 'customer' &&
-        (
-          await sql.query(
-            'SELECT id FROM settlements WHERE contract_id=$1 AND archived_at IS NULL LIMIT 1',
-            [before.id],
-          )
-        ).length
-      )
-        fail(409, 'قرارداد دارای تسویه است و نوع طرف آن قابل تغییر نیست.');
       // The schema keeps one rule about a contract's side: a contractor's contract names its account,
       // a buyer's names the buyer. `party_name` is the word the office reads, and both kinds reach the
       // ledger through an account the project keeps for that name.
@@ -1528,7 +1449,7 @@ export async function recordSave(
       positive(data.to_amount, 'مبلغ گرفته‌شده');
       if (data.from_currency === data.to_currency) fail(400, 'دو واحد پولی معامله باید متفاوت باشند.');
     }
-    if (['expenses', 'revenue', 'advances'].includes(key)) positive(data.amount, 'مبلغ');
+    if (['expenses', 'revenue'].includes(key)) positive(data.amount, 'مبلغ');
     if (key === 'expenses') {
       // A bill is paid out of the project's own book and to somebody: «پرداخت از» is gone, and no
       // bill moves a funder's account.
@@ -1623,27 +1544,6 @@ export async function recordSave(
           house?.id ?? (await partyAccount(sql, pid!, user.id, String(data.receiver), kind));
       }
     }
-    if (key === 'credits') {
-      data.party_name = text(data.party_name, 180, 'نام طرف');
-      if (!data.party_name) fail(400, 'نام طرف را وارد کنید.');
-      data.side = ['center', 'site'].includes(String(data.side)) ? data.side : 'site';
-      data.kind = ['credit', 'payment'].includes(String(data.kind)) ? data.kind : 'credit';
-      // A credit may be written as «how much of what, at what price»: the amount is then that
-      // product, computed here exactly as a contract's work line is, and stored the same way.
-      if (data.kind === 'credit') {
-        // The form sends the amount as typed; when it was left empty the product fills it. Both the
-        // count and the price are stored in hundredths, so the product is scaled back by 100.
-        const typed = String(data.amount ?? '')
-          .replace(/[^0-9.-]/g, '')
-          .trim();
-        const qty = BigInt(String(data.quantity ?? '0')),
-          price = BigInt(String(data.unit_price ?? '0'));
-        if (!typed && qty > 0n && price > 0n) data.amount = maxAmount(roundDiv(qty * price, 100n));
-      }
-      positive(data.amount, 'مبلغ اجرا / تادیه');
-      // The party is an account of the book, adopted by name if it already has one.
-      data.account_id = await partyAccount(sql, pid!, user.id, String(data.party_name), 'C');
-    }
     if (key === 'revenue') {
       data.kind = data.kind === 'internal' ? 'internal' : 'invoice';
       data.title = text(data.title, 180, 'عنوان');
@@ -1669,21 +1569,6 @@ export async function recordSave(
     // A machine and a worker each own exactly one account; the first save makes it. A new record has
     // no id yet, so its insert runs first and the account is linked right after it.
     const owner = AUTO_OWNER[key];
-    if (key === 'advances') {
-      // An advance is money a person has already received, so it belongs to *their* account — which is
-      // exactly what the accounts page shows and what a wage is paid against. The receiver is a party
-      // of the project, so they are an account like every other: the account already named in the book
-      // is adopted, and a name nobody has an account for yet gets one, in the personnel series.
-      data.payee = text(data.payee, 180, 'دریافت‌کننده');
-      if (!data.payee) fail(400, 'دریافت‌کننده را وارد کنید.');
-      // The receiver's kind picks the series: a worker in the personnel series, the hire broker in
-      // the broker's, a supplier in the vendors'. An account that already exists under the name is
-      // adopted whatever its series, so the office never ends up with two of the same party.
-      const partyKind = String(data.party_kind ?? 'S');
-      if (!['S', 'H', 'U', 'C', 'M'].includes(partyKind)) fail(400, 'نوعیت دریافت‌کننده معتبر نیست.');
-      data.account_id =
-        data.account_id ?? (await partyAccount(sql, pid!, user.id, String(data.payee), partyKind));
-    }
     if (key === 'employees') {
       // The person's name is the account's name, and the account is what the money lands in. A wage
       // or an advance may already have opened an `S…` account under this name — the one the office
@@ -1729,24 +1614,6 @@ export async function recordSave(
         data.owner_id = null;
       }
     }
-    if (key === 'settlements') {
-      // Keep a contract read lock until this write commits, so the party type cannot change underneath it.
-      const [contract] = await sql.query(
-        "SELECT id FROM contracts WHERE id=$1 AND project_id=$2 AND party_type='kahta' AND archived_at IS NULL FOR SHARE",
-        [data.contract_id, pid],
-      );
-      if (!contract) fail(400, 'قرارداد برای تسویه معتبر نیست.');
-      if (data.kind === 'work' && data.amount == null && data.quantity != null && data.unit_price != null)
-        data.amount = maxAmount(roundDiv(BigInt(data.quantity) * BigInt(data.unit_price), 100n));
-      positive(data.amount, 'مبلغ کارکرد / تادیه');
-    }
-    if (
-      key === 'logbook' &&
-      data.km_in != null &&
-      data.km_out != null &&
-      BigInt(data.km_in) < BigInt(data.km_out)
-    )
-      fail(400, 'کیلومتر ورود نمی‌تواند از کیلومتر خروج کمتر باشد.');
     if (m.attach && envelope.attachment != null)
       data.file_id = await storeFile(sql, envelope.attachment, key === 'company');
     else if (m.attach && envelope.removeAttachment === true) data.file_id = null;
@@ -1911,11 +1778,8 @@ export async function recordArchive(
       {
         receipts: 'receipt',
         expenses: 'expense',
-        advances: 'advance',
         revenue: 'revenue',
         exchange: 'exchange',
-        // A credit and the payment against it move both the party's account and the project's.
-        credits: 'credit',
         // A settlement sheet's payable remainder posts with source `settlement`.
         settlement_sheets: 'settlement',
       } as const

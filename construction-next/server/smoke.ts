@@ -9,7 +9,7 @@ import { settlementMonthAmount, settlementMonths } from '../shared/settlement';
 /**
  * A year of an office in one go, so the whole workspace can be tried against a real-size book
  * instead of the two-project sample: six projects, around a hundred workers, several thousand
- * documents, twelve months of wages, contracts, machinery and settlements.
+ * documents, twelve months of wages, contracts, machinery and settlement sheets.
  *
  * Only reachable on a demo installation (`--demo`), where it is a scenario and not a ledger. It
  * writes the same rows a year of typing would — through the same tables, with the same checks — so
@@ -301,26 +301,6 @@ export async function fillSmokeOffice(
         await postMovements(sql, user, 'expenses', row, pid);
       }
 
-      // A worker's advance from the site cash, so the payslip has something to deduct.
-      {
-        const paid = rnd.pick(staff);
-        const amount = String(rnd.int(2, 9) * 100_000);
-        const date = dayIn(rnd.int(1, 20));
-        const [row] = await sql.query<Row>(
-          `INSERT INTO advances(project_id,account_id,entry_date,source,amount,currency,created_by,notes)
-           VALUES($1,$2,$3,'site',$4,'AFN',$5,'پیش‌پرداخت معاش') RETURNING *`,
-          [pid, paid.account, date, amount, actor],
-        );
-        await postMovements(
-          sql,
-          user,
-          'advances',
-          { ...row, account_id: paid.account, amount, currency: 'AFN', notes: 'پیش‌پرداخت معاش' },
-          pid,
-        );
-        documents += 1;
-      }
-
       // An exchange at the sarafi: afghani handed over, dollars received, one rate for both rows.
       if (back % 3 === 0) {
         const date = dayIn(rnd.int(1, length));
@@ -354,30 +334,6 @@ export async function fillSmokeOffice(
         );
         documents += 1;
       }
-
-      // A machine's day on the site.
-      if (machines.length) {
-        const machine = rnd.pick(machines);
-        const date = dayIn(rnd.int(1, length));
-        const kmOut = rnd.int(1000, 200000);
-        await sql.query(
-          `INSERT INTO machine_logs(project_id,machine_id,entry_date,driver,destination,time_out,time_in,km_out,km_in,hours,fuel_added,fuel_used,created_by)
-           VALUES($1,$2,$3,$4,'ساحهٔ شمالی','07:00','15:30',$5,$6,$7,$8,$9,$10)`,
-          [
-            pid,
-            machine.id,
-            date,
-            `${rnd.pick(FIRST)} ${rnd.pick(LAST)}`,
-            kmOut,
-            kmOut + rnd.int(10, 500),
-            rnd.int(6, 10),
-            rnd.int(40, 120),
-            rnd.int(30, 100),
-            actor,
-          ],
-        );
-        documents += 1;
-      }
     }
 
     // ── The sides contracts are signed with. The buyers page is gone, so each side is an account
@@ -392,7 +348,7 @@ export async function fillSmokeOffice(
       buyerAccounts.push(acc);
     }
 
-    // ── Contracts, with their rental lines and settlements ────────────────────────────────────
+    // ── Contracts, with their rental lines ────────────────────────────────────────────────────
     for (let c = 0; c < 3; c++) {
       const amount = String(rnd.int(40, 300) * 1_000_000);
       const date = dayOffset(startDate, 10 + c * 20);
@@ -432,26 +388,6 @@ export async function fillSmokeOffice(
             machines[0].rate * 6,
           ],
         );
-      // Settlements belong to a contractor's contract: the app refuses one on a buyer's contract, so
-      // the scenario must not write one either.
-      for (let s = 0; buyer ? false : s < 2; s++)
-        await sql.query(
-          `INSERT INTO settlements(project_id,contract_id,entry_date,kind,description,quantity,unit,unit_price,amount,currency,created_by)
-           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'AFN',$10)`,
-          [
-            pid,
-            row.id,
-            dayOffset(date, 20 + s * 25),
-            s ? 'payment' : 'work',
-            s ? 'تادیهٔ قسط' : 'کارکرد مرحله',
-            s ? null : rnd.int(100, 5000),
-            s ? null : 'متر مکعب',
-            s ? null : rnd.int(50, 200) * 1000,
-            String(s ? rnd.int(5, 30) * 1_000_000 : rnd.int(10, 60) * 1_000_000),
-            actor,
-          ],
-        );
-      documents += buyer ? 0 : 2;
     }
 
     // ── A settlement sheet for one worker and one machine, so the «تصفیه‌حساب» page has rows ──

@@ -1,11 +1,8 @@
 import { type FlowTotal } from '../shared/finance';
-import type { Calendar } from '../shared/months';
-import { maxPageSize, roundDiv } from '../shared/values';
-import { inclusiveDays } from '../shared/values';
+import { inclusiveDays, maxPageSize } from '../shared/values';
 import { audit, bind, type Row, type Sql } from './db';
 import {
   checkedDate,
-  checkedMonth,
   cursorToken,
   archiver,
   fail,
@@ -55,9 +52,7 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
           AND (k.owner_type='project' OR (k.kind='P' AND k.owner_type IS NULL)))
     UNION ALL SELECT project_id,'expense',currency,amount FROM expenses WHERE ${cond}
     UNION ALL SELECT project_id,'revenue',currency,amount FROM revenue WHERE ${cond}
-    UNION ALL SELECT project_id,'advance_'||source,currency,amount FROM advances WHERE ${cond}
     UNION ALL SELECT project_id,'equivalent',equivalent_currency,equivalent_amount FROM receipts WHERE equivalent_amount IS NOT NULL AND ${cond}
-    UNION ALL SELECT project_id,'credit',currency,amount FROM credits WHERE kind='credit' AND ${cond}
     UNION ALL SELECT l.project_id,'opening',l.currency,l.credit-l.debit
       FROM ledger l
       WHERE l.project_id=ANY($1::integer[]) AND l.source='opening'
@@ -71,7 +66,7 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
   // One round trip per group of statements: PGlite runs a multi-statement query in a single
   // message, so the dashboard no longer waits for four sequential trips (and still gets exactly
   // the same rows in the same order).
-  const [totals, chart, categories, byAccountType] = await Promise.all([
+  const [totals, chart, categories] = await Promise.all([
     sql.query<FlowTotal>(
       `SELECT project_id,kind,currency,SUM(amount) AS total FROM (${union}) flows GROUP BY project_id,kind,currency`,
       params,
@@ -94,12 +89,6 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
     GROUP BY COALESCE(c.name,'بدون کتگوری'),e.currency ORDER BY SUM(e.amount) DESC,name,e.currency`,
       dashboard ? chartParams : params,
     ),
-    dashboard
-      ? Promise.resolve([])
-      : sql.query(
-          `SELECT k.kind,a.currency,SUM(a.amount) AS total FROM (SELECT project_id,account_id,amount,currency FROM advances WHERE ${cond}) a JOIN kahta k ON k.id=a.account_id AND k.project_id=a.project_id GROUP BY k.kind,a.currency`,
-          params,
-        ),
   ]);
   const visible = new Set(pids);
   // The paper report has one block the earlier figures could not fill: what each sarafi still owes or
@@ -125,222 +114,11 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
     chart: chart.reverse(),
     categories,
     currency,
-    byAccountType,
     sarafi,
     from,
     to,
   };
 }
-export async function accountSummary(sql: Sql, user: Actor, project: unknown, account: unknown) {
-  const p = await projectAccess(sql, user, project),
-    a = id(account);
-  const [detail] = await sql.query(
-    'SELECT * FROM kahta WHERE id=$1 AND project_id=$2 AND archived_at IS NULL',
-    [a, p],
-  );
-  if (!detail) fail(404, 'کهاته یافت نشد.');
-  // One statement for the balances and one for the history, together: the account dialog opens
-  // on a click, so a needless second round trip is visible.
-  // The account's own statement: one row per movement, signed, in the currency it moved in.
-  const [sums, history] = await Promise.all([
-    sql.query(
-      `SELECT currency,'advance' AS kind,COALESCE(SUM(debit),0) AS total FROM ledger
-        WHERE project_id=$1 AND account_id=$2 GROUP BY currency
-      UNION ALL SELECT currency,'expense',COALESCE(SUM(credit),0) FROM ledger
-        WHERE project_id=$1 AND account_id=$2 GROUP BY currency`,
-      [p, a],
-    ),
-    sql.query(
-      `SELECT id,entry_date,source AS kind,debit,credit,currency,
-        COALESCE(description, doc_no) AS description
-      FROM ledger WHERE project_id=$1 AND account_id=$2
-      ORDER BY entry_date DESC,id DESC LIMIT 500`,
-      [p, a],
-    ),
-  ]);
-  return { detail, sums, history };
-}
-
-/** The dates a report covers: one month when it names one, otherwise the range it was asked for. */
-function reportRange(q: Row, calendar: Calendar = 'gregorian') {
-  if (q.month) return checkedMonth(q.month, calendar);
-  const start = q.from ? checkedDate(q.from) : '1900-01-01',
-    end = q.to ? checkedDate(q.to) : '2199-12-31';
-  if (start > end) fail(400, 'بازهٔ تاریخ درست نیست.');
-  return { start, end };
-}
-export async function contractLedger(
-  sql: Sql,
-  user: Actor,
-  q: Row,
-  max = 500,
-  calendar: Calendar = 'gregorian',
-) {
-  const p = await projectAccess(sql, user, q.project),
-    contract = id(q.contract, 'قرارداد');
-  const { start, end } = reportRange(q, calendar);
-  // A contract is signed either with one of the office's own accounts (a contractor) or with a
-  // buyer. The statement is the same paper in both cases, so both parties have to reach it: asking
-  // only for `party_type='kahta'` made every buyer contract answer 404. The side is now the name the
-  // contract itself carries, with the internal account as the fallback for a row saved before that.
-  const [detail] = await sql.query(
-    `SELECT c.id,c.doc_no,c.title,c.currency,c.party_type,
-       COALESCE(NULLIF(c.party_name,''),k.name) AS party
-     FROM contracts c
-     LEFT JOIN kahta k ON k.project_id=c.project_id AND k.id=c.account_id
-     WHERE c.project_id=$1 AND c.id=$2 AND c.archived_at IS NULL`,
-    [p, contract],
-  );
-  if (!detail) fail(404, 'قرارداد یافت نشد.');
-  const base = 'project_id=$1 AND contract_id=$2 AND archived_at IS NULL AND entry_date<=$4';
-  const signed = "CASE WHEN kind='work' THEN amount ELSE -amount END";
-  const params = [p, contract, start, end];
-  const totals = await sql.query(
-    `SELECT currency,COALESCE(SUM(${signed}) FILTER(WHERE entry_date<$3),0) AS opening,
-     COALESCE(SUM(amount) FILTER(WHERE entry_date>=$3 AND kind='work'),0) AS work,COALESCE(SUM(amount) FILTER(WHERE entry_date>=$3 AND kind='payment'),0) AS payment,SUM(${signed}) AS closing
-    FROM settlements WHERE ${base} GROUP BY currency ORDER BY currency`,
-    params,
-  );
-  // The statement is read page by page, the way every other list in the book is: a cursor
-  // (`before`), a size the reader chose, a total so the pager can name the page count, and the
-  // order the reader asked for. The running balance is carried down the page in the order the
-  // lines are printed — `entry_date, id`, the direction a statement is read in — so the two
-  // «newest first» orders are offered too, and each page's column still adds up from the page's
-  // own first line on: the page's opening figure is what the statement held before the page.
-  const sortValue = sortKey(q.sort, ['date_asc', 'date_desc', 'amount_asc', 'amount_desc'], 'date_asc'),
-    desc = sortValue === 'date_desc',
-    amountSort = sortValue === 'amount_desc' || sortValue === 'amount_asc',
-    asc = sortValue === 'amount_asc' || (!desc && !amountSort),
-    dir = asc ? 'ASC' : 'DESC',
-    column = amountSort ? 'amount' : 'entry_date',
-    cmp = asc ? '>' : '<';
-  // The export path asks for a whole-statement read (`max` above the page cap): that is not a
-  // page, so no cursor and no cap apply — the server hands over every line, the way it always did.
-  const whole = max >= 50000;
-  const size = whole ? max : limit(q.limit, 25);
-  const pageArgs = [...params];
-  // The cursor is the last line of the page just read in the shape `next` was handed out in: the
-  // sort column's own value, a colon, the row id. The id is the last piece, and a token that does
-  // not parse is refused with the sentence the rest of the book uses.
-  const rawBefore = q.before == null || q.before === '' ? null : q.before;
-  if (rawBefore !== null && typeof rawBefore !== 'string' && typeof rawBefore !== 'number')
-    fail(400, 'نشانگر صفحه معتبر نیست.');
-  let cursorClause = '';
-  if (rawBefore !== null) {
-    const token = String(rawBefore),
-      cut = token.lastIndexOf(':');
-    if (cut < 0) fail(400, 'نشانگر صفحه معتبر نیست.');
-    const value = token.slice(0, cut),
-      cursorId = id(token.slice(cut + 1));
-    if (amountSort) {
-      if (!/^-?\d{1,20}$/.test(value)) fail(400, 'نشانگر صفحه معتبر نیست.');
-      cursorClause = ` AND (amount,id)${cmp}(${bind(pageArgs, value)}::bigint,${bind(pageArgs, cursorId)}::integer)`;
-    } else {
-      cursorClause = ` AND (entry_date,id)${cmp}(${bind(pageArgs, checkedDate(value, 'نشانگر صفحه'))}::date,${bind(pageArgs, cursorId)}::integer)`;
-    }
-  }
-  const limitToken = bind(pageArgs, Number(size) + 1);
-  const page = await sql.query(
-    `SELECT id,entry_date,kind,description,quantity,unit,unit_price,amount,currency,notes
-    FROM settlements WHERE ${base} AND entry_date>=$3${cursorClause}
-    ORDER BY ${column} ${dir},id ${dir} LIMIT ${limitToken}`,
-    pageArgs,
-  );
-  const [counted] = await sql.query<{ total: number }>(
-    `SELECT COUNT(*)::integer AS total FROM settlements WHERE ${base} AND entry_date>=$3`,
-    params,
-  );
-  const shown = page.slice(0, size),
-    last = shown.at(-1);
-  const running = new Map(totals.map((r) => [r.currency, BigInt(r.opening)]));
-  const rows = shown.map((r) => {
-    const balance = (running.get(r.currency) ?? 0n) + BigInt(r.amount) * (r.kind === 'work' ? 1n : -1n);
-    running.set(r.currency, balance);
-    return { ...r, balance: balance.toString() } as Row;
-  });
-  const next =
-    !whole && page.length > size && last
-      ? `${last[amountSort ? 'amount' : 'entry_date']}:${last.id}`
-      : null;
-  // A buyer contract has no settlement lines of its own — the money on it is the receipts of the
-  // project — so the statement says so instead of showing an empty book that looks broken.
-  return {
-    detail,
-    totals,
-    rows,
-    next,
-    size,
-    total: counted?.total ?? 0,
-    truncated: (counted?.total ?? 0) > size,
-    start,
-    end,
-    settlements: detail.party_type === 'kahta',
-  };
-}
-export async function fuelReport(
-  sql: Sql,
-  user: Actor,
-  q: Row,
-  max = 500,
-  calendar: Calendar = 'gregorian',
-) {
-  const p = await projectAccess(sql, user, q.project),
-    mid = id(q.machine, 'ماشینری');
-  const { start, end } = reportRange(q, calendar);
-  const [detail] = await sql.query(
-    'SELECT id,name,serial_no FROM machinery WHERE project_id=$1 AND id=$2 AND archived_at IS NULL',
-    [p, mid],
-  );
-  if (!detail) fail(404, 'ماشینری یافت نشد.');
-  const where = 'project_id=$1 AND machine_id=$2 AND entry_date BETWEEN $3 AND $4 AND archived_at IS NULL';
-  const params = [p, mid, start, end];
-  const [totals] = await sql.query<Row>(
-    `SELECT COUNT(*)::integer AS trips,COALESCE(SUM(fuel_added),0) AS added,COALESCE(SUM(fuel_used),0) AS used,COALESCE(SUM(hours),0) AS hours,COALESCE(SUM(km_in-km_out),0) AS distance FROM machine_logs WHERE ${where}`,
-    params,
-  );
-  const rows = await sql.query(
-    `SELECT * FROM machine_logs WHERE ${where} ORDER BY entry_date,id LIMIT $5`,
-    [...params, max + 1],
-  );
-  // A machine's working days are the days its logbook has a line for — the trips and the hours are
-  // written on the same sheet — so the report counts the days the machine was on site from the
-  // logbook itself. The attendance grid that used to answer this is gone with the personnel section,
-  // and a second set of marks would not have agreed with the fuel figures anyway.
-  const [worked] = await sql.query<Row & { worked: number; marked: number; span: number }>(
-    `SELECT COUNT(DISTINCT entry_date)::integer AS worked, COUNT(*)::integer AS marked,
-            ($4::date - $3::date + 1)::integer AS span
-       FROM machine_logs
-      WHERE project_id=$1 AND machine_id=$2 AND entry_date BETWEEN $3 AND $4 AND archived_at IS NULL`,
-    params,
-  );
-  // Litres per worked day is the figure a workshop actually compares across machines; it is null
-  // while nothing is marked rather than a division by zero dressed up as a number.
-  //
-  // The figure is returned in the same integer hundredths the litres are stored in, because that is
-  // what the screen's money formatter reads: rounding it into a decimal string here made the panel
-  // throw `Cannot convert 0.00 to a BigInt` and the whole fuel report render blank.
-  const workedDays = Number(worked?.worked ?? 0);
-  const perDay = (v: unknown) =>
-    workedDays > 0 ? roundDiv(BigInt(String(v ?? 0)), BigInt(workedDays)).toString() : null;
-  return {
-    detail,
-    totals: {
-      ...totals,
-      worked_days: workedDays,
-      idle_days: Math.max(0, Number(worked?.span ?? 0) - workedDays),
-      marked_days: Number(worked?.marked ?? 0),
-      used_per_day: perDay(totals.used),
-      added_per_day: perDay(totals.added),
-      // The logbook totals beside the grid's own counts. Cast to `Row` on purpose: the export reads
-      // the figures by column name, so this object must keep the row's index signature.
-    } as Row,
-    rows: rows.slice(0, max),
-    truncated: rows.length > max,
-    start,
-    end,
-  };
-}
-
 /**
  * The account's own page: every movement of one account in date order with a running balance, the
  * way the paper balance sheet reads, plus the two figures the office checks first — what came in and
@@ -374,13 +152,8 @@ export async function accountLedger(
     for (const [key, statement] of [
       ['receipts', 'SELECT * FROM receipts WHERE project_id=$1 AND archived_at IS NULL'],
       ['expenses', 'SELECT * FROM expenses WHERE project_id=$1 AND archived_at IS NULL'],
-      ['advances', 'SELECT * FROM advances WHERE project_id=$1 AND archived_at IS NULL'],
       ['revenue', 'SELECT * FROM revenue WHERE project_id=$1 AND archived_at IS NULL'],
-      // The currency desk is retired from the rail, but a database that still holds a deal must
-      // rebuild it: a repair that dropped those rows would change a balance it was meant to fix.
       ['exchange', 'SELECT * FROM exchange WHERE project_id=$1 AND archived_at IS NULL'],
-      // اﺟﺮاأت و جمع: the credit a supplier booked and the payment made against it.
-      ['credits', 'SELECT * FROM credits WHERE project_id=$1 AND archived_at IS NULL'],
     ] as const)
       for (const row of await sql.query<Row>(statement, [p])) await postMovements(sql, user, key, row, p);
     // «تصفیه‌حساب»: each sheet's payable remainder is posted by its own routine, so the repair walks
@@ -422,11 +195,7 @@ export async function accountLedger(
   if (q.currency === 'AFN' || q.currency === 'USD') where.push(`l.currency=${bind(args, q.currency)}`);
   if (q.source) {
     const source = text(q.source, 20);
-    if (
-      !['receipt', 'expense', 'advance', 'revenue', 'exchange', 'credit', 'opening', 'settlement'].includes(
-        String(source),
-      )
-    )
+    if (!['receipt', 'expense', 'revenue', 'exchange', 'opening', 'settlement'].includes(String(source)))
       fail(400, 'نوع گردش معتبر نیست.');
     where.push(`l.source=${bind(args, source)}`);
   }
@@ -550,7 +319,10 @@ export async function cashBook(sql: Sql, user: Actor, q: Row, max = 5000): Promi
     const [own] = await sql.query('SELECT id FROM kahta WHERE id=$1 AND project_id=$2', [account, p]);
     if (!own) fail(404, 'حساب یافت نشد.');
   }
-  const { start, end } = reportRange(q);
+  // The day book covers one month when it names one, otherwise the range it was asked for.
+  const start = q.from ? checkedDate(q.from) : '1900-01-01',
+    end = q.to ? checkedDate(q.to) : '2199-12-31';
+  if (start > end) fail(400, 'بازهٔ تاریخ درست نیست.');
   // The period is asked as `$3`/`$4` and the account as `$5`, so both statements below can share the
   // same argument list — binding a value twice wrote a statement whose parameter count and count of
   // `$n` did not match, and the page answered with a 500 for every period.

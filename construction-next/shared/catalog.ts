@@ -448,38 +448,6 @@ export const modules: Record<string, Module> = {
     columns: ['doc_no', 'entry_date', 'description', 'payer', 'receiver', 'category_id', 'amount'],
     search: ['doc_no', 'description', 'payer', 'receiver', 'bill_no', 'via'],
   },
-  advances: {
-    table: 'advances',
-    title: 'پیش‌پرداخت‌ها',
-    singular: 'پیش‌پرداخت',
-    hint: 'ثبت پولی که مدیر پروژه به یک شخص یا بخش زیر دستش می‌دهد (پیش‌پرداخت).',
-    date: 'entry_date',
-    status: 'source',
-    fields: [
-      entry,
-      text('payee', 'دریافت‌کننده (شخص یا بخش)', true),
-      // Who is being paid decides which book the money lands in: a worker's advance is the wage paid
-      // early (personnel), a hire broker's is a hire (the broker's own `H…` series), a supplier's is a
-      // purchase. It was one series for everybody, so a broker and a worker could not be told apart.
-      pick(
-        'party_kind',
-        'نوعیت دریافت‌کننده',
-        [
-          ['S', 'کارمند'],
-          ['H', 'واسطهٔ کرایه'],
-          ['U', 'مشتری'],
-          ['C', 'قراردادی'],
-        ],
-        'S',
-      ),
-      pick('source', 'منبع', sources, 'site'),
-      amount,
-      cash,
-      notes,
-    ],
-    columns: ['entry_date', 'payee', 'party_kind', 'source', 'amount', 'notes'],
-    search: ['payee', 'notes'],
-  },
   // «عواید»: what the project earned. Most of it is an invoice for the works; some of it is the
   // office selling something of its own — a trailer, a load of jighal, a rig, crush. Either way the
   // money is delivered to the sarafi, or taken in cash, or left as credit on the party's account.
@@ -537,56 +505,6 @@ export const modules: Record<string, Module> = {
     ],
     columns: ['doc_no', 'entry_date', 'kind', 'title', 'amount', 'currency'],
     search: ['doc_no', 'title', 'invoice_no', 'submitter', 'receiver', 'description'],
-  },
-  // «اجراأت / جمع» — what a supplier or a party has done on credit, and the money paid against it.
-  //
-  // The office buys fuel, cement and rebar on credit and pays weeks later; sometimes a party works
-  // and is paid in stages. The bill that arrives is an expense, but the *debt* is this book: a
-  // `credit` line raises what the project owes that party, a `payment` line lowers it, and the
-  // party's own account carries the same two movements.
-  credits: {
-    table: 'credits',
-    title: 'اجراأت و جمع',
-    singular: 'اجرا / جمع',
-    hint: 'کارکرد و قرضِ یک طرف (تیل، سمنت، سیم‌گل، کار) و پولی که بعداً به او پرداخت می‌شود.',
-    date: 'entry_date',
-    counter: 'doc_no',
-    print: true,
-    fields: [
-      doc,
-      entry,
-      text('party_name', 'نام طرف (فروشنده / قراردادی)', true),
-      pick(
-        'side',
-        'از مرکز یا ساحه',
-        [
-          ['center', 'مرکز'],
-          ['site', 'ساحه'],
-        ],
-        'site',
-      ),
-      pick(
-        'kind',
-        'نوعیت سند',
-        [
-          ['credit', 'اجرا / جمع (قرض)'],
-          ['payment', 'تادیه (پول داده‌شده)'],
-        ],
-        'credit',
-      ),
-      ref('category_id', 'کتگوری', 'categories'),
-      area('description', 'تفصیل'),
-      num('quantity', 'مقدار', 'decimal'),
-      text('unit', 'واحد'),
-      num('unit_price', 'فی واحد'),
-      // Empty here, and the server fills it from «quantity × unit price» — the same arithmetic a
-      // contract's work line uses, so a credit for 40 bags at 380 is written as it is on the paper.
-      { ...amount, required: false },
-      cash,
-      area('notes', 'ملاحظات'),
-    ],
-    columns: ['doc_no', 'entry_date', 'party_name', 'kind', 'side', 'amount', 'currency'],
-    search: ['doc_no', 'party_name', 'description', 'notes'],
   },
   // «حاضری و کارکرد» is gone.
   //
@@ -670,36 +588,6 @@ export const modules: Record<string, Module> = {
     columns: ['doc_no', 'title', 'party_name', 'start_date', 'amount', 'status'],
     search: ['doc_no', 'title', 'scope'],
   },
-  settlements: {
-    table: 'settlements',
-    title: 'ثبت اجراآت و تادیه',
-    singular: 'اجرا / تادیه',
-    hint: 'کارکرد و پولی که به قراردادی‌ها و اشخاص پروژه داده می‌شود؛ جمع و باقی (credit) هر قرارداد در همین صفحه.',
-    date: 'entry_date',
-    status: 'kind',
-    fields: [
-      ref('contract_id', 'قرارداد', 'contracts', true, 'contractor'),
-      entry,
-      pick(
-        'kind',
-        'نوع سند',
-        [
-          ['work', 'اجرا (کارکرد)'],
-          ['payment', 'تادیه (پول داده‌شده)'],
-        ],
-        'work',
-      ),
-      num('quantity', 'مقدار', 'decimal'),
-      text('unit', 'واحد کار'),
-      num('unit_price', 'فی واحد'),
-      { ...amount, required: false },
-      cash,
-      { ...desc, mirror: 'notes' },
-      mirrored(),
-    ],
-    columns: ['entry_date', 'contract_id', 'kind', 'description', 'quantity', 'amount'],
-    search: ['description', 'notes'],
-  },
   // «ماشینری»: the register of the project's machinery. One monthly hire is the only price on the
   // card — «نوعیت کرایه» (روزانه/ماهانه), «نرخ روزانه» and «وضعیت» were three boxes that gave a second
   // answer to a question the office answered once. Every part of the card is optional except the
@@ -744,29 +632,6 @@ export const modules: Record<string, Module> = {
     ],
     columns: ['machine_type', 'name', 'serial_no', 'ownership', 'monthly_rate'],
     search: ['name', 'machine_type', 'serial_no', 'model'],
-  },
-  logbook: {
-    table: 'machine_logs',
-    title: 'لاگ‌بوک ماشینری',
-    singular: 'ثبت لاگ‌بوک',
-    hint: 'ثبت سفر، مسافت، ساعت کار و تیل افزوده و مصرف‌شده.',
-    date: 'entry_date',
-    fields: [
-      ref('machine_id', 'ماشینری', 'machinery', true),
-      entry,
-      text('driver', 'نام دریور'),
-      text('destination', 'مقصد / هدف'),
-      { key: 'time_out', label: 'ساعت خروج', type: 'time' },
-      { key: 'time_in', label: 'ساعت ورود', type: 'time' },
-      num('km_out', 'کیلومتر خروج', 'decimal'),
-      num('km_in', 'کیلومتر ورود', 'decimal'),
-      num('hours', 'ساعت کار', 'decimal'),
-      num('fuel_added', 'تیل افزوده (لیتر)', 'decimal'),
-      num('fuel_used', 'تیل مصرف (لیتر)', 'decimal'),
-      notes,
-    ],
-    columns: ['entry_date', 'machine_id', 'driver', 'destination', 'hours', 'fuel_added', 'fuel_used'],
-    search: ['driver', 'destination', 'notes'],
   },
   // «حساب‌ها»: one page for every party the project keeps a balance with — the workers it pays, the
   // machines it hires, the contractors and suppliers it signs with, the sarafi it deals through, the

@@ -1,4 +1,5 @@
 import {
+  ArrowLeftRight,
   BookOpen,
   Building2,
   Calculator,
@@ -45,10 +46,10 @@ export type NavItem = [string, string, Key, LucideIcon];
  * - `admin` — the super admin's own page: the users, the activity log and the last-resort repair of
  *   the ledger. The company card, the projects and the categories are **not** here any more: a
  *   project manager needs them (he names a project, he picks a category), so they are `books`.
- * - `books` — the documents of the project: the receipts, the bills, the advances, the settlements,
- *   the revenue, the currency desk, the machines and their logbook, the contracts. The manager
- *   writes them; «ناظر» — the owner or the chairman — reads the same lists and prints the same
- *   sheets, which is exactly what a supervisor is for.
+ * - `books` — the documents of the project: the receipts, the bills, the revenue, the currency
+ *   deal, the machines, the contracts, the accounts and the people. The manager writes them;
+ *   «ناظر» — the owner or the chairman — reads the same lists and prints the same sheets, which is
+ *   exactly what a supervisor is for.
  * - `desk` — the pages that belong to the *project*, not to a person: the company card, the project
  *   list, the expense categories, the exchange houses. A manager needs all four to run a site, and
  *   a supervisor who does not sit in the office is not given them.
@@ -100,18 +101,21 @@ export const pages: Page[] = [
   page('/cashbook', 'everyone', 'work'),
   page('/m/receipts', 'books', 'money', 'receipts'),
   page('/m/expenses', 'books', 'money', 'expenses'),
-  // «اجراأت و جمع» is set aside for now, like «معاشات»: the office asked to hide it until it comes
-  // back to it. The module, its table and its rows stay (the sample office and the statements still
-  // read them), but `/m/credits` is no longer a page — a bookmarked address answers «چنین صفحه‌ای
-  // نیست» instead of opening a section nobody is offered.
+  // «اجراأت و جمع», «پیش‌پرداخت‌ها» and the two settlement lists are deleted outright, together
+  // with «معاشات» and the machine logbook: their addresses are no pages for anyone (see the nav
+  // test), and a bookmarked one answers «چنین صفحه‌ای نیست».
   page('/m/revenue', 'books', 'money', 'revenue'),
+  // «تبدیل ارز»: a currency deal with a funder — one currency handed over, the other taken. It has
+  // its own line in the rail beside the revenue, and the funder's own card still opens the same
+  // form for the account the reader is looking at.
+  page('/m/exchange', 'books', 'money', 'exchange'),
   page('/m/machinery', 'books', 'site', 'machinery'),
   page('/m/contracts', 'books', 'site', 'contracts'),
   // The accounts book is a reading of the money the office holds with each party, so it belongs to
   // the books: a chairman who may read a receipt may read the balance it landed in, and print it.
   page('/m/accounts', 'books', 'people', 'accounts'),
   // «کارمندان» is the personnel file of the same parties the accounts book balances: a worker's
-  // details are typed once, and the wage, the advance and the statement all read the account that
+  // details are typed once, and the settlement sheet and the statement both read the account that
   // saving them opens. A supervisor may read it — a name, a post and a wage are the file a chairman
   // asks for — and writes nothing.
   page('/m/employees', 'books', 'people', 'employees'),
@@ -250,6 +254,7 @@ export const icons: Record<string, LucideIcon> = {
   '/m/receipts': Wallet,
   '/m/expenses': Receipt,
   '/m/revenue': Coins,
+  '/m/exchange': ArrowLeftRight,
   '/m/machinery': Truck,
   '/m/contracts': ClipboardCheck,
   '/m/accounts': Wallet,
@@ -274,6 +279,7 @@ export const titles: Record<string, Key> = {
   '/m/receipts': 'nav.receipts',
   '/m/expenses': 'nav.expenses',
   '/m/revenue': 'nav.revenue',
+  '/m/exchange': 'nav.exchange',
   '/m/machinery': 'nav.machinery',
   '/m/contracts': 'nav.contracts',
 
@@ -323,9 +329,9 @@ export const registerPages: NavItem[] = [
   ['/m/machinery', 'nav.machinery', 'nav.machinery', Truck],
   ['/m/contracts', 'nav.contracts', 'nav.contracts', ClipboardCheck],
   ['/m/settlement', 'nav.settlement', 'nav.settlement', Calculator],
-  // «اجراأت و جمع» is set aside for now (see `pages`), so the folder holds the five sections that
-  // have a page today. «ثبت» holds the sections a document is *filed* in; a page that also owns a
-  // line of its own keeps that line.
+  // The folder holds the five sections that have a page today: «اجراأت و جمع» and «پیش‌پرداخت‌ها»
+  // were deleted. «ثبت» holds the sections a document is *filed* in; a page that also owns a line of
+  // its own keeps that line.
 ];
 
 const _entry = (url: string, key: string, Icon: LucideIcon): NavItem => [
@@ -382,6 +388,14 @@ function managerRail(): NavGroup[] {
       entries: [_entry('/reports', 'reports', ChartNoAxesCombined)],
     },
     { id: 'revenue', label: 'nav.revenue', icon: Coins, entries: [_entry('/m/revenue', 'revenue', Coins)] },
+    // The currency deal the office makes with its funder is money work too, so it keeps a line of
+    // its own beside the revenue rather than hiding behind a funder's card.
+    {
+      id: 'exchange',
+      label: 'nav.exchange',
+      icon: ArrowLeftRight,
+      entries: [_entry('/m/exchange', 'exchange', ArrowLeftRight)],
+    },
   ];
   // Everything else he is responsible for still has to be reachable, and it was eleven more lines
   // under the seven — a rail of eighteen lines to scroll through to reach the one page you wanted.
@@ -393,8 +407,8 @@ function managerRail(): NavGroup[] {
   // «شناسنامه» three lines above a page that opens onto it.
   //
   // Two folders that used to sit here are gone with the pages they held. The company card, the project
-  // list, the currency desk and the machine logbook are the head office's (`pages` says so), and a
-  // folder whose every line the role cannot open is dropped by `railFor` anyway — better not to build
+  // list and the currency desk are the head office's (`pages` says so), and a
+  // folder whose every line he cannot open is dropped by `railFor` anyway — better not to build
   // it than to build it and have it vanish.
   const extra: NavGroup[] = [
     {

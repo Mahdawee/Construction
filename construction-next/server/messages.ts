@@ -276,8 +276,6 @@ const enMessages: Record<string, string> = {
   'فهرست ماشینری معتبر نیست.': 'The machinery list is not valid.',
   'قالب اطلاعات معتبر نیست.': 'The submitted data is not valid.',
   'قرارداد برای تسویه معتبر نیست.': 'That contract cannot be settled.',
-  'قرارداد دارای تسویه است و نوع طرف آن قابل تغییر نیست.':
-    'The contract already has settlements, so its party type cannot change.',
   'قرارداد یافت نشد.': 'Contract not found.',
   'لطفاً دوباره وارد شوید.': 'Please sign in again.',
   'لیست پروژه‌ها نامعتبر است.': 'The project list is not valid.',

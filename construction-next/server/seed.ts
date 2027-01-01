@@ -85,7 +85,7 @@ export async function seedDemo(sql: Sql, samples: boolean) {
 /**
  * The sample ledger every section of the app can be tried against: two active projects with
  * receipts, expenses, an exchange-rate receipt, accounts of every kind,
- * machines and logbook rows, contracts with rental lines, settlements, revenue and advances. Shared by the demo launcher, the maintenance tool and the temporary data screen in
+ * machines, contracts, revenue and the accounts they post to. Shared by the demo launcher, the maintenance tool and the temporary data screen in
  * Settings, so "fill with samples" and "start the demo" produce the same office.
  */
 export async function fillSamples(sql: Sql, actor: number) {
@@ -226,22 +226,12 @@ export async function fillSamples(sql: Sql, actor: number) {
     [pid, offset(-5), user.id],
   );
   await postMovements(sql, user, 'receipts', usdReceipt, pid);
-  for (const advance of await sql.query(
-    `INSERT INTO advances(project_id,account_id,entry_date,source,amount,currency,created_by,notes) VALUES($1,$2,$3,'site',350000,'AFN',$4,'پیش‌پرداخت معاش'),($1,$5,$3,'center',19000000,'AFN',$4,'تخصیص بودجه خرید مواد') RETURNING *`,
-    [pid, emp.id, offset(-2), user.id, k2.id],
-  ))
-    await postMovements(sql, user, 'advances', advance, pid);
   const [delivered] = await sql.query(
     `INSERT INTO revenue(project_id,doc_no,entry_date,amount,currency,submitter,receiver,description,created_by,sarafi_id)
       VALUES($1,'1',$2,7100000,'AFN','دفتر ساحه','صرافی اعتبار','تسلیمی عواید پروژه',$3,$4) RETURNING *`,
     [pid, offset(-3), user.id, sarafi.id],
   );
   await postMovements(sql, user, 'revenue', delivered, pid);
-  await sql.query(
-    `INSERT INTO settlements(project_id,contract_id,entry_date,kind,description,quantity,unit,unit_price,amount,currency,created_by) VALUES
-      ($1,$2,$3,'work','خاک‌برداری مرحلهٔ اول',25000,'متر مکعب',96000,24000000,'AFN',$5),($1,$2,$4,'payment','تادیهٔ قسط اول',NULL,NULL,NULL,13500000,'AFN',$5)`,
-    [pid, contract.id, offset(-9), offset(-4), user.id],
-  );
   // The machine's own account is paid for its work: six rented days of the contract above, so the
   // machine account shows what it earned instead of standing empty.
   const [rent] = await sql.query(
@@ -250,11 +240,6 @@ export async function fillSamples(sql: Sql, actor: number) {
     [pid, offset(-1), machAcc.id, user.id, cats[pid]![2]],
   );
   await postMovements(sql, user, 'expenses', rent, pid);
-  await sql.query(
-    `INSERT INTO machine_logs(project_id,machine_id,entry_date,driver,destination,time_out,time_in,km_out,km_in,hours,fuel_added,fuel_used,created_by) VALUES
-      ($1,$2,$3,'عبدالله صالحی','ساحهٔ شمالی','07:00','15:30',125000,125900,750,12000,7500,$4)`,
-    [pid, mach.id, offset(-1), user.id],
-  );
 
   // Every account made above is tied to its record, so a later save of that machine or contractor
   // reuses the same account instead of opening a second one. A worker has no record behind the
@@ -582,121 +567,8 @@ async function fillMoreSamples(
   // worked are typed on the slip itself, and the file holds the wage it is reckoned from. The
   // `timesheets` table and its rows stay in the schema (a bill saved before this still names one).
 
-  // ---- اجراأت و جمع: the shop that sells on credit and is paid weeks later. Every row goes through
-  //      `postMovements`, so the party's own statement and the project's mirror both agree with the
-  //      list; the last three parties are left with a balance so the «owed» figure is not always zero.
-  const creditParties = [
-    ['سمنت فروشی نور', 5],
-    ['تیل و روغن پامیر', 8],
-    ['سیم‌گل فروشی کابل', 2],
-    ['کاریگر سنگ‌تراشی', 1],
-    ['تأمین‌کنندهٔ میلگرد', 4],
-  ] as const;
-  const creditAccounts = new Map<string, number>();
-  for (const [i, [party]] of creditParties.entries()) {
-    const [opened] = await sql.query<{ id: number }>(
-      `INSERT INTO kahta(project_id,kind,code,name)
-       SELECT $1,$4::text,'C'||(200+$2),$3::text
-       WHERE NOT EXISTS (SELECT 1 FROM kahta WHERE project_id=$1 AND name=$3::text)
-       RETURNING id`,
-      [ctx.pid, i, party, 'C'],
-    );
-    // `sql.query` answers with the array of rows itself (not a `{ rows }` wrapper, as pg does).
-    creditAccounts.set(
-      party,
-      opened?.id ??
-        (
-          await sql.query<{ id: number }>('SELECT id FROM kahta WHERE project_id=$1 AND name=$2', [
-            ctx.pid,
-            party,
-          ])
-        )[0]!.id,
-    );
-  }
-  // Sixteen credits over the last few months, twelve payments against them. Enough to page, and
-  // enough that the aged balances differ: the first three parties are paid in full, one half, one not
-  // at all, so the «owed» figure on the screen is not always zero.
-  for (let i = 0; i < 20; i++) {
-    const [party, cat] = creditParties[i % creditParties.length]!;
-    const accountId = creditAccounts.get(party)!;
-    const amount = 3800000 + i * 745000;
-    const [creditRow] = await sql.query(
-      `INSERT INTO credits(project_id,doc_no,entry_date,account_id,party_name,side,kind,category_id,description,quantity,unit,unit_price,amount,currency,created_by)
-       VALUES($1,$2,$3,$4,$5,'site','credit',$6,$7,40,'بوری',$8,$9,'AFN',$10) RETURNING *`,
-      [
-        ctx.pid,
-        String(700 + i * 2),
-        offset(-(i * 9 + 6)),
-        accountId,
-        party,
-        ctx.cats![cat - 1],
-        `خرید ${party} — قرض`,
-        String(Math.round(amount / 40)),
-        String(amount),
-        user.id,
-      ],
-    );
-    await postMovements(sql, user, 'credits', creditRow, ctx.pid);
-    if (i < 14) {
-      const paid = i % 4 === 3 ? 0 : i % 3 === 0 ? amount : Math.round(amount / 2);
-      if (!paid) continue;
-      const [payment] = await sql.query(
-        `INSERT INTO credits(project_id,doc_no,entry_date,account_id,party_name,side,kind,amount,currency,description,created_by)
-         VALUES($1,$2,$3,$4,$5,'site','payment',$6,'AFN',$7,$8) RETURNING *`,
-        [
-          ctx.pid,
-          String(701 + i * 2),
-          offset(-(i * 3 + 1)),
-          accountId,
-          party,
-          String(paid),
-          `تادیه به ${party}`,
-          user.id,
-        ],
-      );
-      await postMovements(sql, user, 'credits', payment, ctx.pid);
-    }
-  }
-
-  // ---- Advances and revenue, enough of each to page. Both go through `postMovements`, so the money
-  //      lands in the ledger exactly as a typed voucher would; a hand-written row here would leave the
-  //      account cards and the reports disagreeing with the list.
-  for (const [i, [amount, source, note, account]] of (
-    [
-      [480000, 'site', 'پیش‌پرداخت معاش کارگران', ctx.staff],
-      [1250000, 'site', 'خرید ابزار دستی', ctx.k2],
-      [3400000, 'center', 'تخصیص بودجهٔ سمنت', ctx.k2],
-      [760000, 'site', 'کرایهٔ پیک', ctx.k1],
-      [5200000, 'center', 'بودجهٔ تیل ماشینری', ctx.k2],
-      [910000, 'site', 'پیش‌پرداخت مزد روزمزد', ctx.staff],
-      [6400000, 'center', 'خرید میلگرد', ctx.k2],
-      [1850000, 'site', 'مصارف متفرقهٔ ساحه', ctx.k1],
-      [2750000, 'center', 'بودجهٔ کرایهٔ ماشین', ctx.k2],
-      [1100000, 'site', 'پیش‌پرداخت نگهبان', ctx.staff],
-      [8300000, 'center', 'تخصیص بودجهٔ قرارداد', ctx.k2],
-      [640000, 'site', 'کرایهٔ وسایل دفتر', ctx.k1],
-      [3900000, 'center', 'خرید تیر و تخته', ctx.k2],
-      [1450000, 'site', 'پیش‌پرداخت راننده', ctx.staff],
-      [4700000, 'center', 'بودجهٔ لوله و پمپ', ctx.k2],
-      [980000, 'site', 'مصارف روشنایی ساحه', ctx.k1],
-      [2950000, 'center', 'بودجهٔ پترول', ctx.k2],
-      [560000, 'site', 'پیش‌پرداخت کارگر', ctx.staff],
-      [3100000, 'center', 'بودجهٔ خرید سمنت', ctx.k2],
-      [720000, 'site', 'کرایهٔ موتر باربری', ctx.k1],
-      [2400000, 'center', 'تخصیص بودجهٔ دیوار حفاظتی', ctx.k2],
-      [1350000, 'site', 'پیش‌پرداخت معاش ماه آینده', ctx.staff],
-      [4900000, 'center', 'بودجهٔ تجهیزات ساحه', ctx.k2],
-      [880000, 'site', 'مصارف پذیرایی جلسه', ctx.k1],
-      [5200000, 'center', 'تخصیص بودجهٔ فاز دوم', ctx.k2],
-    ] as const
-  ).entries()) {
-    const [advanceRow] = await sql.query(
-      `INSERT INTO advances(project_id,account_id,entry_date,source,amount,currency,created_by,notes)
-       VALUES($1,$2,$3,$4,$5,'AFN',$6,$7) RETURNING *`,
-      [ctx.pid, account, offset(-(i * 6 + 8)), source, String(amount), user.id, note],
-    );
-    await postMovements(sql, user, 'advances', advanceRow, ctx.pid);
-  }
+  // ---- Revenue, enough of it to page. It goes through `postMovements`, so the money lands in the
+  //      ledger exactly as a typed voucher would.
   const deliveries: [number, string, string][] = [
     [7100000, 'دفتر ساحه', 'تسلیمی عواید پروژه'],
     [4300000, 'دفتر مرکزی', 'عواید کرایهٔ ماشین'],
@@ -835,7 +707,6 @@ async function fillMoreSamples(
     ['ژنراتور کوچک کارگاه', 'ژنراتور', 'KBL-3727', 'rented', 14400000],
     ['کمپرسی سه‌چرخ', 'کمپرسی', 'KBL-4831', 'owned', 26100000],
   ];
-  let loader: { id: number } | undefined;
   const machines: { id: number; name: string }[] = [];
   for (const [i, [name, type, serial, ownership, rate]] of fleet.entries()) {
     const [row] = await sql.query<{ id: number }>(
@@ -845,7 +716,6 @@ async function fillMoreSamples(
       [ctx.pid, `M${20 + i}`, name, type, serial, ownership, String(rate), user.id],
     );
     if (!row) throw new Error('ماشین نمونه ساخته نشد.');
-    if (i === 1) loader = row;
     // The row saved above is the machine's *card*; the account the SQL just opened is what a hire is
     // paid from, so the card is read back to get both.
     const [card] = await sql.query<{ id: number; account_id: number }>(
@@ -854,31 +724,7 @@ async function fillMoreSamples(
     );
     machines.push({ ...card!, name });
   }
-  loader ??= { id: 0 };
-  for (let i = 0; i < 34; i++) {
-    const km = 100000 + i * 210;
-    await sql.query(
-      `INSERT INTO machine_logs(project_id,machine_id,entry_date,driver,destination,time_out,time_in,km_out,km_in,hours,fuel_added,fuel_used,created_by)
-       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-      [
-        ctx.pid,
-        loader.id,
-        offset(-(i * 2 + 1)),
-        ['عبدالبصیر شریفی', 'نصرالله کریمی'][i % 2],
-        ['ساحهٔ شمالی', 'معدن شن و ماسه', 'دپوی مرکزی'][i % 3],
-        '07:00',
-        '16:00',
-        String(km),
-        String(km + 180 + (i % 5) * 40),
-        String(480 + (i % 4) * 30),
-        String(15000 + (i % 3) * 2500),
-        String(11000 + (i % 4) * 900),
-        user.id,
-      ],
-    );
-  }
-
-  // ---- Revenue and settlements, so those two lists are not one row on a page of twenty-five.
+  // ---- Revenue, so that list is not one row on a page of twenty-five.
   for (let i = 0; i < 6; i++) {
     const [row] = await sql.query(
       `INSERT INTO revenue(project_id,doc_no,entry_date,amount,currency,submitter,receiver,description,created_by,sarafi_id)
@@ -895,12 +741,6 @@ async function fillMoreSamples(
     );
     await postMovements(sql, user, 'revenue', row, ctx.pid);
   }
-  await sql.query(
-    `INSERT INTO settlements(project_id,contract_id,entry_date,kind,description,quantity,unit,unit_price,amount,currency,created_by) VALUES
-      ($1,$2,$3,'work','تسطیح و آمادهسازی ساحه',18000,'متر مربع',72000,1296000000,'AFN',$5),
-      ($1,$2,$4,'payment','تادیهٔ قسط دوم قرارداد',NULL,NULL,NULL,42000000,'AFN',$5)`,
-    [ctx.pid, ctx.contract, offset(-30), offset(-12), user.id],
-  );
 }
 
 /**

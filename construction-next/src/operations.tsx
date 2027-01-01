@@ -1,7 +1,6 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
-  BookOpenCheck,
   CalendarDays,
   ChartNoAxesCombined,
   Check,
@@ -10,8 +9,7 @@ import {
   NotebookPen,
   Printer,
 } from 'lucide-react';
-import { accountKinds, currencies, modules } from '../shared/catalog';
-import { formatWhole } from '../shared/values';
+import { currencies } from '../shared/catalog';
 import {
   message,
   query,
@@ -32,7 +30,6 @@ import { financeLines, financeReader } from '../shared/finance';
 import { DocumentHeading, Signatures } from './records';
 import { fileSize, useDownload } from './download';
 import {
-  Cell,
   Empty,
   ErrorBox,
   Loading,
@@ -192,36 +189,6 @@ function Finance({ data }: { data: Overview }) {
       )}
       <div className="finance-breakdown">
         <div>
-          <h3>{t('ops.advanceByType')}</h3>
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>{t('ops.accountType')}</th>
-                  <th>{t('ops.afn')}</th>
-                  <th>{t('ops.usd')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {accountKinds.map(([k, l]) => (
-                  <tr key={k}>
-                    <td>{tt(l)}</td>
-                    {['AFN', 'USD'].map((c) => (
-                      <td key={c}>
-                        <Money
-                          value={data.byAccountType
-                            .filter((r) => r.kind === k && r.currency === c)
-                            .reduce((s, b) => s + BigInt(b.total), 0n)}
-                        />
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-        <div>
           <h3>{t('ops.expensesByCategory')}</h3>
           <div className="table-scroll">
             <table>
@@ -257,92 +224,6 @@ function Finance({ data }: { data: Overview }) {
           </div>
         </div>
       </div>
-    </div>
-  );
-}
-function Ledger({ data }: { data: Row }) {
-  const { t } = useI18n();
-  return (
-    <div className="report-tables">
-      <h3>
-        {data.detail.doc_no} · {data.detail.title}
-      </h3>
-      {data.detail.party && (
-        <p className="help">
-          {t('ops.party')} {data.detail.party}
-        </p>
-      )}
-      {data.settlements === false && <p className="help">{t('ops.buyerContract')}</p>}
-      <div className="table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>{t('ops.currency')}</th>
-              <th>{t('ops.opening')}</th>
-              <th>{t('ops.workThisRange')}</th>
-              <th>{t('ops.paidThisRange')}</th>
-              <th>{t('ops.closing')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.totals.map((r: Row) => (
-              <tr key={r.currency}>
-                {/* The row already names its currency, so the column of figures repeats the code
-                    only in the header line above — four «AFN» in one row is noise on paper. */}
-                <td>{r.currency}</td>
-                {['opening', 'work', 'payment', 'closing'].map((k) => (
-                  <td key={k}>
-                    <Money value={r[k]} />
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <div className="table-scroll">
-        <table>
-          <thead>
-            <tr>
-              <th>{t('ops.date')}</th>
-              <th>{t('ops.type')}</th>
-              <th>{t('ops.detail')}</th>
-              <th>{t('ops.qty')}</th>
-              <th>{t('ops.unitPrice')}</th>
-              <th>{t('ops.amount')}</th>
-              <th>{t('ops.balance')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.rows.map((r: Row) => (
-              <tr key={r.id}>
-                <td>{dateNode(r.entry_date)}</td>
-                <td>
-                  <Cell module={modules.settlements} name="kind" row={r} />
-                </td>
-                {/* A line saved before the two boxes were merged can carry its text in `notes`
-                    only, and the statement has always printed `description`: those lines read as
-                    empty. The one box writes both columns now, so either holds the whole text — and
-                    a document from before is printed as it was written. */}
-                <td>{r.description || r.notes || '—'}</td>
-                <td>
-                  {r.quantity == null ? '—' : formatWhole(r.quantity, 2, true)} {r.unit ?? ''}
-                </td>
-                <td>
-                  <Money value={r.unit_price} currency={r.currency} />
-                </td>
-                <td>
-                  <Money value={r.amount} currency={r.currency} />
-                </td>
-                <td>
-                  <Money value={r.balance} currency={r.currency} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <Signatures names={[t('sign.issuer'), t('sign.accountant'), t('sign.manager'), t('sign.party')]} />
     </div>
   );
 }
@@ -626,32 +507,19 @@ export function Reports({ project, session }: { project: Scope; session: Session
   const download = useDownload();
   const [saved_file, setSavedFile] = useState<{ name: string; bytes: number } | null>(null);
   const [fileError, setFileError] = useState('');
-  // The currency desk and the machine logbook are retired, so the report no longer offers their tabs:
-  // what is left is the project's own sheet, the day book and a contract's statement.
-  const tab = ['ledger', 'cashbook'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'finance';
-  const [contract, setContract] = useState(params.get('contract') ?? ''),
-    // A link that names a period («روزنامچه» → «راپورها» carries the two days it was read over) opens
-    // on that period instead of an empty box; the same for the day book's own page below.
-    [from, setFrom] = useState(params.get('from') ?? ''),
+  // Two tabs: the project's own financial sheet and the day book. The currency desk, the machine
+  // logbook and a contract's statement were deleted with their sections.
+  const tab = params.get('tab') === 'cashbook' ? 'cashbook' : 'finance';
+  // A link that names a period («روزنامچه» → «راپورها» carries the two days it was read over) opens on
+  // that period instead of an empty box; the same for the day book's own page below.
+  const [from, setFrom] = useState(params.get('from') ?? ''),
     [to, setTo] = useState(params.get('to') ?? ''),
     [cashAccount, setCashAccount] = useState(params.get('account') ?? ''),
     [cashCurrency, setCashCurrency] = useState(params.get('currency') === 'USD' ? 'USD' : 'AFN'),
     [sort, setSort] = useState(params.get('sort') === 'date_desc' ? 'date_desc' : 'date_asc');
   // The statement and the day book page like every other list: the cursor stack, the reader's page
   // size and the forward walk live here, and every narrowing starts the walk again.
-  const pager = useReportPager([tab, contract, from, to, cashAccount, cashCurrency, sort, project]);
-  // A contract belongs to one project, so changing the header's picker drops it. A change of *tab*
-  // does not: the link from a contract's card opens this page with `?tab=ledger&contract=<id>` in
-  // one navigation, and clearing the contract on the first render threw that choice away before the
-  // statement could be asked for — the page opened on «یک قرارداد انتخاب کنید» instead.
-  const contractReady = useRef(false);
-  useEffect(() => {
-    if (!contractReady.current) {
-      contractReady.current = true;
-      return;
-    }
-    setContract('');
-  }, [project]);
+  const pager = useReportPager([tab, from, to, cashAccount, cashCurrency, sort, project]);
   // The report follows the header's picker. With one project it is that project's sheet; with
   // «همهٔ پروژه‌ها» it is the whole company — every figure summed and the paper naming the scope
   // instead of one site — so the report a reader opens is never a single project's numbers under a
@@ -659,18 +527,17 @@ export function Reports({ project, session }: { project: Scope; session: Session
   const merged = project === 'all' || project === null;
   const filters = {
     project: scopeValue(project),
-    contract: tab === 'ledger' ? contract : null,
-    from: tab === 'finance' || tab === 'cashbook' ? from : null,
-    to: tab === 'finance' || tab === 'cashbook' ? to : null,
+    from,
+    to,
     account: tab === 'cashbook' && cashAccount ? cashAccount : null,
     currency: tab === 'cashbook' ? cashCurrency : null,
   };
   // The file is the whole report, not the page on screen: the cursor and the size belong to the
   // reader's screen. The sheet's own order goes with the export, so the file and the page agree.
-  const exportQuery = query({ ...filters, sort: tab === 'ledger' || tab === 'cashbook' ? sort : null });
+  const exportQuery = query({ ...filters, sort: tab === 'cashbook' ? sort : null });
   const pageQuery = query({
     ...filters,
-    sort: tab === 'ledger' || tab === 'cashbook' ? sort : null,
+    sort: tab === 'cashbook' ? sort : null,
     before: pager.cursor.at(-1),
     limit: pager.size,
   });
@@ -685,9 +552,7 @@ export function Reports({ project, session }: { project: Scope; session: Session
     }
   };
   const path = `/api/reports/${tab}`;
-  // A contract statement and a machine's logbook are one contract's and one machine's: they need a
-  // single project, and in the merged view the picker above the sheet asks for one.
-  const ready = (merged || !!project) && (tab === 'finance' || tab === 'cashbook' || !!contract);
+  const ready = merged || !!project;
   const r = useRemote<Row>(ready ? path + pageQuery : null, 0, tab !== 'finance');
   // One page read per arrival on a forward jump: the next page's cursor is only known once this
   // page has answered, so the target is kept and the effect below walks to it.
@@ -711,14 +576,7 @@ export function Reports({ project, session }: { project: Scope; session: Session
     pager.setTarget(wanted);
   };
   const current = session.projects.find((p) => p.id === project);
-  const title =
-    tab === 'finance'
-      ? t('ops.reportFinance')
-      : tab === 'ledger'
-        ? t('ops.reportLedger')
-        : tab === 'cashbook'
-          ? t('ops.reportCashbook')
-          : t('ops.reportMachinery');
+  const title = tab === 'finance' ? t('ops.reportFinance') : t('ops.reportCashbook');
   return (
     <main className="page">
       <div className="no-print">
@@ -765,11 +623,6 @@ export function Reports({ project, session }: { project: Scope; session: Session
       )}
       {!merged && !project ? (
         <NoProject />
-      ) : merged && tab !== 'finance' ? (
-        // A contract statement and a machine's logbook are one contract's and one machine's books.
-        // They cannot be summed into a company-wide sheet, so the merged view points at the picker
-        // instead of quietly reporting one site.
-        <NoProject merged />
       ) : (
         <>
           <div className="panel report-tools no-print">
@@ -785,9 +638,6 @@ export function Reports({ project, session }: { project: Scope; session: Session
                 onClick={() => setParams({ tab: 'cashbook' })}
               >
                 <NotebookPen size={17} /> {t('ops.cashbookTab')}
-              </button>
-              <button className={tab === 'ledger' ? 'on' : ''} onClick={() => setParams({ tab: 'ledger' })}>
-                <BookOpenCheck size={17} /> {t('ops.ledgerTab')}
               </button>
             </div>
             <div className="report-controls">
@@ -825,7 +675,7 @@ export function Reports({ project, session }: { project: Scope; session: Session
                     ]}
                   />
                 </>
-              ) : tab === 'finance' ? (
+              ) : (
                 <Dates
                   from={from}
                   to={to}
@@ -834,30 +684,6 @@ export function Reports({ project, session }: { project: Scope; session: Session
                     setTo(b);
                   }}
                 />
-              ) : (
-                <>
-                  {/* Both kinds of contract have a statement: the contractor's book of work and
-                      payments, and the buyer's contract, whose money is the project's receipts. */}
-                  <Lookup
-                    target="contracts"
-                    project={typeof project === 'number' ? project : null}
-                    label={t('ops.contract')}
-                    value={contract}
-                    onChange={setContract}
-                  />
-                  <Select
-                    label={t('records.sort')}
-                    value={sort}
-                    onChange={setSort}
-                    align="end"
-                    options={[
-                      ['date_asc', t('records.sortDateAsc')],
-                      ['date_desc', t('records.sortDateDesc')],
-                      ['amount_asc', t('records.sortAmountAsc')],
-                      ['amount_desc', t('records.sortAmountDesc')],
-                    ]}
-                  />
-                </>
               )}
             </div>
           </div>
@@ -888,28 +714,18 @@ export function Reports({ project, session }: { project: Scope; session: Session
                   </p>
                 )}
                 {r.data.truncated && <p className="help">{t('ops.rowsLimit')}</p>}
-                {tab === 'finance' ? (
-                  <Finance data={r.data as Overview} />
-                ) : tab === 'ledger' ? (
-                  <Ledger data={r.data} />
-                ) : (
-                  <CashBook data={r.data} />
-                )}
+                {tab === 'finance' ? <Finance data={r.data as Overview} /> : <CashBook data={r.data} />}
               </article>
             )
           )}
-          {ready && r.data && (tab === 'ledger' || tab === 'cashbook') && (
+          {ready && r.data && tab === 'cashbook' && (
             <div className="panel listing">
               <Pager
                 page={pager.cursor.length - 1}
-                count={
-                  tab === 'ledger'
-                    ? ((r.data.rows ?? []) as Row[]).length
-                    : ((r.data.days ?? []) as Row[]).reduce(
-                        (sum, d) => sum + ((d.rows ?? []) as Row[]).length,
-                        0,
-                      )
-                }
+                count={((r.data.days ?? []) as Row[]).reduce(
+                  (sum, d) => sum + ((d.rows ?? []) as Row[]).length,
+                  0,
+                )}
                 total={typeof r.data.total === 'number' ? r.data.total : undefined}
                 size={pager.size}
                 onSize={pager.changeSize}

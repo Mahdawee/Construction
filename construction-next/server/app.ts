@@ -12,15 +12,7 @@ import { PassThrough } from 'node:stream';
 import type ExcelJS from 'exceljs';
 import { openAsBlob } from 'node:fs';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import {
-  PREF_KEYS,
-  accountKinds,
-  currencies,
-  fieldFor,
-  roles,
-  type Field,
-  type Module,
-} from '../shared/catalog';
+import { PREF_KEYS, currencies, fieldFor, roles, type Field, type Module } from '../shared/catalog';
 import { AUDIT_ACTIONS, AUDIT_ENTITIES } from '../shared/audit';
 import { MOVEMENT_LABEL } from '../shared/movements';
 import { financeLines, financeReader } from '../shared/finance';
@@ -93,7 +85,7 @@ import {
   spec,
   specFor,
 } from './records';
-import { accountLedger, accountSummary, cashBook, contractLedger, fuelReport, overview } from './reports';
+import { accountLedger, cashBook, overview } from './reports';
 
 const params = (req: FastifyRequest) => req.params as Record<string, string>;
 /** The folder the office can open in its file manager, shown on the backup screen. */
@@ -188,17 +180,9 @@ function fieldsForExport(m: Module) {
 }
 /** A document written by a machine, not a list to be filled from a sheet. */
 const importable = (key: string) =>
-  ![
-    'company',
-    'projects',
-    'sarafi',
-    'categories',
-    'contracts',
-    'accounts',
-    'credits',
-    'settlements',
-    'settlement_sheets',
-  ].includes(key);
+  !['company', 'projects', 'sarafi', 'categories', 'contracts', 'accounts', 'settlement_sheets'].includes(
+    key,
+  );
 /** One cell of a CSV, safe in Excel: no leading formula, no stray quote, no broken line. */
 function csvCell(cell: string) {
   const text = String(cell ?? '').replace(/[\r\n]+/g, ' ');
@@ -1276,16 +1260,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
       m = specFor(u, params(req).key),
       q = query(req),
       pid = await scope(db, u, m, q.project);
-    return recordList(
-      db,
-      m,
-      pid,
-      q,
-      100,
-      q.totals === '1',
-      pid === 'all' ? await readable(u) : [],
-      await officeCalendar(db, req),
-    );
+    return recordList(db, m, pid, q, 100, q.totals === '1', pid === 'all' ? await readable(u) : []);
   });
   app.get('/api/totals/:key', async (req) => {
     const u = await actor(req),
@@ -1351,10 +1326,6 @@ export async function buildApp(db: Database, opts: AppOptions) {
     const u = await actor(req);
     return inSnapshot((sql) => accountLedger(sql, u, query(req), true));
   });
-  app.get('/api/kahta/:id/summary', async (req) => {
-    const u = await actor(req);
-    return inSnapshot((sql) => accountSummary(sql, u, query(req).project, params(req).id));
-  });
   // «تصفیه‌حساب»: the settlement sheet of one party. Its rows and its computed money are the
   // server's own (see `server/settlements.ts`), so it has its own small set of routes rather than
   // the generic record save.
@@ -1394,19 +1365,9 @@ export async function buildApp(db: Database, opts: AppOptions) {
     const u = await actor(req);
     return inSnapshot((sql) => overview(sql, u, query(req), false));
   });
-  app.get('/api/reports/ledger', async (req) => {
-    const u = await actor(req),
-      calendar = await officeCalendar(db, req);
-    return inSnapshot((sql) => contractLedger(sql, u, query(req), 500, calendar));
-  });
   app.get('/api/reports/cashbook', async (req) => {
     const u = await actor(req);
     return inSnapshot((sql) => cashBook(sql, u, query(req)));
-  });
-  app.get('/api/reports/fuel', async (req) => {
-    const u = await actor(req),
-      calendar = await officeCalendar(db, req);
-    return inSnapshot((sql) => fuelReport(sql, u, query(req), 500, calendar));
   });
   // ── The dashboard's banner ─────────────────────────────────────────────────────────────────────
   // A wide image across the top of the super admin's dashboard, carrying the office's own name over
@@ -1821,53 +1782,6 @@ export async function buildApp(db: Database, opts: AppOptions) {
         for (const r of model.categories)
           categories.addRow([r.name, r.currency, asNumber(r.total)]).commit();
         categories.commit();
-        const account = workbookSheet(book, 'پیش‌پرداخت‌ها', ['نوع کهاته', 'واحد پولی', 'پیش‌پرداخت']);
-        for (const [key, label] of accountKinds)
-          for (const [currency] of currencies) {
-            const total =
-              model.byAccountType.find((r) => r.kind === key && r.currency === currency)?.total ?? '0';
-            account.addRow([label, currency, asNumber(total)]).commit();
-          }
-        account.commit();
-      });
-    }
-    if (kind === 'ledger') {
-      const model = await inSnapshot((sql) => contractLedger(sql, u, q, 50000));
-      return xlsx(res, kind, async (book) => {
-        const t = workbookSheet(book, 'خلاصه', ['ارز', 'مانده انتقالی', 'کارکرد', 'تادیه', 'مانده نهایی']);
-        for (const r of model.totals)
-          t.addRow([
-            r.currency,
-            ...['opening', 'work', 'payment', 'closing'].map((k) => asNumber(r[k])),
-          ]).commit();
-        t.commit();
-        const sheet = workbookSheet(book, 'ریز دفتر', [
-          'تاریخ',
-          'نوع',
-          'شرح',
-          'مقدار',
-          'واحد',
-          'فی واحد',
-          'ارز',
-          'مبلغ',
-          'مانده',
-        ]);
-        for (const r of model.rows)
-          sheet
-            .addRow([
-              r.entry_date,
-              r.kind === 'work' ? 'کارکرد' : 'تادیه',
-              r.description,
-              r.quantity == null ? null : asNumber(r.quantity),
-              r.unit,
-              r.unit_price == null ? null : asNumber(r.unit_price),
-              r.currency,
-              asNumber(r.amount),
-              asNumber(r.balance),
-            ])
-            .commit();
-        if (model.truncated) sheet.addRow(['جدول محدود به ۵۰٬۰۰۰ ردیف است.']).commit();
-        sheet.commit();
       });
     }
     if (kind === 'cashbook') {
@@ -1976,62 +1890,6 @@ export async function buildApp(db: Database, opts: AppOptions) {
             .commit();
         if (model.total > model.rows.length)
           sheet.addRow([`جدول محدود به ${model.rows.length} ردیف از ${model.total} ردیف است.`]).commit();
-        sheet.commit();
-      });
-    }
-    if (kind === 'fuel') {
-      const model = await inSnapshot((sql) => fuelReport(sql, u, q, 50000));
-      return xlsx(res, kind, async (book) => {
-        const summary = workbookSheet(book, 'خلاصه', [
-          'ماشینری',
-          'سفر',
-          'روزهای کارکرد',
-          'روزهای بی‌کار',
-          'تیل افزوده',
-          'تیل مصرف',
-          'خالص تیل',
-          'ساعت کار',
-          'مسافت',
-          'تیل مصرف در روز کارکرد',
-        ]);
-        const r = model.totals;
-        summary
-          .addRow([
-            model.detail.name,
-            r.trips,
-            r.worked_days,
-            r.idle_days,
-            asNumber(r.added),
-            asNumber(r.used),
-            asNumber(String(BigInt(r.added) - BigInt(r.used))),
-            asNumber(r.hours),
-            asNumber(r.distance),
-            r.used_per_day == null ? null : asNumber(r.used_per_day),
-          ])
-          .commit();
-        summary.commit();
-        const sheet = workbookSheet(book, 'لاگ‌بوک', [
-          'تاریخ',
-          'دریور',
-          'مقصد',
-          'ساعت کار',
-          'تیل افزوده',
-          'تیل مصرف',
-          'کیلومتر خروج',
-          'کیلومتر ورود',
-        ]);
-        for (const r of model.rows)
-          sheet
-            .addRow([
-              r.entry_date,
-              r.driver,
-              r.destination,
-              ...['hours', 'fuel_added', 'fuel_used', 'km_out', 'km_in'].map((k) =>
-                r[k] == null ? null : asNumber(r[k]),
-              ),
-            ])
-            .commit();
-        if (model.truncated) sheet.addRow(['جدول محدود به ۵۰٬۰۰۰ ردیف است.']).commit();
         sheet.commit();
       });
     }

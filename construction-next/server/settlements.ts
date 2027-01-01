@@ -145,16 +145,12 @@ export async function settlementReceived(
   const rows = await sql.query<Row>(
     `SELECT l.id,l.entry_date,l.source,l.description,l.debit,l.credit,l.currency,
             CASE
-              WHEN l.source='advance' THEN COALESCE(a.source,'site')
               WHEN l.source='expense' THEN COALESCE(e.pay_side,'site')
-              WHEN l.source='credit' THEN COALESCE(c.side,'site')
               WHEN l.source='receipt' THEN COALESCE(rc.side,'site')
               ELSE 'site'
             END AS paid_side
        FROM ledger l
-       LEFT JOIN advances a ON l.source='advance' AND a.id=l.source_id AND a.project_id=l.project_id
        LEFT JOIN expenses e ON l.source='expense' AND e.id=l.source_id AND e.project_id=l.project_id
-       LEFT JOIN credits c ON l.source='credit' AND c.id=l.source_id AND c.project_id=l.project_id
        LEFT JOIN receipts rc ON l.source='receipt' AND rc.id=l.source_id AND rc.project_id=l.project_id
       WHERE l.project_id=$1 AND l.account_id=$2
         AND l.debit>0 AND l.source<>'settlement'

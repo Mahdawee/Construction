@@ -13,7 +13,7 @@ export type SourceKind =
   | 'credit'
   | 'opening'
   // «تصفیه‌حساب»: the payable remainder of a settlement sheet, posted to the party's account and
-  // the project's own account (see `server/settlements.ts`).
+  // the project's own account.
   | 'settlement';
 
 /** The kahta prefix each owner kind uses, so `M1` is a machine and `S1` a person. */

@@ -19,15 +19,8 @@ export const financeLines = [
   ['receipt_other', 'رسیدات به حساب‌های دیگر (در مصارف)'],
   ['expense', 'مصارف'],
   ['balance', 'پول باقیماندهٔ پروژه'],
-  ['advance_center', 'پرداخت به کهاته از مرکز'],
-  ['advance_site', 'پرداخت به کهاته از ساحه'],
-  ['advance_internal', 'پرداخت به کهاته از منابع داخلی'],
-  ['advance', 'مجموع پیش‌پرداخت‌ها'],
   ['equivalent', 'مبالغ معادل ثبت‌شده در رسید'],
   ['revenue', 'پول تسلیم‌شده به تمویل‌کننده'],
-  // Goods taken on credit and wages reckoned from a sheet: cost the project owes, not money it paid.
-  // Both sit above the balance and neither is subtracted from it — the cash never moved.
-  ['credit', 'اجراأت (قرضِ طرف‌ها)'],
   ['opening', 'بیلانس اولیه (بدهی ثبت‌شده)'],
   ['sarafi', 'بیلانس تمویل‌کننده‌گان'],
 ] as const;
@@ -47,7 +40,6 @@ export function financeReader(rows: FlowTotal[]) {
     // Read from the funders' own accounts, never from two document totals: a currency deal moves money
     // on both sides, and only the ledger knows the whole picture.
     if (kind === 'sarafi') return sum('sarafi_balance');
-    if (kind === 'advance') return sum('advance_site') + sum('advance_center') + sum('advance_internal');
     // The expense line counts every bill, and beside it the money that landed in another account —
     // read as one «مصارف» figure, exactly as the office asked: «تمام شان در جمله مصارف می‌روند».
     if (kind === 'expense') return sum('expense') + sum('receipt_other');

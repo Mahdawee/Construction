@@ -403,8 +403,6 @@ function RecordEditor({
         roundDiv(parseFixed(data.amount) * parseFixed(data.exchange_rate, 4), 10000n),
         2,
       );
-    if (kind === 'settlements' && data.kind === 'work' && data.quantity && data.unit_price)
-      suggested = formatWhole(roundDiv(parseFixed(data.quantity) * parseFixed(data.unit_price), 100n), 2);
   } catch {
     /* The server validates incomplete input. */
   }
@@ -457,10 +455,7 @@ function RecordEditor({
               // words beside the box and needs no band above it. Everything else takes the shared
               // caption.
               const own = f.type === 'date' || f.type === 'month' || f.type === 'bool';
-              const showSuggestion =
-                suggested &&
-                ((kind === 'receipts' && f.key === 'equivalent_amount') ||
-                  (kind === 'settlements' && f.key === 'amount'));
+              const showSuggestion = suggested && kind === 'receipts' && f.key === 'equivalent_amount';
               // A checkbox is placed as itself: a caption band above a checkbox would print the
               // field's name twice, once in bold and once beside the box.
               if (f.type === 'bool')
@@ -841,13 +836,6 @@ function RecordView({
               <Paperclip size={17} /> {String(x.name ?? t('records.scans'))}
             </a>
           ))}
-        {kind === 'contracts' && row.party_type === 'kahta' && (
-          <>
-            <Link className="btn primary" to={`/reports?tab=ledger&contract=${row.id}`} onClick={onClose}>
-              {t('records.statement')}
-            </Link>
-          </>
-        )}
         {kind === 'machinery' && (
           <Link className="btn" to={`/m/accounts/${row.account_id}`} onClick={onClose}>
             {t('records.statement')}
@@ -1140,9 +1128,6 @@ function AccountDialog({
         <Link className="btn" to={`/m/expenses?account=${row.id}`} onClick={onClose}>
           {tt('مصارف')}
         </Link>
-        <Link className="btn" to={`/m/advances?account=${row.id}`} onClick={onClose}>
-          {tt('پیش‌پرداخت‌ها')}
-        </Link>
         <Link className="btn" to={`/m/receipts?account=${row.id}`} onClick={onClose}>
           {tt('رسیدات پول')}
         </Link>
@@ -1155,9 +1140,6 @@ function AccountDialog({
           <>
             <Link className="btn" to={`/m/expenses?account=${row.id}&new=1`} onClick={onClose}>
               {tt('مصرف')}
-            </Link>
-            <Link className="btn primary" to={`/m/advances?account=${row.id}&new=1`} onClick={onClose}>
-              <Plus size={16} /> {tt('پیش‌پرداخت')}
             </Link>
           </>
         )}
@@ -1215,15 +1197,8 @@ function SarafiDialog({
 }) {
   const { t, tt } = useI18n();
   const i18n = useI18n();
-  const [refresh, setRefresh] = useState(0);
-  const r = useRemote<Row>(`/api/data/sarafi/${row.id}`, refresh);
+  const r = useRemote<Row>(`/api/data/sarafi/${row.id}`);
   const [copied, setCopied] = useState('');
-  // A currency deal with this funder is written right here on its card: one currency handed over, the
-  // other taken, and the same standing balance below moves with it. The deal stays a document of its
-  // own (`kind='exchange'`), saved through the same form every section uses, so there is no second
-  // place a deal is typed and no sidebar entry for it.
-  // Which account's project the deal belongs to: a funder's card may be open in merged scope.
-  const [deal, setDeal] = useState<number | null>(null);
   const accounts: Row[] = r.data?.accounts ?? [];
   // The funder's own standing balance across every project: the sum the row carries in the list,
   // read here from the card's own accounts so the figure and the breakdown below cannot disagree.
@@ -1321,16 +1296,13 @@ function SarafiDialog({
                         <Link className="btn compact" to={`/m/receipts?account=${a.id}`} onClick={onClose}>
                           {t('nav.receipts')}
                         </Link>
-                        {canWrite(session.user!.role) && a.project_id ? (
-                          <button
-                            type="button"
-                            className="btn compact"
-                            onClick={() => setDeal(Number(a.project_id))}
-                            title={t('nav.exchange')}
-                          >
-                            {t('nav.exchange')}
-                          </button>
-                        ) : null}
+                        <Link
+                          className="btn compact"
+                          to={`/m/exchange?new=1&sarafi=${row.id}`}
+                          onClick={onClose}
+                        >
+                          {t('nav.exchange')}
+                        </Link>
                       </div>
                     </td>
                   </tr>
@@ -1342,19 +1314,6 @@ function SarafiDialog({
           <Empty title={t('records.sarafiNoAccount')} description={t('records.sarafiNoAccountHint')} />
         )}
         <Signatures names={[t('sign.issuer'), t('sign.approver')]} />
-        {deal && canWrite(session.user!.role) ? (
-          <RecordEditor
-            kind="exchange"
-            row={null}
-            project={deal}
-            prefill={{ sarafi_id: row.id }}
-            onClose={() => setDeal(null)}
-            onSaved={() => {
-              setDeal(null);
-              setRefresh((n) => n + 1);
-            }}
-          />
-        ) : null}
         <div className="dialog-foot no-print">
           {copied && <span className="good">{copied}</span>}
           <button
@@ -1445,6 +1404,8 @@ export function Records({
     editId = params.get('edit'),
     payee = params.get('payee'),
     receiver = params.get('receiver'),
+    // A currency deal opened from a funder's card arrives with the funder already chosen.
+    sarafi = params.get('sarafi'),
     party = params.get('party'),
     // Which kind of party the link names — a worker's file opens a worker's wage, a machine's (or a
     // rented vehicle's) a hire.
@@ -1481,7 +1442,7 @@ export function Records({
       : picked !== null
         ? (session.projects.find((p) => p.id === picked)?.name ?? '')
         : t('records.allProjects');
-  // Navigating between two sections (a kahta card links to its expenses, then to its advances)
+  // Navigating between two sections (a kahta card links to its expenses, then to its receipts)
   // changes the route but keeps the component mounted for a moment: the status filter, the search
   // and the dates of the section that was left must not be carried into the next one, or a reader
   // clicks «مصارف» and lands on the previous page's filtered list of a different section.
@@ -1601,7 +1562,6 @@ export function Records({
   const titles: Record<string, string> = {
     receipts: t('records.totalReceipts'),
     expenses: t('records.totalExpenses'),
-    advances: t('records.totalAdvances'),
     revenue: t('records.totalRevenue'),
   };
   const totalled = Object.hasOwn(titles, kind);
@@ -1672,11 +1632,12 @@ export function Records({
     );
   const close = () => {
     setModal(null);
-    if (params.has('new') || params.has('edit') || params.has('party')) {
+    if (params.has('new') || params.has('edit') || params.has('party') || params.has('sarafi')) {
       const updated = new URLSearchParams(params);
       updated.delete('new');
       updated.delete('edit');
       updated.delete('party');
+      updated.delete('sarafi');
       setParams(updated, { replace: true });
     }
   };
@@ -1919,11 +1880,6 @@ export function Records({
                 {kind === 'expenses' ? t('records.dateAndCategory') : t('records.dateFilter')}
               </button>
             )}
-            {kind === 'settlements' && (
-              <Link className="btn" to="/reports?tab=ledger">
-                <FileText size={16} /> {t('records.statement')}
-              </Link>
-            )}
 
             {(account || contract || machine) && (
               <Link className="btn" to={`/m/${kind}`}>
@@ -2098,7 +2054,7 @@ export function Records({
                             </button>
                           )}
                           {/* A worker's file opens the same statement, because the person and the
-                              account are one party: the balance, the advances and the months paid. */}
+                              account are one party: the balance and the months paid. */}
                           {m.party && row.account_id != null && (
                             <button
                               className="icon-btn"
@@ -2190,6 +2146,7 @@ export function Records({
             // payee account named: the money leaves the account the receipt filled.
             ...(payee ? { payee_account: payee } : {}),
             ...(receiver ? { receiver } : {}),
+            ...(sarafi ? { sarafi_id: sarafi } : {}),
             // «معاش برای این کارمند»: the wage form arrives with the party already picked — the file
             // row the link was on — so recording a month's wage from the employee's own page is one
             // save and no retyping of a name the page already knows.

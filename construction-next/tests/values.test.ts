@@ -58,11 +58,10 @@ test('date-only validation, Kabul date display, and inclusive rental/leave spans
   assert.equal(isDate(today()), true);
 });
 
-test('financial equations keep equivalent currency, cash balance, and advances separate', () => {
+test('financial equations keep equivalent currency and the cash balance separate', () => {
   const read = financeReader([
     { project_id: 1, kind: 'receipt', currency: 'AFN', total: '1200000' },
     { project_id: 1, kind: 'expense', currency: 'AFN', total: '30050' },
-    { project_id: 1, kind: 'advance_site', currency: 'AFN', total: '100000' },
     // The sarafi line is read from the sarafi's own account in the ledger, not from two totals.
     { project_id: 1, kind: 'sarafi_balance', currency: 'USD', total: '10500' },
     { project_id: 2, kind: 'receipt', currency: 'AFN', total: '1500' },
@@ -70,7 +69,6 @@ test('financial equations keep equivalent currency, cash balance, and advances s
   assert.equal(read('balance', 'AFN', 1), 1169950n);
   assert.equal(read('balance', 'AFN'), 1171450n);
   assert.equal(read('balance', 'USD'), 0n);
-  assert.equal(read('advance', 'AFN', 1), 100000n);
   assert.equal(read('sarafi', 'USD', 1), 10500n);
 });
 

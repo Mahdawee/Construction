@@ -125,6 +125,9 @@ test('a project manager runs the whole project, and only the installation is not
     '/m/revenue',
     '/m/contracts',
     '/m/machinery',
+    // «تبدیل ارز» is a page of the project's money: the office asked for it on the rail, so the
+    // manager who records the day's money opens it like the receipts beside it.
+    '/m/exchange',
     '/m/accounts',
     // The people are the project's, and their file is the personnel page of the party.
     '/m/employees',
@@ -135,39 +138,22 @@ test('a project manager runs the whole project, and only the installation is not
   ])
     assert.ok(canOpen(url, 'project_manager'), `${url} is part of running the project`);
   // The deleted sections are no page for any role, and a bookmarked address answers «چنین صفحه‌ای
-  // نیست»: the wage list, the credit sheet, the currency desk, the machine logbook, and the two
-  // settlement lists.
-  for (const gone of [
-    '/m/payroll',
-    '/m/credits',
-    '/m/exchange',
-    '/m/logbook',
-    '/m/advances',
-    '/m/settlements',
-  ])
+  // نیست»: the wage list, the credit sheet, the machine logbook, and the two settlement lists.
+  // «تبدیل ارز» is not among them: it is a page now, with its line in the rail.
+  for (const gone of ['/m/payroll', '/m/credits', '/m/logbook', '/m/advances', '/m/settlements'])
     assert.equal(canOpen(gone, 'project_manager'), false, `${gone} is not a page any more`);
   // What is not his: the users of the installation, the log that rewinds it, and the head office's
   // own desks. «مشخصات شرکت» is the letterhead the office prints, «پروژه‌ها» is the list of the
-  // office's sites, «صرافی» is the house the office deals through and «تبدیل ارز» and «لاگ‌بوک» are
-  // the currency desk and the machines' own day book — the office asked for a manager who is not
-  // shown them, and what he has instead is his own book: «حساب‌ها» and «کارمندان».
-  for (const url of [
-    '/users',
-    '/audit',
-    '/m/company',
-    '/m/projects',
-    '/m/sarafi',
-    '/m/exchange',
-    '/m/logbook',
-    '/m/advances',
-    '/m/settlements',
-  ])
+  // office's sites and «صرافی» is the house the office deals through — the office asked for a
+  // manager who is not shown them, and what he has instead is his own book: «حساب‌ها» and
+  // «کارمندان».
+  for (const url of ['/users', '/audit', '/m/company', '/m/projects', '/m/sarafi'])
     assert.equal(canOpen(url, 'project_manager'), false, `${url} is the office's, not a site's`);
-  // And the rail agrees: no line he may not open, and no folder left empty by the four that went.
+  // And the rail agrees: no line he may not open.
   for (const group of railFor('project_manager'))
     for (const [url] of group.entries)
       assert.equal(
-        ['/m/company', '/m/projects', '/m/sarafi', '/m/exchange', '/m/logbook'].includes(url),
+        ['/m/company', '/m/projects', '/m/sarafi'].includes(url),
         false,
         `${url} is not the manager's line`,
       );

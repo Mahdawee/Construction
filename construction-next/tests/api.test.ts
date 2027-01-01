@@ -123,7 +123,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       manager = await login('qa-project_manager'),
       viewer = await login('qa-viewer');
     // The parties page is gone; a document names its party and the project keeps the accounts. The
-    // house accounts are the ones a receipt, an expense or an advance books into.
+    // house accounts are the ones a receipt or an expense books into.
     // The book opens with the three desks, the project's own account and the broker's: every party
     // the project deals with before a single supplier is saved.
     const accounts = await json('GET', `/api/lookup/accounts?project=${p1}`, 200, admin);
@@ -245,9 +245,10 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       await json('POST', `/api/data/expenses?project=${p1}`, 400, clerk, {
         data: { entry_date: date, amount: '10', account_id: otherAccount.id },
       });
+      // A document may not name another project's account: the composite key refuses the row.
       await assert.rejects(
         db.query(
-          'INSERT INTO advances(project_id,account_id,entry_date,source,amount) VALUES($1,$2,$3,$4,$5)',
+          `INSERT INTO advances(project_id,account_id,entry_date,source,amount) VALUES($1,$2,$3,$4,$5)`,
           [p1, otherAccount.id, date, 'site', '100'],
         ),
         { code: '23503' },
@@ -268,19 +269,6 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       },
       clerk,
     );
-    const advance = await post('advances', {
-      entry_date: date,
-      payee: 'کارمند آزمایشی',
-      source: 'site',
-      amount: '1000',
-    });
-    await post('advances', {
-      entry_date: date,
-      payee: 'کارمند آزمایشی',
-      source: 'center',
-      currency: 'USD',
-      amount: '20',
-    });
     await post('revenue', {
       entry_date: date,
       currency: 'USD',
@@ -329,13 +317,12 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       let sums = await readFinance();
       assert.equal(sums('balance', 'AFN'), 1169950n);
       assert.equal(sums('expense', 'AFN'), 30050n);
-      assert.equal(sums('advance', 'AFN'), 100000n);
       // The project opened with its own funder, and the only document naming it — the revenue
       // delivered to it — puts 15 USD in its hands: −1,500 in hundredths on the funder's account.
       assert.equal(sums('sarafi', 'USD'), -1500n);
       // Archiving is the manager's as well — the supervisor's is a reading seat.
-      await json('DELETE', `/api/data/advances/${advance.id}?project=${p1}`, 403, viewer, {
-        version: advance.version,
+      await json('DELETE', `/api/data/receipts/${otherReceipt.id}?project=p2`, 403, viewer, {
+        version: otherReceipt.version,
       });
       // What the office used to read off one party's account card is now the account's own ledger
       // page — the same rows, reached from the account rather than from a party list that is gone.
@@ -352,8 +339,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         30050,
       );
       // The site desk paid out 30050 more than it took in — and under the office's one sign rule
-      // (money leaving an account is positive) that is +30050. The advance that used to be counted
-      // here names a person, so it is posted to that person's own account, not to this desk.
+      // (money leaving an account is positive) that is +30050.
       assert.equal(detail.totals.find((b: Row) => b.currency === 'AFN').balance, '30050');
       const categoryTotal = await json(
         'GET',
@@ -430,7 +416,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(selective.worksheets[0].rowCount, 2);
       assert.ok((selective.worksheets[0].getRow(2).values as unknown[]).includes(301.09));
       const report = await excel(`/api/report-export/finance?project=${p1}`);
-      assert.equal(report.worksheets.length, 3);
+      assert.equal(report.worksheets.length, 2);
       const reportRow = report.worksheets[0]
         .getRows(1, report.worksheets[0].rowCount)
         ?.find((r) => r.getCell(2).value === 'بیلانس تمویل‌کننده‌گان');
@@ -550,80 +536,6 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       // the rate it was agreed at — a machine's later price never silently re-prices a contract.
       assert.equal(amended.machines[0].units, 1);
       assert.equal(amended.machines[0].total, '3750');
-      const work = await post('settlements', {
-        contract_id: ct.id,
-        entry_date: '2026-10-10',
-        kind: 'work',
-        quantity: '2.5',
-        unit_price: '400',
-        currency: 'USD',
-      });
-      assert.equal(work.amount, '100000');
-      await post('settlements', {
-        contract_id: ct.id,
-        entry_date: date,
-        kind: 'payment',
-        amount: '300',
-        currency: 'USD',
-      });
-      await post('settlements', {
-        contract_id: ct.id,
-        entry_date: date,
-        kind: 'work',
-        amount: '45',
-        currency: 'AFN',
-      });
-      const ledger = await json(
-        'GET',
-        `/api/reports/ledger?project=${p1}&contract=${ct.id}&month=2026-11`,
-        200,
-        viewer,
-      );
-      assert.deepEqual(
-        ledger.totals.find((r: Row) => r.currency === 'USD'),
-        { currency: 'USD', opening: '100000', work: '0', payment: '30000', closing: '70000' },
-      );
-      assert.deepEqual(
-        ledger.rows.map((r: Row) => r.balance),
-        ['70000', '4500'],
-      );
-      await post('logbook', {
-        machine_id: machine.id,
-        entry_date: date,
-        driver: 'راننده نمونه',
-        fuel_added: '40',
-        fuel_used: '17',
-        km_in: '120.50',
-        km_out: '110.22',
-        hours: '4',
-      });
-      const fuel = await json(
-        'GET',
-        `/api/reports/fuel?project=${p1}&machine=${machine.id}&month=2026-11`,
-        200,
-        viewer,
-      );
-      // The logbook's own totals, and the days it covers: a machine's working day is a day with a
-      // line on it, so the fuel is also read per worked day — the figure a workshop compares between
-      // machines. There is no second grid of marks any more; the sheet is the answer.
-      assert.deepEqual(fuel.totals, {
-        trips: 1,
-        added: '4000',
-        used: '1700',
-        hours: '400',
-        distance: '1028',
-        worked_days: 1,
-        // November has thirty days, one of them worked.
-        idle_days: 29,
-        marked_days: 1,
-        // Hundredths, like every other litre figure on that sheet: 1700/1 and 4000/1.
-        used_per_day: '1700',
-        added_per_day: '4000',
-      });
-      await json('POST', `/api/data/logbook?project=${p1}`, 400, admin, {
-        data: { entry_date: date, machine_id: machine.id, km_in: '100', km_out: '120' },
-      });
-
       // The day book: the same movements the ledger holds, grouped by day with the balance carried
       // down the page. Nothing types into it, so its closing figure is the account's own balance.
       const book = await json('GET', `/api/reports/cashbook?project=${p1}&currency=AFN`, 200, viewer);
@@ -745,19 +657,21 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           hire_date: '2026-07-01',
           salary: '6200000',
         });
-        // An advance paid from the site and one paid from the centre: both count as «received», each
-        // on its own side.
-        await post('advances', {
+        // Two receipts paid into the worker's own account: both count as «received», summed on the
+        // side the receipt carries («ساحه», the only side a new receipt is booked with).
+        await post('receipts', {
           entry_date: '2026-08-10',
-          payee: 'نجیب تصفیه',
-          source: 'site',
+          sender: 'دفتر ساحه',
+          receiver: 'نجیب تصفیه',
+          account_id: worker.account_id,
           amount: '1000000',
           currency: 'AFN',
         });
-        await post('advances', {
+        await post('receipts', {
           entry_date: '2026-09-02',
-          payee: 'نجیب تصفیه',
-          source: 'center',
+          sender: 'دفتر ساحه',
+          receiver: 'نجیب تصفیه',
+          account_id: worker.account_id,
           amount: '500000',
           currency: 'AFN',
         });
@@ -781,8 +695,8 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         assert.equal(preview.months.length, 3);
         // 6,200,000 a month; a full 31-day month pays the whole wage, 10 of 30 days pays 2,066,666.67.
         assert.equal(preview.total_due, String(6200000 * 100 * 2 + 206666667));
-        assert.equal(preview.received_field, '100000000', 'the site-paid advance');
-        assert.equal(preview.received_center, '50000000', 'the centre-paid advance');
+        assert.equal(preview.received_field, '150000000', 'both receipts, on the site side');
+        assert.equal(preview.received_center, '0', 'a new receipt is never booked as centre money');
         assert.equal(preview.received_rows.length, 2);
         // The month row is refused outside the contract's window.
         await json(
@@ -805,7 +719,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         });
         assert.equal(saved.start_date, '2026-07-01');
         assert.equal(saved.rows.length, 2);
-        assert.equal(saved.payable, String(620000000 + 200000000 - 100000000 - 50000000));
+        assert.equal(saved.payable, String(620000000 + 200000000 - 150000000));
         const card = await json(
           'GET',
           `/api/accounts/ledger?project=${p1}&account=${worker.account_id}`,
@@ -829,7 +743,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
             ],
           },
         });
-        assert.equal(again.received_field, '100000000', 'its own posting is not counted as received');
+        assert.equal(again.received_field, '150000000', 'its own posting is not counted as received');
         // A machine carries an oil remainder, and its hours are over the standard 252-hour month.
         const machine = await post('machinery', {
           name: 'لیدر تصفیه',
@@ -946,18 +860,14 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         );
         assert.equal(
           read.received_field,
-          String(100000000 + 30000 + 20000),
-          'both receipts join the site, because every receipt is site money now',
+          String(150000000 + 30000 + 20000),
+          'every receipt joins the site, because every receipt is site money now',
         );
-        assert.equal(
-          read.received_center,
-          '50000000',
-          'the centre keeps what the other documents put there',
-        );
+        assert.equal(read.received_center, '0', 'nothing is booked as centre money any more');
         assert.equal(
           read.received_rows.filter((r: Row) => r.source === 'receipt').length,
-          2,
-          'both receipts are read by the sheet',
+          4,
+          'every receipt is read by the sheet',
         );
         // The two receipts are archived again, so the register reads as it did before this sheet.
         for (const receipt of [atCentre, plain])
@@ -1238,22 +1148,18 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       });
       assert.equal(typed.statusCode, 201, typed.body);
       assert.match(String(typed.json().code), /^P\d+$/);
-      // The hire broker's account, though, is made by the advance that hires them — in the broker's
-      // own series, with the code the series hands out.
-      const hired = await post('advances', {
-        entry_date: date,
-        payee: 'واسطهٔ آزمون',
-        party_kind: 'H',
-        source: 'site',
-        amount: '500',
+      // The hire broker's account is opened by hand in the book now that «پیش‌پرداخت‌ها» is gone —
+      // in the broker's own series, with the code the series hands out.
+      const hired = await json('POST', `/api/data/accounts?project=${p1}`, 201, admin, {
+        data: { name: 'واسطهٔ آزمون', kind: 'H' },
       });
-      assert.ok(hired.account_id, "the advance opens the broker's account");
+      assert.match(String(hired.code), /^H\d+$/, 'the broker has an account in the H series');
       const brokers = await json('GET', `/api/data/accounts?project=${p1}&kind=H&limit=10`, 200, admin);
       assert.ok(
-        brokers.rows.some((r: Row) => r.id === hired.account_id && /^H\d+$/.test(String(r.code))),
+        brokers.rows.some((r: Row) => r.id === hired.id && /^H\d+$/.test(String(r.code))),
         'the broker has an account in the H series',
       );
-      const invested = brokers.rows.find((r: Row) => r.id === hired.account_id);
+      const invested = brokers.rows.find((r: Row) => r.id === hired.id);
       // The supervisor reads the book but never writes it.
       await json('POST', `/api/data/accounts?project=${p1}`, 403, viewer, {
         data: { name: 'حساب ناظر', kind: 'P' },
@@ -1262,8 +1168,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       // A party's statement: money in from a receipt, out through an approved bill, and the balance
       // is the difference. Both currencies are kept apart, which is what the card shows.
       const party = invested.id;
-      // The broker's account already holds the advance it was opened by, so the figures below are read
-      // against what it stood at rather than against zero.
+      // The broker's account is opened empty; the figures below are read against what it stood at.
       const opening = await json('GET', `/api/accounts/ledger?project=${p1}&account=${party}`, 200, admin);
       const openingAfn = BigInt(opening.totals.find((t: Row) => t.currency === 'AFN')?.balance ?? '0');
       const receipt = await post(
@@ -1579,7 +1484,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         perProject = perProject.concat(
           (await json('GET', `/api/reports/finance?project=${id}`, 200, admin)).totals,
         );
-      for (const kind of ['receipt', 'expense', 'revenue', 'advance_site'])
+      for (const kind of ['receipt', 'expense', 'revenue'])
         for (const currency of ['AFN', 'USD'])
           assert.equal(
             sum(all.totals, kind, currency),
@@ -2165,15 +2070,8 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(again[0].debit, '700000');
       // The desk's balance as it stands before the bill below reaches it.
       const stood = (await ledgerFor(center.id)).totals.find((t: Row) => t.currency === 'AFN');
-      // An advance is money in, an expense is money out, and the pocket of the account is the
+      // Money in from a receipt, money out through an expense, and the pocket of the account is the
       // difference — in the currency each row was written in.
-      const advance = await post('advances', {
-        entry_date: date,
-        payee: 'همکار نمونه',
-        source: 'center',
-        amount: '3000',
-      });
-      // An advance books into the desk its source names, so «مرکز» is the account it moves.
       const bill = await post('expenses', {
         entry_date: date,
         payer: 'دفتر ساحه',
@@ -2186,8 +2084,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(bill.amount, '100000');
       const totals = (await ledgerFor(center.id)).totals.find((t: Row) => t.currency === 'AFN');
       // The account already held money from the earlier cases, so the bill is added to what was
-      // there: a thousand afghani, stored in hundredths. The advance above is not on this desk — it
-      // named a person, and a person's money is their own account.
+      // there: a thousand afghani, stored in hundredths.
       assert.equal(BigInt(totals.credit), BigInt(stood.credit) + 100000n);
       // Money out of the desk is positive, money in is negative: balance = credit − debit.
       assert.equal(BigInt(totals.balance), BigInt(totals.credit) - BigInt(totals.debit));
@@ -2283,7 +2180,6 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       });
       const withoutReceipt = (await ledgerFor(center.id)).totals.find((t: Row) => t.currency === 'AFN');
       assert.equal(BigInt(withoutReceipt.debit), BigInt(after.debit) - 900000n);
-      assert.ok(advance.id);
     });
 
     await t.test(
@@ -2380,70 +2276,6 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           sarafiSide.owner_type,
           'project',
           'the second bill is paid from the project as well — a funder never pays a bill',
-        );
-      },
-    );
-
-    await t.test(
-      'اجراأت: a supplier books credit, and the payment against it clears the same account',
-      async () => {
-        // The office takes fuel and cement on credit and pays weeks later. The credit raises what the
-        // project owes that party, the payment lowers it, and the party's own account carries both — so
-        // «how much do we owe the cement shop» is one statement, not a subtraction across two books.
-        const seller = await post('credits', {
-          entry_date: date,
-          party_name: 'سمنت فروشی نور',
-          kind: 'credit',
-          side: 'site',
-          description: '۴۰ بوری سمنت',
-          quantity: '40',
-          unit: 'بوری',
-          unit_price: '380',
-          currency: 'AFN',
-        });
-        assert.equal(seller.amount, '1520000', 'quantity × unit price makes the credit');
-        assert.ok(seller.account_id, 'the credit opened (or adopted) the party account');
-
-        const owed = async () =>
-          (
-            await json('GET', `/api/accounts/ledger?project=${p1}&account=${seller.account_id}`, 200, admin)
-          ).totals.find((t: Row) => t.currency === 'AFN');
-        const opened = await owed();
-        assert.equal(opened.balance, '1520000', 'the party is owed 15,200 afghanis');
-
-        // The money paid against it moves the same account the other way, and a half payment leaves
-        // half the debt standing.
-        await post('credits', {
-          entry_date: date,
-          party_name: 'سمنت فروشی نور',
-          kind: 'payment',
-          amount: '760',
-          currency: 'AFN',
-        });
-        const after = await owed();
-        assert.equal(after.balance, '1444000', 'the payment cleared part of the credit');
-
-        // The project's own account carries the mirror of both, so the cost is on the project too.
-        const project = await json('GET', `/api/data/accounts?project=${p1}&kind=P&limit=20`, 200, admin);
-        const own = project.rows.find((r: Row) => r.code === 'PR');
-        const ownRows = await json(
-          'GET',
-          `/api/accounts/ledger?project=${p1}&account=${own.id}`,
-          200,
-          admin,
-        );
-        assert.ok(
-          ownRows.rows.filter((r: Row) => r.source === 'credit').length >= 2,
-          'the project carries both rows of the credit book',
-        );
-        // Archiving either side takes its rows back out of both accounts.
-        await json('DELETE', `/api/data/credits/${seller.id}?project=${p1}`, 200, admin, {
-          version: (await json('GET', `/api/data/credits/${seller.id}?project=${p1}`, 200, admin)).version,
-        });
-        assert.equal(
-          (await owed()).balance,
-          '-76000',
-          'the credit left the party account and the payment against it stands alone',
         );
       },
     );
@@ -2705,7 +2537,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         cells[exportHeader.indexOf('نمبر سند')] = null;
         roundSheet.addRow(cells).commit();
       });
-      const roundTripCount = (await list('receipts')).rows.length;
+      const roundTripCount = (await list('receipts')).total;
       assert.deepEqual(
         await json('POST', '/api/import/receipts', 200, admin, {
           project: p1,
@@ -2713,7 +2545,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         }),
         { imported: 1 },
       );
-      assert.equal((await list('receipts')).rows.length, roundTripCount + 1);
+      assert.equal((await list('receipts')).total, roundTripCount + 1);
       assert.ok(
         (await list('receipts')).rows.some((r: Row) => r.amount === '1234567' && r.id !== exported.id),
         'the amount survives the round trip unchanged',
@@ -2730,11 +2562,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         file: Buffer.from(await duplicate.xlsx.writeBuffer()).toString('base64'),
       });
       assert.match(refused.error, /ردیف 2: .*قبلاً ثبت شده است/);
-      assert.equal(
-        (await list('receipts')).rows.length,
-        roundTripCount + 1,
-        'a refused sheet writes nothing',
-      );
+      assert.equal((await list('receipts')).total, roundTripCount + 1, 'a refused sheet writes nothing');
       // ── A real Excel date cell is a date, not an empty cell. Written through a text branch it was
       //    read as nothing, so a sheet of dates answered «enter the date» for every row. ──
       const dated = new ExcelJS.Workbook(),
@@ -2760,13 +2588,15 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         }),
         { imported: 2 },
       );
+      const dated1 = await list('receipts', admin, p1, `&q=${encodeURIComponent('فرستندهٔ تاریخ‌دار')}`);
       assert.equal(
-        (await list('receipts')).rows.find((r: Row) => r.sender === 'فرستندهٔ تاریخ‌دار').entry_date,
+        dated1.rows.find((r: Row) => r.sender === 'فرستندهٔ تاریخ‌دار').entry_date,
         '2026-01-15',
         'the day the sheet shows is the day that is saved',
       );
+      const dated2 = await list('receipts', admin, p1, `&q=${encodeURIComponent('فرستندهٔ دوم')}`);
       assert.equal(
-        (await list('receipts')).rows.find((r: Row) => r.sender === 'فرستندهٔ دوم').entry_date,
+        dated2.rows.find((r: Row) => r.sender === 'فرستندهٔ دوم').entry_date,
         '2026-01-16',
         'the next row keeps its own day',
       );
@@ -3085,17 +2915,19 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         hire_date: '2026-08-01',
         salary: '3000000',
       });
-      await post('advances', {
+      await post('receipts', {
         entry_date: '2026-07-20',
-        payee: 'کارگر آزمون تصفیه ارز',
-        source: 'site',
+        sender: 'دفتر ساحه',
+        receiver: 'کارگر آزمون تصفیه ارز',
+        account_id: worker.account_id,
         amount: '100000',
         currency: 'AFN',
       });
-      await post('advances', {
+      await post('receipts', {
         entry_date: '2026-08-10',
-        payee: 'کارگر آزمون تصفیه ارز',
-        source: 'site',
+        sender: 'دفتر ساحه',
+        receiver: 'کارگر آزمون تصفیه ارز',
+        account_id: worker.account_id,
         amount: '50',
         currency: 'USD',
       });
@@ -3107,7 +2939,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       );
       assert.equal(preview.received_field, '10000000', 'the afghanis paid, including the early one');
       assert.equal(preview.received_other.currency, 'USD');
-      assert.equal(preview.received_other.count, 1, 'the dollar advance is reported apart');
+      assert.equal(preview.received_other.count, 1, 'the dollar receipt is reported apart');
       // Saving the sheet with double-typed month rows pays the month once.
       const saved = await json('POST', `/api/settlement-sheets?project=${p1}`, 201, admin, {
         data: {

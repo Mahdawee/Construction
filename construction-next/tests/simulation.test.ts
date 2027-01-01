@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { type Row, migrate, openDb } from '../server/db';
-import { accountLedger, contractLedger, overview } from '../server/reports';
+import { accountLedger, overview } from '../server/reports';
 import { clearData, initialize } from '../server/seed';
 import { peekCounter, recordSave } from '../server/records';
 import { modules } from '../shared/catalog';
@@ -95,21 +95,14 @@ test('a year of an office ties out and the ledger repair is a no-op', { timeout:
       WHERE k.project_id<>l.project_id`,
   );
   assert.equal(crossProject[0].n, 0);
-  // ── Every contract reaches its own statement, whether it was signed with an account or a buyer.
-  //    Only the contractor kind is allowed settlement lines, so the report says so instead of 404. ──
+  // ── Every contract names its own side, whether it was signed with one of the office's accounts or
+  //    with a buyer: the scenario must exercise both kinds. ──
   const contracts = await db.query<Row>(
-    'SELECT id,project_id,party_type FROM contracts WHERE archived_at IS NULL ORDER BY id',
+    'SELECT id,project_id,party_type,party_name FROM contracts WHERE archived_at IS NULL ORDER BY id',
   );
   const kinds = new Set(contracts.map((row) => row.party_type));
   assert.deepEqual([...kinds].sort(), ['customer', 'kahta'], 'the scenario must cover both parties');
-  for (const contract of contracts) {
-    const statement = await db.transaction((sql) =>
-      contractLedger(sql, actor, { project: contract.project_id, contract: contract.id }),
-    );
-    assert.ok(statement.detail.party, `contract ${contract.id} has no party`);
-    assert.equal(statement.settlements, contract.party_type === 'kahta');
-    if (contract.party_type === 'customer') assert.equal(statement.rows.length, 0);
-  }
+  for (const contract of contracts) assert.ok(contract.party_name, `contract ${contract.id} has no party`);
 
   // ── The number the form offers next must be free in every numbered section. A scenario that
   //    wrote numbered documents without moving the counters left the office unable to save the
@@ -159,7 +152,7 @@ test('a year of an office ties out and the ledger repair is a no-op', { timeout:
 
   // ── No document predates its project: the office cannot have paid a bill for a site that did not
   //    exist yet. ──
-  for (const table of ['receipts', 'expenses', 'advances', 'revenue', 'exchange', 'contracts']) {
+  for (const table of ['receipts', 'expenses', 'revenue', 'exchange', 'contracts']) {
     const early = await db.query<Row>(
       `SELECT COUNT(*)::int AS n FROM ${table} t JOIN projects p ON p.id=t.project_id WHERE t.entry_date < p.start_date`,
     );

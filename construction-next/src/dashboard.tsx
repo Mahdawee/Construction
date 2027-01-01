@@ -37,7 +37,6 @@ export interface Overview {
   chart: Row[];
   categories: Row[];
   currency: string;
-  byAccountType: Row[];
   from: string | null;
   to: string | null;
 }
@@ -154,7 +153,6 @@ const quick: QuickAction[] = [
 const reportTabs: { to: string; icon: LucideIcon; title: Key; tone: string }[] = [
   { to: '/reports?tab=finance', icon: ChartNoAxesCombined, title: 'ops.reportFinance', tone: 'blue' },
   { to: '/reports?tab=cashbook', icon: NotebookPen, title: 'ops.reportCashbook', tone: 'green' },
-  { to: '/reports?tab=ledger', icon: Scale, title: 'ops.reportLedger', tone: 'teal' },
 ];
 
 export function Dashboard({

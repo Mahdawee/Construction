@@ -177,12 +177,13 @@ test('one explanation box per form, and the retired column is never written blin
   // «در تمام فورم‌ها … فقط یکی شان را بگذار». Every module offers «شرح / تفصیل» at most once, and the
   // box that replaced «ملاحظات» writes both columns — so a search or a printed sheet that reads
   // `notes` still finds what the office typed, and nothing already written is lost.
-  // Two sections still carry both columns — a receipt and a contract's own book — and the box writes
-  // them together. The bill («مصارف»), the income («عواید») and the credit book ask «تفصیل» *and*
-  // «ملاحظات» as two questions, because that is the paper form the office fills, so they have no
-  // mirror at all.
+  // One section still carries both columns — a receipt — and its box writes them together. The bill
+  // («مصارف») and the income («عواید») ask «تفصیل» *and* «ملاحظات» as two questions, because that is
+  // the paper form the office fills, so they have no mirror at all. The two sections that used to
+  // share the mirror with the receipt — the credit book and the contract's settlement book — are
+  // deleted, so one section carrying it is the whole contract now.
   const mirrored = Object.values(modules).filter((m) => m.fields.some((f) => f.mirror));
-  assert.ok(mirrored.length >= 2, 'the mirrored sections lost their one box');
+  assert.ok(mirrored.length >= 1, 'the mirrored sections lost their one box');
   for (const m of Object.values(modules)) {
     const kept = m.fields.filter((f) => !f.retired && f.label === 'شرح / تفصیل');
     assert.ok(kept.length <= 1, `${m.table} asks for the explanation twice again`);

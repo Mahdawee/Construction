@@ -372,11 +372,7 @@ export function Cell({ module: m, name, row }: { module: Module; name: string; r
   if (v == null || v === '') return <>—</>;
   if (f.type === 'option') {
     const label = tt(f.options?.find(([value]) => value === v)?.[1] ?? String(v));
-    return name === 'status' || (name === 'kind' && m.table === 'settlements') ? (
-      <Badge value={v} label={label} />
-    ) : (
-      <>{label}</>
-    );
+    return name === 'status' ? <Badge value={v} label={label} /> : <>{label}</>;
   }
   if (f.type === 'ref') return <>{row[name + '_label'] || `#${v}`}</>;
   if (f.type === 'money')
