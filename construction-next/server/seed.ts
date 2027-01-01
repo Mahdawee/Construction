@@ -765,6 +765,8 @@ const SAMPLE_TABLES = [
   'create_requests',
   'machine_logs',
   'settlement_rows',
+  // A settlement sheet points at the receipt it paid with, so receipts go before the sheets do.
+  'receipts',
   'settlement_sheets',
   'settlements',
   'contract_machines',
@@ -774,7 +776,6 @@ const SAMPLE_TABLES = [
   // A bill's scans point at the bill and at `files`, so they are emptied before both.
   'expense_scans',
   'expenses',
-  'receipts',
   'machinery',
   'kahta',
   'user_projects',

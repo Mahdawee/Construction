@@ -293,5 +293,17 @@ export async function undoApply(sql: Sql, user: Actor, activityId: number) {
  */
 async function repostIfMoney(sql: Sql, user: Actor, entity: string, row: Row) {
   const { postMovements } = await import('./records');
+  // A settlement sheet is not posted by the generic routine: since «صفر کامل» it writes two
+  // documents — the accrual pair of `total_due` and its own settlement receipt of `payable` — and
+  // only the sheet's own posting code writes both. A restore goes through it, so a sheet that
+  // comes back keeps the receipt and the balance the save had made; the generic routine knows
+  // nothing of `settlement_sheets` and would leave the book empty for the sheet.
+  if (entity === 'settlement_sheets') {
+    const pid = row.project_id == null ? null : Number(row.project_id);
+    if (pid === null) return;
+    const { postSettlement } = await import('./settlements');
+    await postSettlement(sql, user, pid, row);
+    return;
+  }
   await postMovements(sql, user, entity, row, row.project_id ?? null);
 }

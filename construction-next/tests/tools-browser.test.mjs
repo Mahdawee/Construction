@@ -402,6 +402,11 @@ test('browser removes the workspace when the server lease expires', { timeout: 4
     await page.getByRole('heading', { name: 'مهلت مجوز تمام شد' }).waitFor();
     assert.equal(await page.getByRole('heading', { name: 'ایجاد مدیر نخست' }).count(), 0);
     await page.setViewportSize({ width: 390, height: 850 });
+    // `data-width` is written by the resize listener, not by the layout pass, so the narrow rules are
+    // not in force until the attribute flips: measuring in the same tick read the old wide layout and
+    // called a page that fits «overflowing» (the check failed on the base commit too, with no change
+    // to the page — a race, not a regression).
+    await page.waitForFunction(() => document.documentElement.dataset.width?.includes('max430'));
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   } finally {
     await browser?.close();
