@@ -79,8 +79,9 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
       : Promise.resolve([]),
     sql.query(
       `SELECT COALESCE(c.name,'بدون کتگوری') AS name,e.currency,SUM(e.amount) AS total
-    FROM (SELECT category_id,currency,amount FROM expenses WHERE ${cond} AND approval_status='approved'${dashboard ? ` AND currency=${curToken}` : ''}) e
-    LEFT JOIN categories c ON c.id=e.category_id GROUP BY COALESCE(c.name,'بدون کتگوری'),e.currency ORDER BY SUM(e.amount) DESC,name,e.currency`,
+    FROM (SELECT project_id,category_id,currency,amount FROM expenses WHERE ${cond} AND approval_status='approved'${dashboard ? ` AND currency=${curToken}` : ''}) e
+    LEFT JOIN categories c ON c.id=e.category_id AND c.project_id=e.project_id
+    GROUP BY COALESCE(c.name,'بدون کتگوری'),e.currency ORDER BY SUM(e.amount) DESC,name,e.currency`,
       dashboard ? chartParams : params,
     ),
     dashboard
@@ -103,14 +104,17 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
   const visible = new Set(pids);
   // The paper report has one block the earlier figures could not fill: what each sarafi still owes or
   // holds, per currency. It is a signed balance over the sarafi's accounts in these projects.
+  // A funder belongs to one project now, so its block is per project's funder and carries the
+  // project it belongs to: two projects that bank with the same house are two separate balances.
   const sarafi = await sql.query(
-    `SELECT s.id,s.name,l.currency,SUM(l.credit-l.debit) AS balance
+    `SELECT s.id,s.project_id,p.name AS project_name,s.name,l.currency,SUM(l.credit-l.debit) AS balance
      FROM ledger l
      JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id AND k.owner_type='sarafi'
-     JOIN sarafi s ON s.id=k.owner_id
+     JOIN sarafi s ON s.id=k.owner_id AND s.project_id=k.project_id
+     JOIN projects p ON p.id=s.project_id
      WHERE l.project_id=ANY($1::integer[]) AND l.approval_status='approved'
        AND l.entry_date BETWEEN COALESCE($2::date,'1900-01-01') AND COALESCE($3::date,'2199-12-31')
-     GROUP BY s.id,s.name,l.currency ORDER BY s.name,l.currency`,
+     GROUP BY s.id,s.project_id,p.name,s.name,l.currency ORDER BY p.name,s.name,l.currency`,
     [pids, from, to],
   );
   return {

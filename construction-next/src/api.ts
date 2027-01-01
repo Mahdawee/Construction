@@ -44,6 +44,9 @@ export interface Session {
     address?: string;
     phone?: string;
     logo: boolean;
+    /** Whether a dashboard banner is uploaded, and a token that changes when it is replaced. */
+    banner?: boolean;
+    banner_key?: string;
     version: number;
     /** The calendar that decides the *days* of a month for the whole office (see `shared/months`). */
     calendar: 'jalali' | 'gregorian';

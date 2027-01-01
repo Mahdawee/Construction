@@ -312,3 +312,12 @@ export async function storeFile(db: Sql, upload: unknown, logo: boolean) {
   });
   return stored.id;
 }
+/**
+ * The dashboard's header banner: an image of the office's own choosing, uploaded from the dashboard
+ * itself. It is an image and nothing else — the same magic-byte check a logo passes — with room for
+ * a wide photograph rather than a square logo.
+ */
+export async function storeBanner(db: Sql, upload: unknown) {
+  const stored = await storeUpload(db, upload, { maxBytes: 5 * 1024 * 1024, imagesOnly: true });
+  return stored.id;
+}

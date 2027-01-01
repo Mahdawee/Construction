@@ -2,6 +2,7 @@ import type { Row, Sql } from './db';
 import { houseAccount, projectAccountOf } from './ledger';
 import { hashPassword, type Actor } from './guard';
 import { postMovements } from './records';
+import { seedProjectCategories } from './directories';
 import { postSettlement } from './settlements';
 import { settlementMonthAmount, settlementMonths } from '../shared/settlement';
 
@@ -122,37 +123,37 @@ export async function fillSmokeOffice(
   const todayIso = today();
   await sql.query("UPDATE company SET name='شرکت ساختمانی بنیاد',address='کابل، افغانستان' WHERE id=1");
 
-  // The category list is the office's own; the scenario adds what it needs and keeps the existing
-  // ids, because a document refers to its category by number.
+  // The category list and the funders are the project's own now: the scenario gives every project
+  // the office's list and its own houses, and a document names the rows of its own project.
   await sql.query('DELETE FROM categories');
-  await sql.query(
-    `INSERT INTO categories(id,name) SELECT n,name FROM unnest($1::text[]) WITH ORDINALITY AS t(name,n)`,
-    [CATEGORIES],
-  );
-  await sql.query(
-    "SELECT setval(pg_get_serial_sequence('categories','id'), (SELECT max(id) FROM categories))",
-  );
-  const sarafiIds: number[] = [];
-  for (const [i, name] of SARAFI.entries())
-    sarafiIds.push(
-      (
-        await sql.query<{ id: number }>(
-          'INSERT INTO sarafi(name,contact,code,kind) VALUES($1,$2,$3,$4) RETURNING id',
-          [name, 'دفتر مرکزی', `X${i + 1}`, 'sarafi'],
-        )
-      )[0].id,
-    );
+  await sql.query('DELETE FROM sarafi');
 
   const started = dayOffset(todayIso, -months * 30 - 15);
   const projectIds: number[] = [];
+  const catIds: Record<number, number[]> = {};
+  const funders: Record<number, number[]> = {};
   for (const [i, [name, location, status]] of PROJECTS.slice(0, projects).entries()) {
     const [row] = await sql.query<{ id: number }>(
-      `INSERT INTO projects(name,location,status,sarafi_id,start_date) VALUES($1,$2,$3,$4,$5) RETURNING id`,
-      [name, location, status, sarafiIds[i % sarafiIds.length], dayOffset(started, i * 12)],
+      `INSERT INTO projects(name,location,status,start_date) VALUES($1,$2,$3,$4) RETURNING id`,
+      [name, location, status, dayOffset(started, i * 12)],
     );
     projectIds.push(row.id);
   }
-  for (const pid of projectIds)
+  for (const pid of projectIds) {
+    catIds[pid] = await seedProjectCategories(sql, pid, CATEGORIES);
+    funders[pid] = [];
+    for (const [i, name] of SARAFI.entries())
+      funders[pid]!.push(
+        (
+          await sql.query<{ id: number }>(
+            'INSERT INTO sarafi(project_id,name,contact,code,kind) VALUES($1,$2,$3,$4,$5) RETURNING id',
+            [pid, name, 'دفتر مرکزی', `X${i + 1}`, 'sarafi'],
+          )
+        )[0].id,
+      );
+    // The project card's own «حساب تمویل‌کننده» (retired from the form, still read as the default) is
+    // the first house of this project.
+    await sql.query('UPDATE projects SET sarafi_id=$1 WHERE id=$2', [funders[pid]![0], pid]);
     for (const [houseCode, houseName] of [
       ['P1', 'دفتر مرکزی'],
       ['P2', 'دفتر ساحه'],
@@ -162,6 +163,11 @@ export async function fillSmokeOffice(
         'INSERT INTO kahta(project_id,kind,code,name) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',
         [pid, 'P', houseCode, houseName],
       );
+  }
+  await sql.query(
+    'INSERT INTO counters(project_id,namespace,value) SELECT id,$1,$2 FROM projects ON CONFLICT (project_id,namespace) DO UPDATE SET value=GREATEST(counters.value,excluded.value)',
+    ['sarafi', SARAFI.length],
+  );
 
   // Each document keeps its own number series, and the counters are left where a real office would
   // leave them: a form's «next number» must never be one the scenario already used.
@@ -173,7 +179,7 @@ export async function fillSmokeOffice(
 
   for (const [pi, pid] of projectIds.entries()) {
     const startDate = dayOffset(started, pi * 12);
-    const sarafi = sarafiIds[pi % sarafiIds.length];
+    const sarafi = funders[pid]![pi % funders[pid]!.length]!;
     const centre = await houseAccount(sql, pid, 'center');
     const site = await houseAccount(sql, pid, 'site');
     const office = await houseAccount(sql, pid, 'internal');
@@ -285,7 +291,7 @@ export async function fillSmokeOffice(
             date,
             rnd.pick(CATEGORIES),
             account,
-            rnd.int(1, CATEGORIES.length),
+            catIds[pid]![rnd.int(0, CATEGORIES.length - 1)],
             amount,
             waiting ? 'pending' : 'approved',
             waiting ? null : actor,

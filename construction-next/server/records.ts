@@ -26,6 +26,7 @@ import {
   type Actor,
 } from './guard';
 import { saveScans, scansOf } from './scans';
+import { seedProjectCategories, seedProjectFunder } from './directories';
 import {
   ensureAccount,
   houseAccount,
@@ -77,6 +78,9 @@ export function refLabel(f: Field): string {
 /** «نوع · نام» of a machinery row — the one way a machine is written anywhere in the app. */
 export const machineLabel = (alias: string) =>
   `concat_ws(' · ', NULLIF(${alias}.machine_type,''), NULLIF(${alias}.name,''))`;
+/** Tables whose rows carry no `created_by`: the project's own directories and its funders. */
+const NO_AUTHOR = new Set(['kahta', 'categories', 'sarafi']);
+
 const ints = (n: unknown, title: string) => id(n, title);
 const validVersion = (body: Row) => id(body.version, 'نسخهٔ رکورد');
 /**
@@ -94,8 +98,10 @@ export async function scope(
   project: unknown,
 ): Promise<number | 'all' | null> {
   // A `scope` names the *right* to the section, not one project inside it: these lists are the
-  // workspace's own — the projects it has, the categories it files under — so there is no project id
-  // to narrow them by and `null` is the scope the listing already understands.
+  // workspace's own — the projects it has, the company card — so there is no project id to narrow
+  // them by and `null` is the scope the listing already understands. The expense categories and the
+  // funders are *not* here any more: each project keeps its own list (`project_id`), so they are
+  // scoped like every other project document.
   if (m.scope) {
     if (m.scope === 'admin') admin(user);
     else managerOrAdmin(user);
@@ -180,12 +186,23 @@ function aliases(m: Module) {
   // column is read once, so its label is looked up once too.
   const seen = new Set<string>();
   const inputs = m.fields.filter((f) => !seen.has(f.key) && seen.add(f.key));
+  // A reference of a project section names a row of the *same* project. The two workspace-wide
+  // modules have no `project_id` of their own: the project list's own funder column (retired, kept
+  // for older rows) points at the funder of the very project that row is, and a desk section with no
+  // project at all (the company card) has no project to narrow by.
   const parts = inputs
     .filter((f) => f.type === 'ref' && !f.derived)
-    .map(
-      (f) =>
-        `(SELECT ${refLabel(f)} FROM ${refSpec(f.ref!).table} r WHERE r.id=t.${f.key}${refSpec(f.ref!).scope ? '' : ' AND r.project_id=t.project_id'}) AS ${f.key}_label`,
-    );
+    .map((f) => {
+      const target = refSpec(f.ref!);
+      const sameProject = target.scope
+        ? ''
+        : m.table === 'projects'
+          ? ' AND r.project_id=t.id'
+          : m.scope
+            ? ''
+            : ' AND r.project_id=t.project_id';
+      return `(SELECT ${refLabel(f)} FROM ${target.table} r WHERE r.id=t.${f.key}${sameProject}) AS ${f.key}_label`;
+    });
   if (m.table === 'expenses')
     parts.push('(SELECT name FROM users u WHERE u.id=t.reviewed_by) AS reviewer_label');
   // The book of parties is read for one figure before any other: what each of them stands at. It is
@@ -207,10 +224,10 @@ function aliases(m: Module) {
   if (m.table === 'sarafi')
     parts.push(
       `(SELECT COALESCE(SUM(l.credit-l.debit),0) FROM ledger l JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id
-        WHERE k.owner_type='sarafi' AND k.owner_id=t.id AND k.archived_at IS NULL AND l.currency='AFN' AND l.approval_status='approved')::text AS afn`,
+        WHERE k.project_id=t.project_id AND k.owner_type='sarafi' AND k.owner_id=t.id AND k.archived_at IS NULL AND l.currency='AFN' AND l.approval_status='approved')::text AS afn`,
       `(SELECT COALESCE(SUM(l.credit-l.debit),0) FROM ledger l JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id
-        WHERE k.owner_type='sarafi' AND k.owner_id=t.id AND k.archived_at IS NULL AND l.currency='USD' AND l.approval_status='approved')::text AS usd`,
-      `(SELECT COUNT(*)::integer FROM kahta k WHERE k.owner_type='sarafi' AND k.owner_id=t.id AND k.archived_at IS NULL) AS account_count`,
+        WHERE k.project_id=t.project_id AND k.owner_type='sarafi' AND k.owner_id=t.id AND k.archived_at IS NULL AND l.currency='USD' AND l.approval_status='approved')::text AS usd`,
+      `(SELECT COUNT(*)::integer FROM kahta k WHERE k.project_id=t.project_id AND k.owner_type='sarafi' AND k.owner_id=t.id AND k.archived_at IS NULL) AS account_count`,
     );
   if (m.attach) parts.push('(SELECT name FROM files f WHERE f.id=t.file_id) AS attachment_name');
   // A bill's papers: how many scans it carries, so the list can say «۲ سند» without a second request.
@@ -589,9 +606,9 @@ export async function lookup(sql: Sql, user: Actor, key: string, q: Row) {
   if (!['contracts', 'machinery', 'categories', 'sarafi', 'employees'].includes(key))
     fail(404, 'فهرست در دسترس نیست.');
   const m = spec(key);
-  // Reading the sarafi list is how a receipt, an exchange or a revenue names the house it was paid
+  // Reading the funder list is how a receipt, an exchange or a revenue names the house it was paid
   // through, so anyone allowed to write those forms has to be able to pick from it. Managing the
-  // record itself — creating, editing, archiving — stays with the administrator.
+  // record itself — creating, editing, archiving — stays with the writers as well.
   if (key === 'sarafi' && !canWrite(user.role)) fail(403, 'دسترسی شما فقط برای مشاهده است.');
   const p: unknown[] = [];
   const where = ['t.archived_at IS NULL'];
@@ -656,16 +673,17 @@ export async function peekCounter(
   m: Module,
   data: Row,
 ): Promise<{ field: string; value: string } | null> {
-  // A funder's code lives in a company-wide sequence, so it is peeked even when no project is
-  // selected — the register is not one site's.
+  // A funder's code is the project's own series now (`sarafi` counter), like `doc_no` of any other
+  // document: the list is one project's, so its numbering is too.
   if (m.counter === 'code' && m.table === 'sarafi') {
+    if (pid === null) return null;
     const supplied = data.code;
     if (supplied) return { field: 'code', value: String(supplied) };
-    const [seq] = await sql.query<{ last_value: string; is_called: boolean }>(
-      'SELECT last_value::text, is_called FROM sarafi_code_seq',
-    );
-    const nextValue = seq ? BigInt(seq.last_value) + (seq.is_called ? 1n : 0n) : 1n;
-    return { field: 'code', value: `T${nextValue}` };
+    const [row] = await sql.query('SELECT value FROM counters WHERE project_id=$1 AND namespace=$2', [
+      pid,
+      'sarafi',
+    ]);
+    return { field: 'code', value: `T${Number(row?.value ?? 0) + 1}` };
   }
   if (pid === null) return null;
   if (m.counter === 'doc_no' || m.counter === 'code') {
@@ -752,8 +770,10 @@ async function partyAccount(sql: Sql, pid: number, actor: number, name: string, 
 export async function sarafiAccountOf(sql: Sql, actor: number, pid: number, named?: number | null) {
   let house = named ? Number(named) : null;
   if (!house) {
+    // The funder named on the project's own card, and only this project's funders: a funder of
+    // another project is never the fallback.
     const [row] = await sql.query<{ id: number }>(
-      `SELECT COALESCE(p.sarafi_id, (SELECT id FROM sarafi WHERE kind='sarafi' AND archived_at IS NULL ORDER BY id LIMIT 1)) AS id
+      `SELECT COALESCE(p.sarafi_id, (SELECT id FROM sarafi WHERE project_id=p.id AND archived_at IS NULL ORDER BY id LIMIT 1)) AS id
        FROM projects p WHERE p.id=$1`,
       [pid],
     );
@@ -764,11 +784,12 @@ export async function sarafiAccountOf(sql: Sql, actor: number, pid: number, name
 }
 
 /** What a bill's category is called — the two categories that need a sheet are decided by its name. */
-async function categoryName(sql: Sql, categoryId: unknown): Promise<string> {
+async function categoryName(sql: Sql, categoryId: unknown, pid: number): Promise<string> {
   if (!categoryId) return '';
-  const [row] = await sql.query<{ name: string }>('SELECT name FROM categories WHERE id=$1', [
-    Number(categoryId),
-  ]);
+  const [row] = await sql.query<{ name: string }>(
+    'SELECT name FROM categories WHERE id=$1 AND project_id=$2',
+    [Number(categoryId), pid],
+  );
   return row?.name ?? '';
 }
 
@@ -893,9 +914,9 @@ async function saveMachines(
 }
 export async function fullRecord(sql: Sql, m: Module, rid: number, pid: number | null) {
   const row = await recordGet(sql, m, rid, pid);
-  // A funder lives outside any one project but keeps an account in each, so its detail carries the
-  // name of every account it holds and the standing balance per currency. The same figures the list
-  // sums into one row, here per project; the card and the printed statement read them.
+  // A funder is the project's own party now, and it keeps one account in this project: its detail
+  // carries that account and the standing balance per currency — what the card and the printed
+  // statement read.
   if (m.table === 'sarafi') {
     row.accounts = await sql.query(
       `SELECT k.id, k.code, k.project_id, p.name AS project_label,
@@ -904,13 +925,12 @@ export async function fullRecord(sql: Sql, m: Module, rid: number, pid: number |
          FROM kahta k
          LEFT JOIN projects p ON p.id = k.project_id
          LEFT JOIN ledger l ON l.account_id = k.id AND l.project_id = k.project_id
-        WHERE k.owner_type = 'sarafi' AND k.owner_id = $1 AND k.archived_at IS NULL
+        WHERE k.project_id = $2 AND k.owner_type = 'sarafi' AND k.owner_id = $1 AND k.archived_at IS NULL
         GROUP BY k.id, k.code, k.project_id, p.name
-        ORDER BY p.name NULLS LAST, k.code`,
-      [rid],
+        ORDER BY k.code`,
+      [rid, pid],
     );
-    // The funder's own balance: every project's account added together, per currency. A funder
-    // reads as one figure on its card and one row in the list; the projects below break it down.
+    // The funder's own balance in this project: the one account added per currency.
     row.afn = row.accounts.reduce((sum: bigint, a: Row) => sum + BigInt(a.afn ?? 0), 0n).toString();
     row.usd = row.accounts.reduce((sum: bigint, a: Row) => sum + BigInt(a.usd ?? 0), 0n).toString();
   }
@@ -1451,7 +1471,6 @@ export async function recordSave(
       'opening_side',
       'contract_total',
       'daily_wage',
-      'commission_rate',
       'hire_months',
     ])
       if (f in data && data[f] == null) data[f] = '0';
@@ -1511,18 +1530,13 @@ export async function recordSave(
     if (data.start_date && data.end_date && key !== 'contracts') span(data.start_date, data.end_date);
     if (m.counter === 'doc_no' && (!before || data.doc_no !== before.doc_no))
       data.doc_no = await allocate(sql, pid!, key, data.doc_no);
-    // The funder register is company-wide and its code is its own identifier: a new funder with no
-    // code typed gets the next `T…` from the sequence, and a code the office did type is kept as
-    // written (trimmed) so an older register's codes are never renumbered.
+    // The funder's code is the project's own series: a new funder with no code typed gets the next
+    // `T…` from this project's `sarafi` counter, and a code the office did type is kept as written
+    // (trimmed) so an older list's codes are never renumbered.
     if (key === 'sarafi') {
       const supplied = data.code ? text(data.code, 60, 'کد') : null;
       if (supplied) data.code = supplied;
-      else if (!before || !before.code) {
-        const [seq] = await sql.query<{ value: string }>(
-          "SELECT nextval('sarafi_code_seq')::text AS value",
-        );
-        data.code = `T${seq?.value ?? '1'}`;
-      }
+      else if (!before || !before.code) data.code = await allocate(sql, pid!, 'sarafi', null, 'T');
     }
     if (key === 'receipts') {
       // Money always lands in an account. When the office picked one the receipt keeps it; otherwise
@@ -1672,7 +1686,7 @@ export async function recordSave(
       // are written on «معاشات و کرایه ماشین‌ها» now, where the party is picked from the file and the
       // money is computed from the month — so a bill in those two categories asks for no sheet and no
       // month, and what is left of that rule is where the money lands.
-      const category = await categoryName(sql, data.category_id);
+      const category = await categoryName(sql, data.category_id, pid!);
       const needsSheet = ['معاشات', 'کرایه وسایط'].includes(category);
       // A wage and a hire are paid *to a party of the project*: «معاشات» settles into the worker's own
       // `S…` account and «کرایه وسایط» into the machine's `M…`, whether or not the receiver's account
@@ -1959,9 +1973,10 @@ export async function recordSave(
     } else {
       if (pid !== null) {
         data.project_id = pid;
-        // The accounts book is the one section whose rows are not documents: `kahta` carries no
-        // author, because a party stands in the book for as long as the project does.
-        if (m.table !== 'kahta') data.created_by = user.id;
+        // A document carries its author. The two project-only directories — the accounts book and the
+        // project's categories — and the funders carry none: their tables have no `created_by`
+        // column, because a category or a party stands for as long as the project does.
+        if (!NO_AUTHOR.has(m.table)) data.created_by = user.id;
       }
       [current] = await sql.query(
         `INSERT INTO ${m.table} (${Object.keys(data).join(',')}) VALUES (${Object.values(data)
@@ -1969,6 +1984,12 @@ export async function recordSave(
           .join(',')}) RETURNING *`,
         params,
       );
+    }
+    // A new project opens with its own category list and its own funder, so a bill and a receipt
+    // can be recorded in it at once instead of meeting two empty pickers.
+    if (key === 'projects' && !before) {
+      await seedProjectCategories(sql, current.id);
+      await seedProjectFunder(sql, current.id);
     }
     // The record now has an id, so its account can be linked (and named after it) in the same
     // transaction. Renaming a machine renames its account; the balance stays where it is.

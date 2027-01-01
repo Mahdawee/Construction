@@ -21,7 +21,7 @@ test('a year of an office ties out and the ledger repair is a no-op', { timeout:
   await initialize(db, true);
   const [admin] = await db.query<Row>('SELECT * FROM users ORDER BY id LIMIT 1');
   const actor = { ...admin, role: 'super_admin' } as Actor;
-  await db.transaction((sql) => clearData(sql, { samples: false, categories: false }));
+  await db.transaction((sql) => clearData(sql, { samples: false }));
   const summary = await db.transaction((sql) =>
     fillSmokeOffice(sql, actor, { projects: 4, staffPerProject: 12, months: 12 }),
   );

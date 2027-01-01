@@ -15,7 +15,7 @@ import {
   resolvedFolder,
   verifyEmbeddedPath,
 } from '../../server/embedded-site';
-import { DEFAULT_CATEGORIES, markInstallation, seedDemo } from '../../server/seed';
+import { markInstallation, seedDemo } from '../../server/seed';
 import { writeEmbeddedArchive } from '../../scripts/embedded-backup';
 import { clearStaleLock, lockOwner, privateLock, type LockOwner } from '../../server/private-files';
 import { LicenseGate } from '../../server/license/gate';
@@ -179,8 +179,12 @@ async function verifiedArchive(db: Database, target: Target, before: Summary) {
 }
 async function reset(sql: Sql, samples: boolean, demo: boolean) {
   await sql.exec(`TRUNCATE TABLE ${tables.join(',')} RESTART IDENTITY`); // no CASCADE into any other object
-  await sql.exec("INSERT INTO company(id,name) VALUES(1,'شرکت ساختمانی')");
-  await sql.query('INSERT INTO categories(name) SELECT unnest($1::text[])', [DEFAULT_CATEGORIES]);
+  await sql.exec(
+    "INSERT INTO company(id,name) VALUES(1,'شرکت خدماتی و لوژستیکی سرک‌سازی و ساختمانی هارون خپلواک')",
+  );
+  // A category belongs to one project, and the reset emptied the project list: no workspace-wide
+  // list is written here. Each project opens — in the sample office or by the office's own hand —
+  // with its own default list.
   await sql.query('UPDATE app_installation SET demo_samples=$1 WHERE singleton', [samples]);
   if (demo) await seedDemo(sql, samples);
 }

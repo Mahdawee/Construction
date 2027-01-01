@@ -201,6 +201,9 @@ export async function undoApply(sql: Sql, user: Actor, activityId: number) {
   if (!Object.hasOwn(specTable(), entity)) fail(400, 'این نوع رکورد قابل بازگردانی نیست.');
   const m = spec(entity);
   const recordId = Number(entry.record_id);
+  // The log is the super admin's page, so a line about any project is his to act on; nothing is
+  // narrowed here. A category and a funder belong to one project each, and their snapshot carries
+  // `project_id` like every other row's, so the restore puts the same row back under the same project.
 
   if (entry.action === 'archive') {
     const [snapshot] = await sql.query<Row>(

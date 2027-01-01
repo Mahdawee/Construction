@@ -6,39 +6,8 @@ import { postMovements, recordSave, spec } from './records';
 import { dayOffset, today } from '../shared/values';
 import { officeMonth } from '../shared/months';
 
-/**
- * The categories the office files a bill under — its own twenty-four, in its own order.
- *
- * They replaced the ten this programme shipped with. The order is the office's: the works first,
- * then the site's own daily needs, then the plants and the materials, and the two categories that
- * take a scanned sheet («معاشات», «کرایه وسایط») among them.
- */
-export const DEFAULT_CATEGORIES = [
-  'پروژه',
-  'دفتر',
-  'آشپزخانه',
-  'ابزار کار',
-  'پرزه جات',
-  'معاشات',
-  'کرایه وسایط',
-  'ترمیمات و حفظ و مراقبت',
-  'تیل',
-  'تیل پرچون',
-  'کرش پلانت',
-  'کانکریت پلانت',
-  'اسفالت پلانت',
-  'لابراتوار',
-  'مواد ساختمانی',
-  'آب ساحه',
-  'کمیشن صرافی',
-  'کاریگر روز مزد',
-  'سیم تاو',
-  'قالب کار',
-  'شرکت مرکز',
-  'اضافه خرچه',
-  'متفرقه',
-  'رئسای پروژه',
-];
+export { DEFAULT_CATEGORIES } from './directories';
+import { seedProjectCategories, seedProjectFunder } from './directories';
 
 export async function markInstallation(sql: Sql, mode: 'demo' | 'office', samples = false) {
   const [state] = await sql.query(
@@ -199,16 +168,25 @@ export async function fillSamples(sql: Sql, actor: number) {
   const user: Actor = { ...account, role: account.role };
   const day = today(),
     offset = (n: number) => dayOffset(day, n);
-  await sql.query("UPDATE company SET name='شرکت ساختمانی بنیاد',address='کابل، افغانستان' WHERE id=1");
-  const [sarafi] = await sql.query(
-    "INSERT INTO sarafi(name,contact) VALUES('صرافی اعتبار','دفتر مرکزی') RETURNING id",
+  await sql.query(
+    "UPDATE company SET name='شرکت خدماتی و لوژستیکی سرک‌سازی و ساختمانی هارون خپلواک',address='کابل، افغانستان' WHERE id=1",
   );
-  const projects = await sql.query(
-    `INSERT INTO projects(name,location,status,sarafi_id,start_date) VALUES
-      ('مجتمع مسکونی آفتاب','کابل، افغانستان','active',$1,$2),('سرک حلقوی شمال','پروان، افغانستان','active',$1,$3),('بازسازی مکتب امید','کابل، افغانستان','completed',$1,$4) RETURNING id`,
-    [sarafi.id, offset(-250), offset(-180), offset(-330)],
+  const projects = await sql.query<{ id: number }>(
+    `INSERT INTO projects(name,location,status,start_date) VALUES
+      ('مجتمع مسکونی آفتاب','کابل، افغانستان','active',$1),('سرک حلقوی شمال','پروان، افغانستان','active',$2),('بازسازی مکتب امید','کابل، افغانستان','completed',$3) RETURNING id`,
+    [offset(-250), offset(-180), offset(-330)],
   );
   const pid = projects[0].id;
+  // Every project keeps its own category list and its own funder; the sample office gives each of
+  // its three projects the same list so every one of them can file a bill and receive a receipt.
+  const cats: Record<number, number[]> = {};
+  const funders: Record<number, number> = {};
+  for (const p of projects) {
+    cats[p.id] = await seedProjectCategories(sql, p.id);
+    funders[p.id] = await seedProjectFunder(sql, p.id);
+    await sql.query('UPDATE projects SET sarafi_id=$1 WHERE id=$2', [funders[p.id], p.id]);
+  }
+  const sarafi = { id: funders[pid]! };
   // Every project opens its book with the three desks, its own account and the broker's — exactly as
   // the paper ledger opens; money that belongs to nobody in particular lands in a desk.
   for (const project of projects) await standingAccounts(sql, user.id, project.id);
@@ -259,7 +237,7 @@ export async function fillSamples(sql: Sql, actor: number) {
       const value = String(Math.round(amounts[j] * (i === 0 ? 1 : i === 1 ? 0.71 : 0.29)));
       const [posted] = await sql.query(
         `INSERT INTO receipts(project_id,doc_no,entry_date,sender,receiver,description,amount,currency,transfer_no,created_by,sarafi_id,account_id,source_kind)
-          VALUES($1,$2,$3,'صرافی اعتبار','دفتر مالی پروژه',$4,$5,'AFN',$6,$7,(SELECT id FROM sarafi WHERE name='صرافی اعتبار' LIMIT 1),
+          VALUES($1,$2,$3,'صرافی اعتبار','دفتر مالی پروژه',$4,$5,'AFN',$6,$7,$8,
             (SELECT id FROM kahta WHERE project_id=$1 AND kind='P' AND code='P1' LIMIT 1),'funder') RETURNING *`,
         [
           project.id,
@@ -269,6 +247,7 @@ export async function fillSamples(sql: Sql, actor: number) {
           value,
           `HV-${3810 + j + i * 10}`,
           user.id,
+          funders[project.id],
         ],
       );
       await postMovements(sql, user, 'receipts', posted, project.id);
@@ -283,13 +262,13 @@ export async function fillSamples(sql: Sql, actor: number) {
           [
             'خرید مواد ساختمانی',
             'تادیهٔ اجرت کارگران',
-            'هزینهٔ حمل و نقل',
+            'کرایهٔ حمل و نقل',
             'مصرف تیل ماشینری',
             'کرایهٔ لودر پروژه',
             'مصارف اداری',
           ][j],
           i ? null : k2.id,
-          [1, 2, 3, 4, 7, 5][j],
+          cats[project.id]![([1, 2, 3, 4, 7, 5][j] ?? 1) - 1],
           expense,
           user.id,
         ],
@@ -304,7 +283,7 @@ export async function fillSamples(sql: Sql, actor: number) {
           String(221 + n),
           offset(-n),
           n ? 'پرداخت تیل ماشینری' : 'خرید تجهیزات ساحه',
-          n ? 4 : 1,
+          cats[project.id]![(n ? 4 : 1) - 1],
           n ? 2390000 : 6750000,
           user.id,
         ],
@@ -323,9 +302,8 @@ export async function fillSamples(sql: Sql, actor: number) {
     await postMovements(sql, user, 'advances', advance, pid);
   const [delivered] = await sql.query(
     `INSERT INTO revenue(project_id,doc_no,entry_date,amount,currency,submitter,receiver,description,created_by,sarafi_id)
-      VALUES($1,'1',$2,7100000,'AFN','دفتر ساحه','صرافی اعتبار','تسلیمی عواید پروژه',$3,
-        (SELECT id FROM sarafi WHERE name='صرافی اعتبار' LIMIT 1)) RETURNING *`,
-    [pid, offset(-3), user.id],
+      VALUES($1,'1',$2,7100000,'AFN','دفتر ساحه','صرافی اعتبار','تسلیمی عواید پروژه',$3,$4) RETURNING *`,
+    [pid, offset(-3), user.id, sarafi.id],
   );
   await postMovements(sql, user, 'revenue', delivered, pid);
   await sql.query(
@@ -337,8 +315,8 @@ export async function fillSamples(sql: Sql, actor: number) {
   // machine account shows what it earned instead of standing empty.
   const [rent] = await sql.query(
     `INSERT INTO expenses(project_id,doc_no,entry_date,payer,description,account_id,category_id,amount,currency,approval_status,reviewed_by,reviewed_at,created_by,pay_side)
-      VALUES($1,'223',$2,'دفتر ساحه','کرایهٔ بیل مکانیکی — ۶ روز',$3,3,9900000,'AFN','approved',$4,now(),$4,'site') RETURNING *`,
-    [pid, offset(-1), machAcc.id, user.id],
+      VALUES($1,'223',$2,'دفتر ساحه','کرایهٔ بیل مکانیکی — ۶ روز',$3,$5,9900000,'AFN','approved',$4,now(),$4,'site') RETURNING *`,
+    [pid, offset(-1), machAcc.id, user.id, cats[pid]![2]],
   );
   await postMovements(sql, user, 'expenses', rent, pid);
   await sql.query(
@@ -364,6 +342,7 @@ export async function fillSamples(sql: Sql, actor: number) {
   await fillMoreSamples(sql, user, {
     pid,
     sarafi: sarafi.id,
+    cats: cats[pid]!,
     staff: emp.id,
     k2: k2.id,
     k1: k1.id,
@@ -421,6 +400,8 @@ async function fillMoreSamples(
   ctx: {
     pid: number;
     sarafi: number;
+    /** The project's category ids, in the default order. */
+    cats: number[];
     staff: number;
     k2: number;
     k1: number;
@@ -738,7 +719,7 @@ async function fillMoreSamples(
         offset(-(i * 9 + 6)),
         accountId,
         party,
-        cat,
+        ctx.cats![cat - 1],
         `خرید ${party} — قرض`,
         String(Math.round(amount / 40)),
         String(amount),
@@ -831,9 +812,17 @@ async function fillMoreSamples(
   for (const [i, [amount, submitter, description]] of deliveries.entries()) {
     const [row] = await sql.query(
       `INSERT INTO revenue(project_id,doc_no,entry_date,amount,currency,submitter,receiver,description,created_by,sarafi_id)
-       VALUES($1,$2,$3,$4,'AFN',$5,'صرافی اعتبار',$6,$7,
-         (SELECT s.id FROM sarafi s WHERE s.name='صرافی اعتبار' LIMIT 1)) RETURNING *`,
-      [ctx.pid, String(20 + i), offset(-(i * 5 + 3)), String(amount), submitter, description, user.id],
+       VALUES($1,$2,$3,$4,'AFN',$5,'صرافی اعتبار',$6,$7,$8) RETURNING *`,
+      [
+        ctx.pid,
+        String(20 + i),
+        offset(-(i * 5 + 3)),
+        String(amount),
+        submitter,
+        description,
+        user.id,
+        ctx.sarafi,
+      ],
     );
     await postMovements(sql, user, 'revenue', row, ctx.pid);
   }
@@ -867,7 +856,7 @@ async function fillMoreSamples(
         date,
         ['خرید مواد', 'کرایهٔ وسایل', 'تیل ماشینآلات', 'اجرت کارگران روزمزد', 'مصارف دفتری'][i % 5],
         ctx.k2,
-        [1, 2, 4, 3, 5][i % 5],
+        ctx.cats![([1, 2, 4, 3, 5][i % 5] ?? 1) - 1],
         String(Math.round(amount * 0.62)),
         // Two rows are left waiting for review on purpose: the approval screen needs something to act on.
         i % 9 === 0 ? 'pending' : 'approved',
@@ -1072,8 +1061,11 @@ const SAMPLE_TABLES = [
   'machinery',
   'kahta',
   'user_projects',
-  'projects',
+  // A funder and a category are the project's own rows now: each points at the project, so both go
+  // before the project list does.
   'sarafi',
+  'categories',
+  'projects',
   'files',
 ];
 
@@ -1085,30 +1077,23 @@ const SAMPLE_TABLES = [
  */
 export async function clearData(
   sql: Sql,
-  {
-    samples = false,
-    categories = true,
-    company = false,
-  }: { samples?: boolean; categories?: boolean; company?: boolean } = {},
+  { samples = false, company = false }: { samples?: boolean; company?: boolean } = {},
 ) {
   // The company logo is one of the files, so it is detached before the file store is emptied.
   await sql.query('UPDATE company SET file_id=NULL');
+  // A project names its funder and its funder names the project: the pointer is cut first, so either
+  // side can be emptied before the other.
+  await sql.query('UPDATE projects SET sarafi_id=NULL');
   // PostgreSQL has no multi-table DELETE without a join, so each table is emptied on its own.
+  // A category is the project's own row and was emptied with the projects above; a project written
+  // later opens with its own default list.
   for (const table of SAMPLE_TABLES) await sql.query(`DELETE FROM ${table}`);
-  // The samples address categories 1..7 by number, so the list is rebuilt first and keeps its ids.
-  if (categories) {
-    await sql.query('DELETE FROM categories');
-    await sql.query(
-      `INSERT INTO categories(id,name) SELECT n, name FROM unnest($1::text[]) WITH ORDINALITY AS t(name,n)`,
-      [DEFAULT_CATEGORIES],
-    );
-    await sql.query(
-      "SELECT setval(pg_get_serial_sequence('categories','id'), (SELECT max(id) FROM categories))",
-    );
-  }
   // Clearing the samples leaves the office's own card alone; zeroing the app is the one action that
   // puts the company details back to a blank form.
-  if (company) await sql.query("UPDATE company SET name='شرکت ساختمانی',address=NULL,phone=NULL");
+  if (company)
+    await sql.query(
+      "UPDATE company SET name='شرکت خدماتی و لوژستیکی سرک‌سازی و ساختمانی هارون خپلواک',address=NULL,phone=NULL",
+    );
   if (samples)
     await fillSamples(
       sql,

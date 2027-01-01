@@ -141,6 +141,13 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       center = accounts.find((a: Row) => a.name === 'دفتر مرکزی');
     const otherAccounts = await json('GET', `/api/lookup/accounts?project=${p2}`, 200, admin);
     const otherAccount = otherAccounts[0];
+    // A category belongs to one project now: each project opens with the office's default list, and
+    // a bill names a category of its own project. `cat1` / `cat2` are the same position of each
+    // project's own list.
+    const categoriesOf = async (project: number) =>
+      (await json('GET', `/api/data/categories?project=${project}&limit=100`, 200, admin)).rows as Row[];
+    const cat1 = (await categoriesOf(p1))[0].id as number;
+    const cat2 = (await categoriesOf(p2))[0].id as number;
 
     // The office's interface settings used to live only in the window's localStorage, which is keyed
     // by the window's origin: a launch on a different port looked like a new machine and every
@@ -304,7 +311,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         entry_date: date,
         amount: '300.50',
         account_id: site.id,
-        category_id: 1,
+        category_id: cat1,
         payer: 'دفتر ساحه',
         description: 'مصرف تاییدی نمونه',
       },
@@ -321,8 +328,9 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(exp.approval_status, 'pending');
       let sums = await readFinance();
       assert.equal(sums('balance', 'AFN'), 1200000n);
-      // No document here names a sarafi, so that account has not moved yet.
-      assert.equal(sums('sarafi', 'USD'), 0n);
+      // The project opened with its own funder, and the only document naming it — the revenue
+      // delivered to it — puts 15 USD in its hands: −1,500 in hundredths on the funder's account.
+      assert.equal(sums('sarafi', 'USD'), -1500n);
       await json('POST', `/api/expenses/${exp.id}/review?project=${p1}`, 403, clerk, {
         version: exp.version,
         status: 'approved',
@@ -365,7 +373,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(detail.totals.find((b: Row) => b.currency === 'AFN').balance, '30050');
       const reviewedTotals = await json(
         'GET',
-        `/api/totals/expenses?project=${p1}&status=pending&category=1`,
+        `/api/totals/expenses?project=${p1}&status=pending&category=${cat1}`,
         200,
         viewer,
       );
@@ -434,7 +442,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(matches.worksheets[0].rowCount, 8);
       const big = await excel(`/api/export/receipts?project=${p2}`, admin);
       assert.ok((big.worksheets[0].getRow(2).values as unknown[]).includes('9999999999999999.99'));
-      const selective = await excel(`/api/export/expenses?project=${p1}&category=1&status=approved`);
+      const selective = await excel(`/api/export/expenses?project=${p1}&category=${cat1}&status=approved`);
       assert.equal(selective.worksheets[0].rowCount, 2);
       assert.ok((selective.worksheets[0].getRow(2).values as unknown[]).includes(301.09));
       const report = await excel(`/api/report-export/finance?project=${p1}`);
@@ -442,7 +450,9 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       const reportRow = report.worksheets[0]
         .getRows(1, report.worksheets[0].rowCount)
         ?.find((r) => r.getCell(2).value === 'بیلانس تمویل‌کننده‌گان');
-      assert.equal(reportRow?.getCell(4).value, 0);
+      // The project's own funder received the 15 USD revenue delivered to it: −15 in the sheet's
+      // own unit of dollars.
+      assert.equal(reportRow?.getCell(4).value, -15);
       await json('DELETE', `/api/data/expenses/${approved.id}?project=${p1}`, 200, manager, {
         version: approved.version,
       });
@@ -1570,13 +1580,19 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       const acc = center;
       await post(
         'expenses',
-        { entry_date: date, payer: 'دفتر ساحه', account_id: acc.id, category_id: 1, amount: '50' },
+        { entry_date: date, payer: 'دفتر ساحه', account_id: acc.id, category_id: cat1, amount: '50' },
         admin,
         p1,
       );
       await post(
         'expenses',
-        { entry_date: date, payer: 'دفتر ساحه', account_id: otherAccount.id, category_id: 1, amount: '60' },
+        {
+          entry_date: date,
+          payer: 'دفتر ساحه',
+          account_id: otherAccount.id,
+          category_id: cat2,
+          amount: '60',
+        },
         admin,
         p2,
       );
@@ -1616,10 +1632,10 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       await json('GET', `/api/lookup/sarafi?project=${p1}`, 403, viewer);
       // The project manager keeps the register of the houses his money goes through, so «تأمین‌کننده»
       // is a page he writes on — not a page he is shown and then refused for.
-      const funder = await json('POST', '/api/data/sarafi', 201, manager, {
+      const funder = await json('POST', `/api/data/sarafi?project=${p1}`, 201, manager, {
         data: { name: 'تمویل‌کنندهٔ آزمون مدیر' },
       });
-      await json('PATCH', `/api/data/sarafi/${funder.id}`, 200, manager, {
+      await json('PATCH', `/api/data/sarafi/${funder.id}?project=${p1}`, 200, manager, {
         version: funder.version,
         data: { phone: '0700000000' },
       });
@@ -1628,7 +1644,9 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       const project = await json('POST', '/api/data/projects', 201, manager, {
         data: { name: 'پروژهٔ آزمون مدیر' },
       });
-      await json('POST', '/api/data/categories', 201, manager, { data: { name: 'کتگوری آزمون مدیر' } });
+      await json('POST', `/api/data/categories?project=${p1}`, 201, manager, {
+        data: { name: 'کتگوری آزمون مدیر' },
+      });
       // Archiving a project is not a site task: it is the installation's, so it stays the admin's.
       await json('DELETE', `/api/data/projects/${project.id}?project=all`, 403, manager, {
         version: project.version,
@@ -1637,7 +1655,81 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       await json('GET', '/api/users', 403, manager);
       await json('GET', '/api/audit', 403, manager);
       // The supervisor reads the same list and never writes it.
-      await json('POST', '/api/data/sarafi', 403, viewer, { data: { name: 'صرافی بدون اجازه' } });
+      await json('POST', `/api/data/sarafi?project=${p1}`, 403, viewer, {
+        data: { name: 'صرافی بدون اجازه' },
+      });
+    });
+
+    await t.test('a project keeps its own categories and funders, and never another’s', async () => {
+      // Both lists are the project's own: a category or a funder id of one project cannot be used by a
+      // document of another, and one project's list never names what the other invented.
+      const mine = await post('categories', { name: 'کتگوری ویژهٔ یک' });
+      const theirs = await post('categories', { name: 'کتگوری ویژهٔ دو' }, admin, p2);
+      const one = await list('categories', admin, p1, '&limit=100');
+      const two = await list('categories', admin, p2, '&limit=100');
+      assert.ok(one.rows.some((r: Row) => r.id === mine.id));
+      assert.equal(
+        one.rows.some((r: Row) => r.id === theirs.id),
+        false,
+      );
+      assert.ok(two.rows.some((r: Row) => r.id === theirs.id));
+      // The same name may exist in two projects — each keeps its own row.
+      const same = await post('categories', { name: 'کتگوری ویژهٔ یک' }, admin, p2);
+      assert.notEqual(same.id, mine.id);
+      assert.equal(same.project_id, p2);
+      // A bill filed under another project's category is refused with a sentence.
+      await json('POST', `/api/data/expenses?project=${p1}`, 400, admin, {
+        data: { entry_date: date, category_id: theirs.id, amount: '15', payer: 'دفتر ساحه' },
+      });
+      // The funders are the same: the register is one project's, and a receipt names its own funder.
+      const house = await json('POST', `/api/data/sarafi?project=${p1}`, 201, admin, {
+        data: { name: 'صرافی ویژهٔ پ۱' },
+      });
+      const houses = await list('sarafi', admin, p1, '&limit=100');
+      assert.ok(houses.rows.some((r: Row) => r.id === house.id));
+      assert.ok(houses.rows.every((r: Row) => r.project_id === p1));
+      await json('POST', `/api/data/receipts?project=${p2}`, 400, admin, {
+        data: { entry_date: date, amount: '10', sarafi_id: house.id, sender: 'x', receiver: 'دفتر مرکزی' },
+      });
+      // Each project numbers its own funders: the first of a new project is `T1`, not the office's next.
+      const fresh = await json('POST', '/api/data/projects', 201, admin, {
+        data: { name: 'پروژهٔ نومبری' },
+      });
+      const freshHouses = await list('sarafi', admin, fresh.id, '&limit=100');
+      assert.equal(freshHouses.rows.length, 1, 'a new project opens with its own funder');
+      assert.equal(freshHouses.rows[0].code, 'T1');
+      const freshCats = await list('categories', admin, fresh.id, '&limit=100');
+      assert.equal(freshCats.rows.length, 24, 'and the office’s own category list');
+    });
+
+    await t.test('the dashboard banner is uploaded by the admin alone and read by everyone', async () => {
+      // Nothing uploaded yet: the endpoint says so rather than answering an empty picture.
+      await json('GET', '/api/company/banner', 404, admin);
+      const upload = { image: { name: 'banner.png', base64: png.toString('base64') } };
+      await json('POST', '/api/company/banner', 403, manager, upload);
+      await json('POST', '/api/company/banner', 403, viewer, upload);
+      const saved = await json('POST', '/api/company/banner', 200, admin, upload);
+      assert.equal(saved.banner, true);
+      assert.ok(saved.banner_key);
+      // The session carries the flag and the token, and the picture is served inline to a reader.
+      const session = await json('GET', '/api/session', 200, viewer);
+      assert.equal(session.company.banner, true);
+      assert.equal(session.company.banner_key, saved.banner_key);
+      const bytes = await send('GET', `/api/company/banner?v=${saved.banner_key}`, viewer);
+      assert.equal(bytes.statusCode, 200);
+      assert.match(String(bytes.headers['content-type']), /^image\/png/);
+      assert.equal(bytes.rawPayload.length, png.length);
+      // A second upload replaces the first, and its token moves on, so no cache keeps showing the old one.
+      const again = await json('POST', '/api/company/banner', 200, admin, upload);
+      assert.notEqual(again.banner_key, saved.banner_key);
+      // Removing it puts the header back on its own artwork.
+      const gone = await json('DELETE', '/api/company/banner', 200, admin);
+      assert.equal(gone.banner, false);
+      await json('GET', '/api/company/banner', 404, admin);
+      // A file that is not an image is refused by the same magic-byte check a logo passes.
+      await json('POST', '/api/company/banner', 400, admin, {
+        image: { name: 'note.png', base64: Buffer.from('<html></html>').toString('base64') },
+      });
     });
 
     await t.test('a listing page brings its currency totals along', async () => {
@@ -1759,7 +1851,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         // stayed in the two accounts for ever while the document itself had gone.
         const accounts = await json('GET', `/api/lookup/accounts?project=${p1}`, 200, admin);
         // The office's exchange offices are its own list, not part of the sample data.
-        const sarafi = await json('POST', '/api/data/sarafi', 201, admin, {
+        const sarafi = await json('POST', `/api/data/sarafi?project=${p1}`, 201, admin, {
           requestId: randomUUID(),
           data: { name: 'صرافی آزمون', active: true },
         });
@@ -2596,7 +2688,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         entry_date: date,
         payer: 'دفتر ساحه',
         account_id: center.id,
-        category_id: 1,
+        category_id: cat1,
         amount: '1000',
         description: 'خرید سمنت',
       });
@@ -2631,7 +2723,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(stated.totals.find((t: Row) => t.currency === 'AFN').balance, afterReview.balance);
 
       // A currency deal with a sarafi moves both sides: paid out of the account, received from the sarafi.
-      const sarafi = await json('POST', '/api/data/sarafi', 201, admin, {
+      const sarafi = await json('POST', `/api/data/sarafi?project=${p1}`, 201, admin, {
         data: { name: 'صرافی آزمون', kind: 'sarafi' },
       });
       const deal = await post('exchange', {
@@ -2652,7 +2744,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(dealRows.find((r: Row) => r.currency === 'USD').debit, '7000');
       assert.ok(deal.id);
       // The sarafi's card carries the accounts it holds, one per project, with the standing balance.
-      const sarafiCard = await json('GET', `/api/data/sarafi/${sarafi.id}`, 200, admin);
+      const sarafiCard = await json('GET', `/api/data/sarafi/${sarafi.id}?project=${p1}`, 200, admin);
       // One sign rule for every account: money leaving is positive. The funder took 5,000 AFN from
       // us (so −500,000: money came *into* it) and paid out 70 USD to us (+7,000).
       assert.equal(sarafiCard.accounts[0].afn, '-500000', 'the afghanis we handed the sarafi');
@@ -2671,13 +2763,13 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(profile.contact, 'حاجی نور');
       assert.equal(profile.address, 'سرای شهزاده، کابل', 'the new profile columns really persist');
       for (const term of ['0799000111', 'JZ-7712', 'شمال']) {
-        const hit = await list('sarafi', admin, null, '&q=' + encodeURIComponent(term));
+        const hit = await list('sarafi', admin, p1, '&q=' + encodeURIComponent(term));
         assert.ok(
           hit.rows.some((r: Row) => r.id === sarafi.id),
           `a sarafi is found by «${term}»`,
         );
       }
-      const card = await json('GET', `/api/data/sarafi/${sarafi.id}`, 200, admin);
+      const card = await json('GET', `/api/data/sarafi/${sarafi.id}?project=${p1}`, 200, admin);
       assert.equal(card.accounts.length, 1, 'one account, in the project the deal was made in');
       assert.ok(card.accounts[0].id);
       assert.equal(card.accounts[0].project_label, 'کارگاه آزمایشی اول');
@@ -2769,7 +2861,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
 
         // «پرداخت از» is gone: every bill is paid out of the project's own account, so a sarafi named
         // on the project — or sent in the payload as an old sheet still would — never pays a bill.
-        const sarafi = await json('POST', '/api/data/sarafi', 201, admin, {
+        const sarafi = await json('POST', `/api/data/sarafi?project=${p1}`, 201, admin, {
           data: { name: 'صرافی دخل آزمون', kind: 'sarafi' },
         });
         await patch(
@@ -2780,7 +2872,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         const fromProject = await post('expenses', {
           entry_date: date,
           payer: 'دفتر ساحه',
-          category_id: 1,
+          category_id: cat1,
           amount: '100',
           currency: 'AFN',
           income_side: 'project',
@@ -2788,7 +2880,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         const fromSarafi = await post('expenses', {
           entry_date: date,
           payer: 'دفتر ساحه',
-          category_id: 1,
+          category_id: cat1,
           amount: '50',
           currency: 'AFN',
           income_side: 'sarafi',
@@ -2906,7 +2998,11 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       // The office's rule, in its own words: «هر جا پول از یک حساب بیرون رفت آن حساب مثبت و حسابی
       // که گرفت منفی می‌شود». Two scenarios pin it end to end: a receipt from a funder into the
       // project's own account, and a receipt whose receiver is another account of the book.
-      const funder = await json('POST', '/api/data/sarafi', 201, admin, {
+      const project = (
+        await json('POST', '/api/data/projects', 201, admin, { data: { name: 'پروژهٔ علامت' } })
+      ).id;
+      // A funder belongs to the project that banks with it, so this project opens its own register.
+      const funder = await json('POST', `/api/data/sarafi?project=${project}`, 201, admin, {
         data: { name: 'صرافی قاعدهٔ علامت', kind: 'sarafi' },
       });
       const balances = async (project: number) =>
@@ -2918,9 +3014,6 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       const projectBalance = async (project: number) =>
         ((await balances(project)).find((a) => a.code === 'PR') ?? {}).afn;
       // ── Scenario 1: a receipt of 500,000 into the project, then a bill of 100,000 to a shop ──
-      const project = (
-        await json('POST', '/api/data/projects', 201, admin, { data: { name: 'پروژهٔ علامت' } })
-      ).id;
       const receipt = await post(
         'receipts',
         {
@@ -2938,13 +3031,16 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       // Stored in hundredths: 500,000 afghanis is 50,000,000.
       assert.equal(await funderBalance(project), '50000000', 'the funder paid 500,000 out: +500,000');
       assert.equal(await projectBalance(project), '-50000000', 'and the project received it: −500,000');
+      // This project opened its own category list when it was created; the bill files under its first.
+      const ownCat = (await json('GET', `/api/data/categories?project=${project}&limit=100`, 200, admin))
+        .rows[0].id as number;
       const bill = await post(
         'expenses',
         {
           entry_date: date,
           receiver: 'دکان بی‌حساب',
           payer: 'مدیر پروژه',
-          category_id: 1,
+          category_id: ownCat,
           amount: '100000',
           currency: 'AFN',
         },
@@ -2968,11 +3064,15 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       const shop = await json('POST', '/api/data/accounts?project=' + other, 201, admin, {
         data: { name: 'دکان گیرندهٔ رسید', kind: 'C' },
       });
+      // A funder is the project's own: the second project banks through its own register.
+      const otherFunder = await json('POST', `/api/data/sarafi?project=${other}`, 201, admin, {
+        data: { name: 'صرافی قاعدهٔ علامت', kind: 'sarafi' },
+      });
       await post(
         'receipts',
         {
           entry_date: date,
-          sarafi_id: funder.id,
+          sarafi_id: otherFunder.id,
           sender: 'صرافی قاعدهٔ علامت',
           receiver: 'دکان گیرندهٔ رسید',
           account_id: shop.id,
@@ -2982,6 +3082,8 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
         admin,
         other,
       );
+      const otherCat = (await json('GET', `/api/data/categories?project=${other}&limit=100`, 200, admin))
+        .rows[0].id as number;
       const shopBalance = async () => ((await balances(other)).find((a) => a.id === shop.id) ?? {}).afn;
       assert.equal(await shopBalance(), '-50000000', 'the money arrived in the shop account: −500,000');
       const secondBill = await post(
@@ -2990,7 +3092,7 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
           entry_date: date,
           receiver: 'دکان گیرندهٔ رسید',
           payer: 'مدیر پروژه',
-          category_id: 1,
+          category_id: otherCat,
           amount: '100000',
           currency: 'AFN',
         },

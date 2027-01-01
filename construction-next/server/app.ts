@@ -58,6 +58,7 @@ import {
   projectAccess,
   requireActor,
   searchTerm,
+  storeBanner,
   text,
   username,
   verifyPassword,
@@ -660,7 +661,7 @@ export async function buildApp(db: Database, opts: AppOptions) {
           "SELECT id FROM users WHERE username=$1 AND role='super_admin' AND active AND archived_at IS NULL",
           [SMOKE_USER],
         );
-        if (!smoke) return fail(404, 'دفتر نمونهٔ بزرگ در این نصب بارگذاری نشده است.');
+        if (!smoke) return fail(404, 'دفتر نمونهٔ بزرگ در این نصب برابر نشده است.');
         await db.transaction((tx) => loginSession(tx, req, res, smoke.id, true));
         return { ok: true };
       },
@@ -834,7 +835,10 @@ export async function buildApp(db: Database, opts: AppOptions) {
     // screen that draws a month — attendance, payroll, a hire — has to know it before its first request.
     const [[company], projects] = await Promise.all([
       db.query(
-        'SELECT name,address,phone,version,calendar,app_name,file_id IS NOT NULL AS logo FROM company WHERE id=1',
+        `SELECT name,address,phone,version,calendar,app_name,file_id IS NOT NULL AS logo,
+                banner_id IS NOT NULL AS banner,
+                left(md5(coalesce(banner_id::text,'')),8) AS banner_key
+           FROM company WHERE id=1`,
       ),
       visibleProjects(db, user),
     ]);
@@ -1401,6 +1405,55 @@ export async function buildApp(db: Database, opts: AppOptions) {
     const u = await actor(req),
       calendar = await officeCalendar(db, req);
     return inSnapshot((sql) => fuelReport(sql, u, query(req), 500, calendar));
+  });
+  // ── The dashboard's banner ─────────────────────────────────────────────────────────────────────
+  // A wide image across the top of the super admin's dashboard, carrying the office's own name over
+  // it. It is the office's picture, not a file shipped with the programme: the administrator uploads
+  // it from the header and replaces it whenever the office wants another. Every signed-in reader sees
+  // it (the dashboard is read by the administrator and «ناظر»), the upload is the administrator's
+  // alone — the same line the company card's logo draws.
+  app.get('/api/company/banner', async (req, res) => {
+    await actor(req);
+    const [row] = await db.query<{ bytes: Uint8Array; mime: string; key: string }>(
+      `SELECT f.bytes, f.mime, left(md5(c.banner_id::text),8) AS key
+         FROM company c JOIN files f ON f.id = c.banner_id WHERE c.id=1`,
+    );
+    if (!row) fail(404, 'بنر تعیین نشده است.');
+    return res
+      .type(row.mime)
+      .header('Cache-Control', 'private, max-age=3600')
+      .header('Content-Disposition', 'inline')
+      .send(Buffer.from(row.bytes));
+  });
+  app.post('/api/company/banner', { bodyLimit: UPLOAD_LIMIT }, async (req) => {
+    const u = await actor(req);
+    admin(u);
+    const body = obj(req.body);
+    const before = await db.query<{ banner_id: string | null }>('SELECT banner_id FROM company WHERE id=1');
+    const fileId = await db.transaction(async (sql) => {
+      const id = await storeBanner(sql, body.image);
+      await sql.query('UPDATE company SET banner_id=$1,version=version+1,updated_at=now() WHERE id=1', [
+        id,
+      ]);
+      if (before[0]?.banner_id) await sql.query('DELETE FROM files WHERE id=$1', [before[0].banner_id]);
+      return id;
+    });
+    await audit(db, u.id, 'update', 'company', 1, null, null, { banner: true });
+    const [key] = await db.query<{ key: string }>('SELECT left(md5($1),8) AS key', [fileId]);
+    return { banner: true, banner_key: key?.key ?? '' };
+  });
+  app.delete('/api/company/banner', async (req) => {
+    const u = await actor(req);
+    admin(u);
+    const [before] = await db.query<{ banner_id: string | null }>(
+      'SELECT banner_id FROM company WHERE id=1',
+    );
+    await db.transaction(async (sql) => {
+      await sql.query('UPDATE company SET banner_id=NULL,version=version+1,updated_at=now() WHERE id=1');
+      if (before?.banner_id) await sql.query('DELETE FROM files WHERE id=$1', [before.banner_id]);
+    });
+    await audit(db, u.id, 'update', 'company', 1, null, null, { banner: false });
+    return { banner: false, banner_key: '' };
   });
   app.get('/api/file/:key/:id', async (req, res) => {
     const u = await actor(req),

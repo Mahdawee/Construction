@@ -38,9 +38,12 @@ test('the temporary data screen: fill, clear and reset leave three different off
     assert.equal(await count(db, table), 0, `${table} is emptied`);
   assert.equal(await count(db, 'users'), 1, 'the person who pressed the button keeps their account');
   assert.equal(await count(db, 'user_projects'), 0, 'no assignment points at a deleted project');
-  assert.ok((await count(db, 'categories')) > 0, 'the category list survives');
+  // A category is the project's own now, so clearing the projects leaves none — a project written
+  // later opens with its own default list.
+  assert.equal(await count(db, 'categories'), 0, 'no category outlives its project');
   const [kept] = await db.query<{ name: string }>('SELECT name FROM company WHERE id=1');
-  assert.match(kept.name, /بنیاد/, 'clearing samples leaves the office card as it was');
+  // The sample office wrote its own company name; clearing the samples leaves that card alone.
+  assert.match(kept.name, /هارون خپلواک/, 'clearing samples leaves the office card as it was');
 
   // «صفر کردن»: the same empties, and the company card goes back to a blank form.
   await db.transaction((sql) => clearData(sql, { samples: false, company: true }));

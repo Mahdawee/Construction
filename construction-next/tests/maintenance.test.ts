@@ -100,8 +100,9 @@ test(
       const rs = await execute(plan.code);
       assert.equal(rs.current.counts.users, '0');
       assert.equal(rs.current.counts.projects, '0');
-      assert.equal(rs.current.counts.categories, '24');
-      assert.equal(rs.current.name, 'شرکت ساختمانی');
+      // Categories are the projects' own now; the reset emptied the projects, so none is left.
+      assert.equal(rs.current.counts.categories, '0');
+      assert.equal(rs.current.name, 'شرکت خدماتی و لوژستیکی سرک‌سازی و ساختمانی هارون خپلواک');
       assert.equal(rs.current.id, plan.current.id);
       assert.equal(sha(await readFile(rs.backup.path)), rs.backup.sha256);
       assert.equal((await send('execute', { code: plan.code, reviewed: true })).statusCode, 409);
@@ -232,7 +233,7 @@ test('the tool finds and resets the installed app through LOCALAPPDATA without a
     }
     const fresh = (await send('databases')).json();
     assert.equal(fresh.office.exists, true);
-    assert.equal(fresh.office.summary.name, 'شرکت ساختمانی');
+    assert.equal(fresh.office.summary.name, 'شرکت خدماتی و لوژستیکی سرک‌سازی و ساختمانی هارون خپلواک');
     // No path in the body: the tool uses the installed folder it discovered.
     const plan = (await send('inspect', { operation: 'reset-office' })).json();
     assert.equal(plan.path, path);

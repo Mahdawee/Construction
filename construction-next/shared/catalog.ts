@@ -63,7 +63,7 @@ export const accountKinds = [
 export const marks = [
   ['present', 'حاضر'],
   ['absent', 'غایب'],
-  ['leave', 'مرخصی'],
+  ['leave', 'رخصتی'],
   ['holiday', 'رخصتی'],
 ] as const;
 
@@ -1006,9 +1006,9 @@ export const modules: Record<string, Module> = {
     table: 'categories',
     title: 'کتگوری‌های مصرف',
     singular: 'کتگوری مصرف',
-    hint: 'گروه‌بندی مصارف برای راپورگیری.',
-    // A bill cannot be filed without a category, so the manager who files bills keeps the list.
-    scope: 'desk',
+    hint: 'گروه‌بندی مصارف این پروژه برای راپورگیری؛ هر پروژه فهرست کتگوری‌های خودش را دارد.',
+    // Every project keeps its own list: a bill is filed under a category of its own project, and a
+    // report of one project never names a category another project invented.
     fields: [text('name', 'نام کتگوری', true)],
     columns: ['name'],
     search: ['name'],
@@ -1017,10 +1017,9 @@ export const modules: Record<string, Module> = {
     table: 'sarafi',
     title: 'حساب‌های تمویل‌کننده‌گان',
     singular: 'حساب تمویل‌کننده',
-    hint: 'هر تمویل‌کننده — صرافی، بانک، شرکت یا شخص — با کد، نام، مشخصات و بیلانس حساب خودش؛ بیلانس نشان می‌دهد چقدر پول نزد او است.',
-    // «تأمین‌کننده» is a line of the project manager's register: whoever signs with a house records
-    // it, and the manager does sign. A page he is shown and then refused for would be the menu lying.
-    scope: 'desk',
+    hint: 'هر تمویل‌کننده — صرافی، بانک، شرکت یا شخص — که این پروژه با آن معامله می‌کند، با کد، نام، مشخصات و بیلانس حساب خودش؛ بیلانس نشان می‌دهد چقدر پول نزد او است.',
+    // A project deals with its own funders: the list is the project's, the code is numbered per
+    // project, and the balance is the balance of this project's account for that funder.
     counter: 'code',
     // A sarafi is a party the office keeps money with, so the record carries everything the office
     // needs to reach it and the account it posts to — nothing is hidden behind another screen.
@@ -1032,9 +1031,10 @@ export const modules: Record<string, Module> = {
       text('address', 'آدرس'),
       text('identity_no', 'نمبر تذکره / جواز'),
       text('email', 'ایمیل'),
-      // The commission the house takes on a transfer, and the balance the office already held with
-      // it. Both are typed once here and read on every receipt that names the house.
-      num('commission_rate', 'کمیشن (فیصد × ۱۰۰)', 'rate'),
+      // «کمیشن (فیصد × ۱۰۰)» از فورم تمویل‌کننده حذف شد: دفتر گفت نیازی به آن ندارد و کسی آن را پر نمی‌کرد.
+      // ستونش در جدول می‌ماند تا اسنادِ قبلی مبلغِ ثبت‌شده‌شان را از دست ندهند، ولی هیچ فورمی آن را
+      // نمی‌خواند و هیچ ذخیره‌ای بر آن نمی‌نویسد.
+      { ...num('commission_rate', 'کمیشن (فیصد × ۱۰۰)', 'rate'), retired: true, frozen: true },
       enabled(),
       ...opening(),
       notes,

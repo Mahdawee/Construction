@@ -66,7 +66,7 @@ const [admin] = await db.query<{
 const actor = { ...admin, role: admin.role as never };
 // The demo start writes its own small sample office; the scenario replaces it rather than sitting
 // beside it, so the books hold one year and not two.
-await db.transaction((sql) => clearData(sql, { samples: false, categories: true }));
+await db.transaction((sql) => clearData(sql, { samples: false }));
 const started = Date.now();
 const summary = await db.transaction((sql) =>
   fillSmokeOffice(sql, actor, big ? { staffPerProject: 40 } : {}),

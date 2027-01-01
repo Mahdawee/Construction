@@ -176,9 +176,10 @@ export async function standingAccounts(sql: Sql, actor: number, project: number)
 /**
  * The accounting account of a funder (a sarafi, a bank, a partner) on one project.
  *
- * The funder register is company-wide, so the account is kept per project: money handed to a funder
- * for one site must not change the balance of another. The kind stays `X` in storage — the code the
- * office reads is «تمویل‌کننده».
+ * Each project keeps its own funders, and the account is the project's own: money handed to a funder
+ * for one site must not change the balance of another, and a funder id of another project is
+ * refused rather than given an account here. The kind stays `X` in storage — the code the office
+ * reads is «تمویل‌کننده».
  */
 export async function sarafiAccount(sql: Sql, actor: number, project: number, sarafi: number) {
   const [found] = await sql.query<{ id: number }>(
@@ -186,7 +187,10 @@ export async function sarafiAccount(sql: Sql, actor: number, project: number, sa
     [project, 'sarafi', sarafi],
   );
   if (found) return found.id;
-  const [row] = await sql.query<{ name: string }>('SELECT name FROM sarafi WHERE id=$1', [sarafi]);
+  const [row] = await sql.query<{ name: string }>('SELECT name FROM sarafi WHERE id=$1 AND project_id=$2', [
+    sarafi,
+    project,
+  ]);
   if (!row) fail(400, 'حساب تمویل‌کننده معتبر نیست.');
   return ensureAccount(sql, actor, project, { type: 'sarafi', id: sarafi }, row.name);
 }

@@ -274,6 +274,8 @@ function App() {
                   setProject={setProject}
                   projects={session.projects}
                   role={session.user.role}
+                  session={session}
+                  reload={reload}
                 />
               }
             />
