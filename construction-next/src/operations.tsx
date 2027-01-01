@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   BookOpenCheck,
@@ -456,10 +456,13 @@ function CashBook({ data }: { data: Row }) {
  */
 export function CashBookPage({ project, session }: { project: Scope; session: Session }) {
   const { t, tt } = useI18n();
-  const [from, setFrom] = useState(''),
-    [to, setTo] = useState(''),
-    [account, setAccount] = useState(''),
-    [currency, setCurrency] = useState('AFN'),
+  // The header's «روزنامچه» shortcut opens this page, so the day book's own state travels with that
+  // navigation: the two days it carries, its currency and the account it is read for.
+  const [params] = useSearchParams();
+  const [from, setFrom] = useState(params.get('from') ?? ''),
+    [to, setTo] = useState(params.get('to') ?? ''),
+    [account, setAccount] = useState(params.get('account') ?? ''),
+    [currency, setCurrency] = useState(params.get('currency') === 'USD' ? 'USD' : 'AFN'),
     // A day of its own: the office asked to read «today's movements, or any chosen day», and a
     // day is one click that fills the window rather than two dates typed into it.
     [day, setDay] = useState('');
@@ -513,7 +516,10 @@ export function CashBookPage({ project, session }: { project: Scope; session: Se
               <>
                 <Link
                   className="btn"
-                  to={`/reports?tab=cashbook${from || to ? `&from=${from}&to=${to}` : ''}`}
+                  to={
+                    '/reports?tab=cashbook' +
+                    query({ from: from || null, to: to || null, account: account || null, currency })
+                  }
                 >
                   <ChartNoAxesCombined size={17} /> {t('nav.reports')}
                 </Link>
@@ -631,19 +637,28 @@ export function Reports({ project, session }: { project: Scope; session: Session
   // what is left is the project's own sheet, the day book and a contract's statement.
   const tab = ['ledger', 'cashbook'].includes(params.get('tab') ?? '') ? params.get('tab')! : 'finance';
   const [contract, setContract] = useState(params.get('contract') ?? ''),
-    [from, setFrom] = useState(''),
-    [to, setTo] = useState(''),
-    [cashAccount, setCashAccount] = useState(''),
-    [cashCurrency, setCashCurrency] = useState('AFN'),
-    [sort, setSort] = useState('date_asc');
+    // A link that names a period («روزنامچه» → «راپورها» carries the two days it was read over) opens
+    // on that period instead of an empty box; the same for the day book's own page below.
+    [from, setFrom] = useState(params.get('from') ?? ''),
+    [to, setTo] = useState(params.get('to') ?? ''),
+    [cashAccount, setCashAccount] = useState(params.get('account') ?? ''),
+    [cashCurrency, setCashCurrency] = useState(params.get('currency') === 'USD' ? 'USD' : 'AFN'),
+    [sort, setSort] = useState(params.get('sort') === 'date_desc' ? 'date_desc' : 'date_asc');
   // The statement and the day book page like every other list: the cursor stack, the reader's page
   // size and the forward walk live here, and every narrowing starts the walk again.
   const pager = useReportPager([tab, contract, from, to, cashAccount, cashCurrency, sort, project]);
-  // Switching from a contract statement to a machine's logbook (or back) used to keep the other tab's
-  // choice in state: the sheet then asked the server for a machine in a contract's slot, and the
-  // report that appeared was the previous subject's until the reader picked again. A contract and a
-  // machine also belong to one project, so changing the header's picker has to drop them.
-  useEffect(() => setContract(''), [tab, project]);
+  // A contract belongs to one project, so changing the header's picker drops it. A change of *tab*
+  // does not: the link from a contract's card opens this page with `?tab=ledger&contract=<id>` in
+  // one navigation, and clearing the contract on the first render threw that choice away before the
+  // statement could be asked for — the page opened on «یک قرارداد انتخاب کنید» instead.
+  const contractReady = useRef(false);
+  useEffect(() => {
+    if (!contractReady.current) {
+      contractReady.current = true;
+      return;
+    }
+    setContract('');
+  }, [project]);
   // The report follows the header's picker. With one project it is that project's sheet; with
   // «همهٔ پروژه‌ها» it is the whole company — every figure summed and the paper naming the scope
   // instead of one site — so the report a reader opens is never a single project's numbers under a

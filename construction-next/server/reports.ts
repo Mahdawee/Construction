@@ -41,6 +41,11 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
     (fromToken ? ` AND ${column} >= ${fromToken}` : '') + (toToken ? ` AND ${column} <= ${toToken}` : '');
   const dateFilter = range('entry_date');
   const cond = `project_id=ANY($1::integer[]) AND archived_at IS NULL${dateFilter}`;
+  // A balance is not a flow: «بیلانس تمویل‌کننده‌گان» and «بیلانس اولیه» say what an account stood at
+  // when the period *ended*, so they are read up to `to` (and ignore `from`): summing the movements
+  // of one month would have called a month's change a balance, and showed a funder's balance as zero
+  // the moment the reader looked at any window.
+  const upto = toToken ? ` AND l.entry_date <= ${toToken}` : '';
   const union = `SELECT project_id,'receipt' AS kind,currency,amount FROM receipts WHERE ${cond}
     UNION ALL SELECT project_id,'receipt_'||source_kind,currency,amount FROM receipts WHERE ${cond}
     UNION ALL SELECT r.project_id,'receipt_other',r.currency,r.amount FROM receipts r
@@ -52,9 +57,13 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
     UNION ALL SELECT project_id,'advance_'||source,currency,amount FROM advances WHERE ${cond}
     UNION ALL SELECT project_id,'equivalent',equivalent_currency,equivalent_amount FROM receipts WHERE equivalent_amount IS NOT NULL AND ${cond}
     UNION ALL SELECT project_id,'credit',currency,amount FROM credits WHERE kind='credit' AND ${cond}
+    UNION ALL SELECT l.project_id,'opening',l.currency,l.credit-l.debit
+      FROM ledger l
+      WHERE l.project_id=ANY($1::integer[]) AND l.source='opening' AND l.approval_status='approved'
+        AND l.account_id=l.source_id${upto}
     UNION ALL SELECT l.project_id,'sarafi_balance',l.currency,l.credit-l.debit
       FROM ledger l JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id AND k.owner_type='sarafi'
-      WHERE l.project_id=ANY($1::integer[]) AND l.approval_status='approved'${range('l.entry_date')}`;
+      WHERE l.project_id=ANY($1::integer[]) AND l.approval_status='approved'${upto}`;
   const currency = q.currency === 'USD' ? 'USD' : 'AFN';
   const chartParams = [...params];
   const curToken = bind(chartParams, currency);
@@ -106,6 +115,8 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
   // holds, per currency. It is a signed balance over the sarafi's accounts in these projects.
   // A funder belongs to one project now, so its block is per project's funder and carries the
   // project it belongs to: two projects that bank with the same house are two separate balances.
+  // The same rule as the statement line above: a funder's balance is what the period closed on, so
+  // the range ends at `to` and does not start at `from`.
   const sarafi = await sql.query(
     `SELECT s.id,s.project_id,p.name AS project_name,s.name,l.currency,SUM(l.credit-l.debit) AS balance
      FROM ledger l
@@ -113,9 +124,9 @@ export async function overview(sql: Sql, user: Actor, q: Row, dashboard = true) 
      JOIN sarafi s ON s.id=k.owner_id AND s.project_id=k.project_id
      JOIN projects p ON p.id=s.project_id
      WHERE l.project_id=ANY($1::integer[]) AND l.approval_status='approved'
-       AND l.entry_date BETWEEN COALESCE($2::date,'1900-01-01') AND COALESCE($3::date,'2199-12-31')
+       AND l.entry_date <= COALESCE($2::date,'2199-12-31')
      GROUP BY s.id,s.project_id,p.name,s.name,l.currency ORDER BY p.name,s.name,l.currency`,
-    [pids, from, to],
+    [pids, to],
   );
   return {
     projects: projects.filter((p) => visible.has(p.id)),
@@ -415,10 +426,18 @@ export async function accountLedger(
       [p],
     ))
       await postSettlement(sql, user, p, row);
+    // Every row that carries an opening balance: the three party files, the funder's card and the
+    // accounts book itself — the last two used to be skipped, so a repair dropped balances the
+    // forms had promised to post.
     for (const [key, statement] of [
       ['employees', 'SELECT * FROM employees WHERE project_id=$1 AND archived_at IS NULL'],
       ['machinery', 'SELECT * FROM machinery WHERE project_id=$1 AND archived_at IS NULL'],
       ['contracts', 'SELECT * FROM contracts WHERE project_id=$1 AND archived_at IS NULL'],
+      ['sarafi', 'SELECT * FROM sarafi WHERE project_id=$1 AND archived_at IS NULL'],
+      [
+        'accounts',
+        'SELECT * FROM kahta WHERE project_id=$1 AND archived_at IS NULL AND (opening_afn<>0 OR opening_usd<>0)',
+      ],
     ] as const)
       for (const row of await sql.query<Row>(statement, [p]))
         await postOpening(sql, user, key, { ...row, account_id: row.account_id }, p);
@@ -586,7 +605,7 @@ export async function cashBook(sql: Sql, user: Actor, q: Row, max = 5000): Promi
   // refused with the same sentence the rest of the book uses.
   // The export path reads the whole book (`max` above the page cap): no cursor and no cap there.
   const whole = max >= 50000;
-  const size = whole ? max : limit(q.limit, 20);
+  const size = whole ? max : limit(q.limit, 100);
   const rawBefore = q.before == null || q.before === '' ? null : q.before;
   if (rawBefore !== null && typeof rawBefore !== 'string' && typeof rawBefore !== 'number')
     fail(400, 'نشانگر صفحه معتبر نیست.');
@@ -607,34 +626,53 @@ export async function cashBook(sql: Sql, user: Actor, q: Row, max = 5000): Promi
       WHERE ${base.join(' AND ')}${accountClause(openingArgs)} AND l.entry_date<$3`,
     openingArgs,
   );
-  // The page's own opening figure: everything the book held before the page's first line, in the
-  // book's own printed order (`entry_date, id`). On the first page that is the period's opening.
-  let pageOpening = BigInt(opening?.balance ?? 0);
-  if (cursorDate !== null && cursorId !== null) {
-    const priorArgs: unknown[] = [p, currency, start, end];
+  // The order the reader asked for: oldest first is the way a day book is kept, and newest first is
+  // the way the office checks the latest day. The cursor walks that same order, so page two is the
+  // page that follows the one on screen in either direction.
+  const descending = String(q.sort ?? '') === 'date_desc';
+  // Where the page's balance starts: oldest first starts before its first line, newest first at its
+  // first (newest) line. Either way the figure beside a movement is the account's balance at that
+  // movement, which is what a day book promises down the page.
+  const startArgs: unknown[] = [p, currency, start, end];
+  let pageStart = BigInt(opening?.balance ?? 0);
+  if (descending) {
+    const [period] = await sql.query<{ balance: string }>(
+      `SELECT COALESCE(SUM(l.credit-l.debit),0) AS balance FROM ledger l
+        WHERE ${base.join(' AND ')}${accountClause(startArgs)}
+          AND l.entry_date>=$3 AND l.entry_date<=$4
+          ${
+            cursorDate !== null && cursorId !== null
+              ? `AND (l.entry_date,l.id)<(${bind(startArgs, cursorDate)}::date,${bind(startArgs, cursorId)}::integer)`
+              : ''
+          }`,
+      startArgs,
+    );
+    pageStart += BigInt(period?.balance ?? 0);
+  } else if (cursorDate !== null && cursorId !== null) {
     const [prior] = await sql.query<{ balance: string }>(
       `SELECT COALESCE(SUM(l.credit-l.debit),0) AS balance FROM ledger l
-        WHERE ${base.join(' AND ')}${accountClause(priorArgs)}
+        WHERE ${base.join(' AND ')}${accountClause(startArgs)}
           AND l.entry_date>=$3 AND l.entry_date<=$4
-          AND (l.entry_date,l.id)<(${bind(priorArgs, cursorDate)}::date,${bind(priorArgs, cursorId)}::integer)`,
-      priorArgs,
+          AND (l.entry_date,l.id)<(${bind(startArgs, cursorDate)}::date,${bind(startArgs, cursorId)}::integer)`,
+      startArgs,
     );
-    pageOpening += BigInt(prior?.balance ?? 0);
+    pageStart += BigInt(prior?.balance ?? 0);
   }
-  // The day's lines, oldest first, so the running balance grows down the page the way a day book is
-  // read. A day's own total is worked out below from its lines rather than by a second query.
+  // The day's lines, oldest first (or newest first when asked), so the running balance grows down
+  // the page the way a day book is read. A day's own total is worked out below from its lines rather
+  // than by a second query.
   const lineArgs2: unknown[] = [...lineArgs];
   const cursorClause =
     cursorDate === null || cursorId === null
       ? ''
-      : ` AND (l.entry_date,l.id)>(${bind(lineArgs2, cursorDate)}::date,${bind(lineArgs2, cursorId)}::integer)`;
+      : ` AND (l.entry_date,l.id)${descending ? '<' : '>'}(${bind(lineArgs2, cursorDate)}::date,${bind(lineArgs2, cursorId)}::integer)`;
   const lines = await sql.query<Row>(
     `SELECT l.id,l.entry_date,l.account_id,k.name AS account,l.source,l.source_id,l.doc_no,
        COALESCE(l.description,'') AS description,l.debit,l.credit,(l.credit-l.debit) AS change
      FROM ledger l JOIN kahta k ON k.project_id=l.project_id AND k.id=l.account_id
      WHERE ${base.join(' AND ')}${accountClause(lineArgs2)} AND l.entry_date>=$3 AND l.entry_date<=$4
        ${cursorClause}
-     ORDER BY l.entry_date,l.id LIMIT ${Number(size) + 1}`,
+     ORDER BY ${descending ? 'l.entry_date DESC,l.id DESC' : 'l.entry_date,l.id'} LIMIT ${Number(size) + 1}`,
     lineArgs2,
   );
   // The count is the same period and the same account as the lines, without the cursor. Its own
@@ -650,10 +688,14 @@ export async function cashBook(sql: Sql, user: Actor, q: Row, max = 5000): Promi
   // across the days, so the last figure of a day is the first figure of the next one — which is the
   // whole point of the book.
   const days: Row[] = [];
-  let running = pageOpening;
+  let running = pageStart;
+  // The figure the page closes on: the balance at the newest line it shows.
+  const closing = descending && lines.length ? pageStart : null;
   for (const line of lines.slice(0, size)) {
     const change = BigInt(String(line.change ?? 0));
-    running += change;
+    // Newest first already starts at the balance of its first line; oldest first reaches it by
+    // adding the line's own change.
+    if (!descending) running += change;
     let day = days.at(-1);
     if (!day || day.date !== line.entry_date) {
       day = { date: line.entry_date, debit: 0n, credit: 0n, rows: [] as Row[], balance: '0' };
@@ -663,6 +705,7 @@ export async function cashBook(sql: Sql, user: Actor, q: Row, max = 5000): Promi
     day.credit = BigInt(String(day.credit)) + BigInt(String(line.credit ?? 0));
     day.balance = running.toString();
     (day.rows as Row[]).push({ ...line, balance: running.toString() });
+    if (descending) running -= change;
   }
   // BigInt does not survive JSON, and these figures are read by the screen's money formatter, so each
   // day is handed over as strings — the same shape the account statement already uses.
@@ -684,7 +727,7 @@ export async function cashBook(sql: Sql, user: Actor, q: Row, max = 5000): Promi
     start,
     end,
     opening: String(opening?.balance ?? 0),
-    closing: running.toString(),
+    closing: (closing ?? running).toString(),
     debit: totals.debit.toString(),
     credit: totals.credit.toString(),
     days,

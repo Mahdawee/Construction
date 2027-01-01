@@ -3339,6 +3339,283 @@ for (const engine of postgres ? ['embedded', 'postgres'] : ['embedded']) {
       assert.equal(headers.error.includes('ردیف'), false, 'the fault is the headers, not a row');
       await json('GET', `/api/next/receipts?project=${p1}`, 401);
     });
+    await t.test('an edit of an old document keeps its retired columns', async () => {
+      // Four boxes were retired from the forms (the receipt's source and side, the bill's «پرداخت از»
+      // and its payment side, the revenue's delivery and buyer account). Their columns are frozen,
+      // and a save must leave them alone: the ledger row is rebuilt from the document, so forcing a
+      // default on every save used to move an old document's money to another account or another side
+      // the moment somebody corrected a typo in its description.
+      const worker = await post('employees', {
+        name: 'کارگر ستون‌های کهنه',
+        hire_date: '2026-01-01',
+        salary: '1000',
+      });
+      // A receipt booked under «عواید» long ago: it never touched a funder's account, and it was
+      // centre money.
+      const old = await post('receipts', {
+        entry_date: date,
+        amount: '100',
+        currency: 'AFN',
+        sender: 'پرداخت‌کنندهٔ قدیمی',
+        receiver: 'کارگر ستون‌های کهنه',
+        account_id: worker.account_id,
+      });
+      await json('DELETE', `/api/data/receipts/${old.id}?project=${p1}`, 200, admin, {
+        version: old.version,
+      });
+      // Put the retired columns back the way an old installation holds them (the archive keeps the
+      // row, so this is a direct write the same way an import of an old sheet would be).
+      await db.query(
+        "UPDATE receipts SET source_kind='revenue', revenue_kind='invoice', invoice_no='OLD-9', side='center' WHERE id=$1",
+        [old.id],
+      );
+      await db.query('UPDATE receipts SET archived_at=NULL, version=version+1 WHERE id=$1', [old.id]);
+      const live = await json('GET', `/api/data/receipts/${old.id}?project=${p1}`, 200, admin);
+      assert.equal(live.side, 'center');
+      assert.equal(live.source_kind, 'revenue');
+      await json(
+        'POST',
+        `/api/accounts/rebuild?project=${p1}&account=${worker.account_id}`,
+        200,
+        admin,
+        {},
+      );
+      const edited = await patch('receipts', live, { description: 'شرح اصلاح‌شده' }, admin, p1);
+      assert.equal(edited.source_kind, 'revenue', 'the retired source survives an edit');
+      assert.equal(edited.invoice_no, 'OLD-9', 'and its invoice number');
+      assert.equal(edited.side, 'center', 'and the side the settlement splits by');
+      // The settlement sheet still reads the receipt as centre money.
+      const sheet = await json(
+        'GET',
+        `/api/settlement-sheets/preview?project=${p1}&party_type=employee&party_id=${worker.id}&end_date=2026-12-31`,
+        200,
+        admin,
+      );
+      assert.ok(
+        (sheet.received_rows as Row[]).some((r) => r.source === 'receipt' && r.side === 'center'),
+        'the old receipt is still centre money after being edited',
+      );
+      // A new receipt is still a funder's, site money — the defaults are for new rows.
+      const fresh = await post('receipts', {
+        entry_date: date,
+        amount: '5',
+        currency: 'AFN',
+        sender: 'پرداخت‌کنندهٔ تازه',
+        receiver: 'کارگر ستون‌های کهنه',
+        account_id: worker.account_id,
+      });
+      assert.equal(fresh.source_kind, 'funder');
+      assert.equal(fresh.side, 'site');
+
+      // A bill booked «از دخل تمویل‌کننده» on an old sheet: its edit keeps the drawer it named.
+      const bill = await post('expenses', {
+        entry_date: date,
+        payer: 'مدیر',
+        receiver: 'دکان کهنه',
+        category_id: cat1,
+        amount: '10',
+        currency: 'AFN',
+      });
+      await db.query("UPDATE expenses SET income_side='sarafi', pay_side='center' WHERE id=$1", [bill.id]);
+      const oldBill = await json('GET', `/api/data/expenses/${bill.id}?project=${p1}`, 200, admin);
+      const fixed = await patch('expenses', oldBill, { description: 'اصلاح' }, admin, p1);
+      assert.equal(fixed.income_side, 'sarafi', 'the old drawer is not rewritten');
+      assert.equal(fixed.pay_side, 'center', 'nor the side the bill was booked on');
+
+      // A revenue delivered as cash to a buyer's account: its edit keeps both.
+      const income = await post('revenue', {
+        entry_date: date,
+        kind: 'invoice',
+        title: 'عاید کهنه',
+        amount: '20',
+        currency: 'AFN',
+        submitter: 'تسلیم‌دهندهٔ کهنه',
+        receiver: 'تسلیم‌گیرندهٔ کهنه',
+      });
+      await db.query("UPDATE revenue SET delivery='cash', customer_account=$2 WHERE id=$1", [
+        income.id,
+        worker.account_id,
+      ]);
+      const oldIncome = await json('GET', `/api/data/revenue/${income.id}?project=${p1}`, 200, admin);
+      const retitled = await patch('revenue', oldIncome, { title: 'عاید اصلاح‌شده' }, admin, p1);
+      assert.equal(retitled.delivery, 'cash', 'the old delivery survives an edit');
+      assert.equal(retitled.customer_account, worker.account_id, 'and the buyer account it named');
+    });
+
+    await t.test('a funder and an account of the book start at their opening balance too', async () => {
+      // The two boxes are on the funder's form and on «حساب‌ها» as well as on the party files. Both of
+      // those rows have no `account_id` column, so the posting stopped at an empty id and the
+      // balance the office typed was never written to the ledger.
+      const house = await post('sarafi', {
+        name: 'صرافی بیلانس اولیه',
+        kind: 'sarafi',
+        opening_afn: '5000',
+        opening_usd: '40',
+      });
+      const houseAccount = (
+        await json('GET', `/api/data/accounts?project=${p1}&kind=X&limit=100`, 200, admin)
+      ).rows.find((a: Row) => a.owner_type === 'sarafi' && a.owner_id === house.id);
+      assert.ok(houseAccount, 'the funder has its account in the book');
+      const houseCard = await json(
+        'GET',
+        `/api/accounts/ledger?project=${p1}&account=${houseAccount.id}`,
+        200,
+        admin,
+      );
+      const afn = houseCard.totals.find((t: Row) => t.currency === 'AFN');
+      const usd = houseCard.totals.find((t: Row) => t.currency === 'USD');
+      // Under the house sign rule a posted opening in the two-currency pair is money the party
+      // *holds*, so the account's balance reads negative by that figure.
+      assert.ok(afn && BigInt(afn.balance) === -500000n, 'the funder opens with 5,000 AFN');
+      assert.ok(usd && BigInt(usd.balance) === -4000n, 'and 40 USD');
+      assert.equal(
+        houseCard.rows.filter((r: Row) => r.source === 'opening').length,
+        2,
+        'one opening row per currency',
+      );
+      // Editing the funder rewrites the same row instead of adding a second one.
+      const raised = await patch('sarafi', house, { opening_afn: '7000' }, admin, p1);
+      assert.ok(raised.id);
+      const again = await json(
+        'GET',
+        `/api/accounts/ledger?project=${p1}&account=${houseAccount.id}`,
+        200,
+        admin,
+      );
+      assert.equal(again.rows.filter((r: Row) => r.source === 'opening').length, 2);
+      assert.equal(BigInt(again.totals.find((t: Row) => t.currency === 'AFN').balance), -700000n);
+
+      // An account of the book itself, with the two-currency pair the form offers there.
+      const supplier = await post('accounts', {
+        name: 'حساب بیلانس اولیه',
+        kind: 'C',
+        opening_afn: '300',
+        opening_usd: '2',
+      });
+      const card = await json(
+        'GET',
+        `/api/accounts/ledger?project=${p1}&account=${supplier.id}`,
+        200,
+        admin,
+      );
+      assert.equal(card.rows.filter((r: Row) => r.source === 'opening').length, 2);
+      assert.ok(
+        card.totals.some((t: Row) => t.currency === 'AFN' && BigInt(t.balance) === -30000n),
+        'the account starts at 300 AFN',
+      );
+      assert.ok(
+        card.totals.some((t: Row) => t.currency === 'USD' && BigInt(t.balance) === -200n),
+        'and at 2 USD',
+      );
+      // A machine hired in dollars is paid in dollars: the slip reads the card's currency.
+      const machine = await post('machinery', {
+        name: 'ماشین دالری',
+        machine_type: 'لودر',
+        ownership: 'rented',
+        monthly_rate: '1000',
+        currency: 'USD',
+        contract_start_date: '2026-10-01',
+      });
+      const slip = await post('payroll', {
+        party_type: 'machine',
+        party_id: machine.id,
+        pay_month: '2026-10',
+        hours: '252',
+      });
+      assert.equal(slip.currency, 'USD', 'a dollar hire posts a dollar slip');
+      const machineCard = await json(
+        'GET',
+        `/api/accounts/ledger?project=${p1}&account=${machine.account_id}`,
+        200,
+        admin,
+      );
+      assert.ok(
+        machineCard.rows.some(
+          (r: Row) => r.source === 'payroll' && r.currency === 'USD' && r.debit === '100000',
+        ),
+        'the wage is a dollar row in the machine account',
+      );
+    });
+
+    await t.test('the finance sheet keeps its balance lines over a date range', async () => {
+      // «بیلانس تمویل‌کننده‌گان» and «بیلانس اولیه» are balances, not flows: a reader who picks a month
+      // must still read what the account stood at when the month ended, not the month's own change.
+      const house = await post('sarafi', {
+        name: 'صرافی بازهٔ راپور',
+        kind: 'sarafi',
+        opening_afn: '100',
+      });
+      await post('revenue', {
+        entry_date: '2026-09-15',
+        kind: 'invoice',
+        title: 'عاید سپتمبر',
+        sarafi_id: house.id,
+        amount: '40',
+        currency: 'AFN',
+        submitter: 'تسلیم‌دهنده',
+        receiver: 'تسلیم‌گیرنده',
+      });
+      const ranged = await json(
+        'GET',
+        `/api/reports/finance?project=${p1}&from=2026-10-01&to=2026-10-31`,
+        200,
+        admin,
+      );
+      const read = financeReader(ranged.totals);
+      // A balance ignores the start of the range and reads up to its end: the same figure a sheet
+      // asked «up to 31 October» with no start would answer.
+      const toOnly = financeReader(
+        (await json('GET', `/api/reports/finance?project=${p1}&to=2026-10-31`, 200, admin)).totals,
+      );
+      assert.equal(
+        read('sarafi', 'AFN'),
+        toOnly('sarafi', 'AFN'),
+        'a ranged sheet reads the funder balance up to the end of the range',
+      );
+      assert.notEqual(read('sarafi', 'AFN'), 0n, 'and it is a balance, not zero for a quiet month');
+      // The opening line is no longer always zero: the worker opened at −1,500,000 in an earlier case
+      // and the account book rows above carry theirs as far as this range ends.
+      const openingRows = (ranged.totals as Row[]).filter((t) => t.kind === 'opening');
+      assert.ok(
+        openingRows.some((t) => t.project_id === p1 && t.currency === 'AFN'),
+        'the opening line counts the party openings that fall in the period',
+      );
+    });
+
+    await t.test('the cash book follows the order the reader asked for', async () => {
+      // The screen offered «قدیم به جدید / جدید به قدیم» and the server ignored it, always printing
+      // oldest first. The cursor walks the same order, so page two follows the page on screen.
+      // One day's book: both orders hold the same set of lines, so their figures must agree.
+      const asc = await json(
+        'GET',
+        `/api/reports/cashbook?project=${p1}&currency=AFN&from=${date}&to=${date}&limit=100`,
+        200,
+        admin,
+      );
+      const desc = await json(
+        'GET',
+        `/api/reports/cashbook?project=${p1}&currency=AFN&from=${date}&to=${date}&sort=date_desc&limit=100`,
+        200,
+        admin,
+      );
+      const ascDates = (asc.days as Row[]).map((d) => d.date);
+      assert.equal(ascDates.length, 1, 'one day is one block');
+      assert.equal((desc.days as Row[]).length, 1, 'the other order keeps the same one block');
+      const ascRows = (asc.days[0] as Row).rows as Row[];
+      const descRows = (desc.days[0] as Row).rows as Row[];
+      assert.ok(ascRows.length > 1, 'the day has movements to order');
+      assert.deepEqual(
+        descRows.map((r) => r.id),
+        [...ascRows].map((r) => r.id).reverse(),
+        'the newest-first book lists the same lines the other way round',
+      );
+      assert.equal(desc.closing, asc.closing, 'the two orders close on the same balance');
+      assert.equal(desc.opening, asc.opening, 'and open on the same one');
+      // Every line's balance is the balance at that movement, whichever way the page is read.
+      assert.equal(descRows[0].balance, ascRows.at(-1)!.balance);
+      assert.equal(descRows.at(-1)!.balance, ascRows[0].balance);
+    });
+
     // ── Changing your own password keeps you signed in here and ends every other session. The save
     //    used to answer «done» while the screen behind it had already been signed out. This runs last
     //    because it replaces the password every other check signs in with. ──

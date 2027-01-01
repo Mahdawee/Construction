@@ -1306,11 +1306,24 @@ const OPENING = new Set(['employees', 'machinery', 'contracts', 'sarafi', 'accou
  * rewrites the same row instead of adding a second one, which is what «editable later» means.
  */
 export async function postOpening(sql: Sql, user: Actor, key: string, row: Row, pid: number) {
-  const accountId = Number(row.account_id ?? 0);
+  // The account this opening balance belongs to. A worker's, a machine's and a contract's own row
+  // already names it (`account_id`); a funder's is the house's account on this project, and a row of
+  // «حساب‌ها» *is* the account itself. The funder and the account book carry the two boxes too, and
+  // both used to stop here at an empty `account_id`, so their opening balances never reached the
+  // ledger while the form promised they would.
+  const accountId =
+    key === 'sarafi'
+      ? await sarafiAccountOf(sql, user.id, pid, Number(row.id))
+      : key === 'accounts'
+        ? Number(row.id)
+        : Number(row.account_id ?? 0);
   if (!accountId) return;
+  // A funder's account is owned by the funder's card: its opening balance is posted from there, and
+  // an edit of the same row through «حساب‌ها» must not rewrite (and empty) the funder's opening.
+  if (key === 'accounts' && row.owner_type === 'sarafi') return;
   // A contract's opening balance belongs to the party it was signed with; an employee's and a
   // machine's to their own account; a sarafi's to the house's account on this project.
-  const account = key === 'sarafi' ? await sarafiAccountOf(sql, user.id, pid, Number(row.id)) : accountId;
+  const account = accountId;
   // A party's file asks for **one signed figure** — «خارج + / داخل −» — read by the office's one sign
   // rule: + means money left this party's account, − means money arrived in it. Where the form still offers the two-currency pair (an account in the
   // book, a sarafi's holding) that pair is the input instead. Both are read here, so a row saved
@@ -1324,10 +1337,15 @@ export async function postOpening(sql: Sql, user: Actor, key: string, row: Row, 
           [BigInt(String(row.opening_usd ?? 0)), 'USD'],
         ];
   const [projectAccount] = await Promise.all([projectAccountOf(sql, user.id, pid)]);
+  // The day the balance belongs to: the day the registered row names (a hire date, a contract's
+  // start, a machine's start) or — for a funder or an account of the book — the day the row was
+  // written. The row's own `created_at` keeps a re-save from moving an old opening to today.
+  const created = row.created_at instanceof Date ? row.created_at.toISOString().slice(0, 10) : null;
   const date =
     (key === 'employees' && row.hire_date) ||
     (key === 'contracts' && row.start_date) ||
-    (key === 'machinery' && row.purchase_date) ||
+    (key === 'machinery' && (row.purchase_date || row.contract_start_date)) ||
+    created ||
     new Date().toISOString().slice(0, 10);
   const rows: Movement[] = [];
   for (const [amount, currency] of amounts) {
@@ -1570,10 +1588,12 @@ export async function recordSave(
         );
         data.account_id = found?.id ?? (await projectAccountOf(sql, user.id, pid!));
       }
-      // Where the money reached the office: the site or the centre. A receipt saved without an
-      // answer keeps the reading every earlier receipt had — «ساحه» — so nothing already booked
-      // changes side.
-      data.side = data.side === 'center' ? 'center' : 'site';
+      // Where the money reached the office: the site or the centre. The box is retired from the
+      // form, so a *new* receipt takes the reading every earlier receipt had — «ساحه» — while a
+      // receipt saved earlier keeps the side it was booked with when it is edited: the settlement
+      // sheet splits what a party received by this column, and a re-save must not move money from
+      // the centre to the site.
+      if (!before) data.side = 'site';
       if (data.exchange_rate != null) {
         positive(data.exchange_rate, 'نرخ تبدیل');
         if (!data.equivalent_currency) fail(400, 'واحد پولی معادل را انتخاب کنید.');
@@ -1592,13 +1612,16 @@ export async function recordSave(
       if (data.equivalent_amount != null && data.equivalent_currency === data.currency)
         fail(400, 'واحد پولی معادل باید با واحد پولی خود رسید متفاوت باشد.');
       // Every receipt is money a funder put in — the «عواید» source is retired from the form for now
-      // — so each receipt names the funder whose balance it moves: the money leaves that funder's
-      // account (positive there) and lands in the account picked as «حساب گیرنده» (negative there).
-      // A row that was saved earlier under «عواید» keeps its words when it is edited; a new or
-      // re-saved receipt is a funder's.
-      data.source_kind = 'funder';
-      data.revenue_kind = null;
-      data.invoice_no = null;
+      // — so a *new* receipt is a funder's: the money leaves that funder's account (positive there)
+      // and lands in the account picked as «حساب گیرنده» (negative there). A row that was saved
+      // earlier under «عواید» keeps its own source, kind and invoice number when it is edited: the
+      // three columns are retired, so a save never writes over them, and the ledger row the receipt
+      // posted is rebuilt from what the document says.
+      if (!before) {
+        data.source_kind = 'funder';
+        data.revenue_kind = null;
+        data.invoice_no = null;
+      }
     }
     if (key === 'exchange') {
       positive(data.from_amount, 'مبلغ داده‌شده');
@@ -1621,7 +1644,10 @@ export async function recordSave(
       //     which the import and the printed sheets still do. A funder's account is never one.
       //   * «گیرنده» is either a free-typed name (a shop, a driver) or a party that already holds an
       //     account — and then the bill settles into that party's statement.
-      data.income_side = 'project';
+      // «پرداخت از» is retired: a new bill is paid from the project's own book. A bill saved earlier
+      // under «دخل تمویل‌کننده» keeps that reading when it is edited — the column is frozen, so the
+      // save never rewrites the drawer its ledger row was posted from.
+      if (!before) data.income_side = 'project';
       // The account picker («حساب پرداخت‌کننده (اختیاری)») is retired from the bill's form, so the
       // generic loop above does not carry `account_id` — but an importer, an older client or a
       // spreadsheet may still name the desk the money left, and the ledger must post to that desk.
@@ -1663,7 +1689,9 @@ export async function recordSave(
         }
         data.payee_account = payeeAccount && payeeAccount !== Number(data.account_id) ? payeeAccount : null;
       }
-      data.pay_side = 'site';
+      // A new bill is «ساحوی» (its default); an older bill keeps the drawer it was booked with, so an
+      // edit never moves its money from the centre to the site in the settlement split.
+      if (!before) data.pay_side = 'site';
       data.receiver = text(data.receiver, 180, 'گیرنده');
       data.via = text(data.via, 180, 'بدست / از طریق');
       data.bill_no = text(data.bill_no, 120, 'نمبر بل');
@@ -1725,21 +1753,24 @@ export async function recordSave(
     }
     if (key === 'revenue') {
       data.kind = data.kind === 'internal' ? 'internal' : 'invoice';
-      data.delivery = ['sarafi', 'cash', 'credit'].includes(String(data.delivery))
-        ? data.delivery
-        : 'sarafi';
       data.title = text(data.title, 180, 'عنوان');
       data.invoice_no = text(data.invoice_no, 60, 'نمبر بل عواید');
       // «حساب مشتری / خریدار» and «طرز تسلیمی» are retired from this form for now: a row saved
-      // earlier keeps what it said, a new one asks neither. The funder still matters — the income is
-      // delivered to it and reduces what it has put in.
-      data.customer_account = data.customer_account ? Number(data.customer_account) : null;
-      if (data.customer_account) {
-        const [found] = await sql.query('SELECT id FROM kahta WHERE id=$1 AND project_id=$2', [
-          data.customer_account,
-          pid,
-        ]);
-        if (!found) fail(400, 'حساب مشتری در این پروژه معتبر نیست.');
+      // earlier keeps what it said (the columns are frozen), and a new row asks neither — it is
+      // delivered to the funder named on it and has no buyer's account. Writing the defaults only for
+      // a new row keeps an edit of an old revenue from moving its money out of the buyer's account.
+      if (!before) {
+        data.delivery = ['sarafi', 'cash', 'credit'].includes(String(data.delivery))
+          ? data.delivery
+          : 'sarafi';
+        data.customer_account = data.customer_account ? Number(data.customer_account) : null;
+        if (data.customer_account) {
+          const [found] = await sql.query('SELECT id FROM kahta WHERE id=$1 AND project_id=$2', [
+            data.customer_account,
+            pid,
+          ]);
+          if (!found) fail(400, 'حساب مشتری در این پروژه معتبر نیست.');
+        }
       }
     }
     // A machine and a worker each own exactly one account; the first save makes it. A new record has
@@ -1857,7 +1888,7 @@ export async function recordSave(
       // agreed. The file is what the office maintains; the slip only says which month and how much of
       // it was worked.
       const [party] = await sql.query<Row>(
-        `SELECT t.id, t.account_id, ${data.party_type === 'employee' ? 't.name, t.salary' : machineLabel('t') + ' AS name, t.monthly_rate, t.hire_months'}
+        `SELECT t.id, t.account_id, ${data.party_type === 'employee' ? 't.name, t.salary' : machineLabel('t') + ' AS name, t.monthly_rate, t.hire_months, t.currency'}
        FROM ${wageForm.table} t
       WHERE t.id=$1 AND t.project_id=$2 AND t.archived_at IS NULL`,
         [partyId, pid],
@@ -1876,6 +1907,11 @@ export async function recordSave(
           data.party_type === 'employee' ? 'S' : 'M',
         ));
       data.party_name = String(party.name).slice(0, 180);
+      // The slip's currency is the party's own: a machine hired in dollars is paid in dollars, and a
+      // worker's wage is in afghanis (his file carries no currency column). The form asks for no
+      // currency box, so reading it from the card is what keeps the two ledger rows in the currency
+      // the hire was agreed in instead of always posting afghanis.
+      data.currency = party.currency === 'USD' ? 'USD' : 'AFN';
       // The agreed figure: a worker's monthly wage, a machine's or a rented truck's monthly hire. It
       // is read from the file, never typed on the slip, so the two can never disagree.
       const wage = BigInt(
