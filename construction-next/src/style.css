@@ -1616,7 +1616,9 @@ html[data-width~='max1150'] .dash-body {
   border: 1px solid color-mix(in srgb, var(--nav) 20%, var(--line));
   background: linear-gradient(135deg, #0b1f2f, #124b55 58%, #1a7768);
   color: #f2f8fb;
-  box-shadow: 0 20px 44px -24px #0a2132a6, 0 2px 5px #0a213214;
+  box-shadow:
+    0 20px 44px -24px #0a2132a6,
+    0 2px 5px #0a213214;
   min-block-size: clamp(170px, calc(var(--vw) * 13.5 / 100), 248px);
   display: flex;
   align-items: flex-end;
@@ -3273,8 +3275,8 @@ html[data-width~='min700'] .dialog.wide .form-grid > .span3 {
 .import-btn[aria-disabled='true'] input {
   cursor: not-allowed;
 }
-/* The build-phase data screen. Deliberately marked as temporary and visually set apart from the
-   settings that stay. */
+/* The sample-data card: visually set apart from the settings that stay, because its buttons
+   empty the installation. */
 .danger-card {
   border-color: color-mix(in srgb, var(--danger) 30%, var(--line));
 }
@@ -3283,14 +3285,13 @@ html[data-width~='min700'] .dialog.wide .form-grid > .span3 {
   align-items: center;
   gap: 8px;
 }
-.danger-card .badge.temp {
-  margin-inline-start: auto;
-  background: var(--warn-soft);
-  color: var(--warn-ink);
-  font-size: 10px;
-  padding: 2px 7px;
-  border-radius: 999px;
+.datalab-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 10px 8px;
 }
+
 .help {
   color: var(--muted);
   font-size: 11.5px;

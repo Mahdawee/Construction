@@ -25,6 +25,9 @@ import {
   Type,
   Database,
   Paperclip,
+  FlaskConical,
+  Trash2,
+  Download,
 } from 'lucide-react';
 import { usePrefs } from './prefs';
 import { toJalali } from './i18n/jalali';
@@ -60,6 +63,106 @@ function Segmented<T extends string | number>({
         </button>
       ))}
     </div>
+  );
+}
+
+/**
+ * Sample data and reset: fill every section with a sample ledger, clear the samples again, or empty
+ * the whole installation. It is the administrator's screen for trying the app out and for starting
+ * real work on a clean installation; the server answers it on `/api/data-lab/*`.
+ */
+function DataLab({ session }: { session: Session }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState<'' | 'fill' | 'clear' | 'reset'>('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [done, setDone] = useState('');
+  if (session.user?.role !== 'super_admin') return null;
+  const act = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const r = await api<{ backup: string; samples: boolean }>(`/api/data-lab/${open}`, 'POST', {
+        confirm: 'DATALAB',
+        password,
+      });
+      setDone(t('dataLab.done').replace('{file}', r.backup));
+      setOpen('');
+      setPassword('');
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const label =
+    open === 'fill' ? t('dataLab.fill') : open === 'clear' ? t('dataLab.clear') : t('dataLab.reset');
+  return (
+    <section className="panel settings-card wide danger-card">
+      <header>
+        <FlaskConical size={18} />
+        <h2>{t('dataLab.title')}</h2>
+      </header>
+      <p className="muted">{t('dataLab.hint')}</p>
+      <div className="datalab-actions">
+        <button className="btn" type="button" onClick={() => setOpen('fill')}>
+          <Download size={16} /> {t('dataLab.fill')}
+        </button>
+        <button className="btn" type="button" onClick={() => setOpen('clear')}>
+          <Trash2 size={16} /> {t('dataLab.clear')}
+        </button>
+        <button className="btn danger" type="button" onClick={() => setOpen('reset')}>
+          <Database size={16} /> {t('dataLab.reset')}
+        </button>
+      </div>
+      <small className="muted">{t('dataLab.keep')}</small>
+      {done && (
+        <div role="status" className="feedback success">
+          <Check size={18} />
+          <span>{done}</span>
+          {/* The screen keeps its cached lists, so the reload is a button the reader presses once
+              they have read which backup was written. */}
+          <button type="button" className="btn compact" onClick={() => window.location.reload()}>
+            {t('common.refresh')}
+          </button>
+        </div>
+      )}
+      {open && (
+        <Dialog title={label} hint={t('dataLab.confirmHint')} onClose={() => setOpen('')}>
+          <form
+            className="dialog-body"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void act();
+            }}
+          >
+            <FormField label={t('dataLab.password')} required>
+              <PasswordField
+                autoComplete="current-password"
+                label={t('dataLab.password')}
+                required
+                placeholder={t('dataLab.confirmHint')}
+                value={password}
+                onChange={setPassword}
+              />
+            </FormField>
+            {error && <small className="field-error">{error}</small>}
+            <div className="dialog-foot">
+              <button
+                className={'btn ' + (open === 'fill' ? 'primary' : 'danger')}
+                disabled={busy || !password}
+              >
+                {busy ? t('common.saving') : label}
+              </button>
+              <button type="button" className="btn" onClick={() => setOpen('')}>
+                {t('common.cancel')}
+              </button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+    </section>
   );
 }
 
@@ -333,10 +436,10 @@ function Backups({ session }: { session: Session }) {
             <p className="muted">{t('backup.restoreWarn')}</p>
             {/* The dialog is the confirmation, so the word is shown rather than typed; the password
                 is what actually authorises the restore. */}
-            <FormField label={t('backup.password')} required>
+            <FormField label={t('dataLab.password')} required>
               <PasswordField
                 autoComplete="current-password"
-                label={t('backup.password')}
+                label={t('dataLab.password')}
                 required
                 value={password}
                 onChange={setPassword}
@@ -785,6 +888,7 @@ export function AppSettings({ session }: { session: Session }) {
               </h2>
               <div className="settings-grid inner">
                 <Backups session={session} />
+                <DataLab session={session} />
               </div>
             </section>
           )}

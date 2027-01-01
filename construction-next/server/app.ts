@@ -5,11 +5,12 @@ import staticFiles from '@fastify/static';
 import { existsSync } from 'node:fs';
 import { randomUUID, timingSafeEqual } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
-import { join, relative, resolve, sep } from 'node:path';
+import { basename, join, relative, resolve, sep } from 'node:path';
 import { homedir } from 'node:os';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { PassThrough } from 'node:stream';
 import type ExcelJS from 'exceljs';
+import { openAsBlob } from 'node:fs';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import {
   PREF_KEYS,
@@ -24,8 +25,8 @@ import { AUDIT_ACTIONS, AUDIT_ENTITIES } from '../shared/audit';
 import { MOVEMENT_LABEL } from '../shared/movements';
 import { financeLines, financeReader } from '../shared/finance';
 import { digits, formatFixed } from '../shared/values';
-import { audit, bind, type Database, type Row, type Sql } from './db';
-import { createFirstAdmin } from './seed';
+import { audit, bind, openDb, type Database, type Row, type Sql } from './db';
+import { clearData, createFirstAdmin } from './seed';
 import { SMOKE_USER } from './smoke';
 import {
   inspectBackup,
@@ -718,6 +719,56 @@ export async function buildApp(db: Database, opts: AppOptions) {
       },
     );
   }
+  // ── «داده‌های نمونه و صفر کردن» ────────────────────────────────────────────────────────────────
+  // Installs a sample ledger that covers every section, clears it again, or empties the whole
+  // installation, so the app can be tried and demonstrated before it is finished. It is reachable
+  // only on a local installation (the installed app or `start:embedded`), needs the administrator's
+  // own password for anything destructive, and takes a verified backup before it touches a row.
+  const labRoutes = local && db.engine === 'embedded' && db.path;
+  const dataLab = async (
+    req: FastifyRequest,
+    action: 'fill' | 'clear' | 'reset',
+  ): Promise<{ backup: string | null; samples: boolean }> => {
+    const u = await actor(req);
+    // Emptying or refilling an installation is the owner's decision, not every bookkeeper's.
+    admin(u);
+    if (!labRoutes) fail(403, 'بخش داده‌های نمونه فقط در نصب محلی در دسترس است.');
+    const body = obj(req.body);
+    if (String(body.confirm ?? '') !== 'DATALAB') fail(400, 'تأیید عملیات ارسال نشد.');
+    // A password, not just a click: emptying an installation cannot be undone by accident.
+    const [account] = await db.query('SELECT password_hash FROM users WHERE id=$1', [u.id]);
+    if (!(await verifyPassword(body.password, account?.password_hash)))
+      fail(403, 'رمز عبور شما درست نیست.');
+    const directory = join(homedir(), 'Bonyaad', 'backups');
+    await mkdir(directory, { recursive: true, mode: 0o700 });
+    const file = join(
+      directory,
+      `bonyaad-before-${action}-${new Date().toISOString().replace(/[:.]/g, '-')}.tar.gz`,
+    );
+    // The archive is written and read back before anything changes: a failed backup stops the reset.
+    const archive = await db.dumpDataDir!();
+    await writeFile(file, Buffer.from(await archive.arrayBuffer()), { mode: 0o600 });
+    const check = await openDb({
+      path: join(directory, `.verify-${process.pid}`),
+      loadDataDir: await openAsBlob(file),
+    });
+    try {
+      await check.query('SELECT 1 FROM schema_migrations LIMIT 1');
+    } finally {
+      await check.close();
+      await rm(join(directory, `.verify-${process.pid}`), { recursive: true, force: true });
+    }
+    // «نصب نمونه» empties first and then writes a fresh ledger; «حذف نمونه» empties the ledger and
+    // keeps the company card; «صفر کردن» empties everything and puts the company card back to blank,
+    // so the office starts on the first-run screen instead of on a filled sample ledger.
+    const samples = action === 'fill';
+    await db.transaction((sql) => clearData(sql, { samples, company: action === 'reset' }));
+    await audit(db, u.id, 'data_reset', 'installation', null, null, null, { samples, action });
+    return { backup: basename(file), samples };
+  };
+  app.post('/api/data-lab/fill', async (req) => dataLab(req, 'fill'));
+  app.post('/api/data-lab/clear', async (req) => dataLab(req, 'clear'));
+  app.post('/api/data-lab/reset', async (req) => dataLab(req, 'reset'));
   // The office's own interface settings. The window keeps a copy in localStorage and posts it here
   // after each change; on start the interface asks for this copy first, so the language, calendar and
   // theme survive a new browser profile, a reinstalled window or a recycled loopback port.
