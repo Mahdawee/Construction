@@ -34,6 +34,9 @@ internal static class Program
     private const string FixedToken =
         "eyJwdXJwb3NlIjoiYm9ueWFhZC1saWNlbnNlLXYxIiwiaWQiOiIxMjNlNDU2Ny1lODliLTQyZDMtYTQ1Ni00MjY2MTQxNzQwMDAiLCJtYWNoaW5lS2V5IjoiQk5ZMS0wMTIzNDU2Nzg5QUJDREVGMDEyMzQ1Njc4OUFCQ0RFRjAxMjM0NTY3ODlBQkNERUYwMTIzNDU2Nzg5QUJDREVGIiwiaXNzdWVkQXQiOjE3NjcyMjU2MDAsInJldmlzaW9uIjoxLCJraW5kIjoibGVhc2UiLCJsYWJlbCI6IlFBIE5vcnRoIiwidmFsaWRUaHJvdWdoIjoxNzY3NDAwMDAwLCJleHBpcmVzQXQiOjE3NjczMTIwMDB9.r2uoG0fcgRWp1rrB8Bt5JKRpxDdkwwmhL_FDSHkZuTD9NkM_So-oFC8PcsIhXY0Eri_WUxMMznj2KgTQBI8WDg";
 
+    private const string UnicodeToken =
+        "eyJwdXJwb3NlIjoiYm9ueWFhZC1saWNlbnNlLXYxIiwiaWQiOiIxMjNlNDU2Ny1lODliLTQyZDMtYTQ1Ni00MjY2MTQxNzQwMDAiLCJtYWNoaW5lS2V5IjoiQk5ZMS0wMTIzNDU2Nzg5QUJDREVGMDEyMzQ1Njc4OUFCQ0RFRjAxMjM0NTY3ODlBQkNERUYwMTIzNDU2Nzg5QUJDREVGIiwiaXNzdWVkQXQiOjE3NjcyMjU2MDAsInJldmlzaW9uIjoxLCJraW5kIjoibGVhc2UiLCJsYWJlbCI6Itiv2YHYqtixINmF2LHaqdiy24wg2qnYp9io2YQiLCJ2YWxpZFRocm91Z2giOjE3Njc0MDAwMDAsImV4cGlyZXNBdCI6MTc2NzMxMjAwMH0.upw7adXEHoEbuZYCWBff3kTKdspeH27I2HuWGD2M0rypP5G4_pvhq_NygfC8E_hl1SJd7nHIfnPKi8t824JJAw";
+
     private static void Main()
     {
         TestKeyAndSignature();
@@ -101,6 +104,17 @@ internal static class Program
         };
         string token = LicenseWire.CreateLease(key, record, Now, 1767312000);
         Equal(FixedToken, token, "Node/C# token bytes");
+
+        var unicodeRecord = record.Copy();
+        unicodeRecord.Label = "دفتر مرکزی کابل";
+        Equal(
+            UnicodeToken,
+            LicenseWire.CreateLease(key, unicodeRecord, Now, 1767312000),
+            "Persian Node/C# token bytes");
+        Equal(
+            unicodeRecord.Label,
+            LicenseWire.VerifyToken(UnicodeToken, key.PublicKey).Label,
+            "Persian claim round trip");
 
         VerifiedClaim claim = LicenseWire.VerifyToken(FixedToken, key.PublicKey);
         Equal("lease", claim.Kind, "claim kind");
