@@ -55,48 +55,41 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The standalone licence manager: ONE .exe, double-clickable, no Node and no console window.
-  #
-  # The operator signs licences with a browser page the tool serves; the exe packs that whole desk
-  # into Node's Single Executable Application support: esbuild bundles the tool into one file, the
-  # page/scripts/css/font are packed as SEA assets, `postject` injects the blob into node.exe and the
-  # PE subsystem is switched to GUI so no CMD window opens. Its data is portable beside the exe
-  # (`Bonyaad-License-Data`), created on first run. The same job publishes the file to the rolling
-  # `desktop-latest` release beside the Windows installer, under a stable name.
-  licence-exe:
+  # The standalone licence manager is a native WPF application, not a browser page packed into
+  # Node. The job restores one managed cryptography package, runs the platform-independent core
+  # compatibility tests, and publishes a self-contained single-file exe for win-x64. The operator
+  # needs neither Node nor a repository checkout at runtime; the plain key file and registry stay
+  # beside the exe in Bonyaad-License-Data.
+  licence-wpf:
     runs-on: windows-latest
     defaults:
       run:
         working-directory: construction-next
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-dotnet@v4
         with:
-          node-version: '22'
-          architecture: x64
-          cache: npm
-          cache-dependency-path: construction-next/package-lock.json
+          dotnet-version: '8.0.x'
 
-      - run: npm ci
+      - name: Restore and test the licence core
+        shell: bash
+        run: |
+          dotnet restore tools/license-wpf/Bonyaad.LicenceManager.Core.Tests/Bonyaad.LicenceManager.Core.Tests.csproj --nologo
+          dotnet run --project tools/license-wpf/Bonyaad.LicenceManager.Core.Tests/Bonyaad.LicenceManager.Core.Tests.csproj --configuration Release --no-restore
 
-      # postject is the injection tool Node's SEA documentation names; it is installed here, in the
-      # job, rather than as a permanent dependency of the app.
-      - name: Install the SEA injector
-        run: npm i -D postject
-
-      - name: Build the licence manager exe
+      - name: Publish the WPF licence manager
         shell: bash
         env:
-          CI_STEP_TITLE: Licence manager exe
-        run: bash ../.github/scripts/run-with-log.sh npm run license:exe
+          CI_STEP_TITLE: WPF licence manager
+        run: bash ../.github/scripts/run-with-log.sh dotnet publish tools/license-wpf/Bonyaad.LicenceManager/Bonyaad.LicenceManager.csproj --configuration Release --runtime win-x64 --self-contained true --output tools/license-wpf/dist -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:PublishReadyToRun=false --nologo
 
       - name: Report the licence manager exe
         shell: bash
         run: |
           shopt -s nullglob
-          exe=(dist-exe/*.exe)
+          exe=(tools/license-wpf/dist/*.exe)
           for f in "${exe[@]}"; do
             echo "Built: $(basename "$f") ($(du -h "$f" | cut -f1))"
           done
@@ -111,8 +104,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           shopt -s nullglob
-          exe=(dist-exe/*.exe)
-          if [ ${#exe[@]} -eq 0 ]; then echo "no licence manager was built"; exit 0; fi
+          exe=(tools/license-wpf/dist/*.exe)
+          if [ ${#exe[@]} -eq 0 ]; then echo "no licence manager was built"; exit 1; fi
           tag=desktop-latest
           if ! gh release view "$tag" >/dev/null 2>&1; then
             gh release create "$tag" --prerelease --title "آخرین نصب‌کنندهٔ ویندوز (دفتر محلی)" \
@@ -123,7 +116,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: bonyaad-license-manager-windows
-          path: construction-next/dist-exe/Bonyaad-License-Manager.exe
+          path: construction-next/tools/license-wpf/dist/Bonyaad-License-Manager.exe
           if-no-files-found: error
 
   windows:

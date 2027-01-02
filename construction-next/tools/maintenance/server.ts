@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEMO_PATH } from '../../server/embedded-site';
-import { fingerprint, publicKeyFromPem } from '../../server/license/crypto';
+import { fingerprint, publicKeysFromPem } from '../../server/license/crypto';
 import { REPO_PUBLISHER_FILE, readPublisherFile } from '../../publisher-pem';
 import {
   createDemo,
@@ -24,7 +24,8 @@ import { ToolError, isEntrypoint, launchToken, launchTool, portNumber, toolApp }
 const publisherInfo = async () => {
   try {
     const pem = await readPublisherFile(REPO_PUBLISHER_FILE);
-    return { file: REPO_PUBLISHER_FILE, fingerprint: fingerprint(publicKeyFromPem(pem)) };
+    const fingerprints = publicKeysFromPem(pem).map(fingerprint);
+    return { file: REPO_PUBLISHER_FILE, fingerprint: fingerprints.join(' · '), fingerprints };
   } catch {
     return { file: REPO_PUBLISHER_FILE };
   }

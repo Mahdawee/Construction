@@ -2,7 +2,13 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Authority, authorityExists, type LicenseRecord } from '../../server/license/authority';
-import { verified, fingerprint, publicKeyFromPem, type Lease } from '../../server/license/crypto';
+import {
+  verified,
+  fingerprint,
+  publicKeyFromPem,
+  publicKeysFromPem,
+  type Lease,
+} from '../../server/license/crypto';
 import { REPO_PUBLISHER_FILE, readPublisherFile, writePublisherFile } from '../../publisher-pem';
 import { ToolError, isEntrypoint, launchToken, launchTool, portNumber, toolApp } from '../local';
 import { archiveName, exportKeyArchive, importKeyArchive, inspectArchive } from './keyring';
@@ -10,12 +16,17 @@ import { archiveName, exportKeyArchive, importKeyArchive, inspectArchive } from 
 export const authorityDir = () =>
   resolve(process.env.BONYAAD_AUTHORITY_DIR || join(homedir(), '.bonyaad-authority'));
 
-export async function publishedFingerprint() {
+/** Fingerprints of every key in publisher.pem (a publisher may trust several keys at once). */
+export async function publishedFingerprints(): Promise<string[]> {
   try {
-    return fingerprint(publicKeyFromPem(await readPublisherFile(REPO_PUBLISHER_FILE)));
+    return publicKeysFromPem(await readPublisherFile(REPO_PUBLISHER_FILE)).map(fingerprint);
   } catch {
-    return undefined;
+    return [];
   }
+}
+export async function publishedFingerprint() {
+  const list = await publishedFingerprints();
+  return list.length ? list.join(' · ') : undefined;
 }
 
 export function buildLicenseTool(dir: string, token: string, port = 4191) {
@@ -50,6 +61,7 @@ export function buildLicenseTool(dir: string, token: string, port = 4191) {
     fingerprint: authority?.keyId ?? (await publishedFingerprint()),
     dir,
     publishedFingerprint: await publishedFingerprint(),
+    publishedFingerprints: await publishedFingerprints(),
     publisherFile: REPO_PUBLISHER_FILE,
   }));
   app.post('/tool/unlock', async (req) => {
@@ -140,11 +152,13 @@ export function buildLicenseTool(dir: string, token: string, port = 4191) {
   app.post('/tool/publisher', async (req) => {
     const body = req.body as { pem?: unknown; replace?: unknown } | null;
     const pem = typeof body?.pem === 'string' ? body.pem : unlocked().publicPem;
-    const next = fingerprint(publicKeyFromPem(pem));
+    const next = publicKeysFromPem(pem).map(fingerprint).join(' · ');
     // The checked-in publisher.pem is what every installed copy trusts. Overwriting it with a
     // different desk key would orphan already-issued licences, so it needs an explicit replace.
-    const current = await publishedFingerprint().catch(() => undefined);
-    if (current && current !== next && body?.replace !== true)
+    const list = await publishedFingerprints();
+    const current = list.length ? list.join(' · ') : undefined;
+    const added = publicKeysFromPem(pem).map(fingerprint);
+    if (list.length && !added.some((f) => list.includes(f)) && body?.replace !== true)
       throw new ToolError(
         409,
         `publisher.pem این مخزن کلید دیگری است (${current}). اگر آن را عوض کنید، مجوزهای صادرشدهٔ قبلی و نصب‌های موجود دیگر پذیرفته نمی‌شوند. برای تأیید دوباره بزنید.`,
@@ -168,8 +182,9 @@ export function buildLicenseTool(dir: string, token: string, port = 4191) {
       throw new ToolError(409, 'امضای فایل مجوز با این دفتر نمی‌خواند.');
     // Then, the public key the customer build ships must accept it. If the repo file is another
     // desk's key, the answer says so instead of claiming success.
-    const published = await publishedFingerprint().catch(() => undefined);
-    if (published !== a.keyId)
+    const list = await publishedFingerprints();
+    const published = list.length ? list.join(' · ') : undefined;
+    if (!list.includes(a.keyId))
       return {
         ok: false,
         verifiedAgainst: 'دفتر این ابزار',

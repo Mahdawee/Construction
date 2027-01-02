@@ -1,4 +1,7 @@
 /**
+ * @deprecated Use the C# WPF project in `tools/license-wpf` and `dotnet publish` instead.
+ * This Node SEA exporter is retained only for compatibility with older local checkouts.
+ *
  * Builds the standalone licence manager: ONE `.exe`, no Node install, no terminal window and no
  * files beside it.
  *

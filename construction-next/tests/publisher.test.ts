@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { MAX_LEASE_SECONDS } from '../shared/licensing';
 import { REPO_PUBLISHER_FILE, readPublisherFile } from '../publisher-pem';
-import { fingerprint, publicKeyFromPem } from '../server/license/crypto';
+import { fingerprint, publicKeysFromPem } from '../server/license/crypto';
 import { LicenseGate } from '../server/license/gate';
 import { Authority } from '../server/license/authority';
 import { localMachineKey } from '../server/license/host';
@@ -19,17 +19,24 @@ const pass = 'operator-key-suite-passphrase-not-real';
 test('the checked-in publisher.pem is the Ed25519 key the installer trusts', async () => {
   const pem = await readPublisherFile(REPO_PUBLISHER_FILE);
   assert.match(pem, /^-----BEGIN PUBLIC KEY-----/);
-  const key = publicKeyFromPem(pem);
+  // A licence desk may list more than one trusted key; the first block is always the pinned one,
+  // and every block is public Ed25519 material.
+  const keys = publicKeysFromPem(pem);
+  const key = keys[0];
   assert.equal(key.type, 'public');
   assert.equal(key.asymmetricKeyType, 'ed25519');
-  // Pinned: every installer built from this repo trusts exactly this key. Changing it means
-  // re-issuing every customer licence, so it must be a deliberate, reviewed edit.
+  // Pinned: every installer built from this repo trusts this key. Changing it means re-issuing
+  // every customer licence, so it must be a deliberate, reviewed edit.
   assert.equal(fingerprint(key), '93FD2F21EA358A39F472CC83');
+  for (const k of keys) {
+    assert.equal(k.type, 'public');
+    assert.equal(k.asymmetricKeyType, 'ed25519');
+  }
 });
 
 test('only the checked-in publisher key can unlock the app; every other key is refused', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'bonyaad-operator-key-'));
-  const pub = publicKeyFromPem(await readPublisherFile(REPO_PUBLISHER_FILE));
+  const pub = publicKeysFromPem(await readPublisherFile(REPO_PUBLISHER_FILE));
   const machineKey = await localMachineKey();
   const start = Math.floor(Date.now() / 1000) - 60;
   const clock = { wall: () => start, monotonic: () => 0 };
@@ -45,7 +52,7 @@ test('only the checked-in publisher key can unlock the app; every other key is r
     validThrough: start + 5 * MAX_LEASE_SECONDS,
   });
   const foreign = await desk.issue(record.id);
-  assert.notEqual(fingerprint(pub), desk.keyId);
+  assert.ok(pub.every((k) => fingerprint(k) !== desk.keyId));
   const gate = await LicenseGate.open({ pub, machineKey, dir: join(dir, 'state'), clock, timers: false });
   t.after(async () => {
     await gate.close();

@@ -1,0 +1,13 @@
+# .NET build output and user state
+bin/
+obj/
+dist/
+.vs/
+*.user
+*.suo
+Bonyaad-License-Data/
+
+# Operator private keys must remain outside source control.
+signing-key.pem
+private-key.pem
+*.private.pem

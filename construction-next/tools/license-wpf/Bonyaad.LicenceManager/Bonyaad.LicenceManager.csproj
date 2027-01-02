@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>12.0</LangVersion>
+    <RootNamespace>Bonyaad.LicenceManager</RootNamespace>
+    <AssemblyName>Bonyaad-License-Manager</AssemblyName>
+    <ApplicationIcon>..\..\..\src-tauri\icons\icon.ico</ApplicationIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Bonyaad.LicenceManager.Core\Bonyaad.LicenceManager.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Resource Include="..\assets\Vazirmatn-Regular.ttf" Link="Assets\Vazirmatn-Regular.ttf" />
+    <Resource Include="..\assets\Vazirmatn-Bold.ttf" Link="Assets\Vazirmatn-Bold.ttf" />
+  </ItemGroup>
+</Project>

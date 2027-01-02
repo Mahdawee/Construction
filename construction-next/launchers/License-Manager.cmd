@@ -1,6 +1,15 @@
 @echo off
 setlocal
-cd /d "%~dp0.."
+rem Prefer the standalone WPF app; the browser desk remains only as a legacy fallback.
+set "BONYAAD_ROOT=%~dp0.."
+set "BONYAAD_WPF=%BONYAAD_ROOT%\tools\license-wpf\dist\Bonyaad-License-Manager.exe"
+if exist "%BONYAAD_WPF%" (
+  start "" "%BONYAAD_WPF%"
+  exit /b 0
+)
+echo WPF build not found. Build tools\license-wpf or download Bonyaad-License-Manager.exe.
+echo Starting the legacy browser desk instead; see docs\license.md.
+cd /d "%BONYAAD_ROOT%"
 if not exist "node_modules\tsx\package.json" (
   echo Run npm ci in construction-next first. See docs\license.md.
   pause

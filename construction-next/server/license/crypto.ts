@@ -57,6 +57,42 @@ export const utcSeconds = () => Math.floor(Date.now() / 1000);
 export const timestamp = (v: unknown): v is number =>
   typeof v === 'number' && Number.isSafeInteger(v) && v >= 1577836800 && v <= 7258118400;
 
+const PUBLIC_BLOCK = /^-----BEGIN PUBLIC KEY-----[\r\n]+[A-Za-z0-9+=/\r\n]+-----END PUBLIC KEY-----$/;
+
+/**
+ * Every Ed25519 public key in a publisher key file.
+ *
+ * A publisher may trust more than one signing key at once (an older desk whose licences are still
+ * valid, a fresh desk, a key restored from a backup). `publisher.pem` therefore holds either one
+ * PEM block or several, one after another, and every block is trusted. Private material is still
+ * refused outright: a customer install must never be shipped a private key.
+ */
+export function publicKeysFromPem(pem: string): KeyObject[] {
+  if (pem.length > 8192) throw new Error('The publisher key file is larger than 8 KB.');
+  const blocks = pem
+    .replace(/\r\n/g, '\n')
+    .split(/(?=-----BEGIN PUBLIC KEY-----)/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  if (!blocks.length)
+    throw new Error('Configure the publisher’s Ed25519 PUBLIC KEY (PEM). Do not distribute a private key.');
+  const keys: KeyObject[] = [];
+  const seen = new Set<string>();
+  for (const block of blocks) {
+    if (block.length > 2048 || !PUBLIC_BLOCK.test(block))
+      throw new Error(
+        'Configure the publisher’s Ed25519 PUBLIC KEY (PEM). Do not distribute a private key.',
+      );
+    const key = createPublicKey(block);
+    if (key.asymmetricKeyType !== 'ed25519') throw new Error('The publisher key must be Ed25519.');
+    const id = fingerprint(key);
+    if (!seen.has(id)) {
+      seen.add(id);
+      keys.push(key);
+    }
+  }
+  return keys;
+}
 export function publicKeyFromPem(pem: string) {
   // Accept only public material, not a private PEM accidentally pasted into a customer install.
   if (
@@ -80,19 +116,27 @@ export function signed(claim: LicenseClaim, key: KeyObject) {
   const payload = Buffer.from(JSON.stringify(claim));
   return `${payload.toString('base64url')}.${signBytes(null, payload, key).toString('base64url')}`;
 }
-export function verified(token: unknown, key: KeyObject): LicenseClaim {
+/**
+ * A signed licence file or token must be signed by ONE of the publisher's keys.
+ *
+ * The publisher may hold several public keys at once: the desk that signs today, an older desk
+ * whose licences are still valid, and a key of a fresh installation. `key` is either one key or
+ * an ordered list of them; the first key whose signature verifies wins. Every caller gets the
+ * same claim shape, so a multi-key publisher is no different from a single-key one downstream.
+ */
+export function verified(token: unknown, key: KeyObject | KeyObject[]): LicenseClaim {
   if (typeof token !== 'string' || token.length > 4096 || !TOKEN.test(token)) throw invalid();
   const [payloadPart, sigPart] = token.split('.');
   const payload = Buffer.from(payloadPart, 'base64url'),
     signature = Buffer.from(sigPart, 'base64url');
-  if (
-    payload.toString('base64url') !== payloadPart ||
-    signature.toString('base64url') !== sigPart ||
-    key.type !== 'public' ||
-    key.asymmetricKeyType !== 'ed25519' ||
-    !verifyBytes(null, payload, key, signature)
-  )
+  if (payload.toString('base64url') !== payloadPart || signature.toString('base64url') !== sigPart)
     throw invalid();
+  const keys = Array.isArray(key) ? key : [key];
+  const accepted = keys.some(
+    (k) =>
+      k?.type === 'public' && k.asymmetricKeyType === 'ed25519' && verifyBytes(null, payload, k, signature),
+  );
+  if (!accepted) throw invalid();
   let json: unknown;
   try {
     json = JSON.parse(payload.toString('utf8'));

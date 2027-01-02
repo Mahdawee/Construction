@@ -1,11 +1,17 @@
 @echo off
 setlocal
-rem Sibling of the license tool folder; run from anywhere (double-click is fine).
-cd /d "%~dp0.."
-title Bonyaad licence manager - keep this window open
+rem Prefer the standalone WPF app; the browser desk remains only as a legacy fallback.
+set "BONYAAD_ROOT=%~dp0.."
+set "BONYAAD_WPF=%BONYAAD_ROOT%\tools\license-wpf\dist\Bonyaad-License-Manager.exe"
+if exist "%BONYAAD_WPF%" (
+  start "" "%BONYAAD_WPF%"
+  exit /b 0
+)
+echo WPF build not found. Build tools\license-wpf or download Bonyaad-License-Manager.exe.
+echo Starting the legacy browser desk instead; see docs\license.md.
+cd /d "%BONYAAD_ROOT%"
 if not exist "node_modules\tsx\package.json" (
   echo First run "npm ci" in this folder, then start this tool again.
-  echo See docs\license.md
   pause
   exit /b 1
 )

@@ -1,0 +1,275 @@
+<Window x:Class="Bonyaad.LicenceManager.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="دفتر مجوز | بنیاد"
+        Width="1280"
+        Height="860"
+        MinWidth="1080"
+        MinHeight="720"
+        WindowStartupLocation="CenterScreen"
+        FlowDirection="RightToLeft"
+        Background="{StaticResource CanvasBrush}"
+        FontFamily="{StaticResource VazirmatnRegular}">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="76" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="34" />
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Background="{StaticResource NavBrush}">
+            <Grid Margin="28,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Width="44" Height="44" CornerRadius="12" Background="{StaticResource TealBrush}">
+                        <TextBlock Text="ب" Foreground="{StaticResource WhiteBrush}" FontSize="25"
+                                   FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="بنیاد" Foreground="{StaticResource WhiteBrush}" FontSize="20"
+                                   FontWeight="Bold" />
+                        <TextBlock Text="مدیریت مالی پروژه‌های ساختمانی" Foreground="#B8C7D3" FontSize="11"
+                                   Margin="0,2,0,0" />
+                    </StackPanel>
+                </StackPanel>
+                <Border Grid.Column="1" Background="#183247" CornerRadius="18" Padding="13,7"
+                        VerticalAlignment="Center">
+                    <TextBlock Text="● فقط روی همین دستگاه" Foreground="#D7E6EE" FontSize="11" />
+                </Border>
+            </Grid>
+        </Border>
+
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="22">
+                <Border Style="{StaticResource CardStyle}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="ابزار ۰۱ · کلید، صدور و تمدید" Foreground="{StaticResource TealBrush}"
+                                       FontSize="11" FontWeight="Bold" />
+                            <TextBlock Text="دفتر مجوز بنیاد" Style="{StaticResource HeadingTextStyle}" Margin="0,5,0,0" />
+                            <TextBlock Text="کلید خصوصی را از همین پوشه باز کنید، مجوز هر نصب را به Machine Key پیوند دهید و فایل امضاشده بگیرید. بدون مرورگر، Node.js یا مخزن."
+                                       Style="{StaticResource MutedTextStyle}" Margin="0,7,0,0" MaxWidth="720" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Margin="20,0,0,0" VerticalAlignment="Center">
+                            <Border Style="{StaticResource InsetCardStyle}" MinWidth="230">
+                                <StackPanel>
+                                    <TextBlock Text="سه گام ساده" Style="{StaticResource SubheadingTextStyle}" FontSize="14" />
+                                    <TextBlock Text="۱  باز کردن فایل کلید" Style="{StaticResource CaptionTextStyle}" Margin="0,8,0,0" />
+                                    <TextBlock Text="۲  ثبت یا تمدید مجوز" Style="{StaticResource CaptionTextStyle}" Margin="0,5,0,0" />
+                                    <TextBlock Text="۳  فرستادن فایل امضاشده" Style="{StaticResource CaptionTextStyle}" Margin="0,5,0,0" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <Border Style="{StaticResource CardStyle}" Margin="0,16,0,0">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                                <TextBlock Text="کلید امضا" Style="{StaticResource SubheadingTextStyle}" />
+                                <TextBlock Text="فایل PEM خصوصی کنار ابزار می‌ماند؛ کلید عمومی فقط برای ساخت نصب و تأیید استفاده می‌شود."
+                                           Style="{StaticResource MutedTextStyle}" Margin="0,4,0,0" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                <Button x:Name="ExportPublicKeyButton" Content="دریافت کلید عمومی"
+                                        Style="{StaticResource ButtonStyle}" Margin="5,0" Click="ExportPublicKeyClick" />
+                                <Button x:Name="TestKeyButton" Content="آزمون امضا"
+                                        Style="{StaticResource PrimaryButtonStyle}" Margin="5,0" Click="TestKeyClick" />
+                            </StackPanel>
+                        </Grid>
+                        <Grid Margin="0,14,0,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="فایل کلید خصوصی" Style="{StaticResource FieldLabelStyle}"
+                                       VerticalAlignment="Center" Margin="0" />
+                            <TextBox x:Name="KeyPathText" Grid.Column="1" Style="{StaticResource TextBoxStyle}"
+                                     Margin="10,0" FlowDirection="LeftToRight" ToolTip="مسیر فایل PKCS#8 PEM" />
+                            <Button Grid.Column="2" Content="انتخاب فایل…" Style="{StaticResource ButtonStyle}"
+                                    Margin="0,0,7,0" Click="BrowseKeyClick" />
+                            <Button Grid.Column="3" Content="ساخت کلید تازه" Style="{StaticResource PrimaryButtonStyle}"
+                                    Click="CreateKeyClick" />
+                        </Grid>
+                        <TextBlock x:Name="KeyStatusText" Style="{StaticResource CaptionTextStyle}" Margin="0,9,0,0"
+                                   Text="هنوز کلیدی باز نشده است." />
+                        <Expander Margin="0,10,0,0" Header="نمایش کلید عمومی (بدون راز)">
+                            <TextBox x:Name="PublicKeyText" Style="{StaticResource TextBoxStyle}" IsReadOnly="True"
+                                     AcceptsReturn="True" TextWrapping="NoWrap" MinHeight="92" MaxHeight="150"
+                                     FlowDirection="LeftToRight" VerticalContentAlignment="Top" Margin="0,8,0,0" />
+                        </Expander>
+                    </StackPanel>
+                </Border>
+
+                <Grid Margin="0,16,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0" Style="{StaticResource InsetCardStyle}" Margin="6">
+                        <StackPanel><TextBlock Text="همهٔ مجوزها" Style="{StaticResource CaptionTextStyle}" />
+                            <TextBlock x:Name="TotalStat" Text="۰" FontSize="23" FontWeight="Bold" Margin="0,3,0,0" /></StackPanel>
+                    </Border>
+                    <Border Grid.Column="1" Style="{StaticResource InsetCardStyle}" Margin="6">
+                        <StackPanel><TextBlock Text="معتبر" Style="{StaticResource CaptionTextStyle}" Foreground="{StaticResource TealBrush}" />
+                            <TextBlock x:Name="ValidStat" Text="۰" FontSize="23" FontWeight="Bold" Foreground="{StaticResource TealBrush}" Margin="0,3,0,0" /></StackPanel>
+                    </Border>
+                    <Border Grid.Column="2" Style="{StaticResource InsetCardStyle}" Margin="6">
+                        <StackPanel><TextBlock Text="نزدیک به پایان" Style="{StaticResource CaptionTextStyle}" Foreground="{StaticResource GoldBrush}" />
+                            <TextBlock x:Name="SoonStat" Text="۰" FontSize="23" FontWeight="Bold" Foreground="{StaticResource GoldBrush}" Margin="0,3,0,0" /></StackPanel>
+                    </Border>
+                    <Border Grid.Column="3" Style="{StaticResource InsetCardStyle}" Margin="6">
+                        <StackPanel><TextBlock Text="لغوشده" Style="{StaticResource CaptionTextStyle}" Foreground="{StaticResource DangerBrush}" />
+                            <TextBlock x:Name="RevokedStat" Text="۰" FontSize="23" FontWeight="Bold" Foreground="{StaticResource DangerBrush}" Margin="0,3,0,0" /></StackPanel>
+                    </Border>
+                </Grid>
+
+                <Grid Margin="0,10,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="2*" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Border Grid.Column="0" Style="{StaticResource CardStyle}" Margin="6">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <TextBlock Text="دفتر نصب‌ها" Style="{StaticResource CaptionTextStyle}" />
+                                    <TextBlock Text="مجوزها" Style="{StaticResource SubheadingTextStyle}" Margin="0,2,0,0" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="RefreshButton" Content="تازه‌سازی" Style="{StaticResource ButtonStyle}"
+                                            Margin="4,0" Click="RefreshClick" />
+                                    <Button x:Name="NewRecordButton" Content="مجوز تازه" Style="{StaticResource PrimaryButtonStyle}"
+                                            Margin="4,0" Click="NewLicenseClick" />
+                                </StackPanel>
+                            </Grid>
+                            <TextBox x:Name="SearchText" Grid.Row="1" Style="{StaticResource TextBoxStyle}" Margin="0,12,0,10"
+                                     ToolTip="جست‌وجو با نام مشتری یا Machine Key" TextChanged="SearchTextChanged" />
+                            <DataGrid x:Name="RecordsGrid" Grid.Row="2" Style="{StaticResource DataGridStyle}"
+                                      Height="390" SelectionChanged="RecordsSelectionChanged">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="مشتری / دستگاه" Binding="{Binding Label}" Width="1.5*" />
+                                    <DataGridTextColumn Header="Machine Key" Binding="{Binding MachinePreview}" Width="1.7*" />
+                                    <DataGridTextColumn Header="ختم قرارداد" Binding="{Binding ValidThroughDisplay}" Width="*" />
+                                    <DataGridTextColumn Header="وضعیت" Binding="{Binding StatusDisplay}" Width="*" />
+                                    <DataGridTemplateColumn Header="عملیات" Width="Auto">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Button Content="ویرایش" Style="{StaticResource ChipButtonStyle}" Tag="{Binding Id}"
+                                                            Margin="2" Click="EditLicenseClick" />
+                                                    <Button Content="فایل مجوز" Style="{StaticResource ChipButtonStyle}" Tag="{Binding Id}"
+                                                            Margin="2" Click="ExportLicenseClick" />
+                                                    <Button Content="آزمون" Style="{StaticResource ChipButtonStyle}" Tag="{Binding Id}"
+                                                            Margin="2" Click="TestLicenseClick" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                            <TextBlock x:Name="EmptyRecordsText" Grid.Row="3" Text="هنوز مجوزی ثبت نشده است."
+                                       Style="{StaticResource MutedTextStyle}" HorizontalAlignment="Center" Margin="0,12,0,0" />
+                        </Grid>
+                    </Border>
+
+                    <Border Grid.Column="1" Style="{StaticResource CardStyle}" Margin="6">
+                        <StackPanel>
+                            <TextBlock Text="مشخصات مجوز" Style="{StaticResource CaptionTextStyle}" />
+                            <TextBlock x:Name="EditorTitle" Text="مجوز تازه" Style="{StaticResource SubheadingTextStyle}" Margin="0,2,0,10" />
+                            <TextBlock Text="نام مشتری / محل نصب" Style="{StaticResource FieldLabelStyle}" />
+                            <TextBox x:Name="LabelText" Style="{StaticResource TextBoxStyle}" MaxLength="150"
+                                     ToolTip="نام مشتری یا محل نصب" />
+                            <TextBlock Text="Machine Key" Style="{StaticResource FieldLabelStyle}" Margin="0,12,0,6" />
+                            <TextBox x:Name="MachineText" Style="{StaticResource TextBoxStyle}" MaxLength="69"
+                                     FlowDirection="LeftToRight" ToolTip="BNY1- و ۶۴ حرف hexadecimal" />
+                            <Grid Margin="0,12,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="110" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,8,0">
+                                    <TextBlock Text="ختم قرارداد به وقت کابل" Style="{StaticResource FieldLabelStyle}" />
+                                    <DatePicker x:Name="ValidDate" Style="{StaticResource DatePickerStyle}" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1">
+                                    <TextBlock Text="ساعت" Style="{StaticResource FieldLabelStyle}" />
+                                    <TextBox x:Name="ValidTime" Style="{StaticResource TextBoxStyle}" MaxLength="5"
+                                             FlowDirection="LeftToRight" ToolTip="HH:mm" />
+                                </StackPanel>
+                            </Grid>
+                            <StackPanel Orientation="Horizontal" Margin="0,9,0,0">
+                                <Button Content="+۳۰ روز" Style="{StaticResource ChipButtonStyle}" Margin="0,0,5,0" Click="Quick30Click" />
+                                <Button Content="+۹۰ روز" Style="{StaticResource ChipButtonStyle}" Margin="0,0,5,0" Click="Quick90Click" />
+                                <Button Content="+۱ سال" Style="{StaticResource ChipButtonStyle}" Click="Quick365Click" />
+                            </StackPanel>
+                            <CheckBox x:Name="OnlineCheck" Style="{StaticResource CheckBoxStyle}" Margin="0,13,0,0"
+                                      Content="صدور فایل با امکان تمدید خودکار" />
+                            <CheckBox x:Name="RevokedCheck" Style="{StaticResource CheckBoxStyle}" Margin="0,7,0,0"
+                                      Content="لغو مجوز" Visibility="Collapsed" />
+                            <TextBlock Text="هر فایل حداکثر ۲۴ ساعت معتبر است؛ تاریخ قرارداد سقف تمدید است، نه عمر یک فایل."
+                                       Style="{StaticResource CaptionTextStyle}" Margin="0,10,0,0" />
+                            <Button x:Name="SaveLicenseButton" Content="ذخیرهٔ مجوز" Style="{StaticResource PrimaryButtonStyle}"
+                                    Margin="0,14,0,0" MinHeight="42" Click="SaveLicenseClick" />
+                            <Button x:Name="NewLicenseButton" Content="فرم تازه" Style="{StaticResource ButtonStyle}"
+                                    Margin="0,7,0,0" Click="NewLicenseClick" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <Border Style="{StaticResource CardStyle}" Margin="6,16,6,6">
+                    <StackPanel>
+                        <TextBlock Text="تحویل به مشتری" Style="{StaticResource SubheadingTextStyle}" />
+                        <TextBlock x:Name="HandoverMeta" Text="پس از صدور، متن و فایل امضاشده اینجا آماده می‌شود."
+                                   Style="{StaticResource MutedTextStyle}" Margin="0,4,0,10" />
+                        <TextBox x:Name="LicenseText" Style="{StaticResource TextBoxStyle}" IsReadOnly="True"
+                                 AcceptsReturn="True" TextWrapping="NoWrap" MinHeight="120" MaxHeight="220"
+                                 FlowDirection="LeftToRight" VerticalContentAlignment="Top" />
+                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                            <Button x:Name="CopyLicenseButton" Content="کاپی متن" Style="{StaticResource PrimaryButtonStyle}"
+                                    Margin="0,0,7,0" Click="CopyLicenseClick" />
+                            <Button x:Name="SaveLicenseFileButton" Content="دریافت فایل مجوز" Style="{StaticResource ButtonStyle}"
+                                    Margin="0,0,7,0" Click="SaveLicenseFileClick" />
+                            <Button x:Name="SaveTextButton" Content="دریافت فایل .json" Style="{StaticResource ButtonStyle}"
+                                    Click="SaveTextClick" />
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+                <TextBlock Text="کلید خصوصی و دفتر مجوزها را هرگز با مشتری یا در گیت نگه ندارید. نسخهٔ پشتیبان را جدا از کلید عمومی و در جای امن نگه دارید."
+                           Style="{StaticResource CaptionTextStyle}" HorizontalAlignment="Center" Margin="0,4,0,8" />
+            </StackPanel>
+        </ScrollViewer>
+
+        <Border Grid.Row="2" Background="{StaticResource SurfaceBrush}" BorderBrush="{StaticResource LineBrush}"
+                BorderThickness="0,1,0,0">
+            <TextBlock x:Name="StatusText" Margin="26,0" VerticalAlignment="Center"
+                       Style="{StaticResource CaptionTextStyle}" Text="آماده" />
+        </Border>
+    </Grid>
+</Window>

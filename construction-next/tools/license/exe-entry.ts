@@ -1,5 +1,8 @@
 /**
- * The entry point of the standalone licence manager (`Bonyaad-License-Manager.exe`).
+ * @deprecated The standalone manager is now the C# WPF app in `tools/license-wpf`.
+ * This SEA entry is retained only for older local browser-desk bundles.
+ *
+ * The entry point of the legacy standalone licence manager (`Bonyaad-License-Manager.exe`).
  *
  * A SEA carries its files as assets, not as paths on disk: this module reads them once into
  * `globalThis.__BONYAAD_SEA_ASSETS__` (the shape `toolApp` serves them by) and then starts the very

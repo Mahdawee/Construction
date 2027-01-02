@@ -7,7 +7,13 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { MAX_LEASE_SECONDS } from '../shared/licensing';
 import { Authority } from '../server/license/authority';
-import { fingerprint, publicKeyFromPem, signed, verified } from '../server/license/crypto';
+import {
+  fingerprint,
+  publicKeyFromPem,
+  publicKeysFromPem,
+  signed,
+  verified,
+} from '../server/license/crypto';
 import { LicenseGate } from '../server/license/gate';
 import { machineKeyFor } from '../server/license/host';
 import { readPublisherFile } from '../publisher-pem';
@@ -488,7 +494,7 @@ test('a single-process local installation activates, trials and sets up without 
   const gate = await LicenseGate.open({
     dir,
     machineKey: machine,
-    pub: publicKeyFromPem(await readPublisherFile(REPO_PUBLISHER_FILE)),
+    pub: publicKeysFromPem(await readPublisherFile(REPO_PUBLISHER_FILE)),
     timers: false,
   });
   t.after(async () => {

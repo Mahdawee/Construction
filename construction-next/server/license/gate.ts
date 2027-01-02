@@ -111,6 +111,7 @@ export class LicenseGate {
   private readonly bootWall: number;
   private readonly bootMono: number;
   private readonly authorityId: string;
+  private readonly publisherKeys: KeyObject[];
   private closed = false;
   /** The one in-flight `close()`, so a second caller waits for it instead of racing it. */
   private closing: Promise<void> = Promise.resolve();
@@ -119,7 +120,7 @@ export class LicenseGate {
     private readonly options: {
       dir: string;
       machineKey: string;
-      pub: KeyObject;
+      pub: KeyObject | KeyObject[];
       clock: Clock;
       url?: string;
       send: RenewalTransport;
@@ -127,25 +128,28 @@ export class LicenseGate {
     private readonly key: Buffer,
     private readonly unlock: () => Promise<void>,
   ) {
-    const { clock, machineKey, pub } = options;
+    const { clock, machineKey } = options;
     this.bootWall = clock.wall();
     this.bootMono = clock.monotonic();
-    this.authorityId = fingerprint(pub);
+    // Every trusted publisher key, primary first. A licence signed by any of them opens the office.
+    this.publisherKeys = Array.isArray(options.pub) ? options.pub : [options.pub];
+    this.authorityId = this.publisherKeys.map(fingerprint).join(' · ');
     this.saved = { version: 1, machineKey, highWater: this.bootWall, floors: {} };
   }
   static async open(options: {
     dir: string;
     machineKey: string;
-    pub: KeyObject;
+    pub: KeyObject | KeyObject[];
     renewalUrl?: string;
     clock?: Clock;
     transport?: RenewalTransport;
     timers?: boolean;
   }) {
+    const trusted = Array.isArray(options.pub) ? options.pub : [options.pub];
     if (
       !MACHINE_RE.test(options.machineKey) ||
-      options.pub.type !== 'public' ||
-      options.pub.asymmetricKeyType !== 'ed25519'
+      !trusted.length ||
+      trusted.some((k) => !k || k.type !== 'public' || k.asymmetricKeyType !== 'ed25519')
     )
       throw invalid();
     const url = renewalEndpoint(options.renewalUrl);
@@ -215,12 +219,12 @@ export class LicenseGate {
       floors[id] = { revision: f.revision, issuedAt: f.issuedAt, denied: f.denied };
     }
     if (inner.decision !== undefined) {
-      const p = verified(inner.decision, this.options.pub);
+      const p = verified(inner.decision, this.publisherKeys);
       if (p.kind === 'enrollment' || p.machineKey !== inner.machineKey) throw integrity();
       this.current = p;
     }
     if (inner.enrollment !== undefined) {
-      const p = verified(inner.enrollment, this.options.pub);
+      const p = verified(inner.enrollment, this.publisherKeys);
       if (p.kind !== 'enrollment' || p.machineKey !== inner.machineKey || p.id !== this.current?.id)
         throw integrity();
       this.enrolled = p;
@@ -362,7 +366,7 @@ export class LicenseGate {
     const nextToken =
       enrollmentToken ??
       (keepEnrollment && decision.id === this.enrolled?.id ? this.saved.enrollment : undefined);
-    const enrollment = nextToken ? verified(nextToken, this.options.pub) : undefined;
+    const enrollment = nextToken ? verified(nextToken, this.publisherKeys) : undefined;
     if (
       enrollment &&
       (enrollment.kind !== 'enrollment' ||
@@ -395,7 +399,7 @@ export class LicenseGate {
   }
   async activate(file: unknown) {
     const envelope = parseFile(file),
-      claim = verified(envelope.lease, this.options.pub);
+      claim = verified(envelope.lease, this.publisherKeys);
     if (claim.kind !== 'lease') throw invalid();
     await this.serial(() => this.adopt(envelope.lease, claim, envelope.enrollment));
     return this.status();
@@ -441,7 +445,7 @@ export class LicenseGate {
           abort.signal,
         );
         if (typeof token !== 'string') return;
-        const p = verified(token, this.options.pub);
+        const p = verified(token, this.publisherKeys);
         if (p.kind === 'enrollment' || p.id !== enrolled.id) return;
         await this.serial(async () => {
           if (this.enrolled !== enrolled || this.closed) return;
