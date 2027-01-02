@@ -1,0 +1,25 @@
+[package]
+name = "bonyaad-construction"
+version = "0.2.0"
+edition = "2021"
+description = "Bonyaad desktop client for local or shared construction project ledgers"
+
+# The phone links the same programme as a library; the desktop binary calls `run` from main.rs.
+[lib]
+name = "bonyaad_construction_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "=2.7.4", features = [] }
+
+[dependencies]
+tauri = { version = "=2.12.5", features = [] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+local-installation = []
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true

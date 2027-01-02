@@ -1,0 +1,231 @@
+# The Windows installer (NSIS) of the desktop shell.
+#
+# `--local` builds the single-office installer (the PGlite database on the office's own computer).
+# It is always built. The shared installer — the desktop window pointing at the office's own HTTPS
+# server — is built as well when the repository has a CONSTRUCTION_URL secret (https root, no path).
+# The build recipe and every flag it accepts are in construction-next/docs/windows.md.
+name: Desktop installer
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths:
+      - 'construction-next/src-tauri/**'
+      - 'construction-next/scripts/**'
+      - 'construction-next/server/**'
+      - 'construction-next/shared/**'
+      - 'construction-next/src/**'
+      - 'construction-next/public/**'
+      - 'construction-next/package.json'
+      - 'construction-next/package-lock.json'
+      - 'construction-next/publisher.pem'
+      - 'construction-next/tools/**'
+      - 'construction-next/tools/license/**'
+      - '.github/workflows/desktop.yml'
+  pull_request:
+    paths:
+      - 'construction-next/src-tauri/**'
+      - 'construction-next/scripts/**'
+      # The installer carries the built interface and the server inside it, so a change to either
+      # is a change to the installer. Without these lines a screen was fixed on the branch and the
+      # «latest version» link kept handing out the installer of the commit before it.
+      - 'construction-next/src/**'
+      - 'construction-next/server/**'
+      - 'construction-next/shared/**'
+      - 'construction-next/public/**'
+      - 'construction-next/package.json'
+      - 'construction-next/package-lock.json'
+      - 'construction-next/publisher.pem'
+      - 'construction-next/tools/**'
+      - 'construction-next/tools/license/**'
+      - '.github/workflows/desktop.yml'
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: 'HTTPS root of the office server; fills CONSTRUCTION_URL for this run (the shared installer is skipped when it is empty).'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The standalone licence manager is a native WPF application, not a browser page packed into
+  # Node. The job restores one managed cryptography package, runs the platform-independent core
+  # compatibility tests, and publishes a self-contained single-file exe for win-x64. The operator
+  # needs neither Node nor a repository checkout at runtime; the plain key file and registry stay
+  # beside the exe in Bonyaad-License-Data.
+  licence-wpf:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: construction-next
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore and test the licence core
+        shell: bash
+        run: |
+          dotnet restore tools/license-wpf/Bonyaad.LicenceManager.Core.Tests/Bonyaad.LicenceManager.Core.Tests.csproj --nologo
+          dotnet run --project tools/license-wpf/Bonyaad.LicenceManager.Core.Tests/Bonyaad.LicenceManager.Core.Tests.csproj --configuration Release --no-restore
+
+      - name: Publish the WPF licence manager
+        shell: bash
+        env:
+          CI_STEP_TITLE: WPF licence manager
+        run: bash ../.github/scripts/run-with-log.sh dotnet publish tools/license-wpf/Bonyaad.LicenceManager/Bonyaad.LicenceManager.csproj --configuration Release --runtime win-x64 --self-contained true --output tools/license-wpf/dist -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:PublishReadyToRun=false --nologo
+
+      - name: Report the licence manager exe
+        shell: bash
+        run: |
+          shopt -s nullglob
+          exe=(tools/license-wpf/dist/*.exe)
+          for f in "${exe[@]}"; do
+            echo "Built: $(basename "$f") ($(du -h "$f" | cut -f1))"
+          done
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            { echo "### Licence manager exe"; echo; for f in "${exe[@]}"; do echo "- \`$(basename "$f")\` — $(du -h "$f" | cut -f1)"; done; } >>"$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Publish the licence manager exe to the latest release
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          exe=(tools/license-wpf/dist/*.exe)
+          if [ ${#exe[@]} -eq 0 ]; then echo "no licence manager was built"; exit 1; fi
+          tag=desktop-latest
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --prerelease --title "آخرین نصب‌کنندهٔ ویندوز (دفتر محلی)" \
+              --notes "این نسخه با هر تغییرِ تازه از نو ساخته و جایگزین می‌شود. نصب‌کنندهٔ ویندوز برای دفتر محلی (PGlite روی همین کمپیوتر)."
+          fi
+          gh release upload "$tag" "${exe[0]}" --clobber
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bonyaad-license-manager-windows
+          path: construction-next/tools/license-wpf/dist/Bonyaad-License-Manager.exe
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: construction-next
+    timeout-minutes: 90
+    env:
+      # Both are optional: an empty CONSTRUCTION_URL skips the shared build, an empty renewal URL
+      # writes an empty install config (a licence installed by file needs no renewal endpoint).
+      CONSTRUCTION_URL: ${{ inputs.server_url || secrets.CONSTRUCTION_URL }}
+      LICENSE_RENEWAL_URL: ${{ secrets.LICENSE_RENEWAL_URL }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          architecture: x64
+          cache: npm
+          cache-dependency-path: construction-next/package-lock.json
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: construction-next/src-tauri -> target
+
+      - run: npm ci
+
+      # Every build step runs through .github/scripts/run-with-log.sh: if it fails, the last lines of
+      # its output become a `::error::` annotation and a job-summary section, so the reason is
+      # readable from the run's check-run and the run page — never only inside the raw log.
+      #
+      # The local office installer: the bundled Node runtime is taken from the runner, and the
+      # installer carries the small WebView2 mode by default (Windows 10/11 already have the
+      # runtime, so the install downloads nothing). It needs the checked-in publisher.pem.
+      - name: Build the local installer
+        shell: bash
+        env:
+          CI_STEP_TITLE: Local installer
+        run: bash ../.github/scripts/run-with-log.sh npm run desktop:build -- --local
+
+      - name: Report the local installer
+        shell: bash
+        run: |
+          shopt -s nullglob
+          exe=(src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe)
+          for f in "${exe[@]}"; do
+            echo "Built: $(basename "$f") ($(du -h "$f" | cut -f1))"
+          done
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            { echo "### Local installer"; echo; for f in "${exe[@]}"; do echo "- \`$(basename "$f")\` — $(du -h "$f" | cut -f1)"; done; } >>"$GITHUB_STEP_SUMMARY"
+          fi
+
+      # A rolling pre-release gives the newest installer one permanent address. The artifact of a
+      # run is kept 90 days and needs a signed-in download, while a release asset is a plain link
+      # the office can hand to a colleague. The file is renamed on upload so the link never changes
+      # when the version does — `latest` is the build of the newest commit.
+      - name: Publish the local installer to the latest release
+        if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          exe=(src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe)
+          if [ ${#exe[@]} -eq 0 ]; then echo "no installer was built"; exit 0; fi
+          mkdir -p "$RUNNER_TEMP/publish"
+          cp "${exe[0]}" "$RUNNER_TEMP/publish/Bonyaad-Construction-Local-Setup.exe"
+          tag=desktop-latest
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --prerelease --title "آخرین نصب‌کنندهٔ ویندوز (دفتر محلی)" \
+              --notes "این نسخه با هر تغییرِ تازه از نو ساخته و جایگزین می‌شود. نصب‌کنندهٔ ویندوز برای دفتر محلی (PGlite روی همین کمپیوتر)." 
+          fi
+          gh release upload "$tag" "$RUNNER_TEMP/publish/Bonyaad-Construction-Local-Setup.exe" --clobber
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bonyaad-construction-local-windows
+          path: construction-next/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          if-no-files-found: error
+
+      # The shared installer: one product name, the office's own HTTPS server as the window's only
+      # origin. Skipped without the secret, so a fork never fails on a step it cannot run.
+      - name: Build the shared installer
+        if: env.CONSTRUCTION_URL != ''
+        shell: bash
+        env:
+          CI_STEP_TITLE: Shared installer
+        run: bash ../.github/scripts/run-with-log.sh npm run desktop:build -- --shared
+
+      - name: Report the shared installer
+        if: env.CONSTRUCTION_URL != ''
+        shell: bash
+        run: |
+          shopt -s nullglob
+          exe=(src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe)
+          for f in "${exe[@]}"; do
+            echo "Built: $(basename "$f") ($(du -h "$f" | cut -f1))"
+          done
+
+      - uses: actions/upload-artifact@v4
+        if: env.CONSTRUCTION_URL != ''
+        with:
+          name: bonyaad-construction-shared-windows
+          path: construction-next/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          if-no-files-found: error

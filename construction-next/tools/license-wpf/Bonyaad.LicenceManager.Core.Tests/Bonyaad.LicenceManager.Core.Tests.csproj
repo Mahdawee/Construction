@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>12.0</LangVersion>
+    <RootNamespace>Bonyaad.LicenceManager.Core.Tests</RootNamespace>
+    <AssemblyName>Bonyaad.LicenceManager.Core.Tests</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Bonyaad.LicenceManager.Core\Bonyaad.LicenceManager.Core.csproj" />
+  </ItemGroup>
+</Project>

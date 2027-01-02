@@ -1,0 +1,40 @@
+{
+  "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Bonyaad Construction",
+  "identifier": "com.bonyaad.construction",
+  "version": "0.2.0",
+  "build": { "frontendDist": "desktop-static" },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "بنیاد — مدیریت مالی پروژه",
+        "url": "index.html",
+        "create": false,
+        "center": true,
+        "width": 1240,
+        "height": 810,
+        "minWidth": 480,
+        "minHeight": 440,
+        "devtools": false
+      }
+    ],
+    "security": {
+      "capabilities": [],
+      "csp": "default-src 'none'; base-uri 'none'; object-src 'none'; font-src 'self'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico", "icons/icon.png"],
+    "publisher": "Bonyaad",
+    "category": "Finance",
+    "windows": {
+      "allowDowngrades": false,
+      "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
+      "nsis": { "installMode": "currentUser" }
+    }
+  }
+}

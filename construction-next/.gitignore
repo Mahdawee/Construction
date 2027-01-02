@@ -1,0 +1,37 @@
+node_modules/
+dist/
+var/
+# .env
+# .env.*
+!.env.example
+src-tauri/target/
+src-tauri/tauri.build.conf.json
+src-tauri/gen/
+*.log
+*.dump
+*.tar.gz
+playwright-report/
+test-results/
+
+src-tauri/.standalone-bundle-*/
+# Microsoft's fixed WebView2 runtime, extracted by the person building the installer (~180 MB of
+# Microsoft binaries; never committed). See `--fixed-runtime` in docs/windows.md.
+src-tauri/webview2-fixed/
+# *.bonyaad-license
+# *.pem
+# The publisher PUBLIC key is checked in so builds need no secret; private keys never are.
+# !publisher.pem
+.bonyaad-authority/
+.bonyaad-backups/
+signer.encrypted.json
+registry.json
+
+# Scratch scripts used while auditing the app with a browser.
+pw*.tmp.mjs
+perf*.tmp.mjs
+
+# Throwaway probe scripts run against a live server while hunting a bug.
+zz-*.ts
+
+# A test database opened as a literal path by mistake is never part of the tree.
+:memory:*

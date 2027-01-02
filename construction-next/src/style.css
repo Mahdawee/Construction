@@ -1,0 +1,5759 @@
+:root {
+  /* Two families: Vazirmatn for the Dari/Pashto script, Inter for Latin when English is chosen.
+     Both ship inside the bundle, so the installed app never waits for a web font. */
+  font-family: var(--font-family, 'Vazirmatn Variable', 'Inter Variable', Tahoma, Arial, sans-serif);
+  font-size: calc(14px * var(--font-scale, 1));
+  --font-scale: 1;
+  /* Set by the reader's «قلم» choice (`src/prefs.tsx`): the family stack and the body weight. */
+  --font-weight: 400;
+  /* The interface zoom (`src/zoom.ts`) and the two corrected viewport units. `zoom` on the root does
+     not change the viewport a `vw`/`dvh` length is measured against, so `--vw`/`--vh` are the window
+     divided by the zoom, and every rule below uses them wherever it means "the edge of the window". */
+  --zoom: 1;
+  --vw: calc(100vw / var(--zoom, 1));
+  --vh: calc(100dvh / var(--zoom, 1));
+  --ink: #152535;
+  --muted: #5b6c7c;
+  --line: #e3e9ef;
+  --surface: #ffffff;
+  --canvas: #f4f7f9;
+  --nav: #101f2e;
+  --nav-dark: #0b1723;
+  --nav-ink: #e6eef4;
+  --teal: #0f6a5c;
+  --teal-dark: #0b544a;
+  --teal-light: #e9f5f1;
+  --radius: 14px;
+  --radius-sm: 10px;
+  --sidebar: 246px;
+  --shadow: 0 1px 2px #12283c0a, 0 10px 28px -14px #12283c26;
+  --shadow-pop: 0 18px 50px -18px #0d1f302e;
+  --gold: #b7791f;
+  --gold-soft: #fdf4e3;
+  /* Semantic colours come in pairs: `--danger`/`--warn`/`--ok` are the ink a message is written
+     in, the `-soft` versions are the wash behind it, and the `-ink` versions are the same text on
+     that wash. The ink cannot be a single hex across themes — a red chosen for white paper is
+     unreadable on a charcoal panel — so every theme states its own, and no rule below hard-codes
+     one. */
+  --danger: #a5303b;
+  --danger-soft: #fdeef0;
+  --danger-ink: #8b293a;
+  --ok: #0f6a5c;
+  --ok-soft: #e9f5f1;
+  --ok-ink: #16644f;
+  --warn: #9a5a12;
+  --warn-soft: #fdf3e2;
+  --warn-ink: #7a5313;
+  /* A panel inside a panel: a slightly sunken surface that is never hard-coded, so a nested box
+     follows the theme instead of staying office-white inside a dark screen. */
+  --panel-soft: #f7fafb;
+  --chip-blue: #e9f2fa;
+  --chip-green: #e6f4ef;
+  --chip-violet: #f0ebf9;
+  --chip-amber: #fff3df;
+  --chip-grey: #eaf3f4;
+  --chip-teal: #ecf7f3;
+  /* The ink for an icon sitting on a chip. Theme-aware for the same reason the semantic inks are. */
+  --chip-blue-ink: #195777;
+  --chip-green-ink: #137466;
+  --chip-violet-ink: #6c508d;
+  --chip-amber-ink: #89571b;
+  --chip-grey-ink: #3f6b76;
+  --chip-slate: #eef1f5;
+  --chip-navy: #e8eefa;
+  --chip-olive: #eef5e4;
+  --chip-slate-ink: #43566b;
+  --chip-navy-ink: #234a7a;
+  --chip-olive-ink: #4a6320;
+  /* A field's placeholder is read before anything is typed into it, so it is held above the 4.5:1
+     floor rather than at the browser's very light default. */
+  --placeholder: #5a6b7b;
+  /* The red of a holiday and of a field that needs attention: a mark, not an alarm. */
+  --mark-red: #a8505a;
+  --btn-danger: #a8303b;
+  --btn-danger-hover: #902732;
+  --btn-danger-ink: #ffffff;
+  --on-accent: #ffffff;
+  color: var(--ink);
+  background: var(--canvas);
+  font-synthesis: none;
+  -webkit-tap-highlight-color: transparent;
+}
+/* The accent is a single hue token; every component reads it, so one setting recolours the app.
+   Each accent is chosen to stay legible on both themes and in direct sunlight (AA+ on canvas). */
+:root[data-accent='emerald'] {
+  --accent: #0f6a5c;
+  --accent-strong: #0b544a;
+  --accent-soft: #e8f5f1;
+  --accent-ink: #083f38;
+}
+:root[data-accent='azure'] {
+  --accent: #0f5aa8;
+  --accent-strong: #0b4787;
+  --accent-soft: #e8f1fb;
+  --accent-ink: #0a3b6e;
+}
+:root[data-accent='amber'] {
+  --accent: #a75c07;
+  --accent-strong: #854803;
+  --accent-soft: #fdf1e2;
+  --accent-ink: #6b3a02;
+}
+:root[data-accent='violet'] {
+  --accent: #6449b8;
+  --accent-strong: #4f399a;
+  --accent-soft: #f0ecfb;
+  --accent-ink: #3d2b7d;
+}
+/* ── Daylight: the field theme ─────────────────────────────────────────────────────────────────
+   Built for a bright room and for standing on site with the sun on the screen. The canvas is pushed
+   almost to white and the ink almost to black so the contrast ratio is far above AA; secondary text
+   is a real dark grey rather than a light one; rules and borders are heavier, because a hairline
+   disappears in sunlight; and every accent is deepened so coloured numbers stay readable. Nothing
+   here is a tint of the light theme — it is a palette of its own, and it covers the same tokens. */
+:root[data-theme='daylight'] {
+  --ink: #08131d;
+  --muted: #2a3b4c;
+  --line: #93a9bd;
+  --surface: #ffffff;
+  --canvas: #e8eff6;
+  --nav: #0a2233;
+  --nav-dark: #061a28;
+  --nav-ink: #eef6fc;
+  --teal: #07564b;
+  --teal-dark: #043f37;
+  --teal-light: #d9efe9;
+  --shadow: 0 1px 2px #0b20314d, 0 8px 20px -12px #0b203166;
+  --shadow-pop: 0 16px 44px -18px #0b203180;
+  --gold: #8a5008;
+  --gold-soft: #fdeccd;
+  --danger: #8a1f2b;
+  --danger-soft: #ffe4e7;
+  --danger-ink: #8a1f2b;
+  --ok: #07564b;
+  --ok-soft: #d9efe9;
+  --ok-ink: #07564b;
+  --warn: #7a4406;
+  --warn-soft: #fdedd2;
+  --warn-ink: #7a4406;
+  --panel-soft: #f4f8fc;
+  --chip-blue: #dcebfb;
+  --chip-green: #d9efe9;
+  --chip-violet: #e6e0fb;
+  --chip-amber: #fdeacf;
+  --chip-grey: #dfe9f2;
+  --chip-teal: #d9efe9;
+  --chip-blue-ink: #195777;
+  --chip-green-ink: #137466;
+  --chip-violet-ink: #6c508d;
+  --chip-amber-ink: #89571b;
+  --chip-grey-ink: #3f6b76;
+  --chip-slate: #e3e9f1;
+  --chip-navy: #dde7fa;
+  --chip-olive: #e4efd4;
+  --chip-slate-ink: #43566b;
+  --chip-navy-ink: #234a7a;
+  --chip-olive-ink: #4a6320;
+  --placeholder: #46596b;
+  --mark-red: #a8505a;
+  --on-accent: #ffffff;
+  color-scheme: light;
+}
+:root[data-theme='daylight'][data-accent='emerald'] {
+  --accent: #07564b;
+  --accent-strong: #043f37;
+  --accent-soft: #d9efe9;
+  --accent-ink: #032e28;
+}
+:root[data-theme='daylight'][data-accent='azure'] {
+  --accent: #0a4a92;
+  --accent-strong: #06386f;
+  --accent-soft: #dcebfb;
+  --accent-ink: #04264c;
+}
+:root[data-theme='daylight'][data-accent='amber'] {
+  --accent: #8a4a04;
+  --accent-strong: #6b3902;
+  --accent-soft: #fdeacf;
+  --accent-ink: #4d2901;
+}
+:root[data-theme='daylight'][data-accent='violet'] {
+  --accent: #4c33a0;
+  --accent-strong: #3b2680;
+  --accent-soft: #e6e0fb;
+  --accent-ink: #291a5e;
+}
+/* Heavier furniture: borders and controls that are a hint in the office are a requirement in the sun. */
+:root[data-theme='daylight'] body {
+  font-weight: 550;
+}
+:root[data-theme='daylight'] .panel,
+:root[data-theme='daylight'] .card {
+  box-shadow: 0 1px 2px #0b20312e;
+}
+:root[data-theme='daylight'] thead th {
+  background: #dde7f0;
+}
+:root[data-theme='daylight'] tbody tr + tr td {
+  border-block-start-color: #c3d2df;
+}
+:root[data-theme='daylight'] input,
+:root[data-theme='daylight'] select,
+:root[data-theme='daylight'] textarea,
+:root[data-theme='daylight'] .btn {
+  border-width: 1.5px;
+}
+:root[data-theme='daylight'] th {
+  color: var(--ink);
+}
+:root[data-theme='daylight'] .badge {
+  font-weight: 800;
+}
+:root[data-theme='dark'] {
+  /* A warm charcoal rather than pure black: easier on the eye in an evening office and still
+     deep enough for white text to clear 12:1 contrast. */
+  --ink: #e8eef4;
+  --muted: #9fb0bf;
+  --line: #26333f;
+  --surface: #161d25;
+  --canvas: #0f141a;
+  --nav: #0c1218;
+  --nav-dark: #080d12;
+  --nav-ink: #dbe6ee;
+  --teal-light: #132a2a;
+  --shadow: 0 1px 2px #00000030, 0 14px 34px -18px #000000b8;
+  --shadow-pop: 0 22px 60px -20px #000000cc;
+  --gold-soft: #2a2114;
+  /* The trial-offer border mixes --gold with the line: on charcoal the light theme's brown
+     disappeared into the panel. */
+  --gold: #d9a45c;
+  --danger-soft: #2c181b;
+  --ok-soft: #122724;
+  --warn-soft: #2a2113;
+  /* In dark mode the wash behind a message is deep, so the ink must be a light tint of the same
+     hue. The light theme's red on this panel measured 1.98:1 — invisible. These clear 8:1. */
+  --danger: #ffb3ba;
+  --danger-ink: #ffb3ba;
+  --ok: #7fd8bd;
+  --ok-ink: #7fd8bd;
+  --warn: #f3c88a;
+  --warn-ink: #f3c88a;
+  --chip-blue-ink: #8cc4ea;
+  --chip-green-ink: #6fd6b9;
+  --chip-violet-ink: #bda9f2;
+  --chip-amber-ink: #e9b878;
+  --chip-grey-ink: #9ec9d4;
+  --placeholder: #8496a6;
+  --mark-red: #e8a0a6;
+  /* A filled red stays a red the eye reads as danger, but light enough that the dark theme's ink
+     stays legible on it; the label goes dark for the same reason the primary button's does. */
+  --btn-danger: #f08b95;
+  --btn-danger-hover: #f5a3ab;
+  --btn-danger-ink: #2a1114;
+  --panel-soft: #1a222b;
+  --chip-blue: #17293b;
+  --chip-green: #122724;
+  --chip-violet: #221d33;
+  --chip-amber: #2e2314;
+  --chip-grey: #1c242c;
+  --chip-teal: #122724;
+  --chip-slate: #1d2630;
+  --chip-navy: #182540;
+  --chip-olive: #1f2a19;
+  --chip-slate-ink: #a9bfd4;
+  --chip-navy-ink: #9dbce8;
+  --chip-olive-ink: #b6d18f;
+  /* A filled button on a dark canvas: the accent is a bright tint here, so white text on it would
+     sit at 2:1. The button keeps the dark ink the palette is built around. */
+  --on-accent: #08131a;
+  color-scheme: dark;
+}
+:root[data-theme='dark'][data-accent='emerald'] {
+  --accent: #3fc4a8;
+  --accent-strong: #63d6bd;
+  --accent-soft: #12302c;
+  --accent-ink: #bff1e5;
+  --teal: #3fc4a8;
+  --teal-dark: #63d6bd;
+}
+:root[data-theme='dark'][data-accent='azure'] {
+  --accent: #68b0f5;
+  --accent-strong: #8ec6fa;
+  --accent-soft: #122436;
+  --accent-ink: #cfe6ff;
+  --teal: #68b0f5;
+  --teal-dark: #8ec6fa;
+}
+:root[data-theme='dark'][data-accent='amber'] {
+  --accent: #f0ad57;
+  --accent-strong: #f7c47f;
+  --accent-soft: #2a2114;
+  --accent-ink: #ffe6c4;
+  --teal: #f0ad57;
+  --teal-dark: #f7c47f;
+}
+:root[data-theme='dark'][data-accent='violet'] {
+  --accent: #ae9bff;
+  --accent-strong: #c6b8ff;
+  --accent-soft: #211c33;
+  --accent-ink: #e4ddff;
+  --teal: #ae9bff;
+  --teal-dark: #c6b8ff;
+}
+/* English keeps its own reading face for the Latin script, but a family the reader chose comes
+   first: «Noto Sans Arabic» carries Latin cleanly, and a chosen face that is ignored on the one
+   language it was picked for is a setting that lies. */
+:root[data-lang='en'] body {
+  font-family: var(--font-family, 'Inter Variable', 'Vazirmatn Variable', system-ui, sans-serif);
+}
+:root[data-density='compact'] {
+  --row-pad: 7px;
+}
+:root[data-density='compact'] th,
+:root[data-density='compact'] td {
+  padding-block: 7px;
+}
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  min-width: 0;
+  line-height: 1.55;
+  font-size: 14px;
+  /* The reader's chosen body weight. A rule that names its own weight (a heading, a total, a caption)
+     still wins over this, so «ضخیم» thickens the prose without flattening the hierarchy. */
+  font-weight: var(--font-weight, 400);
+}
+::selection {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+  color: var(--ink);
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+img {
+  display: block;
+  max-width: 100%;
+}
+svg {
+  flex: none;
+  vertical-align: middle;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+h1,
+h2,
+h3,
+strong,
+b {
+  font-weight: 750;
+}
+small {
+  font-size: 11.5px;
+}
+.muted {
+  color: var(--muted);
+}
+/* A balance that went below zero is the one number the office must not miss. */
+.negative {
+  color: var(--danger, #b42318);
+}
+.number {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
+  unicode-bidi: isolate;
+}
+button,
+input,
+textarea,
+select {
+  -webkit-appearance: none;
+  appearance: none;
+}
+input:not([type='checkbox']),
+select,
+textarea {
+  min-height: 40px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 8px 11px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  outline-offset: 1px;
+}
+input::placeholder,
+textarea::placeholder {
+  color: var(--placeholder);
+  /* A placeholder is the first thing the office reads in a field: it belongs on the same side as the
+     label, not on the far edge the way a browser puts it under a Latin-only default. */
+  text-align: inherit;
+  direction: inherit;
+}
+/* A number keeps its digits left-to-right so `1,200,000` never reverses, but the field itself still
+   starts where the reader starts: on the right in a right-to-left office.
+
+   `dir="ltr"` is excluded on purpose. That attribute is set by the callers that must read
+   left-to-right — a password, a username, a Latin serial — and `text-align: right` used to win over
+   it: the mask of a password was typed on the left and pushed to the right edge, and a caret at the
+   start of the field looked like it was at the end. A field whose direction was chosen deliberately
+   keeps that direction, alignment and all. */
+:root[dir='rtl'] input:not([type='checkbox']):not([type='radio']):not([type='file']):not([dir='ltr']),
+:root[dir='rtl'] textarea:not([dir='ltr']) {
+  text-align: right;
+}
+:root[dir='rtl'] input[type='file']::file-selector-button {
+  margin-inline-start: 0;
+  margin-inline-end: 8px;
+}
+input:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--accent);
+}
+textarea {
+  resize: vertical;
+}
+input[type='date'],
+input[type='month'],
+input[type='time'] {
+  direction: ltr;
+  color-scheme: light;
+}
+input[type='file'] {
+  width: 100%;
+  margin-block: 8px 2px;
+  background: var(--surface);
+}
+input[type='file']::file-selector-button {
+  font: inherit;
+  border: 0;
+  padding: 5px 10px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--canvas) 80%, var(--line));
+  color: var(--ink);
+  cursor: pointer;
+}
+input[type='checkbox'] {
+  appearance: auto;
+  accent-color: var(--teal);
+  inline-size: 17px;
+  block-size: 17px;
+  vertical-align: middle;
+  flex: none;
+}
+select {
+  padding-inline-end: 31px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24'%3E%3Cpath d='m6 9 6 6 6-6' fill='none' stroke='%23586a79' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-position: 10px center;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+input[type='search']::-webkit-search-cancel-button {
+  display: none;
+}
+.btn,
+.icon-btn {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 9px;
+  min-height: 40px;
+  padding: 7px 14px;
+  font-weight: 650;
+  font-size: 13px;
+  white-space: nowrap;
+  transition:
+    background 0.14s,
+    border-color 0.14s,
+    color 0.14s;
+}
+.btn:hover:not(:disabled),
+.icon-btn:hover:not(:disabled) {
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--line));
+}
+/* A button that does not move when it is pressed feels like a picture of a button. One pixel is
+   enough to answer the finger without shifting the row around it. */
+.btn:active:not(:disabled),
+.icon-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.btn:focus-visible,
+.icon-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.btn.primary {
+  background: var(--teal);
+  border-color: var(--teal);
+  color: var(--on-accent, #fff);
+  box-shadow: 0 2px 4px #0f544629;
+}
+.btn.primary:hover:not(:disabled) {
+  background: var(--teal-dark);
+  border-color: var(--teal-dark);
+}
+/* On a filled button the ring has to sit against the fill, not outside it where it reads as a
+   second border. */
+.btn.primary:focus-visible,
+.btn.danger:focus-visible {
+  outline-color: var(--on-accent, #fff);
+  outline-offset: -4px;
+}
+.btn.gold {
+  background: #edc484;
+  border-color: #edc484;
+  color: #27291f;
+  min-height: 41px;
+}
+.btn.gold:hover:not(:disabled) {
+  background: #f7d39b;
+  border-color: #f7d39b;
+}
+/* A destructive button is filled, and it is the one place a filled red is right. It takes its
+   colour from the theme: on charcoal the paper red reads as a dull brown slab, so the dark theme
+   swaps in a lighter red and a dark label instead of white on white-ish red. */
+.btn.danger {
+  background: var(--btn-danger, #a8303b);
+  border-color: var(--btn-danger, #a8303b);
+  color: var(--btn-danger-ink, #fff);
+}
+.btn.danger:hover:not(:disabled) {
+  background: var(--btn-danger-hover, #902732);
+  border-color: var(--btn-danger-hover, #902732);
+}
+.btn.compact {
+  min-height: 34px;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+.btn.active-btn {
+  background: var(--chip-green);
+  border-color: #b3d8d0;
+  color: var(--accent);
+}
+.icon-btn {
+  min-height: 36px;
+  inline-size: 36px;
+  flex: none;
+  padding: 0;
+  color: var(--muted);
+}
+.row-actions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex-wrap: wrap;
+}
+.text-btn {
+  color: var(--teal);
+  border: 0;
+  background: none;
+  padding: 2px 5px;
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+/* The zoom itself: the whole document is scaled, exactly as a browser's own zoom scales it. Percentage
+   widths follow it; the viewport units and the width breakpoints do not, which `--vw`/`--vh` above and
+   `src/width.ts` correct. Printing ignores the screen's zoom, as a browser's print does. */
+html {
+  zoom: var(--zoom, 1);
+}
+@media print {
+  html {
+    zoom: 1;
+  }
+}
+
+/* Workspace chrome, with a separately scrollable navigation pane. */
+.shell {
+  display: grid;
+  grid-template-columns: var(--sidebar) minmax(0, 1fr);
+  min-height: var(--vh);
+}
+.shell.min-nav {
+  --sidebar: 76px;
+}
+.sidebar {
+  position: sticky;
+  inset-block-start: 0;
+  display: flex;
+  flex-direction: column;
+  height: var(--vh);
+  min-height: 0;
+  background: linear-gradient(155deg, var(--nav), var(--nav-dark));
+  color: #e5edf3;
+  z-index: 25;
+}
+.sidebar-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 81px;
+  padding: 17px 19px 12px;
+}
+.brand {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  white-space: nowrap;
+}
+/* The mark is 34px beside 19px type. It used to be 43px beside 23px, which made the icon the loudest
+   thing in the rail and left the wordmark looking like a caption under a picture. The mark is also
+   given the radii the icon file itself no longer carries: the PNG icons are opaque squares so no
+   launcher has to fill a transparent corner with black, and on screen the app rounds them itself. */
+.brand img {
+  inline-size: 34px;
+  block-size: 34px;
+  border-radius: 9px;
+  object-fit: contain;
+  flex: none;
+}
+.brand strong,
+.brand small {
+  display: block;
+}
+.brand strong {
+  font-size: 19px;
+  font-weight: 850;
+  letter-spacing: 0.1px;
+  line-height: 1.2;
+}
+.brand small {
+  color: inherit;
+  opacity: 0.75;
+  font-size: 10px;
+  margin-top: 4px;
+}
+/* Skipping the rail: present for the keyboard, out of the way for everyone else until it is
+   focused. It is drawn in the accent so it reads as a real control the moment it appears. */
+.skip-link {
+  position: fixed;
+  inset-block-start: 10px;
+  inset-inline-start: 10px;
+  z-index: 90;
+  transform: translateY(calc(-100% - 18px));
+  padding: 9px 16px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--on-accent, #fff);
+  font-weight: 700;
+  font-size: 13px;
+  box-shadow: var(--shadow-pop);
+  transition: transform 0.14s ease;
+}
+.skip-link:focus-visible {
+  transform: translateY(0);
+}
+/* The collapsed rail passes `tiny`, and until now nothing answered: the mark stayed 43px inside a
+   76px rail. On a narrow desk the rail is the only thing on screen, so the name goes too and the
+   mark is centred; on a phone the drawer is full width and keeps the name. */
+html[data-width~='min941'] .brand.tiny {
+  gap: 0;
+  justify-content: center;
+}
+html[data-width~='min941'] .brand.tiny > div {
+  display: none;
+}
+html[data-width~='min941'] .brand.tiny img {
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: 8px;
+}
+.side-foot-icon {
+  flex: none;
+  inline-size: 33px;
+  block-size: 33px;
+  display: grid;
+  place-items: center;
+  color: #a4d5c8;
+  background: #ffffff0e;
+  border-radius: 8px;
+}
+.sidebar-foot > div:last-child {
+  min-width: 0;
+}
+.sidebar-foot strong,
+.sidebar-foot small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-foot small {
+  color: #a4b8c9;
+  font-size: 10px;
+}
+.side-nav {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #355267 transparent;
+  padding: 0 12px 14px;
+}
+/* The rail is one flat list of pages; the one branch it has is the settings, and its caption is the
+   handle: an icon, the name and a caret that turns as it opens. A hairline separates the branch from
+   the daily lines so the settings read as a different kind of thing. */
+.nav-group + .nav-group {
+  margin-top: 2px;
+  padding-top: 2px;
+  border-top: 1px solid #ffffff0d;
+}
+.side-nav > .nav-link.top + .nav-group {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #ffffff0d;
+}
+.nav-caption {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  inline-size: 100%;
+  color: #a3b6c7;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  padding: 6px 10px;
+  margin: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: start;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.nav-caption:hover {
+  background: #ffffff09;
+  color: #d7e4ee;
+}
+/* The caption of a folded group still says it holds the page on screen. */
+.nav-caption.holds-page {
+  color: #d7e4ee;
+}
+.nav-caption.holds-page::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  inline-size: 2px;
+  block-size: 15px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.nav-caption > span {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nav-caret {
+  flex: none;
+  transition: transform 0.16s ease;
+}
+.nav-group.folded .nav-caret {
+  transform: rotate(-90deg);
+}
+[dir='rtl'] .nav-group.folded .nav-caret {
+  transform: rotate(90deg);
+}
+.nav-items {
+  padding-inline-start: 3px;
+  padding-block: 1px 3px;
+}
+.nav-items[hidden] {
+  display: none;
+}
+/* A line of its own, not a folder: the manager's own seven — receipts, expenses, the day book, the
+   reports, the settlements, the revenue — are pages he opens every hour, so they are drawn at the
+   caption's own weight and height, indented like the folders beside them and carrying the page's
+   icon. They used to be a caption with one child inside, which cost a click and a scroll and said
+   nothing a line does not say. */
+.nav-link.top {
+  min-height: 31px;
+  margin: 1px 0;
+  padding: 5px 10px;
+  gap: 9px;
+  font-size: 12px;
+  font-weight: 650;
+  color: #c3d3e0;
+}
+.nav-link.top svg {
+  flex: none;
+  inline-size: 15px;
+  color: #93a9ba;
+}
+.nav-link.top.selected {
+  font-weight: 750;
+}
+.nav-link {
+  position: relative;
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  min-height: 32px;
+  margin: 1px 0;
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: #cbd9e5;
+  font-size: 12.5px;
+}
+.nav-link svg {
+  color: #a1b6c7;
+}
+.nav-link:hover {
+  background: #ffffff10;
+  color: #fff;
+}
+.nav-link.selected {
+  background: #224454;
+  border-color: #315467;
+  color: #fff;
+  font-weight: 750;
+}
+.nav-link.selected:before {
+  content: '';
+  position: absolute;
+  inset-inline-start: -1px;
+  inline-size: 3px;
+  block-size: 17px;
+  border-radius: 3px;
+  background: #69bcac;
+}
+.nav-link.selected svg {
+  color: #91d9c7;
+}
+.sidebar-foot {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  margin-block-start: auto;
+  padding: 12px 14px max(12px, env(safe-area-inset-bottom));
+  border-top: 1px solid #ffffff13;
+}
+.sidebar-foot strong {
+  font-size: 11px;
+}
+.mobile-menu,
+.mobile-close,
+.shade {
+  display: none;
+}
+.workspace-main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+.topbar {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 20;
+  min-height: 64px;
+  padding: 10px clamp(17px, calc(var(--vw) * 2.25 / 100), 36px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  box-shadow: 0 1px 2px #163c4f0d;
+}
+.breadcrumb,
+.top-actions,
+.topbar-steps {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+/* The three steps of the top bar — back, forward, reload — sit between the menu and the page's
+   place in the workspace, the way every browser draws them. They are one quiet cluster: a single
+   rounded frame with hairline separators, so three new buttons do not read as three more actions
+   competing with the page's own. */
+.topbar-steps {
+  flex: 0 0 auto;
+}
+.nav-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 70%, var(--canvas));
+}
+.nav-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  inline-size: 32px;
+  block-size: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  transition:
+    background 0.14s,
+    color 0.14s;
+}
+.nav-step:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--teal);
+}
+.nav-step:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.nav-step:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.nav-step:disabled {
+  color: var(--muted);
+  opacity: 0.45;
+  cursor: default;
+}
+.nav-step-sep {
+  inline-size: 1px;
+  block-size: 18px;
+  background: var(--line);
+  flex: none;
+}
+/* The zoom cluster sits beside the page arrows, in the same frame: two plain buttons and the current
+   size between them. The percentage is itself the reset — it reads as the number, and pressing it is
+   Ctrl+0. It needs a tabular width so stepping does not make the cluster jump. */
+.zoom-steps {
+  margin-inline-start: 4px;
+}
+.zoom-reset {
+  min-inline-size: 46px;
+  block-size: 32px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  transition:
+    background 0.14s,
+    color 0.14s;
+}
+.zoom-reset:hover {
+  background: var(--accent-soft);
+  color: var(--teal);
+}
+.zoom-reset:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+/* The body of a page: its panels stack with one steady gap instead of touching each other. */
+.page-stack {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+.page-stack > * {
+  min-width: 0;
+}
+/* A heading that names one band inside a padded panel. */
+.section-title {
+  font-size: 15px;
+  line-height: 1.35;
+  margin-block-end: 10px;
+}
+.breadcrumb {
+  color: var(--muted);
+  font-size: 12px;
+}
+.breadcrumb strong {
+  color: var(--ink);
+  white-space: nowrap;
+}
+.crumb-slash {
+  color: var(--muted);
+}
+.project-picker {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: color-mix(in srgb, var(--surface) 72%, var(--canvas));
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  padding: 0 9px;
+  max-inline-size: min(250px, calc(var(--vw) * 35 / 100));
+}
+/* The Select inside these wrappers is borderless: the wrapper is the frame, so two hairlines would
+   read as a box inside a box. */
+.project-picker .select,
+.period .select {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+.project-picker .select-button,
+.period .select-button {
+  border-color: transparent;
+  background: transparent;
+  min-block-size: 34px;
+  padding: 4px 2px;
+  font-size: 12px;
+}
+.project-picker .select-button:hover:not(:disabled),
+.period .select-button:hover:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+}
+.project-picker .select.open .select-button,
+.period .select.open .select-button {
+  box-shadow: none;
+  border-color: transparent;
+}
+/* The caret belongs to the wrapper, next to the icon; the button keeps its own for the open state,
+   so it is hidden here to avoid two. */
+.project-picker .select-caret,
+.period .select-caret {
+  display: none;
+}
+.project-picker.merged {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+html[data-width~='min1180'] .project-picker {
+  max-inline-size: min(360px, calc(var(--vw) * 40 / 100));
+}
+/* The line that says which scope the figures on the page belong to. */
+.scope-caption {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.scope-caption strong {
+  color: var(--ink);
+}
+.scope-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+/* Text a sighted reader must not see but a screen reader must still say: the count behind a badge,
+   an icon-only button's value, anything that is a picture of a fact. One class, used everywhere. */
+.visually-hidden {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.user-button {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  background: var(--surface);
+  border: 0;
+  padding: 0;
+  min-height: 38px;
+  text-align: start;
+}
+.avatar {
+  display: grid;
+  place-items: center;
+  inline-size: 35px;
+  block-size: 35px;
+  border-radius: 9px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  /* Two initials now sit here (`initials()` in ui.tsx), so the type is set for two glyphs rather than
+     one. A single 16px letter was the old rule, and a single alef inside a pale tile read as a stray
+     `|` in the top bar — the office could not tell it was a person. */
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  flex: none;
+}
+.user-meta {
+  display: grid;
+  white-space: nowrap;
+  max-inline-size: 145px;
+  line-height: 1.35;
+}
+.user-meta strong {
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.user-meta small {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.user-chevron {
+  color: var(--muted);
+}
+.top-pop {
+  position: absolute;
+  inset-inline-end: clamp(17px, calc(var(--vw) * 2.25 / 100), 36px);
+  inset-block-start: calc(100% + 6px);
+  min-width: 210px;
+  max-width: calc(var(--vw) - 32px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: 0 12px 45px #15304420;
+  border-radius: 12px;
+  padding: 6px;
+  z-index: 30;
+}
+.top-pop a,
+.top-pop button {
+  display: flex;
+  width: 100%;
+  gap: 8px;
+  align-items: center;
+  text-align: start;
+  border: 0;
+  background: none;
+  padding: 9px;
+  border-radius: 7px;
+  color: var(--ink);
+}
+.top-pop a:hover,
+.top-pop button:hover {
+  background: var(--accent-soft);
+}
+.pop-note {
+  display: block;
+  padding: 7px 8px;
+  color: var(--muted);
+  font-size: 11px;
+  border-bottom: 1px solid #eef2f4;
+}
+.footer {
+  margin-block-start: auto;
+  padding: 12px clamp(16px, calc(var(--vw) * 2.25 / 100), 36px) max(14px, env(safe-area-inset-bottom));
+  color: var(--muted);
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+}
+.footer a {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+html[data-width~='min941'] .min-nav .sidebar-top {
+  padding-inline: 16px;
+}
+html[data-width~='min941'] .min-nav .brand > div,
+html[data-width~='min941'] .min-nav .nav-caption > span,
+html[data-width~='min941'] .min-nav .nav-caret,
+html[data-width~='min941'] .min-nav .nav-link > span,
+html[data-width~='min941'] .min-nav .sidebar-foot > div:last-child {
+  display: none;
+}
+html[data-width~='min941'] .min-nav .nav-caption {
+  justify-content: center;
+  padding-inline: 0;
+  cursor: default;
+}
+html[data-width~='min941'] .min-nav .nav-link,
+html[data-width~='min941'] .min-nav .sidebar-foot {
+  justify-content: center;
+  padding-inline: 8px;
+}
+
+/* Dashboard and report surfaces. */
+.page {
+  width: 100%;
+  max-width: 1600px;
+  margin-inline: auto;
+  padding: 22px clamp(17px, calc(var(--vw) * 2.25 / 100), 36px) 30px;
+  min-width: 0;
+}
+.page-title {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 16px;
+  margin: 2px 0 19px;
+  flex-wrap: wrap;
+}
+.page-title h1 {
+  font-size: clamp(25px, calc(var(--vw) * 2.5 / 100), 36px);
+  font-weight: 850;
+  line-height: 1.22;
+  margin: 4px 0 7px;
+}
+.page-title p,
+.section-head p,
+.panel-head p,
+.panel-title p {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 3px 0 0;
+}
+.overline {
+  color: var(--teal);
+  font-weight: 800;
+  font-size: 11px;
+}
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 11px;
+}
+.section-head h2 {
+  font-size: 19px;
+  line-height: 1.3;
+}
+.section-head h3,
+.panel-title h3 {
+  font-size: 15px;
+  line-height: 1.35;
+}
+.segments,
+.period {
+  display: inline-flex;
+  padding: 3px;
+  align-items: center;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--canvas) 82%, var(--line));
+  min-height: 37px;
+}
+.segments {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.segments button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: var(--muted);
+  background: none;
+  font-weight: 700;
+  font-size: 12px;
+  padding: 5px 11px;
+  min-height: 29px;
+}
+.segments button.on {
+  background: var(--surface);
+  color: var(--teal);
+  border-color: #e1e9ec;
+  box-shadow: 0 1px 3px #163c4f12;
+}
+.segments button:hover:not(:disabled) {
+  color: var(--teal);
+}
+.period {
+  padding: 0 9px;
+  gap: 6px;
+  background: var(--surface);
+  color: var(--muted);
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 13px;
+  margin-bottom: 16px;
+}
+.metric,
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  min-width: 0;
+}
+/* A field is the thing a bookkeeper is in all day, so it answers in three states rather than one:
+   the hairline it rests at, a warm border on hover, and the accent ring with the caret inside it.
+   The ring is a shadow so it never changes the layout, and it is drawn from the accent so it
+   follows all four accent colours and all three themes. */
+input:not([type='checkbox']):not([type='radio']):not([type='file']):hover:not(:disabled),
+textarea:hover:not(:disabled),
+select:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--line));
+}
+input:not([type='checkbox']):not([type='radio']):not([type='file']):focus,
+textarea:focus,
+select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+/* The search field draws its ring on the wrapper, because its own input has no border to sit on:
+   it must not also paint one inside. */
+.searchbox input:hover,
+.searchbox input:focus {
+  border-color: transparent;
+  box-shadow: none;
+}
+input:disabled,
+textarea:disabled,
+select:disabled {
+  background: color-mix(in srgb, var(--canvas) 70%, var(--surface));
+  color: var(--muted);
+  cursor: not-allowed;
+}
+/* The dashboard's command deck.
+   Nine sections the office opens every day, each as one card: the icon and name of the section, one
+   line saying what it is, and — where a section has a form — a second door that opens that form
+   straight away. The card is a link, so the whole tile is the target; the «+» is a door of its own,
+   kept out of the title's link so a tap on it does not do the other thing. */
+/* The two columns under the banner: the working deck takes the wide side, and the figures sit in a
+   panel of their own beside it rather than below nine cards. The whole dashboard is meant to fit
+   one screen. */
+.dash-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(268px, 322px);
+  gap: 14px;
+  align-items: start;
+}
+html[data-width~='max1150'] .dash-body {
+  grid-template-columns: minmax(0, 1fr);
+}
+.dash-side {
+  display: grid;
+  gap: 10px;
+  min-inline-size: 0;
+}
+.deck {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(198px, 1fr));
+  gap: 10px;
+}
+.deck-card {
+  --deck-tone: var(--chip-blue-ink);
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease,
+    transform 0.15s ease;
+}
+/* A hairline of the section's own colour along the top edge: the deck is read by colour before it is
+   read by word once the office knows which card is which. */
+.deck-card::before {
+  content: '';
+  block-size: 3px;
+  background: linear-gradient(90deg, var(--deck-tone), transparent 92%);
+}
+.deck-card:hover,
+.deck-card:focus-within {
+  border-color: color-mix(in srgb, var(--deck-tone) 42%, var(--line));
+}
+.deck-card:hover {
+  transform: translateY(-1px);
+}
+.deck-main {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 11px 12px 10px;
+  min-inline-size: 0;
+  color: inherit;
+  text-decoration: none;
+  flex: 1;
+}
+/* Icon, name and the arrow on one line: the card is a door, and the name on it is the door's name.
+   The old layout stacked them, which made every card a third taller than the words on it. */
+.deck-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-inline-size: 0;
+}
+.deck-head strong {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.deck-icon {
+  display: grid;
+  place-items: center;
+  inline-size: 33px;
+  block-size: 33px;
+  border-radius: 10px;
+  color: var(--deck-tone);
+  background: color-mix(in srgb, var(--deck-tone) 12%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--deck-tone) 18%, transparent);
+}
+.deck-main strong {
+  font-size: 0.95rem;
+  line-height: 1.35;
+}
+.deck-body {
+  color: var(--muted);
+  font-size: 0.79rem;
+  line-height: 1.55;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.deck-go {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: auto;
+  color: var(--muted);
+  transition:
+    color 0.15s ease,
+    transform 0.15s ease;
+}
+.deck-card:hover .deck-go,
+.deck-card:focus-within .deck-go {
+  color: var(--deck-tone);
+}
+.deck-card:hover .deck-go .dir-arrow {
+  transform: translateX(-3px);
+}
+/* The form's own door: a strip along the bottom of the card, so it reads as «and here is the pen»
+   rather than as a second title. */
+.deck-add {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border-top: 1px solid var(--line);
+  color: var(--deck-tone);
+  background: color-mix(in srgb, var(--deck-tone) 5%, var(--surface));
+  font-size: 0.84rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+.deck-add span {
+  display: grid;
+  place-items: center;
+  inline-size: 18px;
+  block-size: 18px;
+  border-radius: 6px;
+  color: var(--surface);
+  background: var(--deck-tone);
+  font-size: 14px;
+  line-height: 1;
+}
+.deck-add:hover,
+.deck-add:focus-visible {
+  background: color-mix(in srgb, var(--deck-tone) 13%, var(--surface));
+}
+.deck-card.tone-green {
+  --deck-tone: var(--chip-green-ink);
+}
+.deck-card.tone-amber {
+  --deck-tone: var(--chip-amber-ink);
+}
+.deck-card.tone-purple {
+  --deck-tone: var(--chip-violet-ink);
+}
+.deck-card.tone-blue {
+  --deck-tone: var(--chip-blue-ink);
+}
+.deck-card.tone-teal {
+  --deck-tone: var(--chip-green-ink);
+}
+.deck-card.tone-steel {
+  --deck-tone: var(--chip-grey-ink);
+}
+.deck-card.tone-navy {
+  --deck-tone: var(--chip-navy-ink);
+}
+.deck-card.tone-violet {
+  --deck-tone: var(--chip-violet-ink);
+}
+.deck-card.tone-olive {
+  --deck-tone: var(--chip-olive-ink);
+}
+.deck-card.tone-slate {
+  --deck-tone: var(--chip-slate-ink);
+}
+/* The last card is not a section but the reading of them: three reports in one tile, each a line. */
+.deck-reports .deck-links {
+  list-style: none;
+  margin: 0;
+  padding: 0 8px 8px;
+  display: grid;
+  gap: 2px;
+}
+.deck-links a {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  color: inherit;
+  font-size: 0.84rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+/* The arrow sits at the end of the line, pointing the reading way, so the row reads as a door. */
+.deck-links a > svg:last-child {
+  margin-inline-start: auto;
+  color: var(--muted);
+}
+.deck-links a:hover,
+.deck-links a:focus-visible {
+  background: color-mix(in srgb, var(--accent) 8%, var(--surface));
+}
+.deck-links .metric-icon {
+  inline-size: 26px;
+  block-size: 26px;
+  border-radius: 7px;
+}
+.deck-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 650;
+}
+/* One instruction line, drawn only while the whole company is in view: a form needs one project. */
+.deck-note {
+  margin: -4px 0 14px;
+  padding: 9px 13px;
+  border: 1px dashed color-mix(in srgb, var(--accent) 30%, var(--line));
+  border-radius: 10px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--accent) 4%, var(--surface));
+  font-size: 12px;
+}
+.deck-note strong {
+  color: var(--ink);
+}
+/* The dashboard's own header.
+   A wide photograph the office uploaded, the company's name written over it in large type, and the
+   date and project scope on the same strip. It is the first thing the office sees when it opens the
+   programme, so it earns the room: the widgets below it are smaller than they were and the header
+   is the one element with a picture in it. */
+.dash-banner {
+  position: relative;
+  overflow: hidden;
+  border-radius: 20px;
+  border: 1px solid color-mix(in srgb, var(--nav) 20%, var(--line));
+  background: linear-gradient(135deg, #0b1f2f, #124b55 58%, #1a7768);
+  color: #f2f8fb;
+  box-shadow:
+    0 20px 44px -24px #0a2132a6,
+    0 2px 5px #0a213214;
+  min-block-size: clamp(170px, calc(var(--vw) * 13.5 / 100), 248px);
+  display: flex;
+  align-items: flex-end;
+  margin-bottom: 18px;
+  isolation: isolate;
+}
+.dash-banner-img,
+.dash-banner-art {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  z-index: -2;
+}
+/* The veil is what makes the name readable over any photograph: the picture is darkened at the
+   bottom where the words sit and left open at the top where the subject is. */
+.dash-banner-veil {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    linear-gradient(to top, #061420d9 4%, #0614207a 42%, #0614201f 78%),
+    linear-gradient(to left, #0614205c, transparent 62%);
+}
+.dash-banner-empty .dash-banner-veil {
+  background:
+    linear-gradient(to top, #04121cd4 6%, #04121c5e 46%, #04121c0f 80%),
+    radial-gradient(120% 140% at 88% 10%, #f6dfa833 0%, transparent 58%);
+}
+.dash-banner-copy {
+  position: relative;
+  padding: clamp(16px, calc(var(--vw) * 1.6 / 100), 26px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-inline-size: 0;
+  max-inline-size: min(100%, 980px);
+}
+.dash-banner-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  inline-size: fit-content;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #f4d9a01f;
+  border: 1px solid #f4d9a04a;
+  color: #f6e3b8;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.dash-banner-name {
+  margin: 0;
+  font-size: clamp(20px, calc(var(--vw) * 2.35 / 100), 40px);
+  font-weight: 850;
+  line-height: 1.28;
+  letter-spacing: 0;
+  text-wrap: balance;
+  text-shadow: 0 2px 14px #04121c9c;
+}
+.dash-banner-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  margin-top: 4px;
+}
+.dash-banner .deck-date {
+  color: #e8f2f8;
+  border-color: #ffffff2e;
+  background: #08182a47;
+  backdrop-filter: blur(4px);
+}
+.dash-banner .period {
+  background: #ffffff17;
+  border-color: #ffffff2e;
+  color: #e8f2f8;
+  backdrop-filter: blur(4px);
+}
+.dash-banner .period .select-button {
+  color: #f4fafd;
+}
+.dash-banner .period svg {
+  color: #bfe2dc;
+}
+.dash-banner-tools {
+  position: absolute;
+  inset-block-start: 14px;
+  inset-inline-end: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  z-index: 2;
+}
+.banner-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 13px;
+  border-radius: 10px;
+  border: 1px solid #ffffff42;
+  background: #08182abd;
+  color: #f4fafd;
+  font-size: 12px;
+  font-weight: 700;
+  backdrop-filter: blur(6px);
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease;
+}
+.banner-btn:hover:not(:disabled),
+.banner-btn:focus-visible {
+  background: #0f2d47e6;
+  border-color: #f4d9a0a6;
+}
+.banner-btn:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+.banner-btn.ghost {
+  background: #6d1a253d;
+  border-color: #ff9ba85c;
+  color: #ffdfe3;
+}
+.dash-banner-note {
+  margin: -8px 0 14px;
+  padding: 8px 13px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 650;
+}
+.dash-banner-note.good {
+  color: var(--ok-ink);
+  background: var(--ok-soft);
+  border: 1px solid color-mix(in srgb, var(--ok) 22%, transparent);
+}
+.dash-banner-note.bad {
+  color: var(--danger-ink);
+  background: var(--danger-soft);
+  border: 1px solid color-mix(in srgb, var(--danger) 24%, transparent);
+}
+.page-h1 {
+  font-size: clamp(18px, calc(var(--vw) * 1.55 / 100), 23px);
+  font-weight: 800;
+  line-height: 1.25;
+  margin: 0 0 4px;
+}
+html[data-width~='max620'] .deck {
+  grid-template-columns: 1fr;
+}
+@media print {
+  .deck,
+  .deck-note,
+  .dash-banner,
+  .dash-banner-note {
+    display: none;
+  }
+}
+html[data-width~='max620'] .dash-banner {
+  min-block-size: 190px;
+}
+html[data-width~='max620'] .dash-banner-tools {
+  inset-block-start: 10px;
+  inset-inline-end: 10px;
+}
+html[data-width~='max620'] .dash-banner-copy {
+  padding-inline-end: 12px;
+}
+.metric {
+  padding: 14px 16px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.metric-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.metric-icon,
+.panel-icon {
+  display: grid;
+  place-items: center;
+  inline-size: 34px;
+  block-size: 34px;
+  color: var(--chip-blue-ink);
+  background: var(--chip-blue);
+  border: 1px solid color-mix(in srgb, currentColor 12%, transparent);
+  border-radius: 9px;
+  flex: none;
+}
+.metric-icon.teal,
+.panel-icon {
+  color: var(--chip-green-ink);
+  background: var(--chip-green);
+}
+.metric-icon.purple {
+  color: var(--chip-violet-ink);
+  background: var(--chip-violet);
+}
+.metric-icon.amber {
+  color: var(--chip-amber-ink);
+  background: var(--chip-amber);
+}
+/* The chevron that says "this whole tile opens a page" was drawn only under the pointer. A phone
+   has no pointer, so the affordance simply did not exist there. It is now always present but held
+   back (a third opacity) and comes forward on hover, focus and touch. */
+.metric-go {
+  display: grid;
+  place-items: center;
+  inline-size: 28px;
+  block-size: 28px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--muted);
+  opacity: 0.42;
+  transition:
+    opacity 0.15s ease,
+    background 0.15s ease,
+    color 0.15s ease;
+}
+.metric:hover .metric-go,
+.metric:focus-within .metric-go,
+.metric-go:focus-visible {
+  opacity: 1;
+}
+.metric-go:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+@media (hover: none) {
+  .metric-go {
+    opacity: 0.85;
+  }
+}
+.metric-label {
+  color: var(--muted);
+  font-weight: 600;
+  font-size: 12px;
+}
+.metric-amount {
+  font-size: clamp(20px, calc(var(--vw) * 2 / 100), 28px);
+  font-weight: 750;
+  line-height: 1.34;
+  letter-spacing: -0.6px;
+  overflow-wrap: anywhere;
+}
+.metric-amount small {
+  letter-spacing: 0;
+  color: var(--muted);
+}
+.metric-extra {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-block-start: auto;
+  padding-block-start: 10px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.metric-extra .money {
+  font-size: 11px;
+  color: var(--muted);
+  font-weight: 750;
+}
+.money {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.money small {
+  font-size: 0.56em;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.metric-extra .money small {
+  font-size: 8.5px;
+}
+.chart-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  gap: 14px;
+  margin-bottom: 17px;
+}
+.chart-card {
+  padding: 13px 15px 10px;
+}
+.chart-card .empty {
+  margin: 0;
+  min-height: 182px;
+}
+.panel-head,
+.panel-title {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.panel-head {
+  justify-content: space-between;
+}
+.panel-icon {
+  inline-size: 34px;
+  block-size: 34px;
+}
+.currency-picker .select-button {
+  min-block-size: 32px;
+  font-size: 11px;
+  padding-block: 4px;
+}
+.unit-chip {
+  padding: 3px 9px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 800;
+  background: color-mix(in srgb, var(--canvas) 80%, var(--line));
+  border-radius: 6px;
+}
+.chart-legend {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 10px;
+}
+.chart-legend span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.chart-legend i,
+.donut-legend i {
+  display: inline-block;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 2px;
+  background: var(--accent);
+  flex: none;
+}
+.chart-legend span:nth-child(2) i {
+  background: #3c9d8a;
+}
+.trend {
+  padding-top: 3px;
+}
+.trend svg {
+  width: 100%;
+  display: block;
+  overflow: visible;
+}
+.chart-axis {
+  font:
+    10.5px 'Vazirmatn Variable',
+    sans-serif;
+  fill: #546a7c;
+}
+.donut-grid {
+  min-height: 196px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: clamp(11px, calc(var(--vw) * 1.4 / 100), 25px);
+  flex-wrap: wrap;
+  padding: 14px 0 4px;
+}
+.donut {
+  flex: none;
+  inline-size: clamp(104px, calc(var(--vw) * 10.5 / 100), 146px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+.donut > div {
+  inline-size: 74%;
+  block-size: 74%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  border-radius: 50%;
+  background: var(--surface);
+  padding: 5px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.donut strong {
+  color: var(--ink);
+  font-size: 23px;
+  line-height: 1.08;
+}
+.donut small {
+  font-size: 9px;
+}
+.donut-legend {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  gap: 9px;
+  font-size: 11px;
+  min-inline-size: min(100%, 145px);
+  flex: 1 1 118px;
+}
+.donut-legend li {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.donut-legend strong {
+  margin-inline-start: auto;
+  font-size: 10px;
+}
+.project-section .panel-head {
+  padding: 13px 15px;
+}
+
+/* Lists, documents and forms. */
+.pad {
+  padding: 16px;
+}
+.date-panel {
+  margin-bottom: 12px;
+}
+.dates,
+.report-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 9px;
+}
+.dates label,
+.report-controls > label {
+  display: grid;
+  gap: 3px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.dates input {
+  min-height: 36px;
+}
+.table-scroll {
+  width: 100%;
+  max-width: 100%;
+  overflow: auto;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: start;
+  font-size: 12px;
+}
+/* 13px of padding either side was sized for a heading on one line. With headings wrapping, that
+   padding alone is what made the eleven-column ledger («کهاته‌ها») 63px too wide at 1024px; at 9px
+   every list fits at every width, and nothing reads as cramped because the rule between cells and the
+   row height do the separating. */
+th,
+td {
+  text-align: start;
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+}
+/* A heading is what decides a column's width, so every column is as wide as its longest heading.
+   Headings in Dari are full phrases — «حساب کهاته (محل ثبت پول)» is 162px on a single line — and with
+   `white-space: nowrap` eight of them pushed the table 140px past the card at 1280px, 383px past it at
+   768px, and the page gained a sideways scroll with a nearly empty strip of table to reach. The data
+   under them is short; only the heading was long. Headings now wrap to two lines, and the columns get
+   their width from the data. Measured on every list at 768, 1024 and 1280: no table scrolls. */
+th {
+  background: var(--canvas);
+  color: var(--muted);
+  font-weight: 750;
+  white-space: normal;
+  text-wrap: balance;
+  /* The heading is the only cell that carries a whole phrase, so it sets its own size: 11px against
+     the figures' 12px. It buys the width the English headings need — «Approved (AFN)» at 12px is
+     77px, at 11px it is 71 — and a heading is read once, where a figure is read down the column. */
+  font-size: 11px;
+}
+/* Figures in a column are compared by eye, down the column: a total, the row above it, the row below.
+   Left to the text alignment they came out ragged — `1,200` and `12,000.5` start at the same edge and
+   end wherever the digits happen to stop — so every cell that holds a number is set flush to its own
+   edge and the digits line up. The `.number` class is what the app already puts on every figure
+   (`Money`, `n()`, a balance); it is only given the column behaviour here, never a direction, so a
+   amount still reads left-to-right in a right-to-left office. */
+th.number,
+td.number,
+th:has(> .number),
+td:has(> .number),
+td:has(> .money) {
+  text-align: end;
+  white-space: nowrap;
+}
+/* A money cell is set as a figure and its unit: the unit is small and muted, so the digits take the
+   column's edge and the currency sits outside them. */
+td:has(> .money) .money {
+  justify-content: flex-end;
+}
+/* A column header for a figure sits on the same edge as the figures under it — the alignment is the
+   heading's job too, or the column reads as if it had two different right edges. */
+th:has(> .number),
+th.number {
+  font-variant-numeric: tabular-nums;
+}
+/* A total row is the sum of the column above it, so it is drawn heavier and separated by a line rather
+   than by another tint — on the daylight theme two tints next to each other are hard to tell apart. */
+tfoot td,
+tr.total td {
+  font-weight: 750;
+  border-block-start: 1.5px solid color-mix(in srgb, var(--ink) 22%, var(--line));
+  background: color-mix(in srgb, var(--canvas) 55%, var(--surface));
+}
+tbody tr:last-child td {
+  border-bottom: 0;
+}
+tbody tr:hover {
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+}
+td time,
+td .money,
+.leading-cell {
+  white-space: nowrap;
+}
+.leading-cell {
+  font-weight: 750;
+}
+.cell-truncate {
+  display: inline-block;
+  max-inline-size: 21ch;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.table-sub {
+  display: block;
+  text-align: start;
+  color: var(--muted);
+  margin-top: 2px;
+}
+td .money small {
+  font-size: 9px;
+}
+.listing,
+.project-section {
+  overflow: hidden;
+}
+.tool-row,
+.list-dates,
+.pagination {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line);
+}
+.list-dates {
+  justify-content: flex-start;
+  align-items: flex-end;
+  background: color-mix(in srgb, var(--surface) 82%, var(--canvas));
+}
+.pagination {
+  border-bottom: 0;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--muted);
+}
+/* While a page is being read the pager's buttons are disabled, but its line stays put: a footer that
+   disappears and reappears under the pointer is worse than one that waits. */
+.pagination.busy {
+  opacity: 0.72;
+}
+/* «۱–۲۵» beside the page number: quiet, tabular, and never mistaken for a record count. */
+.pagination .page-range {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+.page-size {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+/* The size control in the pager is the app's own `Select`, not a native `<select>`: the rule that
+   used to live here styled an element that no longer exists, so the button kept its toolbar height
+   (36px) and its toolbar weight beside 34px buttons and 11px text — the pager looked assembled from
+   two different screens. It takes the pager's own scale instead: one line, one weight, one height. */
+.page-size .select-button {
+  min-block-size: 32px;
+  padding: 5px 9px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: 8px;
+  color: var(--ink);
+}
+.page-size .select-value {
+  min-inline-size: 1.4em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+/* The numbers in the pager never dance as the page changes: the range, the page number and the box
+   are all tabular, so «۹–۱۶» and «۱۰–۱۶» keep the same width and the row does not shift. */
+.pagination {
+  font-variant-numeric: tabular-nums;
+}
+/* The jump box sits with the page-size choice: both are small corrections to the page in front of
+   the reader, and both are narrow enough not to crowd the buttons. */
+.page-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.page-jump input {
+  inline-size: 54px;
+  padding: 3px 6px;
+  font-size: 11px;
+  text-align: center;
+  border-radius: 7px;
+  font-variant-numeric: tabular-nums;
+}
+/* A number box's spinners are two more targets beside a two-digit field; the keyboard still steps. */
+.page-jump input::-webkit-outer-spin-button,
+.page-jump input::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.page-jump input[type='number'] {
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+/* A password box with its reveal button inside the field.
+   The browser's own eye is switched off on purpose: Chrome and Edge draw it only while the field is
+   focused and non-empty, so it appeared once and then vanished — the reader who wanted to check what
+   they had typed found no button at all. One control of our own, in the same place in every state. */
+/* The wrapper is pinned to the direction the field itself was given, whatever the page's direction
+   is. The input is `dir="ltr"` (a password is Latin), so its `padding-inline-end` resolves to the
+   *right*; the eye used to sit in a wrapper that followed the page's rtl, so its `inset-inline-end`
+   resolved to the *left*. The reserved 42px and the button were on opposite sides, and the dots ran
+   underneath the icon. Both now resolve in the same frame, which is the whole fix. */
+.password-field {
+  position: relative;
+  display: block;
+  min-width: 0;
+  direction: ltr;
+}
+/* Anything that is not the field itself takes the page's direction back, so an RTL office still reads
+   «رمز عبور» and the Caps Lock hint from the right. `inherit` reads the direction from the ancestor
+   that set it on the page (the document), whereas `initial` means ltr — which silently forces any
+   label that ever gets rendered inside this wrapper into English reading order. */
+.password-field > :not(input, .password-eye) {
+  direction: inherit;
+}
+.password-field input {
+  inline-size: 100%;
+  /* Room for the eye, on the tail of the line, whichever side that is. */
+  padding-inline-end: 42px;
+  /* The field starts at the same end as its label, in the office's own direction. */
+  text-align: start;
+}
+.password-field input::-ms-reveal,
+.password-field input::-ms-clear {
+  display: none;
+}
+.password-eye {
+  position: absolute;
+  inset-block: 0;
+  /* Explicitly ltr like the field it sits in: the rule above hands the page's direction back to
+     every other child, and the button must keep resolving `inline-end` to the right. */
+  direction: ltr;
+  inset-inline-end: 0;
+  inline-size: 40px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  border-start-end-radius: 8px;
+  border-end-end-radius: 8px;
+  transition:
+    color 0.14s,
+    background 0.14s;
+}
+.password-eye:hover {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.password-eye[aria-pressed='true'] {
+  color: var(--accent);
+}
+.password-eye:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+}
+/* The office's own "caps lock is on" hint sits under the field, not in a tooltip nobody reads. */
+/* Caps Lock: a quiet warning chip, not a line of loose red text. It is a reminder, not a failure,
+   so it takes the warn tokens (which follow all three themes) and the app's own radius. */
+.password-caps {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 9px;
+  margin-top: -2px;
+  border-radius: 8px;
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+  font-size: 11px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.searchbox {
+  display: flex !important;
+  align-items: center;
+  max-inline-size: 100%;
+  inline-size: clamp(200px, calc(var(--vw) * 27 / 100), 360px);
+  gap: 8px;
+  background: color-mix(in srgb, var(--surface) 72%, var(--canvas));
+  color: var(--muted);
+  border: 1px solid var(--line);
+  padding: 0 10px;
+  border-radius: 9px;
+}
+.searchbox:focus-within {
+  border-color: var(--accent);
+  /* The input inside turns its own outline off, so the wrapper carries the ring. A colour change
+     alone is not a focus indicator: it has to be a ring a keyboard user can find. */
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.searchbox input {
+  width: 100%;
+  min-height: 36px;
+  border: 0;
+  padding: 7px 0;
+  color: var(--ink);
+  background: transparent;
+  outline: none;
+}
+.clear {
+  flex: none;
+  width: 23px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--canvas) 80%, var(--line));
+  color: var(--muted);
+}
+.small-actions {
+  flex-wrap: nowrap;
+  gap: 4px;
+}
+.small-actions .icon-btn {
+  inline-size: 31px;
+  min-height: 32px;
+}
+/* Status pills are tinted from one colour token, so they read correctly on the light canvas and
+   on the dark one instead of keeping a washed-out light chip. */
+.badge {
+  --badge: #7c8ea0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--badge) 12%, var(--surface));
+  color: color-mix(in srgb, var(--badge) 76%, var(--ink));
+  font-size: 10.5px;
+  white-space: nowrap;
+  font-weight: 750;
+}
+.badge i {
+  inline-size: 5px;
+  block-size: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.badge.green {
+  --badge: #0f7a5f;
+}
+.badge.red {
+  --badge: #b0303f;
+}
+.badge.blue {
+  --badge: #2c6cae;
+}
+.badge.amber {
+  --badge: #a4681a;
+}
+:root[data-theme='dark'] .badge {
+  color: color-mix(in srgb, var(--badge) 38%, #ffffff);
+  background: color-mix(in srgb, var(--badge) 26%, var(--surface));
+}
+:root[data-theme='dark'] .badge.green {
+  --badge: #2f9d7d;
+}
+:root[data-theme='dark'] .badge.red {
+  --badge: #d46475;
+}
+:root[data-theme='dark'] .badge.blue {
+  --badge: #6ba6e4;
+}
+:root[data-theme='dark'] .badge.amber {
+  --badge: #d9a156;
+}
+.feedback {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  margin: 7px 0 12px;
+  overflow-wrap: anywhere;
+}
+.feedback .btn {
+  margin-inline-start: auto;
+}
+.feedback.error {
+  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--danger) 26%, transparent);
+  color: var(--danger-ink);
+}
+/* A line that says something was dropped or is out of the ordinary: not a failure, so not red, and
+   not a confirmation, so not green either. */
+.feedback.warn {
+  background: var(--warn-soft);
+  border-color: color-mix(in srgb, var(--warn) 26%, transparent);
+  color: var(--warn-ink);
+}
+.feedback.success,
+.good {
+  color: var(--ok-ink);
+  background: var(--ok-soft);
+}
+.good {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  border-radius: 7px;
+  padding: 6px 8px;
+}
+.feedback.loading {
+  color: var(--muted);
+  border: 0;
+  justify-content: center;
+  padding: 24px 14px;
+}
+.feedback.loading svg {
+  animation: spin 0.85s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+/* Waiting, drawn as the shape of the thing being waited for. A spinner in the middle of an empty
+   page tells the reader «something is happening»; it does not say what, and when it is replaced by
+   a table the whole page jumps. These bars sit exactly where the rows will sit, so the layout is
+   settled before the data arrives and nothing moves when it does.
+
+   The tint is the theme's own line colour, never a fixed grey: on the daylight theme a light grey
+   bar vanishes into white paper, and on the dark theme it glows. */
+.skeleton {
+  display: block;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--muted) 16%, var(--surface));
+}
+.skeleton-text {
+  display: grid;
+  gap: 7px;
+}
+/* No height is forced on the row. Every list that uses this has an actions column, and a real row
+   is as tall as its tallest cell: a 32px button plus the 10px padding above and below plus the
+   hairline, so 53px. The placeholder puts a 32px block in that same column and leaves the text
+   cells to their own bars, so the row arrives at the same height the real row will. If the button
+   size changes, the placeholder follows it instead of drifting out of step. */
+.skeleton-rows td {
+  vertical-align: middle;
+}
+.skeleton-rows td:last-child .skeleton {
+  block-size: 32px;
+  border-radius: 8px;
+}
+/* The placeholders take the real charts' own geometry, read from their own rules: the trend is a
+   612×202 viewBox at full width, the donut is a clamp-sized circle inside a 196px row. Anything
+   else and the panel would settle to a different height when the data lands. */
+.trend-wait {
+  aspect-ratio: 612 / 202;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding-top: 3px;
+}
+.trend-wait .skeleton {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  align-self: stretch;
+  block-size: auto;
+}
+.donut-wait {
+  min-block-size: 196px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 14px 0 4px;
+}
+.skeleton-donut {
+  inline-size: clamp(104px, calc(var(--vw) * 10.5 / 100), 146px);
+  block-size: auto;
+  aspect-ratio: 1;
+  border-radius: 50%;
+}
+/* A slow sheen, so the page reads as working rather than frozen. It is a background-image, not an
+   animation of the bar's own colour: nothing re-lays-out. */
+@media (prefers-reduced-motion: no-preference) {
+  .skeleton {
+    background-image: linear-gradient(
+      90deg,
+      transparent 0%,
+      color-mix(in srgb, var(--surface) 85%, transparent) 50%,
+      transparent 100%
+    );
+    background-size: 220% 100%;
+    background-repeat: no-repeat;
+    animation: skeleton-sheen 1.35s ease-in-out infinite;
+  }
+  @keyframes skeleton-sheen {
+    from {
+      background-position: 140% 0;
+    }
+    to {
+      background-position: -60% 0;
+    }
+  }
+}
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 6px;
+  min-height: 185px;
+  padding: 17px;
+}
+.empty > span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.empty .btn {
+  margin-top: 5px;
+}
+.empty-icon {
+  border-radius: 10px;
+  padding: 9px;
+  background: var(--chip-grey);
+  color: var(--chip-grey-ink);
+}
+/* The technical details under a crash: quiet, closed, and readable left-to-right like every other
+   line of code in the app. */
+.crash-detail {
+  margin-top: 6px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.crash-detail summary {
+  cursor: pointer;
+}
+.crash-detail code {
+  display: block;
+  margin-top: 5px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--chip-grey);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.dialog {
+  color: var(--ink);
+  border: 1px solid #d9e3e9;
+  border-radius: 16px;
+  width: min(96%, 510px);
+  max-height: min(calc(var(--vh) * 92 / 100), 900px);
+  max-width: none;
+  padding: 0;
+  box-shadow: 0 20px 90px #0b26365c;
+  overscroll-behavior: contain;
+  /* A dialog is a column: the head and the foot hold their place and only the body scrolls.
+     Without this the body scrolled inside the same overflow box as the sticky foot, so the last
+     field slid underneath the buttons and could not be reached. */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.dialog > form {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-block-size: 0;
+}
+.dialog .dialog-body {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.dialog.wide {
+  width: min(96%, 820px);
+}
+.dialog::backdrop {
+  background: #0b20366f;
+  backdrop-filter: blur(1.5px);
+}
+/* A panel that appears between one frame and the next reads as a glitch; a short rise reads as a
+   panel the app opened. Both animations are cancelled by the reduced-motion rule further down. */
+@media (prefers-reduced-motion: no-preference) {
+  .dialog[open] {
+    animation: dialog-in 0.16s ease-out;
+  }
+  .dialog[open]::backdrop {
+    animation: backdrop-in 0.16s ease-out;
+  }
+}
+@keyframes dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+}
+/* The rise is a `transform`, and a transformed element becomes the containing block for every
+   `position: fixed` descendant — so while the keyframes applied, a dropdown or a calendar opened
+   inside a dialog was placed against the dialog's box, not the window, and `overflow: hidden` cut it
+   off. `backwards` runs the animation into the dialog and then stops applying the property
+   altogether, so the panel keeps its transform for the 160ms of the animation and is a plain box
+   afterwards — which is all the dropdowns need. */
+.dialog[open] {
+  animation-fill-mode: backwards;
+}
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+body:has(.dialog[open]) {
+  overflow: hidden;
+}
+.dialog-head,
+.dialog-foot {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 12px 17px;
+  background: var(--surface);
+  z-index: 2;
+}
+.dialog-head {
+  flex: 0 0 auto;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+.dialog-head h2 {
+  font-size: 18px;
+}
+.dialog-head p {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.dialog-foot {
+  flex: 0 0 auto;
+  justify-content: flex-end;
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.dialog:has(.dialog-foot:empty) .dialog-foot {
+  display: none;
+}
+.dialog-body {
+  padding: 13px 17px;
+}
+.stack {
+  display: grid;
+  gap: 12px;
+}
+/* A record form is read top to bottom, and the office fills it dozens of times a day. Two columns
+   with a tight rhythm fits a whole receipt — date, party, amount, currency, description — above the
+   fold of a laptop dialog instead of ending in a scrollbar, and the fields keep a full 40px hit area
+   so the saving is in the gaps, not in the targets. */
+.form-grid {
+  display: grid;
+  gap: 9px 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+/* A box the server works out — the wage the file carries, and what the month came to. It is shown so
+   the office can read the figure before it is saved, and it is not typed in: a filled, quiet field
+   says «this is a result» instead of looking like an empty question. */
+input.derived {
+  background: var(--canvas);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+}
+/* A three-column rhythm where there is room for it: the wide dialogs hold six short fields in two
+   rows instead of three. */
+html[data-width~='min700'] .dialog.wide .form-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+html[data-width~='min700'] .dialog.wide .form-grid > .span2,
+html[data-width~='min700'] .dialog.wide .form-grid > .span3 {
+  grid-column: 1/-1;
+}
+.span3 {
+  grid-column: 1/-1;
+}
+/* A description box is never half a line wide, in any column count: the prose belongs across the
+   form. It used to be whatever the grid gave it, which at three columns was a narrow strip. */
+.form-grid textarea,
+.form-grid .password-field {
+  grid-column: 1/-1;
+}
+.span2 {
+  grid-column: 1/-1;
+}
+/* ---- the field system ------------------------------------------------------------------------
+   Every form is built from `.field`: a caption band, the control, and an optional note. The rules
+   below are the whole of it, so a date field, a picker, a select and a plain input line up in one
+   row without any per-field keeping.
+
+   Why the band has a reserved height: the required mark used to be a second grid row inside the
+   caption, which made every required field taller than the field beside it, and the form's rows then
+   rose and fell at random. A fixed caption height means «مبلغ *» and «ولایت» put their controls on
+   the same line, whether or not a mark is present. */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-inline-size: 0;
+  font-size: 12px;
+  font-weight: 700;
+}
+.field-wide {
+  grid-column: 1/-1;
+}
+/* The caption is one line of flow. A mark is text appended to it, never a box of its own, so it
+   cannot be pushed onto a second row by a gap or by a direction change. */
+.field-head {
+  display: block;
+  min-block-size: 17px;
+  line-height: 17px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted);
+  transition: color 0.15s ease;
+}
+/* The caption answers the caret: while the reader is in a field, its caption steps up to full ink.
+   It is the cheapest way to tell a form of twelve identical boxes where you are, and it costs no
+   layout — only a colour transition on a line that was already there. */
+.field:focus-within > .field-head {
+  color: var(--ink);
+}
+.field-caption {
+  display: inline;
+  margin: 0;
+  padding: 0;
+  font-size: inherit;
+  font-weight: inherit;
+  color: inherit;
+  letter-spacing: 0.01em;
+}
+/* The space between a caption and its star is a text space, not a margin.
+   `innerText` is what a screen reader and a copy-paste read, and a margin is not part of it: the
+   caption came out as «تاریخ حصول*» — the star stuck to the last letter of a word — however wide it
+   looked on screen. The space lives in the text (see FormField), so the margin is gone. */
+.field-mark {
+  display: inline;
+  margin-inline-start: 0;
+  font-weight: 700;
+  color: var(--danger);
+  vertical-align: baseline;
+  /* A mark is decoration: it must not change the line's height or its baseline. */
+  font-size: 11px;
+  line-height: 1;
+}
+/* A mark inside the flow would be read as part of the label ("مبلغ ستاره"); the form marks the
+   field as required for the browser instead, and the control carries `required`. */
+.field-error,
+.field-hint {
+  display: block;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.field-error {
+  color: var(--danger);
+}
+.field-hint {
+  color: var(--muted);
+}
+.field-control {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+.field-control > * {
+  min-inline-size: 0;
+}
+/* A control that fills its field rather than shrinking to its content. */
+.field-control > input,
+.field-control > textarea,
+.field-control > .select,
+.field-control > .lookup,
+.field-control > .password-field {
+  inline-size: 100%;
+}
+.field-control > .select {
+  display: flex;
+}
+/* A dropdown is a field like any other: it takes the column's full width and the same 40px height as
+   the input beside it, so the two boxes in one row end on the same line. The shared `.select-button`
+   is 36px tall because it is also used in toolbars and table cells, where a row must stay short. */
+.field-control .select,
+.field-control .select-button {
+  inline-size: 100%;
+}
+.field-control .select-button {
+  min-block-size: 40px;
+  border-radius: 8px;
+}
+/* A checkbox reads on one line with its own words, so it is not a caption over a control. In a form
+   grid it lines up with the *controls* of the fields beside it, because it has no caption band of
+   its own — sitting at the top of the row it would float above every input next to it. */
+.check-line,
+.form-grid .check-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-block-size: 40px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.form-grid > .check-line {
+  align-self: end;
+}
+/* ---- forms assembled from hand-written labels ------------------------------------------------
+   A few forms are short enough that a caption element would be noise: the login card, the review
+   dialog, the setup screens. They keep a `<label>` around the control, and these rules give that
+   arrangement the same rhythm as `.field` — a fixed caption height, no grid gap turning the mark
+   into a second row. */
+/* `:not(.field-caption)` is load-bearing. This rule exists for a hand-built `<label>` that wraps its
+   control, and `FormField` may write its caption as `<label class="field-caption" htmlFor=…>` — a
+   label that wraps *nothing*. Without the exclusion that caption became a flex column with a 5px gap,
+   so the required star dropped onto a second row under the words, the caption band grew to 33px, and
+   the second field sat 16px lower than it should. It was the login card that showed it first (its
+   selector list was explicit), but any `labelFor` caption inside `.form-grid` had the same fault
+   waiting. Dialogs looked right only because none of their captions use `labelFor`. */
+.stack > label:not(.field-caption),
+.machine-line > label:not(.field-caption),
+.login-form label:not(.field-caption),
+.form-grid > label:not(.field-caption) {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  min-block-size: 0;
+  font-size: 12px;
+  font-weight: 700;
+  min-width: 0;
+}
+.stack > label,
+.machine-line > label,
+.login-form label,
+.form-grid > label {
+  /* The bare text of such a label is its caption: give it the band's own size and colour. */
+  line-height: 17px;
+}
+/* A control is not a caption. The old rule made the label bold, and every control that inherited
+   from it typed in bold as well — a form of bold labels over bold values has no hierarchy at all, and
+   a number set in 700 is harder to read than the same number in 500. Controls now say their own
+   weight, and the caption keeps the weight. */
+.stack > label > input,
+.stack > label > select,
+.stack > label > textarea,
+.machine-line > label > input,
+.login-form label > input,
+.form-grid > label > input,
+.form-grid > label > textarea,
+.form-grid > label > .select,
+.field-control input,
+.field-control textarea,
+.field-control select,
+.field-control .select-button,
+.field-control .picker input,
+.field-control .password-field input {
+  font-size: 13px;
+  font-weight: 500;
+}
+/* A value the reader is checking rather than writing — a date, a document number — reads as data:
+   tabular figures and a slightly darker ink than the caption. */
+.field-control input,
+.field-control textarea {
+  color: var(--ink);
+  letter-spacing: 0;
+}
+/* The date picker's own caption. A picker sits outside a form too — above a report, beside a search
+   box, in the attendance toolbar — and there the caption was a bare inline `<label>`: same size and
+   weight as the field's own text, glued to the top of the box. */
+.date-caption {
+  display: block;
+  transition: color 0.15s ease;
+  min-block-size: 17px;
+  line-height: 17px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted);
+  margin-bottom: 5px;
+}
+.form-grid .date-caption,
+.stack .date-caption,
+.machine-line .date-caption {
+  margin-bottom: 0;
+}
+/* The caption keeps step with the shared field's, including the answer to focus. */
+.date-field-wrap:focus-within > .date-caption {
+  color: var(--ink);
+}
+/* A date field is its own `.field`: its caption and its box are two blocks, and the box takes the
+   rest of the column so it meets the input beside it. */
+.date-field-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-inline-size: 0;
+  font-size: 12px;
+  font-weight: 700;
+}
+/* An old caption drawn as a plain span (a form that predates `.field`) keeps the band's look. */
+.form-grid .field-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-inline-size: 0;
+  font-size: 12px;
+  font-weight: 700;
+}
+.form-grid > .field-caption {
+  display: block;
+  min-block-size: 17px;
+  line-height: 17px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--muted);
+  margin-bottom: 0;
+}
+/* The old class name is kept for any markup that still writes it, but a mark is `.field-mark` now:
+   it is a piece of the caption's text, not a grid row of its own. */
+.required,
+.field-error {
+  color: var(--danger);
+}
+.required {
+  display: inline;
+  margin-inline-start: 0;
+  font-size: 11px;
+  line-height: 1;
+  vertical-align: baseline;
+}
+.lookup {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.lookup small {
+  grid-column: 1/-1;
+}
+/* One searchable field instead of a search box beside a dropdown: the field shows the chosen name
+   and, while it is open, the list of matching rows. */
+.picker {
+  position: relative;
+  min-width: 0;
+}
+/* A picker's text can be a name in Dari or a serial in Latin, so the field keeps the page's
+   direction — but the clear button and the room reserved for it must agree on which side that is.
+   The button is 22px wide at 4px from the edge, so 30px of padding is what it actually needs; the
+   26px it had left the last character of a long name sitting under the X. The button keeps its own
+   22px height and centres itself with `margin-block: auto`, so it sits on the line rather than
+   stretching over the field. */
+.picker input {
+  width: 100%;
+  padding-inline-end: 30px;
+}
+.picker.needed input {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+}
+.picker-clear {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 4px;
+  margin-block: auto;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+.picker-clear:hover {
+  background: var(--line);
+  color: var(--text);
+}
+/* A chosen value out of a short list. The look is the app's own: the same hairline, radius and
+   accent ring as every other field, and a popup with a radius, a shadow and the theme's surface —
+   the browser's own popup had none of these and could not be given them. */
+.select {
+  position: relative;
+  min-inline-size: 0;
+  display: inline-flex;
+  max-inline-size: 100%;
+}
+.select-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  min-block-size: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 650;
+  text-align: start;
+}
+.select-button:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 34%, var(--line));
+  background: color-mix(in srgb, var(--accent) 4%, var(--surface));
+}
+.select.open .select-button {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent);
+}
+.select-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.select-button:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+}
+.select-value {
+  /* A long project name ends in an ellipsis instead of widening the toolbar it sits in. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-inline-size: 0;
+}
+.select-caret {
+  flex: none;
+  color: var(--muted);
+  transition: transform 0.14s ease;
+}
+.select.open .select-caret {
+  transform: rotate(180deg);
+  color: var(--accent);
+}
+/* Inside a table cell the control is one line of the grid, not a toolbar: it takes the cell's own
+   width and a shorter height, so a day row does not grow twice as tall as its neighbours. */
+.compact-select {
+  inline-size: 100%;
+}
+.compact-select .select-button {
+  inline-size: 100%;
+  min-block-size: 30px;
+  padding: 3px 7px;
+  font-size: 12px;
+  font-weight: 600;
+}
+/* The list is painted at a box the component measures from its own button (see `Select`): fixed to
+   the viewport, flipped above the button when the room below is short, and pulled inside the window
+   edge. Absolute positioning inside the control was the earlier attempt, and it failed in exactly
+   the places a dropdown is most needed: a dialog clips it, `.table-scroll` clips it, and near the
+   end of a row it was wide enough to widen the document and shove the page sideways. `inset: auto`
+   first, so the inline `top`/`left` are the only geometry in play. */
+.select-list {
+  position: fixed;
+  inset: auto;
+  z-index: 1200;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 5px;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  box-shadow: var(--shadow-pop);
+  /* A list must never be the reason the page can be scrolled sideways. */
+  max-inline-size: calc(var(--vw) - 16px);
+}
+.select-list li {
+  margin: 0;
+}
+.select-list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  inline-size: 100%;
+  min-block-size: 32px;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--ink);
+  font-size: 12.5px;
+  text-align: start;
+  white-space: nowrap;
+}
+.select-list button > span {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.select-list button svg {
+  flex: none;
+  color: var(--accent);
+}
+.select-list button.active {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.select-list button.chosen {
+  font-weight: 750;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .select-list {
+    animation: select-in 0.12s ease-out;
+    transform-origin: top center;
+  }
+  @keyframes select-in {
+    from {
+      opacity: 0;
+      transform: translateY(-4px) scale(0.985);
+    }
+  }
+}
+.picker-list {
+  position: absolute;
+  z-index: 40;
+  inset-inline: 0;
+  top: calc(100% + 4px);
+  max-height: 232px;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  box-shadow: 0 12px 28px rgb(15 30 40 / 16%);
+}
+.picker-list li {
+  margin: 0;
+}
+.picker-list button {
+  display: block;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 13px;
+  text-align: start;
+  cursor: pointer;
+}
+.picker-list button:hover,
+.picker-list button.active {
+  background: var(--accent-soft, #e6f2ee);
+}
+.picker-list button.chosen {
+  font-weight: 700;
+}
+/* «حساب تازه» — the shortcut that opens the account being typed. It sits at the foot of the list,
+   under a hairline, so it is never mistaken for one of the existing accounts above it. */
+.picker-list button.picker-create {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-block-start: 3px;
+  border-top: 1px solid var(--line);
+  border-radius: 0 0 6px 6px;
+  color: var(--teal);
+  font-weight: 600;
+}
+.picker-note {
+  padding: 7px 9px;
+  color: var(--muted);
+  font-size: 12px;
+}
+/* A label that opens the file picker looks like the buttons beside it. */
+.import-btn {
+  position: relative;
+  cursor: pointer;
+}
+.import-btn input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+/* A picker with no project to import into: dimmed and inert, the same as a disabled button, because
+   it *is* one — it used to keep its full colour, open the file dialog and then refuse the file. */
+.import-btn.disabled,
+.import-btn[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.import-btn.disabled input,
+.import-btn[aria-disabled='true'] input {
+  cursor: not-allowed;
+}
+/* The sample-data card: visually set apart from the settings that stay, because its buttons
+   empty the installation. */
+.danger-card {
+  border-color: color-mix(in srgb, var(--danger) 30%, var(--line));
+}
+.danger-card header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.datalab-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 10px 8px;
+}
+
+.help {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  margin: 10px 0;
+}
+.detail-grid > div {
+  padding: 8px;
+  border-bottom: 1px solid #eef2f4;
+  min-width: 0;
+}
+dt {
+  color: #596c7a;
+  font-size: 10.5px;
+}
+dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.detail-grid .cell-truncate {
+  max-inline-size: none;
+  overflow: visible;
+  text-overflow: unset;
+  white-space: pre-wrap;
+}
+.embedded-panel {
+  padding: 11px;
+  margin-block: 10px 2px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel-soft);
+}
+.embedded-panel h3 {
+  font-size: 13px;
+}
+.embedded-panel .form-grid {
+  margin-top: 8px;
+}
+.check-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  max-height: 190px;
+  overflow: auto;
+  margin-top: 7px;
+}
+.embedded-panel .searchbox {
+  margin-top: 6px;
+}
+.machine-line {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 6px;
+  margin-top: 8px;
+}
+.machine-line > small {
+  grid-column: 1/-1;
+}
+.profile-panel {
+  max-width: 820px;
+}
+.profile-panel > form {
+  margin-top: 13px;
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #edf3f5;
+  border-radius: 7px;
+  font-size: 11px;
+  padding: 10px;
+  margin: 5px 0;
+}
+.report-tools {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+.report-controls .lookup {
+  max-width: min(100%, 400px);
+}
+.report-sheet {
+  padding: 16px;
+}
+.document-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  border-bottom: 2px solid #256b68;
+  padding: 0 0 10px;
+  margin-bottom: 10px;
+}
+.document-head span,
+.document-head small {
+  display: block;
+  color: var(--muted);
+}
+/* A date wraps to two lines rather than breaking the figures in half: in print the head had a single
+   narrow column, and «۱۴۰۵/۰۹/۰۱» came out as three stacked digits with the alternate date beside it. */
+/* A date is one figure, never a column of digits. A narrow cell wrapped `۱۴۰۵/۰۸/۲۶` into three
+   lines — on screen the row grew, and on paper the date became unreadable in the one place an office
+   reads it. The alternate reading is allowed to drop for the table's sake, but the date itself is not
+   broken. */
+.date-stack time {
+  white-space: nowrap;
+}
+.document-head .date-stack small {
+  white-space: nowrap;
+}
+.document-head > div:last-child {
+  text-align: end;
+  flex: 0 0 auto;
+  min-inline-size: max-content;
+}
+/* The name and the project take the room they need. Left to shrink, the column fell back to its
+   narrowest word and the project line ran off the edge of the sheet — in print that is a heading
+   clipped by the printer, not a wrap. */
+.document-head > div:first-child {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+}
+.document-head small {
+  overflow-wrap: anywhere;
+}
+.document-head h2 {
+  font-size: 20px;
+  margin: 2px 0;
+}
+/* A document head that exists only on paper. A screen already says where it is in the app; a sheet of
+   paper arrives at somebody with no window around it, so the sheet carries the company, the project
+   and the date itself. */
+.print-only {
+  display: none;
+}
+/* The office's own logo on a document it hands out: rounded to match the app's mark, so a square
+   photograph and a dark logo both sit on the printed line the same way. */
+.print-logo {
+  width: 45px;
+  height: 45px;
+  object-fit: contain;
+  border-radius: 6px;
+  float: inline-start;
+  margin-inline-end: 8px;
+}
+.report-tables {
+  display: grid;
+  gap: 12px;
+  margin-block-start: 10px;
+}
+.report-tables h3 {
+  font-size: 14px;
+  margin-bottom: 6px;
+}
+.report-tables .table-scroll {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.total-row td {
+  color: var(--teal);
+  background: var(--chip-teal);
+  font-weight: 800;
+}
+.ministats {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr));
+}
+.ministats > div {
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel-soft);
+}
+.ministats small,
+.ministats strong {
+  display: block;
+}
+.ministats small {
+  color: var(--muted);
+}
+.signatures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 30px;
+  padding-bottom: 8px;
+  color: #475e71;
+  font-size: 11.5px;
+}
+.signatures span {
+  text-align: center;
+  flex: 1 1 95px;
+  border-top: 1px dashed #91a4ae;
+  padding-top: 5px;
+}
+.startup {
+  min-height: var(--vh);
+  display: grid;
+  place-content: center;
+  place-items: center;
+  gap: 8px;
+  padding: 18px;
+}
+
+/* Sign-in. */
+.login-layout {
+  min-height: var(--vh);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(330px, 1fr);
+  background: var(--surface);
+}
+.login-art {
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding: clamp(22px, calc(var(--vw) * 5 / 100), 70px);
+  justify-content: space-between;
+  gap: 60px;
+  min-height: var(--vh);
+  background:
+    url('/blueprint.svg') 15% 95% / min(110%, 820px) auto no-repeat,
+    linear-gradient(155deg, #143b48, #13263a 72%);
+  color: #fff;
+}
+.login-mission {
+  padding-bottom: clamp(25px, calc(var(--vw) * 9 / 100), 130px);
+}
+/* The sign-in card's mark was drawn at the rail's 43px, where it is the only logo on the screen and
+   sits above a 24px heading — an icon nearly twice the size of the title beside it. The card gives the
+   mark the room it deserves instead: bigger, on its own line, with a soft plate behind it. */
+.login-form .brand {
+  gap: 13px;
+}
+.login-form .brand img {
+  inline-size: 44px;
+  block-size: 44px;
+  border-radius: 12px;
+}
+.login-form .brand strong {
+  font-size: 23px;
+}
+.login-mission span {
+  color: #a7e1d4;
+  font-size: 13px;
+  font-weight: 700;
+}
+.login-mission h1 {
+  font-size: clamp(42px, calc(var(--vw) * 6.4 / 100), 91px);
+  font-weight: 900;
+  line-height: 1.2;
+  margin: 9px 0 13px;
+}
+.login-mission p {
+  color: #d2e3eb;
+}
+.login-side {
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.login-form {
+  max-width: 400px;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  box-shadow: var(--shadow);
+  padding: clamp(18px, calc(var(--vw) * 3 / 100), 32px);
+}
+.login-form h2 {
+  margin-top: 10px;
+  font-size: 24px;
+}
+.login-form p {
+  color: var(--muted);
+}
+.login-form form {
+  display: grid;
+  gap: 11px;
+  margin-top: 17px;
+}
+/* The one action on the card. It used to be the same height as the demo button under it and the same
+   weight as the field labels above it, so nothing said which of the two buttons was «sign in». */
+.login-form .login-submit {
+  min-block-size: 44px;
+  margin-top: 3px;
+  font-size: 13.5px;
+  justify-content: center;
+}
+.login-form .login-submit svg {
+  margin-inline-start: 2px;
+}
+.login-form .demo-login {
+  width: 100%;
+  margin-top: 10px;
+  /* A quieter second way in: same box, no competing weight. */
+  background: transparent;
+  border-style: dashed;
+  color: var(--muted);
+  font-weight: 600;
+}
+.login-form .demo-login:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+}
+.login-mobile-brand {
+  display: none;
+}
+.login-icon {
+  display: grid;
+  place-items: center;
+  inline-size: 45px;
+  block-size: 45px;
+  border-radius: 10px;
+  background: var(--teal-light);
+  color: var(--teal);
+}
+
+:root[data-width~='max1150'] {
+  --sidebar: 218px;
+}
+html[data-width~='max1150'] .metrics {
+  gap: 9px;
+}
+html[data-width~='max1150'] .metric {
+  padding-inline: 11px;
+}
+html[data-width~='max1150'] .chart-card {
+  padding-inline: 11px;
+}
+html[data-width~='max940'] .shell {
+  display: block;
+}
+html[data-width~='max940'] .sidebar {
+  position: fixed;
+  inset-block: 0;
+  inset-inline-start: 0;
+  height: var(--vh);
+  inline-size: min(290px, calc(var(--vw) * 88 / 100));
+  transform: translateX(105%);
+  visibility: hidden;
+  transition:
+    transform 0.2s,
+    visibility 0.2s;
+}
+html[data-width~='max940'] .sidebar.visible {
+  transform: none;
+  visibility: visible;
+}
+html[data-width~='max940'] .topbar {
+  min-height: 58px;
+}
+html[data-width~='max940'] :is(.mobile-menu, .mobile-close) {
+  display: inline-flex;
+}
+html[data-width~='max940'] .desktop-menu {
+  display: none;
+}
+html[data-width~='max940'] .mobile-close {
+  background: #ffffff10;
+  color: #fff;
+  border-color: #ffffff22;
+}
+html[data-width~='max940'] .shade {
+  display: block;
+  position: fixed;
+  z-index: 24;
+  inset: 0;
+  width: 100%;
+  border: 0;
+  padding: 0;
+  background: #10273b87;
+}
+html[data-width~='max940'] body:has(.sidebar.visible) {
+  overflow: hidden;
+}
+html[data-width~='max660'] .page {
+  padding: 14px 12px 23px;
+}
+html[data-width~='max660'] .topbar {
+  padding: 8px 11px;
+  gap: 5px;
+}
+html[data-width~='max660'] .top-actions,
+html[data-width~='max660'] .breadcrumb,
+html[data-width~='max660'] .topbar-steps {
+  gap: 6px;
+}
+html[data-width~='max660'] .nav-step {
+  inline-size: 29px;
+  block-size: 29px;
+}
+html[data-width~='max660'] .nav-step-sep {
+  display: none;
+}
+
+html[data-width~='max660'] .breadcrumb > span,
+html[data-width~='max660'] .user-meta,
+html[data-width~='max660'] .user-chevron {
+  display: none;
+}
+html[data-width~='max660'] .breadcrumb > strong {
+  font-size: 11px;
+  white-space: normal;
+  line-height: 1.2;
+}
+html[data-width~='max660'] .project-picker {
+  max-width: min(calc(var(--vw) * 34 / 100), 220px);
+  gap: 4px;
+  padding-inline: 5px;
+}
+html[data-width~='max660'] .project-picker .select,
+html[data-width~='max660'] .project-picker small {
+  min-width: 0;
+}
+html[data-width~='max660'] .project-picker select {
+  font-size: 11px;
+}
+html[data-width~='max660'] .user-button .avatar {
+  inline-size: 33px;
+  block-size: 33px;
+}
+html[data-width~='max660'] .metrics {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+html[data-width~='max660'] .metric-amount {
+  font-size: 22px;
+}
+html[data-width~='max660'] .metric-head {
+  margin-bottom: 6px;
+}
+html[data-width~='max660'] .metric-label {
+  font-size: 11px;
+}
+html[data-width~='max660'] .chart-grid {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+html[data-width~='max660'] .donut-grid {
+  min-height: 158px;
+  gap: 17px;
+  justify-content: center;
+}
+html[data-width~='max660'] .donut-legend {
+  flex: 0 1 180px;
+}
+html[data-width~='max660'] .chart-axis {
+  font-size: 14px;
+}
+html[data-width~='max660'] th,
+html[data-width~='max660'] td {
+  padding: 9px 10px;
+}
+html[data-width~='max660'] .tool-row,
+html[data-width~='max660'] .pagination {
+  padding: 10px;
+}
+html[data-width~='max660'] .searchbox {
+  width: 100%;
+}
+html[data-width~='max660'] .profile-panel,
+html[data-width~='max660'] .report-sheet {
+  padding: 11px;
+}
+html[data-width~='max660'] .form-grid,
+html[data-width~='max660'] .machine-line {
+  grid-template-columns: minmax(0, 1fr);
+}
+html[data-width~='max660'] .machine-line .icon-btn {
+  margin-inline-start: auto;
+}
+html[data-width~='max660'] .lookup {
+  grid-template-columns: minmax(0, 1fr);
+}
+html[data-width~='max660'] .report-controls .lookup {
+  max-width: 100%;
+}
+html[data-width~='max660'] .dialog {
+  max-height: calc(var(--vh) - 14px);
+}
+html[data-width~='max660'] .dialog-body,
+html[data-width~='max660'] .dialog-head,
+html[data-width~='max660'] .dialog-foot {
+  padding: 10px;
+}
+html[data-width~='max660'] input:not([type='checkbox']),
+html[data-width~='max660'] textarea,
+html[data-width~='max660'] select {
+  font-size: 16px;
+}
+html[data-width~='max660'] .period select,
+html[data-width~='max660'] .project-picker select,
+html[data-width~='max660'] .currency-picker {
+  font-size: 12px;
+}
+html[data-width~='max660'] .login-layout {
+  display: block;
+  background: var(--panel-soft);
+}
+html[data-width~='max660'] .login-art {
+  display: none;
+}
+html[data-width~='max660'] .login-side {
+  min-height: var(--vh);
+  padding: 14px;
+}
+html[data-width~='max660'] .login-form {
+  background: var(--surface);
+}
+html[data-width~='max660'] .login-mobile-brand {
+  display: block;
+  margin-bottom: 15px;
+}
+html[data-width~='max660'] .login-icon {
+  display: none;
+}
+html[data-width~='max365'] .breadcrumb strong {
+  display: none;
+}
+html[data-width~='max365'] .project-picker {
+  max-width: calc(var(--vw) * 61 / 100);
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+/* A4, and only A4. `margin` here is the paper margin the browser must leave; a default margin from
+   the print dialog is *added* to it, which pushed a full-width sheet past the edge of the paper and
+   cut the last column off. Declaring the size and the margin together, plus a zero margin on the
+   sheet itself and a hard cap at the printable width, is what keeps everything inside the leaf. */
+@page {
+  size: A4 portrait;
+  margin: 12mm 10mm 14mm;
+}
+@page :first {
+  margin-block-start: 10mm;
+}
+@media print {
+  :root,
+  body {
+    background: var(--surface);
+    font-size: 10.5pt;
+  }
+  /* The page box is the paper. Anything wider than it is clipped by the printer, not by a scroll
+     bar, so every box is told it may not exceed the sheet. */
+  html,
+  body {
+    inline-size: auto;
+    max-inline-size: none;
+    margin: 0;
+    padding: 0;
+  }
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+  body:has(dialog[open]) {
+    overflow: visible;
+  }
+  .sidebar,
+  .topbar,
+  .footer,
+  .no-print,
+  .shade,
+  .dialog::backdrop {
+    display: none !important;
+  }
+  .shell,
+  .workspace-main {
+    display: block;
+    min-height: 0;
+  }
+  .page {
+    max-width: none;
+    padding: 0;
+  }
+  /* A page that carries a document sheet prints that sheet alone: its filters, its search and its
+     buttons are tools for finding the document, not part of it. */
+  body:has(.print-sheet) .page > :not(.print-sheet):not(.dialog),
+  body:has(dialog[open] .print-sheet) .page > :not(dialog) {
+    display: none;
+  }
+  /* Every *other* page prints too — a list, a report, a dashboard — and paper has no controls. What
+     the reader typed into a box to narrow the list is not part of the list. */
+  .page button,
+  .page input,
+  .page select,
+  .page textarea,
+  .page .searchbox,
+  .page .pager,
+  .page .pagination,
+  .page .segments,
+  .page .row-actions,
+  .page .scope-note,
+  .page .feedback,
+  .page .tabs,
+  .page .tool-row,
+  .page .report-controls {
+    display: none !important;
+  }
+  /* The table and its heading are what is left; give them the width of the leaf and no rounded card. */
+  /* A card is a card on screen. On paper only the dashboard's figures keep theirs: they are the whole
+     document there, and stripping the boxes turned a page of six totals into six loose numbers. A
+     listing's card is just a frame around a table that is already bordered, so it goes. */
+  .page .listing,
+  body:not(:has(.dashboard)) .page .panel {
+    border: none;
+    box-shadow: none;
+    background: none;
+    padding: 0;
+  }
+  .page .page-title {
+    margin: 0 0 12pt;
+  }
+  .page .page-title h1 {
+    font-size: 16pt;
+  }
+  /* The list's own scroll box becomes the page: a clipped row would be a row the office never sees. */
+  .page .table-scroll {
+    overflow: visible;
+    inline-size: 100%;
+    max-inline-size: 100%;
+  }
+  .print-sheet {
+    width: 100%;
+    box-shadow: none;
+    border: none;
+    padding: 0;
+  }
+  .print-only {
+    display: block;
+  }
+  .dialog[open] {
+    position: static;
+    inset: auto;
+    width: 100%;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    border: none;
+    box-shadow: none;
+    overflow: visible;
+  }
+  .dialog-body,
+  .report-sheet {
+    padding: 0;
+  }
+  /* The screen scrolls a wide table sideways; paper cannot. Inside the sheet the table is laid out
+     to fit the width and its cells are allowed to wrap, so a thirteen-column report ends at the
+     margin instead of running off the leaf. */
+  .table-scroll {
+    overflow: visible;
+    inline-size: 100%;
+    max-inline-size: 100%;
+  }
+  table {
+    inline-size: 100%;
+    max-inline-size: 100%;
+    font-size: 8.5pt;
+    table-layout: auto;
+    border-collapse: collapse;
+  }
+  th,
+  td {
+    padding: 3.5pt 4pt;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  /* A figure that breaks in half is not a figure. Words wrap; a date, a money amount and a document
+     number stay whole, and the printer shrinks the column to fit them instead of the other way round. */
+  td .number,
+  td bdi,
+  td .money,
+  td .date-stack time {
+    white-space: nowrap;
+    overflow-wrap: normal;
+  }
+  /* A heading that repeats on every page is what makes a long table readable in print. */
+  thead {
+    display: table-header-group;
+  }
+  tfoot {
+    display: table-footer-group;
+  }
+  /* No row is split across two leaves: half a receipt on one page and half on the next is a
+     document nobody can file. */
+  tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  h1,
+  h2,
+  h3,
+  .document-head {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+  /* A footer/copyright that would otherwise be pushed onto a leaf of its own. */
+  .report-sheet {
+    max-inline-size: 100%;
+  }
+  tr,
+  .signatures,
+  .document-head {
+    break-inside: avoid;
+  }
+  .cell-truncate {
+    max-width: none;
+    white-space: normal;
+    overflow: visible;
+  }
+  .print-sheet * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  /* On paper there is no theme: ink is black, and a «muted» grey that reads on a screen prints as a
+     washed-out line a cheap office printer drops completely. */
+  .print-sheet,
+  .print-sheet * {
+    color: #111;
+  }
+  .print-sheet .document-head {
+    border-bottom-color: #333;
+  }
+  .print-sheet .document-head span,
+  .print-sheet .document-head small,
+  .print-sheet dt,
+  .print-sheet .table-sub {
+    color: #444;
+  }
+  .print-sheet th {
+    background: #f0f0f0;
+    color: #111;
+  }
+  .print-sheet td,
+  .print-sheet th {
+    border-color: #999;
+  }
+  /* The dialog's frame and shadow are screen furniture. */
+  .print-sheet {
+    border: 0 !important;
+    box-shadow: none !important;
+  }
+}
+.chart-note {
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 10px;
+}
+.list-totals {
+  display: flex;
+  align-items: center;
+  gap: 6px 16px;
+  flex-wrap: wrap;
+  background: var(--chip-teal);
+  border-bottom: 1px solid var(--line);
+  padding: 7px 14px;
+  font-size: 12px;
+  color: var(--teal);
+}
+.list-totals > span {
+  color: var(--teal);
+  font-size: 11px;
+}
+.list-totals small {
+  font-size: 9px;
+}
+.finance-breakdown {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+html[data-width~='max750'] .finance-breakdown {
+  grid-template-columns: 1fr;
+}
+
+/* Installation gate and first launch share the app palette, but mount no business workspace. */
+.license-layout {
+  min-height: var(--vh);
+  display: grid;
+  grid-template-columns: minmax(260px, 0.77fr) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(24px, calc(var(--vw) * 5 / 100), 80px);
+  padding: clamp(18px, calc(var(--vw) * 4 / 100), 64px);
+  max-width: 1200px;
+  margin: auto;
+}
+.license-rail {
+  align-self: stretch;
+  min-height: 480px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 25px;
+  border-radius: 22px;
+  padding: clamp(25px, calc(var(--vw) * 4 / 100), 50px);
+  background: #12283b url('/blueprint.svg') center/cover;
+  color: #f5fafc;
+}
+.license-rail h1 {
+  font-size: clamp(26px, calc(var(--vw) * 3.6 / 100), 44px);
+  margin: 8px 0;
+}
+.license-rail p,
+.license-rail small {
+  color: #c1d4df;
+}
+.license-rail-mark {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  aspect-ratio: 1;
+  border: 1px solid #92d4c74a;
+  border-radius: 16px;
+  background: #74beae24;
+  color: #a6e2d3;
+}
+.license-card {
+  border: 1px solid var(--line);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  border-radius: 20px;
+  padding: clamp(18px, calc(var(--vw) * 3.3 / 100), 36px);
+  min-width: 0;
+  display: grid;
+  gap: 14px;
+}
+.license-card h2 {
+  font-size: clamp(22px, calc(var(--vw) * 2.4 / 100), 30px);
+}
+.license-card p,
+.license-card small,
+.license-card dt {
+  color: var(--muted);
+}
+.license-pill {
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 20px;
+  padding: 4px 12px;
+  font-weight: 750;
+}
+.license-pill.ok {
+  background: var(--teal-light);
+  color: var(--teal-dark);
+}
+.license-pill.wait {
+  background: var(--chip-amber);
+  color: var(--chip-amber-ink);
+}
+.license-info,
+.license-times {
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  margin: 0;
+}
+.license-info {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+}
+.license-info label,
+.license-import label {
+  font-weight: 700;
+}
+/* The fingerprint is a footnote to the key, not a second field beside it. */
+.license-fingerprint {
+  color: var(--muted);
+}
+.license-copy {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+.license-copy input {
+  flex: 1;
+  font:
+    12px ui-monospace,
+    monospace;
+}
+.license-times {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+}
+.license-times dd {
+  margin: 2px 0 0;
+  font-weight: 650;
+}
+.license-import,
+.license-setup {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+/* The setup form builds its fields with `.field` like every other form; this only keeps the old
+   hand-written label (if one returns) on the same rhythm instead of an 8px grid gap. */
+.license-setup > label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+.license-import button {
+  justify-self: start;
+}
+.license-card .license-note {
+  color: var(--teal-dark);
+  background: var(--teal-light);
+  border-radius: 7px;
+  padding: 7px 11px;
+}
+.license-login-link {
+  display: inline-block;
+  margin-block-start: 12px;
+}
+html[data-width~='max730'] .license-layout {
+  grid-template-columns: 1fr;
+  gap: 14px;
+  align-content: start;
+}
+html[data-width~='max730'] .license-rail {
+  min-height: 0;
+  padding: 18px;
+  border-radius: 15px;
+}
+html[data-width~='max730'] .license-rail > div:nth-child(2),
+html[data-width~='max730'] .license-rail > small {
+  display: none;
+}
+html[data-width~='max430'] .license-times {
+  grid-template-columns: 1fr;
+}
+
+/* ── Licence banner: one calm strip, never a modal ───────────────────────── */
+.license-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px clamp(16px, calc(var(--vw) * 2.25 / 100), 36px);
+  font-size: 12.5px;
+  border-bottom: 1px solid var(--line);
+}
+.license-banner p {
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.license-banner.info {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.license-banner.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+.license-banner.warn svg {
+  color: var(--warn);
+}
+.license-banner .banner-action {
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  padding: 4px 10px;
+  font-weight: 750;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.license-banner .banner-action:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}
+.license-banner .icon-btn {
+  min-height: 28px;
+  inline-size: 28px;
+  background: transparent;
+  border-color: transparent;
+  color: inherit;
+}
+
+/* ── Segmented control, switches and swatches in Settings ─────────────────── */
+.segmented {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--canvas) 80%, var(--line));
+  max-width: 100%;
+}
+.segmented button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font-weight: 650;
+  font-size: 12px;
+  padding: 6px 11px;
+  min-height: 32px;
+}
+.segmented button:hover:not(.selected) {
+  color: var(--ink);
+}
+.segmented button.selected {
+  background: var(--surface);
+  color: var(--accent);
+  border-color: var(--line);
+  box-shadow: var(--shadow);
+}
+.switch {
+  position: relative;
+  inline-size: 44px;
+  block-size: 25px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--canvas) 70%, var(--line));
+  padding: 0;
+  flex: none;
+}
+.switch i {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-start: 2px;
+  inline-size: 19px;
+  block-size: 19px;
+  border-radius: 50%;
+  background: var(--surface);
+  box-shadow: 0 1px 3px #00000028;
+  transition: transform 0.16s ease;
+}
+.switch.on {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.switch.on i {
+  transform: translateX(19px);
+}
+[dir='rtl'] .switch.on i {
+  transform: translateX(-19px);
+}
+.swatches {
+  display: flex;
+  gap: 9px;
+}
+.swatch {
+  inline-size: 30px;
+  block-size: 30px;
+  border-radius: 9px;
+  border: 2px solid transparent;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  padding: 0;
+}
+.swatch.emerald {
+  background: #0f6a5c;
+}
+.swatch.azure {
+  background: #0f5aa8;
+}
+.swatch.amber {
+  background: #a75c07;
+}
+.swatch.violet {
+  background: #6449b8;
+}
+.swatch.selected {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 2px var(--surface) inset;
+}
+.save-flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.settings-page {
+  max-width: 1240px;
+}
+.settings-grid {
+  display: grid;
+  /* Two comfortable columns: cards in a row share the row height instead of leaving a ragged
+     hole under the shorter one. Narrow screens collapse to a single column. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 430px), 1fr));
+  gap: 15px;
+  align-items: stretch;
+}
+.settings-card {
+  padding: 18px 19px;
+  display: grid;
+  gap: 14px;
+  align-content: start;
+}
+.settings-card.wide {
+  grid-column: 1/-1;
+}
+.settings-card header {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--accent);
+}
+.settings-card header h2 {
+  font-size: 15.5px;
+  color: var(--ink);
+}
+.setting {
+  display: grid;
+  gap: 7px;
+}
+/* A quiet line under a setting: it explains where the real choice lives without competing with the
+   control above it. */
+.setting-note {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.7;
+}
+.setting > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.setting > select {
+  max-width: 260px;
+}
+.lang-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.lang-card {
+  position: relative;
+  display: grid;
+  gap: 3px;
+  text-align: start;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface);
+}
+.lang-card strong {
+  font-size: 15px;
+}
+.lang-card small {
+  color: var(--muted);
+  font-size: 10.5px;
+}
+.lang-card.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.lang-card svg {
+  position: absolute;
+  inset-block-start: 9px;
+  inset-inline-end: 9px;
+  color: var(--accent);
+}
+/* The four typefaces, each card drawn in its own face so the choice is made by eye. */
+.font-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.font-card {
+  position: relative;
+  display: grid;
+  gap: 3px;
+  text-align: start;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface);
+}
+.font-card strong {
+  font-size: 15px;
+}
+.font-card small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.font-card.selected {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.font-card svg {
+  position: absolute;
+  inset-block-start: 9px;
+  inset-inline-end: 9px;
+  color: var(--accent);
+}
+/* The day's rate, read at a glance on «نرخ روز». */
+.rate-figure {
+  font-size: 22px;
+  color: var(--accent-ink, var(--ink));
+  letter-spacing: 0.01em;
+}
+.live-sample {
+  display: grid;
+  gap: 3px;
+  margin-top: auto;
+  padding: 12px 13px;
+  border: 1px dashed var(--line);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--canvas) 65%, var(--surface));
+}
+.live-sample strong {
+  font-size: 19px;
+  color: var(--accent);
+}
+.live-sample span {
+  font-size: 12px;
+  color: var(--muted);
+}
+/* A date and its equivalent in the other calendar. Both lines are tabular so a column of dates
+   stays a column, and the second line is quiet enough to read as a note rather than a second value. */
+.date-stack {
+  display: inline-grid;
+  justify-items: start;
+  gap: 1px;
+  line-height: 1.25;
+  min-width: 0;
+}
+th .date-stack,
+td .date-stack {
+  vertical-align: middle;
+}
+.date-alt {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum';
+  letter-spacing: 0.01em;
+  unicode-bidi: isolate;
+  opacity: 0.85;
+}
+.date-time {
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+[data-density='compact'] .date-alt {
+  font-size: 9.5px;
+}
+
+/* ── Date picker ─────────────────────────────────────────────────────────── */
+/* The picker's wrapper is the same two-band box as `.field` (caption, then control). It used to be
+   defined twice, here and in the form section, and this later copy won: `display: grid` on `.field`
+   as well as on the picker, which meant any change to the field system had to be made in two places
+   and one of them was always stale — the exact shape of the uneven-label bug. There is now one
+   definition, above, and this block only says what is specific to the picker. */
+.date-field-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.date-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.date-field input {
+  width: 100%;
+  padding-inline-end: 70px;
+  cursor: pointer;
+  background: var(--surface);
+}
+/* The equivalent date is drawn over the field's tail, before the buttons: it never changes the
+   field's height or width, so a form stays exactly as tight as it was. */
+.date-field .date-alt {
+  position: absolute;
+  inset-inline-end: 40px;
+  max-inline-size: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.date-field:has(.date-clear) .date-alt {
+  inset-inline-end: 69px;
+}
+.date-field input:read-only {
+  color: var(--ink);
+}
+.date-icon,
+.date-clear {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  min-height: 30px;
+  inline-size: 30px;
+  border-radius: 7px;
+  padding: 0;
+}
+.date-icon {
+  inset-inline-end: 3px;
+}
+.date-clear {
+  inset-inline-end: 33px;
+}
+.date-icon:hover,
+.date-clear:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.date-field.open .date-icon {
+  color: var(--accent);
+}
+/* Fixed to the viewport, not to the field: a date field near the bottom of a dialog or inside a
+   scrolling table used to have its calendar clipped by `overflow` and drawn under the next card.
+   The component measures the field and flips the popup above it when there is no room below. */
+.date-pop {
+  position: fixed;
+  z-index: 1200;
+  inline-size: 284px;
+  max-width: calc(var(--vw) - 16px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow-pop);
+  padding: 11px;
+  display: grid;
+  gap: 8px;
+  overflow: auto;
+  max-height: calc(var(--vh) - 16px);
+  overscroll-behavior: contain;
+}
+.date-pop.placed {
+  animation: date-pop-in 0.12s ease-out;
+}
+@keyframes date-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-5px);
+  }
+}
+.date-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.date-head strong {
+  font-size: 13px;
+}
+.icon-btn.small {
+  min-height: 28px;
+  inline-size: 28px;
+  border-color: transparent;
+  background: transparent;
+}
+.date-week {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 10px;
+}
+.date-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+}
+.month-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+.date-cell {
+  min-height: 33px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: none;
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 2px;
+}
+.date-cell:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.date-cell.today {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 800;
+}
+.date-cell.holiday {
+  color: var(--mark-red);
+}
+.date-cell.selected {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+:root[data-theme='dark'] .date-cell.selected {
+  color: #0a1116;
+}
+.date-cell:disabled {
+  opacity: 0.35;
+}
+.date-blank {
+  min-height: 33px;
+}
+.date-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  padding-top: 7px;
+}
+.date-foot small {
+  color: var(--muted);
+  font-size: 10px;
+}
+
+/* ── Licence page additions ──────────────────────────────────────────────── */
+.license-import {
+  display: grid;
+  gap: 9px;
+}
+.license-import form {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+}
+.file-drop {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 18px 14px;
+  border: 1.5px dashed var(--line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--canvas) 60%, var(--surface));
+  text-align: center;
+  cursor: pointer;
+  color: var(--muted);
+}
+.file-drop:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.file-drop span {
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 13px;
+}
+.file-drop small {
+  font-size: 10.5px;
+}
+.file-drop input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.license-import textarea {
+  width: 100%;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.5;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 9px 11px;
+}
+.trial-offer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 13px 14px;
+  border: 1px solid color-mix(in srgb, var(--gold) 35%, var(--line));
+  border-radius: 12px;
+  background: var(--gold-soft);
+}
+.trial-offer.ended {
+  border-color: var(--line);
+  background: color-mix(in srgb, var(--canvas) 60%, var(--surface));
+}
+.trial-offer strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+}
+.trial-offer small {
+  display: block;
+  color: var(--muted);
+  margin-top: 3px;
+}
+.trial-strip {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.trial-strip strong {
+  display: block;
+  font-size: 13px;
+}
+.trial-strip small {
+  font-size: 11px;
+}
+.trial-strip > div {
+  flex: 1 1 auto;
+}
+.trial-days {
+  display: grid;
+  text-align: center;
+  font-size: 24px;
+  font-weight: 850;
+  line-height: 1.05;
+}
+.trial-days small {
+  font-size: 9.5px;
+  font-weight: 600;
+}
+.howto {
+  display: grid;
+  gap: 7px;
+  padding: 13px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--canvas) 55%, var(--surface));
+}
+.howto h3 {
+  font-size: 13.5px;
+}
+.howto ol {
+  margin: 0;
+  padding-inline-start: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.howto small {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--muted);
+}
+
+/* Directional glyphs. An arrow that means "next" must point to the end of the reading
+   direction, so under RTL the same icon is mirrored instead of swapping components. */
+:root[dir='rtl'] .dir-arrow {
+  transform: scaleX(-1);
+}
+:root[dir='ltr'] .dir-arrow {
+  transform: none;
+}
+/* An arrow drawn for the reading direction. «onward» points the way the eye travels — left in a
+   right-to-left office, right in an English one; «back» points against it. These used to be fixed
+   glyphs, so an English reader saw the way back to the workspace pointing forward and the way into a
+   page pointing back. */
+:root[dir='ltr'] .onward-arrow,
+:root[dir='rtl'] .back-arrow {
+  transform: scaleX(-1);
+}
+:root[dir='rtl'] .onward-arrow,
+:root[dir='ltr'] .back-arrow {
+  transform: none;
+}
+
+/* Chart interaction: a hovered column lifts its bars and shows a floating readout, the way the
+   reference dashboards do it, without shipping a charting library. */
+.trend {
+  position: relative;
+}
+.trend-col .trend-bar {
+  transition:
+    opacity 0.15s ease,
+    filter 0.15s ease;
+}
+.trend-col {
+  cursor: default;
+}
+.trend:has(.trend-col:hover) .trend-col:not(:hover) .trend-bar {
+  opacity: 0.45;
+}
+.trend-col.on .trend-bar.receipt {
+  fill: var(--accent);
+}
+.trend-tip {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 8px;
+  display: grid;
+  gap: 3px;
+  min-inline-size: 160px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  box-shadow: var(--shadow-pop);
+  font-size: 11px;
+  pointer-events: none;
+  z-index: 2;
+}
+.trend-tip strong {
+  font-size: 11.5px;
+  color: var(--ink);
+}
+.trend-tip span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+}
+.trend-tip b {
+  margin-inline-start: auto;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.trend-tip i {
+  display: inline-block;
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 2px;
+  background: #214762;
+}
+.trend-tip i.expense {
+  background: #3c9d8a;
+}
+.trend-tip small {
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 700;
+}
+.trend-bar.receipt {
+  fill: var(--accent);
+}
+.trend-bar.expense {
+  fill: color-mix(in srgb, var(--accent) 52%, var(--surface));
+}
+.trend-col.on .trend-bar.expense {
+  fill: color-mix(in srgb, var(--accent) 72%, var(--surface));
+}
+
+/* ── Activity log and undo ─────────────────────────────────────────────────────────────────────── */
+/* The log is read like a sentence: what, by whom, on which record, and what inside it changed. The
+   columns are sized from the content so a long Persian description never squeezes the record id. */
+.audit-table td,
+.audit-table th {
+  vertical-align: top;
+}
+.audit-table .audit-summary,
+.audit-summary {
+  color: var(--muted);
+  font-size: 11.5px;
+  max-inline-size: 220px;
+  overflow-wrap: anywhere;
+}
+.audit-detail {
+  display: grid;
+  gap: 14px;
+}
+.audit-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--canvas);
+}
+.audit-facts > div {
+  display: grid;
+  gap: 3px;
+  min-inline-size: 0;
+}
+.audit-facts dt {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.audit-facts dd {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+/* Before and after sit in the same row, the old value struck through so the change reads at a glance. */
+.audit-diff {
+  inline-size: 100%;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.audit-diff th {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.audit-diff td {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.audit-diff .before {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--muted) 55%, transparent);
+}
+.audit-diff .after {
+  color: var(--ok);
+  font-weight: 700;
+}
+:root[data-theme='dark'] .audit-diff .after {
+  color: var(--ok);
+}
+.badge.warn {
+  --badge: #b0303f;
+}
+
+/* ── Backups ───────────────────────────────────────────────────────────────────────────────────── */
+.backup-card {
+  display: grid;
+  gap: 10px;
+}
+.backup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+.backup-actions small {
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
+.backup-table td {
+  vertical-align: middle;
+}
+.backup-table small {
+  font-size: 10.5px;
+}
+.backup-inspect {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--canvas);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+}
+.backup-inspect > div {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+.backup-inspect dt {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.backup-inspect dd {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+/* A file name is long and has no spaces; it wraps inside the fact box instead of widening the row. */
+.backup-inspect dd[dir='ltr'] {
+  font-size: 11px;
+  font-weight: 600;
+  word-break: break-all;
+}
+/* The confirm word sits beside the buttons, quietly, so the buttons stay the last thing read. */
+.backup-card .dialog-foot .muted {
+  margin-inline-end: auto;
+  font-size: 10.5px;
+  text-align: start;
+}
+
+/* ── One party's card (sarafi, and any other record opened as a card) ────────────────────────── */
+/* Facts read as a two-column list of labels and values, sized from the content so a long address
+   wraps under its own label instead of pushing the next one off the panel. */
+.fact-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 10px 16px;
+  margin: 0;
+  padding: 13px 15px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--canvas) 60%, var(--surface));
+}
+.fact-grid > div {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+.fact-grid dt {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.fact-grid dd {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.dialog-body .section-head {
+  margin: 6px 0 0;
+  font-size: 14px;
+}
+
+/* ── Settings: a sticky index, then a board of cards ─────────────────────────────────────────────
+   The page used to be a masonry of equal cards that broke mid-sentence as the columns balanced. It
+   is now a quiet index on one side and a two-column board on the other: the wide cards (appearance
+   and behaviour, which hold grids of choices) take the whole row, and the two narrow ones (language
+   and date/time) share a row as an even pair. Every card is a real grid cell, so nothing breaks
+   across a column, and the card heights are equal inside one row. Below 1000px the index becomes a
+   wrapped chip row above the board, because a rail that scrolls away is worse than none. */
+.settings-layout {
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.settings-rail {
+  position: sticky;
+  inset-block-start: 78px;
+  display: grid;
+  gap: 2px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.settings-rail-title {
+  margin: 4px 10px 6px;
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.settings-rail button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: none;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 650;
+  text-align: start;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease;
+}
+.settings-rail button:hover {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border-color: color-mix(in srgb, var(--accent) 26%, transparent);
+}
+.settings-rail button.active {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border-color: color-mix(in srgb, var(--accent) 34%, transparent);
+}
+.settings-rail svg {
+  flex: none;
+  color: var(--accent);
+}
+.settings-board {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 15px;
+  align-items: start;
+}
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
+  gap: 15px;
+  align-items: start;
+}
+.settings-grid.inner {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
+  margin-block-start: 10px;
+}
+.settings-grid .settings-section {
+  grid-column: 1/-1;
+}
+.settings-card.wide,
+.settings-section.wide {
+  grid-column: 1/-1;
+}
+/* A section heading: the icon, the name, and a quiet line that says what the section decides. */
+.settings-card header {
+  align-items: flex-start;
+}
+.settings-card header > div {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+.settings-card header h2 {
+  font-size: 15.5px;
+  line-height: 1.3;
+}
+.settings-card header p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.settings-card header > svg {
+  margin-top: 2px;
+  flex: none;
+}
+.settings-band {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--accent);
+}
+.scroll-margin,
+.settings-card[id] {
+  scroll-margin-block-start: 76px;
+}
+/* Two small settings side by side, so a row of three-line controls does not become five screens. */
+.setting-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+  gap: 12px;
+}
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.switch-row > span {
+  font-size: 12.5px;
+  font-weight: 650;
+}
+
+/* The theme cards: each one is a drawing of the app in that theme, so the choice is made by eye. */
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 158px), 1fr));
+  gap: 10px;
+}
+.theme-card {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  padding: 9px;
+  border: 1.5px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  text-align: start;
+}
+.theme-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+}
+.theme-card.selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.theme-preview {
+  position: relative;
+  display: block;
+  block-size: 62px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #f4f7f9;
+  border: 1px solid #dbe4ec;
+}
+.theme-preview i {
+  position: absolute;
+  display: block;
+  border-radius: 3px;
+}
+.theme-preview .tp-side {
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: 26%;
+  background: #14273a;
+}
+.theme-preview .tp-bar {
+  inset-block-start: 7px;
+  inset-inline-start: 32%;
+  inline-size: 44%;
+  block-size: 6px;
+  background: #152535;
+  opacity: 0.75;
+}
+.theme-preview .tp-line {
+  inset-block-start: 22px;
+  inset-inline-start: 32%;
+  inline-size: 60%;
+  block-size: 2px;
+  background: #5b6c7c;
+  opacity: 0.6;
+}
+.theme-preview .tp-line.short {
+  inset-block-start: 31px;
+  inline-size: 44%;
+}
+.theme-preview .tp-pill {
+  inset-block-start: 40px;
+  inset-inline-start: 32%;
+  inline-size: 26px;
+  block-size: 11px;
+  background: #0f6a5c;
+}
+.theme-preview.dark {
+  background: #0f141a;
+  border-color: #26333f;
+}
+.theme-preview.dark .tp-side {
+  background: #060b10;
+}
+.theme-preview.dark .tp-bar {
+  background: #dbe6ee;
+}
+.theme-preview.dark .tp-line {
+  background: #9fb0bf;
+}
+.theme-preview.dark .tp-pill {
+  background: #3fc4a8;
+}
+/* Daylight preview: near-white paper, black ink, a deep green button and a heavier rule, which is
+   exactly what the theme does to the real screens. */
+.theme-preview.daylight {
+  background: #ffffff;
+  border-color: #a9bccd;
+}
+.theme-preview.daylight .tp-side {
+  background: #071a27;
+}
+.theme-preview.daylight .tp-bar {
+  background: #000000;
+  opacity: 0.9;
+}
+.theme-preview.daylight .tp-line {
+  background: #1b2a38;
+  opacity: 0.9;
+}
+.theme-preview.daylight .tp-pill {
+  background: #043f37;
+}
+.theme-preview.system {
+  background: linear-gradient(90deg, #f4f7f9 0 52%, #0f141a 52% 100%);
+  border-color: #7c8ea0;
+}
+.theme-preview.system .tp-side {
+  background: linear-gradient(90deg, #152535 0 40%, #060b10 40% 100%);
+}
+.theme-preview.system .tp-bar {
+  background: #152535;
+  opacity: 0.8;
+}
+.theme-preview.system .tp-pill {
+  background: linear-gradient(90deg, #0f6a5c 0 50%, #3fc4a8 50% 100%);
+}
+.theme-meta {
+  display: grid;
+  gap: 1px;
+  min-inline-size: 0;
+}
+.theme-meta strong {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+}
+.theme-meta small {
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+.theme-check {
+  color: var(--on-accent, #fff);
+  position: absolute;
+  inset-block-start: 12px;
+  inset-inline-end: 12px;
+  padding: 2px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  box-sizing: content-box;
+}
+html[data-width~='max1000'] .settings-layout {
+  grid-template-columns: minmax(0, 1fr);
+}
+html[data-width~='max1000'] .settings-rail {
+  position: static;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+html[data-width~='max1000'] .settings-rail button {
+  padding: 6px 10px;
+  font-size: 11.5px;
+}
+html[data-width~='max1000'] .settings-rail-title {
+  display: none;
+}
+.settings-band small {
+  margin-inline-start: 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+/* The two narrow cards (language, date/time) share one row; a narrow screen stacks the board into
+   one column — the same `data-width` breakpoints every other responsive rule reads. */
+html[data-width~='max1000'] .settings-board {
+  grid-template-columns: minmax(0, 1fr);
+}
+/* The switch is 44×25: as a flex child in a container that says `display:grid` on `.setting`, it
+   was being stretched to half the height. It is a fixed-size control, so it says so. */
+.switch {
+  align-self: center;
+  block-size: 25px;
+  flex: 0 0 44px;
+  inline-size: 44px;
+  max-block-size: 25px;
+}
+.setting.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+/* The preview is a drawing of a small window, not text: it keeps one direction in both languages,
+   otherwise the rail jumps from side to side and the four cards stop being comparable. */
+.theme-preview {
+  direction: ltr;
+}
+/* Two switches in a row would touch and read as one control, so each row keeps its own line. */
+.settings-card .setting.switch-row {
+  padding-block: 9px;
+  border-block-end: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+.settings-card .setting.switch-row:last-of-type {
+  border-block-end: 0;
+  padding-block-end: 2px;
+}
+.settings-card > .setting,
+.settings-card > .setting-row,
+.settings-card > .theme-grid,
+.settings-card > .lang-grid,
+.settings-card > small.muted,
+.settings-card > .live-sample {
+  margin-block-start: 12px;
+}
+.settings-card .setting-row .setting {
+  margin-block-start: 0;
+}
+/* In the narrow rail a group icon and a page icon are the same size and the same shape, so a group
+   reads as just another page. The area heading is drawn smaller and quieter: it is a separator, not
+   a destination, and clicking it does nothing in this width. */
+.min-nav .nav-caption svg {
+  inline-size: 13px;
+  block-size: 13px;
+  opacity: 0.5;
+}
+.min-nav .nav-caption:hover {
+  background: none;
+}
+.min-nav .nav-group.folded .nav-items {
+  display: block;
+}
+/* The parent of the page in view: it says "you are inside me" with a mark, not with a filled row,
+   so exactly one row in the rail ever looks current. */
+.side-nav .nav-link.holds {
+  color: #ffffff;
+  font-weight: 700;
+}
+.side-nav .nav-link.holds::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: -4px;
+  inline-size: 3px;
+  block-size: 12px;
+  border-radius: 3px;
+  background: #4a6b7e;
+}
+/* The faint equivalent date is meant to be quiet, not unreadable. In the printed heading and the
+   deck's date chip it inherits the muted colour, so both set their own readable tint: on a deep navy
+   panel the light theme's muted grey falls under 2:1. */
+.deck-date .date-alt {
+  color: var(--muted);
+  opacity: 1;
+}
+
+/* A row's actions are the one column that must never be hunted for.
+   On a phone a record table is three times its card's width, and «عملیات» — view, edit, archive —
+   sat at the *far* end of that strip: off-screen, with nothing on screen saying it was there. The
+   office saw rows it could not touch. Pinned to the leading edge it stays in view while the figures
+   scroll under it. Only where a table actually overflows, and only under 941px, so a desk keeps the
+   ordinary layout it has always had. */
+html[data-width~='max940'] .table-scroll th:last-child,
+html[data-width~='max940'] .table-scroll td:last-child {
+  position: sticky;
+  inset-inline-end: 0;
+  z-index: 3;
+  background: var(--surface);
+  box-shadow: -1px 0 0 var(--line);
+}
+:root[data-width~='max940'][dir='rtl'] .table-scroll th:last-child,
+:root[data-width~='max940'][dir='rtl'] .table-scroll td:last-child {
+  box-shadow: 1px 0 0 var(--line);
+}
+html[data-width~='max940'] .table-scroll thead th:last-child {
+  background: var(--canvas);
+}
+html[data-width~='max940'] .table-scroll tbody tr:hover td:last-child {
+  background: color-mix(in srgb, var(--accent) 5%, var(--surface));
+}
+
+/* English headings are longer than Dari ones, and a table's columns are only as narrow as their
+   headings allow. At 1024px with the rail open, «Approved expenses (AFN)» in one word keeps its column
+   at 77px and the eleven-column ledger stayed 117px wider than its card — the same pointless sideways
+   scroll, in the other language. A bracket is a break the reader already expects, so it becomes a
+   place the line may break: `normal` allows a break at the space and at a hyphen, `break-word` allows
+   the long word itself to be split only when there is no other way. Dari and Pashto headings, which
+   are phrases, take the same two lines they took before. Measured in English at 1024px: the ledger
+   and the expenses list both fit. */
+thead th {
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+/* The actions column is as wide as its three buttons in one line — 154px of every table on a 1024px
+   desk, for three 32px icons. In English that alone pushed «مصارف» and «قراردادها» past their cards,
+   because English headings are longer than Dari ones. So only under an left-to-right document do the
+   buttons wrap to a second line: there the column costs 76px and no cell loses a control. In the
+   office's own right-to-left layout the column stays one line, where it reads as three buttons beside
+   the row rather than a stack. */
+:root[dir='ltr'] .table-scroll table {
+  min-inline-size: 0;
+}
+:root[dir='ltr'] .table-scroll td:last-child,
+:root[dir='ltr'] .table-scroll th:last-child {
+  inline-size: 1%;
+  white-space: nowrap;
+}
+/* English headings are longer than Dari ones and the desk gets narrower as the window does. At 768px
+   in English the ledger was 20px past its card — the last strip, after everything else had been
+   given back. Six pixels between cells instead of eight covers it; below 640px an eleven-column
+   ledger genuinely cannot fit, and scrolling there is the honest answer rather than a fault. */
+:root[data-width~='max940'][dir='ltr'] th,
+:root[data-width~='max940'][dir='ltr'] td {
+  padding-inline: 6px;
+}
+:root[dir='ltr'] td:last-child .row-actions {
+  /* Two per line, never three: the column is only as wide as its content needs, and below 72px it
+     went to one button per line, which stood the row up 125px tall. The floor is also what the
+     narrowest desk needs — the table fits at 768px with 68px here and does not at 72. */
+  flex-wrap: wrap;
+  flex: 0 0 auto;
+  inline-size: 68px;
+  min-inline-size: 68px;
+  justify-content: flex-end;
+}
+
+/* A funder's standing balance, one tile per currency, above the per-project breakdown of its card.
+   The figure is the reason the card is opened, so it sits on its own row at the card's own weight
+   rather than as a column of a table the reader has to add up. */
+.funder-total {
+  display: grid;
+  gap: 9px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr));
+}
+.funder-total > div {
+  display: grid;
+  gap: 3px;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface));
+}
+.funder-total span {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.funder-total strong {
+  font-size: 17px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+@media print {
+  .funder-total > div {
+    border-color: #c8d2dc;
+    background: #fff;
+  }
+}
+
+/* A bill's papers in the form and on the card: a list of what is already filed, what is being added
+   in this visit, and the one door that picks more. The list is the same shape on a phone and on the
+   office's wide screen — one row per scan, its name, its weight, and the button that drops it. */
+.scan-panel .help {
+  margin: 0;
+}
+.scan-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-block: 9px;
+}
+.scan-add input[type='file'] {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.scan-add .btn {
+  cursor: pointer;
+}
+.scan-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.scan-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  font-size: 12px;
+}
+.scan-list li > svg {
+  color: var(--accent);
+  flex: none;
+}
+.scan-name {
+  flex: 1 1 130px;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 650;
+}
+.scan-list small {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* How many papers a bill carries, beside the row's own buttons: a small paper-clip chip, quiet
+   enough not to compete with the amount but readable at a glance — «۲ سند» says a scan is filed
+   without opening the bill. */
+.scan-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--chip-slate);
+  color: var(--chip-slate-ink);
+  font-size: 10.5px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+.scan-count svg {
+  flex: none;
+}
+
+/* The standing weight of the bill documents, under the backup list: one quiet row that says what
+   the backups are carrying and what the form will refuse. */
+.scan-weight {
+  display: flex;
+  gap: 11px;
+  align-items: flex-start;
+  padding: 11px 13px;
+  margin-top: 12px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--canvas) 60%, var(--surface));
+}
+.scan-weight > svg {
+  color: var(--accent);
+  flex: none;
+  margin-top: 2px;
+}
+.scan-weight > div {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+.scan-weight strong {
+  font-size: 12px;
+  font-weight: 750;
+}
+.scan-weight small {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+.scan-hint {
+  font-size: 11px;
+  margin: 7px 0 0;
+}
+/* The settlement page: the form and its printed sheet, one under the other, with the register of
+   saved sheets last. The form is only drawn when it was asked for, so its own head and footer carry
+   the actions that close and save it. */
+.settle-form {
+  display: grid;
+  gap: 14px;
+}
+.settle-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  align-items: center;
+  padding-block-start: 12px;
+  border-top: 1px solid var(--line);
+}
+.settle-form .section-head {
+  margin-bottom: 0;
+}
+.settle-form .section-head p {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+/* The sheet whose form is open is marked in the register, so the row and the document above it are
+   obviously the same record. */
+.listing tbody tr.selected td {
+  background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+}
+/* The quick page steps (±5, ±10) sit beside the jump box: one group of numbers, one weight. */
+.page-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--canvas) 60%, var(--surface));
+}
+.page-steps .btn {
+  min-block-size: 26px;
+  padding: 2px 7px;
+  font-size: 10.5px;
+  font-weight: 650;
+  border-radius: 6px;
+  border-color: transparent;
+  background: transparent;
+  font-variant-numeric: tabular-nums;
+}
+.page-steps .btn:hover:not(:disabled) {
+  background: var(--accent-soft);
+}

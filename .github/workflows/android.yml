@@ -1,0 +1,213 @@
+# The Android app: the same Rust shell (`src-tauri/src/lib.rs`) and the same web interface, opened in
+# the activity's own webview.
+#
+# The APK carries the shell plus a small local setup page: on first launch the clerk enters the
+# office's HTTPS address, it is saved on the device and the window opens on it from then on. That is
+# why no `CONSTRUCTION_URL` is needed to build the APK — the same APK works for every office.
+#
+# The Android project itself is not in Git: Tauri generates it (`tauri android init`) into
+# `src-tauri/gen/android/`, which is ignored, so every run generates a fresh one. The build recipe
+# and every option are in construction-next/docs/android.md.
+name: Android app
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+    paths:
+      - 'construction-next/src-tauri/**'
+      - 'construction-next/src/**'
+      - 'construction-next/public/**'
+      - 'construction-next/index.html'
+      - 'construction-next/package.json'
+      - 'construction-next/package-lock.json'
+      - '.github/workflows/android.yml'
+  pull_request:
+    paths:
+      - 'construction-next/src-tauri/**'
+      - '.github/workflows/android.yml'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: construction-next
+    timeout-minutes: 120
+    env:
+      # Release signing. Leave all four unset and the APK is signed with a throwaway debug key so
+      # the artifact installs; set them and the same build is signed for release. Never committed.
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: construction-next/package-lock.json
+
+      # The template's Gradle wrapper is 9.6, which needs JDK 25 (the same version Tauri's own
+      # Android CI uses); Rust must have the four Android targets.
+      # No `cache: gradle` here: the Gradle files do not exist in Git (the Android project is
+      # generated later by `tauri android init`), so setup-java would fail looking for them.
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 25
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: construction-next/src-tauri -> target
+          key: android
+
+      # API 37 (Android 17) renamed its platform package to `platforms;android-37.0`, so the exact
+      # name is read from sdkmanager's list instead of guessed.
+      - name: Android SDK and NDK
+        run: |
+          sdk="$ANDROID_HOME"
+          if [ -z "$sdk" ]; then echo "::error::ANDROID_HOME is not set on this runner"; exit 1; fi
+          tools="$(ls -d "$sdk"/cmdline-tools/*/bin 2>/dev/null | tail -n 1)"
+          sdkmanager="$tools/sdkmanager"
+          listings="$("$sdkmanager" --sdk_root="$sdk" --list | sed 's/\r$//')"
+          platform="$(printf '%s\n' "$listings" | grep -oE 'platforms;android-37\.[0-9]+' | head -n 1)"
+          if [ -z "$platform" ]; then
+            platform="$(printf '%s\n' "$listings" | grep -oE 'platforms;android-37' | head -n 1)"
+          fi
+          if [ -z "$platform" ]; then echo "::error::sdkmanager knows no API 37 platform"; exit 1; fi
+          build_tools="$(printf '%s\n' "$listings" | grep -oE 'build-tools;37\.[0-9.]+' | sort -V | tail -n 1)"
+          yes | "$sdkmanager" --sdk_root="$sdk" --licenses > /dev/null
+          "$sdkmanager" --sdk_root="$sdk" --install \
+            "platform-tools" "$platform" \
+            ${build_tools:+"$build_tools"} \
+            "ndk;29.0.13846066"
+          echo "NDK_HOME=$sdk/ndk/29.0.13846066" >> "$GITHUB_ENV"
+          echo "Installed $platform, ${build_tools:-no build-tools}, NDK 29.0.13846066"
+
+      - run: npm ci
+
+      - name: Generate the Android project
+        run: npx tauri android init --ci --skip-targets-install
+
+      # The template has no signing block. One is added here from the environment: the CI keystore
+      # when its secrets are set, otherwise a fresh debug keystore so the artifact installs. Nothing
+      # is written into the repository — only into the generated, ignored project.
+      - name: Prepare signing
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            store="$RUNNER_TEMP/release.keystore"
+            alias="${ANDROID_KEY_ALIAS:-release}"
+            store_pass="$ANDROID_KEYSTORE_PASSWORD"
+            key_pass="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+            echo "Signing with the configured release keystore (alias $alias)."
+          else
+            store="$RUNNER_TEMP/debug.keystore"
+            keytool -genkeypair -keystore "$store" -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=Bonyaad CI Debug,O=Bonyaad,C=AF"
+            alias=androiddebugkey
+            store_pass=android
+            key_pass=android
+            echo "::warning::No ANDROID_KEYSTORE_BASE64 secret: the APK is signed with a throwaway debug key and will not upgrade a release install."
+          fi
+          {
+            echo "BONYAAD_KEYSTORE_PATH=$store"
+            echo "BONYAAD_KEYSTORE_PASSWORD=$store_pass"
+            echo "BONYAAD_KEY_ALIAS=$alias"
+            echo "BONYAAD_KEY_PASSWORD=$key_pass"
+          } >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import os, re
+          from pathlib import Path
+
+          path = Path("src-tauri/gen/android/app/build.gradle.kts")
+          text = path.read_text()
+          if "signingConfigs" in text:
+              raise SystemExit("the generated app/build.gradle.kts already has signingConfigs; the template changed")
+
+          # The signing block goes inside the one `android { ... }` block, right at its top.
+          marker = "android {\n"
+          if marker not in text:
+              raise SystemExit("no android block in the generated app/build.gradle.kts")
+          signing = (
+              '    signingConfigs {\n'
+              '        create("release") {\n'
+              '            storeFile = file(System.getenv("BONYAAD_KEYSTORE_PATH")!!)\n'
+              '            storePassword = System.getenv("BONYAAD_KEYSTORE_PASSWORD")\n'
+              '            keyAlias = System.getenv("BONYAAD_KEY_ALIAS")\n'
+              '            keyPassword = System.getenv("BONYAAD_KEY_PASSWORD")\n'
+              '        }\n'
+              '    }\n'
+          )
+          text = text.replace(marker, marker + signing, 1)
+
+          # And the release build type is told to use it. The template's release block is
+          # `getByName("release") {` — the closing brace search starts after it.
+          release = re.search(r'getByName\("release"\)\s*\{', text)
+          if not release:
+              raise SystemExit("no release build type in the generated app/build.gradle.kts")
+          depth, end = 0, None
+          for index in range(release.end() - 1, len(text)):
+              if text[index] == "{":
+                  depth += 1
+              elif text[index] == "}":
+                  depth -= 1
+                  if depth == 0:
+                      end = index
+                      break
+          if end is None:
+              raise SystemExit("could not find the end of the release build type block")
+          text = text[:end] + '\n            signingConfig = signingConfigs.getByName("release")\n        ' + text[end:]
+          path.write_text(text)
+          print(f"Patched {path}: the release build type is signed from the environment")
+          PY
+
+      # No local frontend build: `tauri.android.conf.json` names the bundled `mobile-static/` page
+      # as `frontendDist`, so the APK carries the Rust shell, the setup page and the native
+      # libraries — one APK per ABI built here.
+      # The build runs through the shared wrapper: on failure its last lines become a `::error::`
+      # annotation and a job-summary section, so the reason is readable from the run's check-run
+      # and the run page.
+      - name: Build the release APK
+        env:
+          CI_STEP_TITLE: Android release APK
+          CI_LOG_LINES: 40
+        run: bash ../.github/scripts/run-with-log.sh npx tauri android build --apk --split-per-abi --target aarch64 --target x86_64 --ci
+
+      - name: Collect the artifacts
+        run: |
+          mkdir -p ../android-artifacts
+          for dir in src-tauri/gen/android/app/build/outputs/apk/*/release; do
+            [ -d "$dir" ] || continue
+            abi="$(basename "$(dirname "$dir")")"
+            for apk in "$dir"/app-*-release.apk; do
+              [ -e "$apk" ] || continue
+              case "$apk" in *unsigned*) continue ;; esac
+              cp "$apk" "../android-artifacts/bonyaad-construction-${abi}.apk"
+            done
+          done
+          ls -l ../android-artifacts
+          test -n "$(find ../android-artifacts -name '*.apk' -print -quit)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bonyaad-construction-android
+          path: android-artifacts/*.apk
+          if-no-files-found: error

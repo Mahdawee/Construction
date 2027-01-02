@@ -1,0 +1,824 @@
+import { randomBytes } from 'node:crypto';
+import type { Database, Sql } from './db';
+import { fail, hashPassword, text, username, type Actor } from './guard';
+import { standingAccounts } from './ledger';
+import { postMovements } from './records';
+import { dayOffset, today } from '../shared/values';
+
+export { DEFAULT_CATEGORIES } from './directories';
+import { seedProjectCategories, seedProjectFunder } from './directories';
+
+export async function markInstallation(sql: Sql, mode: 'demo' | 'office', samples = false) {
+  const [state] = await sql.query(
+    'SELECT instance_id,mode,demo_samples FROM app_installation WHERE singleton',
+  );
+  if (state) {
+    if (state.mode !== mode)
+      throw new Error('This database belongs to the other mode (office/demo). Nothing was replaced.');
+    return state;
+  }
+  const [existing] = await sql.query('SELECT 1 FROM users LIMIT 1');
+  if (mode === 'demo' && existing)
+    throw new Error(
+      'An unmarked database with users cannot be opened as demo. Preserve it separately before creating a new demo.',
+    );
+  const [saved] = await sql.query(
+    'INSERT INTO app_installation(mode,demo_samples) VALUES($1,$2) RETURNING instance_id,mode,demo_samples',
+    [mode, samples],
+  );
+  return saved;
+}
+async function addAdmin(sql: Sql, name: string, login: unknown, password: unknown) {
+  const hash = await hashPassword(password);
+  const [user] = await sql.query(
+    'INSERT INTO users(username,password_hash,name,role) VALUES($1,$2,$3,$4) RETURNING id',
+    [username(login), hash, name, 'super_admin'],
+  );
+  return user.id as number;
+}
+export async function createFirstAdmin(
+  db: Database,
+  input: { name?: unknown; username?: unknown; password?: unknown },
+) {
+  const name = text(input.name);
+  if (!name) return fail(400, 'نام مدیر را وارد کنید.');
+  return db.transaction(async (sql) => {
+    // Only the local licensed desktop connects to this setup route. The transaction prevents two first users.
+    const [state] = await sql.query('SELECT mode FROM app_installation WHERE singleton FOR UPDATE');
+    if (state?.mode !== 'office' || (await sql.query('SELECT 1 FROM users LIMIT 1')).length)
+      fail(409, 'حساب نخست قبلاً ایجاد شده است.');
+    await addAdmin(sql, name, input.username, input.password);
+    return { ok: true };
+  });
+}
+export async function initialize(
+  db: Database,
+  demo: boolean,
+  { localSetup = false }: { localSetup?: boolean } = {},
+) {
+  await db.transaction(async (sql) => {
+    if (db.engine === 'postgres') await sql.query('SELECT pg_advisory_xact_lock(728431904)');
+    const state = await markInstallation(sql, demo ? 'demo' : 'office', demo);
+    if ((await sql.query('SELECT 1 FROM users LIMIT 1')).length) {
+      if (
+        !(
+          await sql.query(
+            "SELECT id FROM users WHERE active AND archived_at IS NULL AND role='super_admin' LIMIT 1",
+          )
+        ).length
+      )
+        throw new Error('No active administrator; contact the database operator.');
+      return;
+    }
+    if (demo) return seedDemo(sql, Boolean(state.demo_samples));
+    if (localSetup) return;
+    if (!process.env.ADMIN_USER)
+      throw new Error('First start requires ADMIN_USER and ADMIN_PASSWORD (at least 12 characters).');
+    await addAdmin(sql, 'مدیر سیستم', process.env.ADMIN_USER, process.env.ADMIN_PASSWORD);
+  });
+}
+export async function seedDemo(sql: Sql, samples: boolean) {
+  const user = { id: await addAdmin(sql, 'احمد رحیمی', 'demo', randomBytes(30).toString('hex')) };
+  if (!samples) return;
+  await fillSamples(sql, user.id);
+}
+/**
+ * The sample ledger every section of the app can be tried against: two active projects with
+ * receipts, expenses, an exchange-rate receipt, accounts of every kind,
+ * machines, contracts, revenue and the accounts they post to. Shared by the demo launcher, the maintenance tool and the temporary data screen in
+ * Settings, so "fill with samples" and "start the demo" produce the same office.
+ */
+export async function fillSamples(sql: Sql, actor: number) {
+  // The samples post through the same routine a save uses, so the demo office's balances are the
+  // balances of its documents — including the sarafi's account and the receipt's currency equivalent,
+  // which a hand-written ledger row used to lose.
+  const [account] = await sql.query<Actor>(
+    'SELECT id,username,name,role,email,phone FROM users WHERE id=$1',
+    [actor],
+  );
+  const user: Actor = { ...account, role: account.role };
+  const day = today(),
+    offset = (n: number) => dayOffset(day, n);
+  await sql.query(
+    "UPDATE company SET name='شرکت خدماتی و لوژستیکی سرک‌سازی و ساختمانی هارون خپلواک',address='کابل، افغانستان' WHERE id=1",
+  );
+  const projects = await sql.query<{ id: number }>(
+    `INSERT INTO projects(name,location,status,start_date) VALUES
+      ('مجتمع مسکونی آفتاب','کابل، افغانستان','active',$1),('سرک حلقوی شمال','پروان، افغانستان','active',$2),('بازسازی مکتب امید','کابل، افغانستان','completed',$3) RETURNING id`,
+    [offset(-250), offset(-180), offset(-330)],
+  );
+  const pid = projects[0].id;
+  // Every project keeps its own category list and its own funder; the sample office gives each of
+  // its three projects the same list so every one of them can file a bill and receive a receipt.
+  const cats: Record<number, number[]> = {};
+  const funders: Record<number, number> = {};
+  for (const p of projects) {
+    cats[p.id] = await seedProjectCategories(sql, p.id);
+    funders[p.id] = await seedProjectFunder(sql, p.id);
+    await sql.query('UPDATE projects SET sarafi_id=$1 WHERE id=$2', [funders[p.id], p.id]);
+  }
+  const sarafi = { id: funders[pid]! };
+  // Every project opens its book with the three desks, its own account and the broker's — exactly as
+  // the paper ledger opens; money that belongs to nobody in particular lands in a desk.
+  for (const project of projects) await standingAccounts(sql, user.id, project.id);
+  // `S1` (the worker's account) is made below with the wage that is paid to it; a second row with
+  // that code would be a duplicate of the same person in the same project.
+  const [k1, k2] = await sql.query(
+    `INSERT INTO kahta(project_id,kind,code,name,phone) VALUES
+      ($1,'C','C1','گروه عمرانی سپهر',NULL),($1,'C','C6','شرکت مصالح کوهستان',NULL) RETURNING id`,
+    [pid],
+  );
+  const [cu] = await sql.query(
+    "INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'U','U1','شرکت توسعهٔ آفتاب') RETURNING id",
+    [pid],
+  );
+  // A machine is an account like every other party: `M1` holds its rent and its fuel.
+  const [mach] = await sql.query(
+    `WITH a AS (INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'M','M1','بیل مکانیکی CAT 320D') RETURNING id)
+      INSERT INTO machinery(project_id,name,machine_type,serial_no,ownership,owner,monthly_rate,account_id,created_by)
+      SELECT $1,'CAT 320D','بیل مکانیکی','KBL-2048','rented','گروه سپهر',19800000,id,$2 FROM a RETURNING id`,
+    [pid, user.id],
+  );
+  const [machAcc] = await sql.query('SELECT account_id AS id FROM machinery WHERE id=$1', [mach.id]);
+  const [contract] = await sql.query(
+    `INSERT INTO contracts(project_id,title,doc_no,party_type,account_id,entry_date,amount,status,created_by) VALUES($1,'خاک‌برداری و تسطیح ساحه','CT-001','kahta',$2,$3,68000000,'active',$4) RETURNING id`,
+    [pid, k1.id, offset(-92), user.id],
+  );
+  // A buyer's contract names its side in words and points at that side's account, which is what the
+  // ledger needs; there is no buyer page to hold the name any more.
+  await sql.query(
+    "INSERT INTO contracts(project_id,title,doc_no,party_type,party_name,account_id,entry_date,amount,status,created_by) VALUES($1,'اعمار فاز اول پروژه','CT-002','customer','شرکت توسعهٔ آفتاب',$2,$3,1200000000,'active',$4)",
+    [pid, cu.id, offset(-178), user.id],
+  );
+  await sql.query(
+    `INSERT INTO contract_machines(project_id,contract_id,machine_id,start_date,end_date,units,rental_type,rate,total) VALUES($1,$2,$3,$4,$5,6,'daily',1650000,9900000)`,
+    [pid, contract.id, mach.id, offset(-6), offset(-1)],
+  );
+  // A worker is an account in «حساب‌ها» — there is no personnel file to hold a name any more — and
+  // the wage paid to them is a document of that book. His file is written with the other workers
+  // below; the slip is written after them, because a slip is made *from* the file.
+  const [emp] = await sql.query(
+    `INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'S','S1','فرید احمدی') RETURNING id`,
+    [pid],
+  );
+  for (const [i, project] of projects.entries()) {
+    for (let j = 0; j < 6; j++) {
+      const date = offset(-(j * 29 + 2 + i));
+      const amounts = [73500000, 48750000, 92500000, 61250000, 82800000, 55000000];
+      const value = String(Math.round(amounts[j] * (i === 0 ? 1 : i === 1 ? 0.71 : 0.29)));
+      const [posted] = await sql.query(
+        `INSERT INTO receipts(project_id,doc_no,entry_date,sender,receiver,description,amount,currency,transfer_no,created_by,sarafi_id,account_id,source_kind)
+          VALUES($1,$2,$3,'صرافی اعتبار','دفتر مالی پروژه',$4,$5,'AFN',$6,$7,$8,
+            (SELECT id FROM kahta WHERE project_id=$1 AND kind='P' AND code='P1' LIMIT 1),'funder') RETURNING *`,
+        [
+          project.id,
+          String(106 - j),
+          date,
+          j === 0 ? 'حوالهٔ قسط اجرای پروژه' : 'دریافت وجه مرحله‌ای',
+          value,
+          `HV-${3810 + j + i * 10}`,
+          user.id,
+          funders[project.id],
+        ],
+      );
+      await postMovements(sql, user, 'receipts', posted, project.id);
+      const expense = String(Math.round(Number(value) * [0.64, 0.51, 0.72, 0.65, 0.58, 0.59][j]));
+      const [postedExpense] = await sql.query(
+        `INSERT INTO expenses(project_id,doc_no,entry_date,payer,description,account_id,category_id,amount,currency,created_by,pay_side)
+          VALUES($1,$2,$3,'دفتر ساحه',$4,$5,$6,$7,'AFN',$8,'site') RETURNING *`,
+        [
+          project.id,
+          String(220 - j),
+          offset(-(j * 29 + 1 + i)),
+          [
+            'خرید مواد ساختمانی',
+            'تادیهٔ اجرت کارگران',
+            'کرایهٔ حمل و نقل',
+            'مصرف تیل ماشینری',
+            'کرایهٔ لودر پروژه',
+            'مصارف اداری',
+          ][j],
+          i ? null : k2.id,
+          cats[project.id]![([1, 2, 3, 4, 7, 5][j] ?? 1) - 1],
+          expense,
+          user.id,
+        ],
+      );
+      await postMovements(sql, user, 'expenses', postedExpense, project.id);
+    }
+    for (const n of [0, 1])
+      await sql.query(
+        `INSERT INTO expenses(project_id,doc_no,entry_date,description,category_id,amount,currency,created_by) VALUES($1,$2,$3,$4,$5,$6,'AFN',$7)`,
+        [
+          project.id,
+          String(221 + n),
+          offset(-n),
+          n ? 'پرداخت تیل ماشینری' : 'خرید تجهیزات ساحه',
+          cats[project.id]![(n ? 4 : 1) - 1],
+          n ? 2390000 : 6750000,
+          user.id,
+        ],
+      );
+  }
+  const [usdReceipt] = await sql.query(
+    `INSERT INTO receipts(project_id,doc_no,entry_date,sender,receiver,amount,currency,exchange_rate,equivalent_amount,equivalent_currency,description,created_by,source_kind,revenue_kind,invoice_no)
+      VALUES($1,'107',$2,'دفتر مرکزی','محاسب ساحه',1450000,'USD',700000,101500000,'AFN','وجه ارزی قرارداد',$3,'revenue','invoice','INV-107') RETURNING *`,
+    [pid, offset(-5), user.id],
+  );
+  await postMovements(sql, user, 'receipts', usdReceipt, pid);
+  const [delivered] = await sql.query(
+    `INSERT INTO revenue(project_id,doc_no,entry_date,amount,currency,submitter,receiver,description,created_by,sarafi_id)
+      VALUES($1,'1',$2,7100000,'AFN','دفتر ساحه','صرافی اعتبار','تسلیمی عواید پروژه',$3,$4) RETURNING *`,
+    [pid, offset(-3), user.id, sarafi.id],
+  );
+  await postMovements(sql, user, 'revenue', delivered, pid);
+  // The machine's own account is paid for its work: six rented days of the contract above, so the
+  // machine account shows what it earned instead of standing empty.
+  const [rent] = await sql.query(
+    `INSERT INTO expenses(project_id,doc_no,entry_date,payer,description,account_id,category_id,amount,currency,created_by,pay_side)
+      VALUES($1,'223',$2,'دفتر ساحه','کرایهٔ بیل مکانیکی — ۶ روز',$3,$5,9900000,'AFN',$4,'site') RETURNING *`,
+    [pid, offset(-1), machAcc.id, user.id, cats[pid]![2]],
+  );
+  await postMovements(sql, user, 'expenses', rent, pid);
+
+  // Every account made above is tied to its record, so a later save of that machine or contractor
+  // reuses the same account instead of opening a second one. A worker has no record behind the
+  // account any more — the account *is* the worker.
+  for (const [table, type, code] of [
+    ['machinery', 'machine', 'M1'],
+    ['contracts', 'contract', 'C1'],
+  ] as const)
+    await sql.query(
+      `UPDATE kahta k SET owner_type=$1, owner_id=r.id
+         FROM ${table} r JOIN kahta a ON a.id=r.account_id
+        WHERE k.project_id=$2 AND k.code=$3 AND k.owner_type IS NULL
+          AND r.project_id=$2`,
+      [type, pid, code],
+    );
+  await fillMoreSamples(sql, user, {
+    pid,
+    sarafi: sarafi.id,
+    cats: cats[pid]!,
+    staff: emp.id,
+    k2: k2.id,
+    k1: k1.id,
+    cu: cu.id,
+    mach: mach.id,
+    machAcc: machAcc.id,
+    contract: contract.id,
+    emp: emp.id,
+    offset,
+  });
+  for (const [i, p] of projects.entries())
+    for (const [key, value] of [
+      ['receipts', i ? 106 : 107],
+      ['expenses', i ? 222 : 223],
+      ['kahta:S', 1],
+      ['kahta:C', 1],
+      ['kahta:V', 1],
+      ['kahta:U', 1],
+      // Only project one has a machine and a sarafi account; keeping the counter at 0 there would
+      // break the `value > 0` check, so the pair is skipped instead.
+      ...(i
+        ? []
+        : ([
+            ['kahta:M', 1],
+            ['kahta:X', 1],
+          ] as [string, number][])),
+      ['revenue', 1],
+    ])
+      // A document saved above may already have opened an account of this kind and moved the counter
+      // to where that account lives; the sample's own numbering must not step it back or collide.
+      await sql.query(
+        `INSERT INTO counters(project_id,namespace,value) VALUES($1,$2,$3)
+         ON CONFLICT (project_id,namespace) DO UPDATE SET value=GREATEST(counters.value,excluded.value)`,
+        [p.id, key, value],
+      );
+}
+
+/**
+ * The rest of the sample office, added after the first, hand-written rows so that each list is worth
+ * paging through and the two sections the first pass left empty are filled.
+ *
+ * Why a second pass rather than more lines above: the first pass is a *story* — one contract, one
+ * machine, one worker, each row explaining the next — and it is deliberately short so a reader can
+ * see how the pieces connect. That is not enough to test a list: with 25 rows to a page, a section
+ * of six never shows a second page, never shows the «۱–۲۵ از ۶۲» counter, and never exercises the
+ * cursor. So this pass is *volume with plausible variety*: more workers, more vouchers, months of
+ * exchange and wages across three months. Everything here goes through the same routines a
+ * save uses, so balances remain the balances of the documents.
+ *
+ * It writes nothing a reset cannot remove: every row lands in a table `clearData` empties.
+ */
+async function fillMoreSamples(
+  sql: Sql,
+  user: Actor,
+  ctx: {
+    pid: number;
+    sarafi: number;
+    /** The project's category ids, in the default order. */
+    cats: number[];
+    staff: number;
+    k2: number;
+    k1: number;
+    cu: number;
+    mach: number;
+    machAcc: number;
+    contract: number;
+    emp: number;
+    offset: (n: number) => string;
+  },
+) {
+  const { offset } = ctx;
+  // ---- Workers: enough of them that the accounts book pages.
+  const people = [
+    ['نصرالله کریمی', 'مسئول انبار', 'لوجستیک', 'permanent', 85, 2600000],
+    ['زهرا نوری', 'مهندس سایت', 'اجرایی', 'permanent', 140, 4100000],
+    ['عبدالبصیر شریفی', 'راننده لودر', 'ماشینری', 'contract', 62, 3100000],
+    ['سمیرا اکبری', 'کارشناس تدارکات', 'اداری', 'permanent', 210, 2900000],
+    ['گلاحمد نظری', 'استاد کار', 'اجرایی', 'permanent', 300, 2400000],
+    ['نجیبه رضایی', 'حسابدار', 'مالی', 'contract', 48, 3300000],
+    ['رحمتالله زاهدی', 'نگهبان ساحه', 'اداری', 'permanent', 175, 1800000],
+    ['بشیر احمد ساپی', 'کارگر ماهر', 'اجرایی', 'daily_wage', 25, 1600000],
+    ['محمد یاسین تره‌کی', 'آب‌رسان', 'ساحه', 'contract', 118, 1900000],
+    ['فرشته صدیقی', 'دفتردار', 'اداری', 'permanent', 95, 2500000],
+    ['عبدالرحیم یاور', 'مسئول تیل', 'لوجستیک', 'permanent', 132, 2200000],
+    ['حبیب‌الله منصوری', 'بنا', 'ساحه', 'daily_wage', 41, 1700000],
+    ['لیلما رسولی', 'کارشناس منابع بشری', 'اداری', 'permanent', 260, 3500000],
+    ['سید اولاد حیدری', 'راننده', 'ماشینری', 'contract', 88, 2000000],
+    ['عبدالغفار لعلزاد', 'آهن‌گر', 'ساحه', 'daily_wage', 33, 1750000],
+    ['مژگان اسحاق‌زاده', 'کارشناس مالی', 'مالی', 'permanent', 145, 3100000],
+    ['شاه ولی گفتنی', 'نگهبان', 'اداری', 'daily_wage', 12, 1500000],
+    ['احمد شکیب نیازی', 'نقاش', 'ساحه', 'contract', 70, 2100000],
+    ['رقیه احمدی', 'مسئول انبار ساحه', 'لوجستیک', 'permanent', 110, 2350000],
+    ['ولایت حسین خاوری', 'عمله', 'ساحه', 'daily_wage', 18, 1450000],
+    ['ثریا بامیک', 'کارمند اداری', 'اداری', 'contract', 52, 1950000],
+    ['عبدالمتین صافی', 'مسئول کیفیت', 'اجرایی', 'permanent', 230, 3800000],
+    ['نادیه سلطانی', 'ترجمان', 'اداری', 'contract', 36, 1850000],
+    ['راز محمد شریفی', 'راننده تانکر آب', 'ماشینری', 'contract', 76, 2050000],
+    ['عبدالحکیم راشد', 'برقکار', 'ساحه', 'daily_wage', 22, 1650000],
+    ['حفیظه ایوبی', 'اپراتور کمپیوتر', 'اداری', 'permanent', 158, 2400000],
+    ['محمد آصف کاویانی', 'سرپرست کارگران', 'ساحه', 'permanent', 205, 2650000],
+    ['نجم‌الدین فرملی', 'کارگر ساده', 'ساحه', 'daily_wage', 9, 1400000],
+  ] as const;
+  // Every worker is an account of the project: `S…`, kind «پرسونل», and the wage paid to them posts
+  // into it. The list is long enough that the accounts book has to page and search.
+  // `id` is the row of «کارمندان» — the file a wage is written from — not the account's id.
+  const workers: { id: number; name: string }[] = [];
+  // The first worker's account is made above, before the wage pass; their personnel details are made
+  // here with the others so «کارمندان» reads as one file rather than as an exception.
+  const [first] = await sql.query<{ id: number }>(
+    `INSERT INTO employees(project_id,account_id,name,father_name,position,identity_no,
+       hire_date,salary,phone,status,notes)
+     VALUES($1,$2,'فرید احمدی','محمد احمدی','مهندس ساحه','1401-0012-3456',$3,6200000,'0700111222','active','نمونهٔ آغاز داده') RETURNING id`,
+    [ctx.pid, ctx.emp, offset(-420)],
+  );
+  await sql.query("UPDATE kahta SET owner_type='employee',owner_id=$1 WHERE id=$2", [first.id, ctx.emp]);
+  for (const [i, [name, position, department, type, ago]] of people.entries()) {
+    const [row] = await sql.query<{ id: number }>(
+      `INSERT INTO kahta(project_id,kind,code,name,phone,notes)
+       VALUES($1,'S',$2,$3,$4,$5) RETURNING id`,
+      [
+        ctx.pid,
+        `S${100 + i}`,
+        name,
+        `07${String(700000000 + i * 12345).slice(0, 8)}`,
+        `${position} · ${department} · ${type === 'daily_wage' ? 'روزمزد' : type === 'contract' ? 'قراردادی' : 'دایمی'} · استخدام ${offset(-ago)}`,
+      ],
+    );
+    // The account is the worker; this is the file the office keeps about them. The monthly wage is
+    // the figure the office signed the contract at, and the payslip of the month decides the money.
+    const [person] = await sql.query<{ id: number }>(
+      `INSERT INTO employees(project_id,account_id,name,father_name,position,identity_no,
+         hire_date,salary,phone,status)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'active') RETURNING id`,
+      [
+        ctx.pid,
+        row.id,
+        name,
+        '—',
+        position,
+        `1400-${String(1000 + i).slice(-4)}-${String(2000 + i * 7).slice(-4)}`,
+        offset(-ago),
+        String(people[i]![5]),
+        `07${String(700000000 + i * 12345).slice(0, 8)}`,
+      ],
+    );
+    // The account now belongs to this file, which is what lets the accounts page send a reader back
+    // here to edit the party instead of opening a generic box.
+    await sql.query("UPDATE kahta SET owner_type='employee',owner_id=$1 WHERE id=$2", [person.id, row.id]);
+    workers.push({ id: person.id, name });
+  }
+  // A worker who has left: the account stays, archived, and what was paid to him stays readable.
+  await sql.query(
+    `INSERT INTO kahta(project_id,kind,code,name,notes,archived_at)
+     VALUES($1,'S','S199','عزیزالله امینی','کارگر · ختم کار '||$2::text,$3::timestamptz)`,
+    [ctx.pid, offset(-38), `${offset(-38)}T00:00:00Z`],
+  );
+  // The worker who left keeps his account; he is not added to `workers`, so no list offers him.
+
+  // ---- Customers, suppliers and contracts, so those lists have more than one row each.
+  const others = await sql.query<{ id: number }>(
+    `INSERT INTO kahta(project_id,kind,code,name) VALUES
+      ($1,'U','U2','شرکت انکشافی نور'),($1,'U','U3','موسسهٔ خیریهٔ امید'),
+      ($1,'C','C4','تصدی سمنت غوری'),($1,'C','C5','شرکت تیل و روغن پامیر'),
+      ($1,'C','C2','شرکت مهندسی آریا'),($1,'C','C3','گروه ساختمانی البرز')
+     RETURNING id`,
+    [ctx.pid],
+  );
+  const [, , c4, c5, c2, c3] = others;
+  // A section of three names cannot page, and a reader who is shown a pager on a list of three
+  // concludes the pager is broken. These are ordinary offices and shops this kind of project deals
+  // with; each gets the same account the first pass gives its own customer, so the row is complete
+  // rather than a name with nowhere for the money to live.
+  const buyers: [string, string, string][] = [
+    ['company', 'شرکت لوجستیک پامیر', 'کرایهٔ لاری'],
+    ['company', 'تصدی ساختمانی هندوکش', 'قرارداد فرعی'],
+    ['individual', 'حاجی نصیر احمد', 'خرید شن و ماسه'],
+    ['company', 'شرکت مواد ساختمانی کابل', 'سمنت و میلگرد'],
+    ['individual', 'ملک عبدالرحمان', 'کرایهٔ زمین'],
+    ['company', 'شرکت ترمیم سرک‌ها', 'قیر و قیرپاشی'],
+    ['individual', 'سیدال خان', 'کارگر روزمزد'],
+    ['company', 'شرکت برش سنگ هرات', 'سنگ تراش'],
+    ['individual', 'محمد یوسف نظری', 'حمل و نقل'],
+    ['company', 'شرکت تجهیزات برقی سهار', 'کابل و تابلو'],
+    ['individual', 'استاد رحیم نجار', 'در و پنجره'],
+    ['company', 'شرکت آهن‌فروشی بلخ', 'میلگرد و تیرآهن'],
+    ['individual', 'حاجی گل احمد', 'کرایهٔ ماشین'],
+    ['company', 'شرکت نقاشی و ترمیم زرمینه', 'رنگ و تینر'],
+    ['individual', 'عبدالقدیر شیشه‌بر', 'شیشهٔ پنجره'],
+    ['company', 'شرکت لوله‌فروشی کابل', 'لوله و اتصالات'],
+    ['individual', 'ملا شیر احمد', 'کارگر بنایی'],
+    ['company', 'شرکت سرامیک هرات', 'کاشی و سرامیک'],
+    ['individual', 'نجیب‌الله برقی', 'تأسیسات برقی'],
+    ['company', 'شرکت شن و ماسهٔ لوگر', 'شن و ماسه'],
+    ['individual', 'سید داود', 'حمل مصالح'],
+    ['company', 'شرکت چوب‌فروشی پکتیا', 'تخته و تیر'],
+    ['individual', 'استاد کریم جوشکار', 'کارهای فلزی'],
+    ['company', 'شرکت پلاستیک‌سازی جلال‌آباد', 'لولهٔ پلاستیک'],
+    ['individual', 'حاجی محمد اکبر', 'خرید سنگ'],
+    ['company', 'شرکت ترانسپورت سالنگ', 'کرایهٔ موتر'],
+    ['individual', 'عبدالواحد', 'مصالح متفرقه'],
+    ['company', 'شرکت سمنت غوری', 'سمنت'],
+  ];
+  for (const [i, [, name]] of buyers.entries()) {
+    const [row] = await sql.query<{ id: number }>(
+      "INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'U',$2,$3) RETURNING id",
+      [ctx.pid, `U${20 + i}`, name],
+    );
+    if (!row) throw new Error('طرف قرارداد نمونه ساخته نشد.');
+  }
+  await sql.query(
+    `INSERT INTO contracts(project_id,title,doc_no,party_type,account_id,entry_date,amount,status,created_by) VALUES
+      ($1,'تأمین سمنت — فاز دوم','CT-003','kahta',$2,$3,42000000,'active',$4),
+      ($1,'کرایهٔ ماشینآلات خاکبرداری','CT-004','kahta',$5,$3,18500000,'completed',$4),
+      ($1,'اعمار دیوار حفاظتی','CT-005','kahta',$6,$7,96000000,'active',$4),
+      ($1,'تأمین تیل ماشینآلات','CT-006','kahta',$8,$7,12300000,'active',$4)`,
+    [ctx.pid, c4.id, offset(-120), user.id, c2.id, c3.id, offset(-200), c5.id],
+  );
+
+  // ---- More contracts: a section of six is a list nobody can page, and a contract list is one of
+  //      the two things this office opens first. Each names an account that already exists.
+  for (const [i, [title, amount, status, account]] of (
+    [
+      ['تأمین میلگرد — فاز اول', 52000000, 'active', c4],
+      ['کرایهٔ بیل مکانیکی', 14300000, 'completed', c2],
+      ['اعمار کانال آبیاری', 74500000, 'active', c3],
+      ['تأمین تیل دیزل', 9800000, 'completed', c5],
+      ['نقاشی و ترمیم دفتر', 6700000, 'active', c4],
+      ['حمل مصالح به ساحه', 21500000, 'active', c3],
+      ['تأمین سمنت — فاز سوم', 39400000, 'active', c5],
+      ['کرایهٔ لاری زنجیری', 11200000, 'completed', c2],
+      ['اعمار اتاق نگهبانی', 8600000, 'active', c4],
+      ['تأمین آب و برق ساحه', 15900000, 'active', c3],
+      ['خاک‌برداری ساحهٔ شرقی', 47600000, 'completed', c2],
+      ['تأمین تیر و تخته', 7300000, 'active', c5],
+      ['کارهای فلزی دروازه', 12400000, 'active', c3],
+      ['تأمین رنگ و تینر', 5400000, 'completed', c4],
+      ['اعمار حوض آب', 10100000, 'active', c5],
+      ['تأمین لولهٔ پی‌وی‌سی', 6900000, 'active', c4],
+      ['کرایهٔ پمپ کانکریت', 18700000, 'completed', c3],
+      ['اعمار دیوار سنگی', 44300000, 'active', c2],
+      ['تأمین آهن‌آلات دروازه', 12800000, 'active', c5],
+      ['کارهای سفیدکاری', 9100000, 'completed', c3],
+      ['تأمین کاشی و سرامیک', 16400000, 'active', c4],
+      ['اعمار تصفیهٔ آب', 33200000, 'active', c2],
+    ] as const
+  ).entries())
+    await sql.query(
+      `INSERT INTO contracts(project_id,title,doc_no,party_type,account_id,entry_date,amount,status,created_by)
+       VALUES($1,$2,$3,'kahta',$4,$5,$6,$7,$8)`,
+      [
+        ctx.pid,
+        title,
+        `CT-${String(101 + i)}`,
+        account.id,
+        offset(-(150 + i * 9)),
+        String(amount),
+        status,
+        user.id,
+      ],
+    );
+
+  // ---- Exchange: the one section that had no rows at all. A sarafi buying dollars is the ordinary
+  //      transaction in this office, and without a sample nobody could see what the screen is for.
+  for (const [i, [from, to, rate, amount]] of (
+    [
+      ['AFN', 'USD', 68, 34000000],
+      ['USD', 'AFN', 70, 4200000],
+      ['AFN', 'USD', 69, 15500000],
+      ['AFN', 'USD', 71, 28400000],
+      ['USD', 'AFN', 72, 190000],
+    ] as const
+  ).entries()) {
+    const fromAmount = BigInt(amount),
+      per = BigInt(rate);
+    // The rate is afghani per dollar, a plain number: 68 means 68 AFN for one USD. Buying dollars
+    // divides, selling multiplies — the same two directions the form offers.
+    const toAmount =
+      from === 'AFN'
+        ? // Rounded down to the nearest whole unit: half a cent is not a banknote.
+          fromAmount / per
+        : fromAmount * per;
+    const [row] = await sql.query(
+      `INSERT INTO exchange(project_id,sarafi_id,account_id,entry_date,from_amount,from_currency,to_amount,to_currency,rate,notes,created_by)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+      [
+        ctx.pid,
+        ctx.sarafi,
+        ctx.k2,
+        offset(-(i * 11 + 4)),
+        String(fromAmount),
+        from,
+        String(toAmount),
+        to,
+        String(per),
+        to === 'USD' ? 'خرید دالر برای تادیهٔ قرارداد' : 'تبدیل دالر به افغانی',
+        user.id,
+      ],
+    );
+    await postMovements(sql, user, 'exchange', row, ctx.pid);
+  }
+
+  // The sheet a wage is reckoned from is a photograph, so the samples carry one: a one-pixel PNG is
+  // enough for the card to have a name to show and a download to open, and every sample sheet points
+  // at it rather than at twelve copies of the same bytes.
+  // A wage and a hire no longer name a scanned sheet: the month, the days present and the hours
+  // worked are typed on the slip itself, and the file holds the wage it is reckoned from. The
+  // `timesheets` table and its rows stay in the schema (a bill saved before this still names one).
+
+  // ---- Revenue, enough of it to page. It goes through `postMovements`, so the money lands in the
+  //      ledger exactly as a typed voucher would.
+  const deliveries: [number, string, string][] = [
+    [7100000, 'دفتر ساحه', 'تسلیمی عواید پروژه'],
+    [4300000, 'دفتر مرکزی', 'عواید کرایهٔ ماشین'],
+    [9800000, 'دفتر ساحه', 'تسلیمی مرحلهٔ اول'],
+    [2650000, 'دفتر ساحه', 'عواید فروش مصالح'],
+    [5400000, 'دفتر مرکزی', 'عواید قرارداد فرعی'],
+    [1200000, 'دفتر ساحه', 'عواید خدمات مشوره‌ای'],
+    [7800000, 'دفتر مرکزی', 'تسلیمی مرحلهٔ دوم'],
+    [3300000, 'دفتر ساحه', 'عواید حمل و نقل'],
+    [6100000, 'دفتر ساحه', 'عواید اجارهٔ وسایل'],
+    [4500000, 'دفتر مرکزی', 'تسلیمی نهایی'],
+    [1900000, 'دفتر ساحه', 'عواید سنگ تراشی'],
+    [8700000, 'دفتر مرکزی', 'عواید قرارداد جدید'],
+    [2500000, 'دفتر ساحه', 'عواید خاکبرداری'],
+    [5100000, 'دفتر ساحه', 'تسلیمی مرحلهٔ سوم'],
+    [3700000, 'دفتر مرکزی', 'عواید مشوره‌دهی'],
+    [6900000, 'دفتر ساحه', 'عواید تأمین مصالح'],
+    [2100000, 'دفتر ساحه', 'عواید کرایهٔ لاری'],
+    [9400000, 'دفتر مرکزی', 'تسلیمی پروژهٔ مکتب'],
+    [1500000, 'دفتر ساحه', 'عواید کارهای متفرقه'],
+    [5800000, 'دفتر مرکزی', 'عواید قرارداد سرک'],
+  ];
+  for (const [i, [amount, submitter, description]] of deliveries.entries()) {
+    const [row] = await sql.query(
+      `INSERT INTO revenue(project_id,doc_no,entry_date,amount,currency,submitter,receiver,description,created_by,sarafi_id)
+       VALUES($1,$2,$3,$4,'AFN',$5,'صرافی اعتبار',$6,$7,$8) RETURNING *`,
+      [
+        ctx.pid,
+        String(20 + i),
+        offset(-(i * 5 + 3)),
+        String(amount),
+        submitter,
+        description,
+        user.id,
+        ctx.sarafi,
+      ],
+    );
+    await postMovements(sql, user, 'revenue', row, ctx.pid);
+  }
+
+  // ---- More vouchers, so receipts and expenses each page. Small amounts, ordinary descriptions.
+  for (let i = 0; i < 26; i++) {
+    const date = offset(-(i * 3 + 1));
+    const amount = 1200000 + ((i * 731) % 40) * 190000;
+    const [receipt] = await sql.query(
+      `INSERT INTO receipts(project_id,doc_no,entry_date,sender,receiver,description,amount,currency,created_by,account_id,source_kind,revenue_kind,invoice_no)
+       VALUES($1,$2,$3,'دفتر مرکزی','خزانهٔ پروژه',$4,$5,'AFN',$6,$7,'revenue',$8,$9) RETURNING *`,
+      [
+        ctx.pid,
+        String(400 + i),
+        date,
+        ['دریافت وجه مرحلهٔ دوم', 'تسلیمی نقدی ساحه', 'وصول مطالبات قرارداد', 'دریافت پیشپرداخت'][i % 4],
+        String(amount),
+        user.id,
+        ctx.k2,
+        i % 3 === 0 ? 'internal' : 'invoice',
+        i % 3 === 0 ? null : `INV-${400 + i}`,
+      ],
+    );
+    await postMovements(sql, user, 'receipts', receipt, ctx.pid);
+    const [expense] = await sql.query(
+      `INSERT INTO expenses(project_id,doc_no,entry_date,payer,description,account_id,category_id,amount,currency,created_by,pay_side)
+       VALUES($1,$2,$3,'دفتر ساحه',$4,$5,$6,$7,'AFN',$8,'site') RETURNING *`,
+      [
+        ctx.pid,
+        String(500 + i),
+        date,
+        ['خرید مواد', 'کرایهٔ وسایل', 'تیل ماشین‌آلات', 'اجرت کارگران روزمزد', 'مصارف دفتری'][i % 5],
+        ctx.k2,
+        ctx.cats![([1, 2, 4, 3, 5][i % 5] ?? 1) - 1],
+        String(Math.round(amount * 0.62)),
+        user.id,
+      ],
+    );
+    await postMovements(sql, user, 'expenses', expense, ctx.pid);
+  }
+  // ---- The activity log: what the audit screen and the undo list read. The first pass writes almost
+  //      nothing here, so «سابقهٔ فعالیت» was three rows and the undo tab was empty even though the
+  //      sample office had just been filled with dozens of documents.
+  const logged = await sql.query<{ id: number; doc_no: string; amount: string }>(
+    `SELECT id, doc_no, amount FROM receipts WHERE project_id=$1 ORDER BY id DESC LIMIT 12`,
+    [ctx.pid],
+  );
+  for (const [i, row] of logged.entries())
+    await sql.query(
+      `INSERT INTO activity(actor_id,project_id,action,entity,record_id,before_data,after_data,created_at)
+       VALUES($1,$2,$3,'receipts',$4,$5,$6,$7)`,
+      [
+        user.id,
+        ctx.pid,
+        i % 5 === 4 ? 'archive' : i % 3 === 0 ? 'update' : 'create',
+        row.id,
+        i % 3 === 0 ? JSON.stringify({ amount: String(Number(row.amount) - 500000) }) : null,
+        JSON.stringify({ doc_no: row.doc_no, amount: row.amount }),
+        offset(-(i + 1)),
+      ],
+    );
+  // Counter behind those vouchers, so a new document does not collide with a sample one.
+  for (const [namespace, value] of [
+    ['receipts', 500],
+    ['expenses', 600],
+  ] as [string, number][])
+    await sql.query(
+      `INSERT INTO counters(project_id,namespace,value) VALUES($1,$2,$3)
+       ON CONFLICT (project_id,namespace) DO UPDATE SET value=GREATEST(counters.value,excluded.value)`,
+      [ctx.pid, namespace, value],
+    );
+
+  // ---- A fleet, not a single machine: thirty cards, each with a monthly hire, so the list pages.
+  const fleet: [string, string, string, string, number][] = [
+    ['لودر کوماتسو WA320', 'لودر', 'KBL-3311', 'owned', 63000000],
+    ['بیل مکانیکی CAT 320', 'بیل مکانیکی', 'KBL-4480', 'owned', 102000000],
+    ['دامپتر بنز 2624', 'دامپتر', 'KBL-1902', 'owned', 84000000],
+    ['میکسر بتون چینی', 'میکسر', 'KBL-7751', 'rented', 138000000],
+    ['غلتک راهسازی بمگ', 'غلتک', 'KBL-2288', 'rented', 93000000],
+    ['جنسراتور کاتربیلر', 'جنسراتور', 'KBL-9903', 'owned', 43500000],
+    ['تیرکمپرسی هوو', 'تیرکمپرسی', 'KBL-5512', 'owned', 78000000],
+    ['کمپریسر هوایی', 'کمپریسر', 'KBL-3345', 'rented', 57000000],
+    ['پمپ آب دیزل', 'پمپ آب', 'KBL-6611', 'owned', 21000000],
+    ['فورکلیفت تویوتا', 'فورکلیفت', 'KBL-8820', 'rented', 52500000],
+    ['بولدوزر کوماتسو D65', 'بولدوزر', 'KBL-1177', 'owned', 156000000],
+    ['تریلی حمل ماشین', 'تریلی', 'KBL-2043', 'owned', 48000000],
+    ['بتون‌ریز ساحه', 'بتون‌ریز', 'KBL-3388', 'rented', 117000000],
+    ['کمپرسی ده‌چرخ', 'کمپرسی', 'KBL-4419', 'owned', 88500000],
+    ['ماشین جوشکاری', 'جوشکاری', 'KBL-5527', 'owned', 25500000],
+    ['پیکان باربری دفتر', 'موتر باربری', 'KBL-7723', 'rented', 33000000],
+    ['دریل هوایی ساحه', 'دریل', 'KBL-8134', 'owned', 19200000],
+    ['سنگ‌شکن کوچک', 'سنگ‌شکن', 'KBL-9910', 'owned', 123000000],
+    ['میکسر دستی سمنت', 'میکسر دستی', 'KBL-1206', 'rented', 15600000],
+    ['تریلی تانکر آب', 'تانکر آب', 'KBL-3154', 'owned', 55500000],
+    ['جرثقیل سیار', 'جرثقیل', 'KBL-6602', 'rented', 204000000],
+    ['موتر پیکاپ ساحه', 'پیکاپ', 'KBL-7833', 'owned', 28500000],
+    ['پمپ کانکریت', 'پمپ کانکریت', 'KBL-8471', 'rented', 99000000],
+    ['رولر کوچک پیاده‌رو', 'رولر', 'KBL-9028', 'owned', 37500000],
+    ['موتر آتش‌نشانی ساحه', 'موتر خدمات', 'KBL-2260', 'owned', 63000000],
+    ['ژنراتور کوچک کارگاه', 'ژنراتور', 'KBL-3727', 'rented', 14400000],
+    ['کمپرسی سه‌چرخ', 'کمپرسی', 'KBL-4831', 'owned', 26100000],
+  ];
+  const machines: { id: number; name: string }[] = [];
+  for (const [i, [name, type, serial, ownership, rate]] of fleet.entries()) {
+    const [row] = await sql.query<{ id: number }>(
+      `WITH a AS (INSERT INTO kahta(project_id,kind,code,name) VALUES($1,'M',$2,$3) RETURNING id)
+       INSERT INTO machinery(project_id,name,machine_type,serial_no,ownership,owner,monthly_rate,account_id,created_by)
+       SELECT $1,$3,$4,$5,$6,'دفتر مرکزی',$7,id,$8 FROM a RETURNING id`,
+      [ctx.pid, `M${20 + i}`, name, type, serial, ownership, String(rate), user.id],
+    );
+    if (!row) throw new Error('ماشین نمونه ساخته نشد.');
+    // The row saved above is the machine's *card*; the account the SQL just opened is what a hire is
+    // paid from, so the card is read back to get both.
+    const [card] = await sql.query<{ id: number; account_id: number }>(
+      'SELECT id,account_id FROM machinery WHERE id=$1',
+      [row.id],
+    );
+    machines.push({ ...card!, name });
+  }
+  // ---- Revenue, so that list is not one row on a page of twenty-five.
+  for (let i = 0; i < 6; i++) {
+    const [row] = await sql.query(
+      `INSERT INTO revenue(project_id,doc_no,entry_date,amount,currency,submitter,receiver,description,created_by,sarafi_id)
+       VALUES($1,$2,$3,$4,'AFN','دفتر ساحه','صرافی اعتبار',$5,$6,$7) RETURNING *`,
+      [
+        ctx.pid,
+        String(10 + i),
+        offset(-(i * 9 + 2)),
+        String(3200000 + i * 1450000),
+        'تسلیمی عواید مرحلهٔ بعد',
+        user.id,
+        ctx.sarafi,
+      ],
+    );
+    await postMovements(sql, user, 'revenue', row, ctx.pid);
+  }
+}
+
+/**
+ * Every table a sample ledger writes to. Users, their settings and their sign-in sessions stay: the
+ * screen is used by the person who is already working, and being thrown back to the login page in the
+ * middle of a reset would look like a crash.
+ */
+const SAMPLE_TABLES = [
+  // A row here points at the activity entry that recorded it, so it goes first. It was listed after
+  // `activity`, and clearing the demo wrote no undo rows until it did — the order only matters when
+  // the table is not empty, which is exactly when a reset is run.
+  'deleted_records',
+  'activity',
+  // «کارمندان» points at a project and at the party's account, so it is emptied before both.
+  'employees',
+  // The ledger points at the accounts, so it is emptied before them.
+  'exchange',
+  'credits',
+  'timesheets',
+  'ledger',
+  'counters',
+  'create_requests',
+  'machine_logs',
+  'settlement_rows',
+  // A settlement sheet's signed scans point at the sheet and at `files`, so they go first.
+  'settlement_scans',
+  // A settlement sheet points at the receipt it paid with, so receipts go before the sheets do.
+  'receipts',
+  'settlement_sheets',
+  // The daily rates point at a project and at a funder: both go after this list.
+  'exchange_rates',
+  'settlements',
+  'contract_machines',
+  'contracts',
+  'revenue',
+  'advances',
+  // A bill's scans point at the bill and at `files`, so they are emptied before both.
+  'expense_scans',
+  'expenses',
+  'machinery',
+  'kahta',
+  'user_projects',
+  // A funder and a category are the project's own rows now: each points at the project, so both go
+  // before the project list does.
+  'sarafi',
+  'categories',
+  'projects',
+  'files',
+];
+
+/**
+ * Temporary tool for the build phase: wipe the sample/trial data of every section but keep the
+ * office's skeleton — the company card, the category list, the people who sign in, their settings
+ * and the licence — then optionally write a fresh sample ledger. The caller wraps this in one
+ * transaction and takes a backup first.
+ */
+export async function clearData(
+  sql: Sql,
+  { samples = false, company = false }: { samples?: boolean; company?: boolean } = {},
+) {
+  // The company logo is one of the files, so it is detached before the file store is emptied.
+  await sql.query('UPDATE company SET file_id=NULL');
+  // A project names its funder and its funder names the project: the pointer is cut first, so either
+  // side can be emptied before the other.
+  await sql.query('UPDATE projects SET sarafi_id=NULL');
+  // PostgreSQL has no multi-table DELETE without a join, so each table is emptied on its own.
+  // A category is the project's own row and was emptied with the projects above; a project written
+  // later opens with its own default list.
+  for (const table of SAMPLE_TABLES) await sql.query(`DELETE FROM ${table}`);
+  // Clearing the samples leaves the office's own card alone; zeroing the app is the one action that
+  // puts the company details back to a blank form.
+  if (company)
+    await sql.query(
+      "UPDATE company SET name='شرکت خدماتی و لوژستیکی سرک‌سازی و ساختمانی هارون خپلواک',address=NULL,phone=NULL",
+    );
+  if (samples)
+    await fillSamples(
+      sql,
+      (await sql.query<{ id: number }>('SELECT id FROM users ORDER BY id LIMIT 1'))[0].id,
+    );
+}

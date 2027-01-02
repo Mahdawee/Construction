@@ -1,0 +1,138 @@
+-- «حساب‌ها» takes the place of the personnel pages, and the payroll it kept comes with it.
+--
+-- The office asked for the human-resources section to be removed completely — the personnel file, the
+-- attendance grid, the leaves and the payslips — and for one searchable book of accounts instead,
+-- where every party a project deals with has a page: its workers, its machines, its contractors, its
+-- suppliers and sarafis, the hire brokers, and the project itself. The account card was already the
+-- place a party's balance and movements lived; what is gone is the second set of screens that
+-- pretended a person was a document.
+--
+-- The payroll stays, because money still has to be paid to a worker and a machine on a day's work.
+-- It is now a *document in the account*: a wage paid in a month, for a worker (days) or a machine
+-- (days and hours), posted to that party's own account like every other movement.
+
+-- 1. The personnel tables and everything that hung off them. The office confirmed there is no data
+--    worth keeping, and the ledger rows that pointed at those accounts go with the accounts: an
+--    account whose party no longer exists is a balance nobody can explain.
+--
+--    `attendance` and `machine_attendance` are the two grids that were deleted. `machine_contracts`
+--    (the hire lines) loses its attendance-derived marks with the same reasoning.
+DROP TABLE IF EXISTS attendance;
+DROP TABLE IF EXISTS machine_attendance;
+DROP TABLE IF EXISTS leaves;
+DROP TABLE IF EXISTS payroll;
+DROP TABLE IF EXISTS employees;
+
+-- The ledger rows the old payslips posted. The table they hung off is gone, so the rows are an
+-- amount with no paper behind it; the accounts those rows landed in stay, because a worker's account
+-- is what the new model keeps — it is the party's own page, with whatever history remains.
+DELETE FROM ledger WHERE source = 'payroll';
+
+-- An advance still stands: it is money a person has received, and it still points at that person's
+-- account. So the accounts are **not** deleted — an office that already paid advances has documents
+-- referring to them, and deleting the account would take the document with it. What goes is the link
+-- to the personnel file that no longer exists: the account is a party of the project, standing on
+-- its own, which is exactly what the accounts page reads.
+UPDATE kahta SET owner_type = NULL, owner_id = NULL WHERE owner_type = 'employee';
+
+-- 2. The account table itself. Three things change:
+--
+--    - the six kinds it had are now the eight the office names: personnel (S), machinery (M), the
+--      project's own desks (P), contractors (C), suppliers and vendors (V), customers (U), sarafis (X)
+--      and — new — the hire broker (H), whose little jobs and odd hands are paid through one account
+--      per project rather than a record per broker.
+--    - an account may now stand for the project itself (`project`), so every project has a balance of
+--      its own beside the three desks it always had.
+--    - an account may be archived on its own, which is what «آرشیو» on the accounts page does.
+ALTER TABLE kahta DROP CONSTRAINT IF EXISTS kahta_kind_check;
+ALTER TABLE kahta ADD CONSTRAINT kahta_kind_check CHECK (kind IN ('S', 'M', 'P', 'C', 'V', 'U', 'X', 'H'));
+
+-- The owner may also be the project itself, which the constraint written with the ledger did not
+-- know about. An account of a worker has no record behind it at all, so `owner_type` stays empty for
+-- the personnel: the account *is* the worker.
+ALTER TABLE kahta DROP CONSTRAINT IF EXISTS kahta_owner_type_check;
+ALTER TABLE kahta ADD CONSTRAINT kahta_owner_type_check
+    CHECK (owner_type IN ('machine', 'employee', 'contract', 'customer', 'sarafi', 'project'));
+
+-- Every project gets its own account, so the accounts page always has the project's own balance in
+-- it. The code `PR` is fixed and the name is the project's, so a renamed project renames it.
+INSERT INTO kahta (project_id, kind, code, name, owner_type, owner_id)
+SELECT p.id, 'P', 'PR', p.name, 'project', p.id
+FROM projects p
+WHERE NOT EXISTS (
+    SELECT 1 FROM kahta k
+    WHERE k.project_id = p.id AND k.owner_type = 'project' AND k.owner_id = p.id
+);
+
+-- The hire broker's account, one per project, made the same way beside the three desks.
+INSERT INTO kahta (project_id, kind, code, name)
+SELECT p.id, 'H', 'H1', 'واسطه‌های کرایه و متفرقه'
+FROM projects p
+WHERE NOT EXISTS (
+    SELECT 1 FROM kahta k WHERE k.project_id = p.id AND k.kind = 'H' AND k.code = 'H1'
+);
+
+-- 3. The payroll: a wage paid to a party of the project.
+--
+--    A machine is paid too — a dry-hire machine earns a daily or hourly wage like a driver does — so
+--    the slip names *who* is paid rather than assuming a person. `party_type` is the same word the
+--    account uses, and `party_account` is the account the money lands in, which is what makes the
+--    slip a movement of «حساب‌ها» and not a row in a table of its own.
+CREATE TABLE payroll (
+    id INTEGER GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    project_id INTEGER NOT NULL REFERENCES projects(id),
+    party_type TEXT NOT NULL CHECK (party_type IN ('employee', 'machine')),
+    -- The name at the time of the payment: a worker who leaves keeps his slips readable even if the
+    -- account is archived afterwards.
+    party_name VARCHAR(180) NOT NULL,
+    party_account INTEGER,
+    pay_month TEXT NOT NULL,
+    -- Days and hours are counts to the hundredth of a unit, stored as whole hundredths like every
+    -- other decimal figure in the book (`25.50` days is `2550`), so a count and a money figure are
+    -- read the same way instead of one of them coming back as `25.5` and the other as `2550`.
+    days BIGINT NOT NULL DEFAULT 0 CHECK (days >= 0),
+    hours BIGINT NOT NULL DEFAULT 0 CHECK (hours >= 0),
+    -- How the wage is worked out. `daily` pays a rate for every day recorded, `hourly` a rate for
+    -- every hour (a machine's hours can be more than 24 in a day when it runs two shifts), `fixed`
+    -- ignores both and pays `base` as it stands.
+    basis TEXT NOT NULL DEFAULT 'daily' CHECK (basis IN ('daily', 'hourly', 'fixed')),
+    rate BIGINT NOT NULL DEFAULT 0 CHECK (rate >= 0),
+    base BIGINT NOT NULL DEFAULT 0 CHECK (base >= 0),
+    deductions BIGINT NOT NULL DEFAULT 0 CHECK (deductions >= 0),
+    additions BIGINT NOT NULL DEFAULT 0 CHECK (additions >= 0),
+    topup BIGINT NOT NULL DEFAULT 0 CHECK (topup >= 0),
+    tax BIGINT NOT NULL DEFAULT 0 CHECK (tax >= 0),
+    gross BIGINT NOT NULL DEFAULT 0 CHECK (gross >= 0),
+    net BIGINT NOT NULL CHECK (net >= 0),
+    currency TEXT NOT NULL DEFAULT 'AFN' CHECK (currency IN ('AFN', 'USD')),
+    note TEXT,
+    created_by INTEGER REFERENCES users(id),
+    version INTEGER NOT NULL DEFAULT 1,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    archived_at TIMESTAMPTZ,
+    -- One wage for one party in one month: paying the same worker twice for the same month is an
+    -- edit of the first slip, not a second one.
+    UNIQUE (project_id, party_type, party_account, pay_month)
+);
+
+CREATE INDEX payroll_month ON payroll (project_id, pay_month DESC, id DESC) WHERE archived_at IS NULL;
+
+-- 4. The ledger learns that a payslip moves money.
+--
+--    `payroll` joins the sources, so the slip posts into the party's own account like a receipt does,
+--    and the rebuild routine — which re-posts a project from its documents — can replay it.
+ALTER TABLE ledger DROP CONSTRAINT IF EXISTS ledger_source_check;
+ALTER TABLE ledger ADD CONSTRAINT ledger_source_check
+    CHECK (source IN ('receipt', 'expense', 'advance', 'revenue', 'exchange', 'payroll'));
+
+-- 5. Every machine on hire is a party in «حساب‌ها»: the account already exists for a machine that was
+--    saved before, and this is the one place a project's machines are also reachable by name.
+CREATE INDEX IF NOT EXISTS kahta_kind_name ON kahta (project_id, kind, name) WHERE archived_at IS NULL;
+
+COMMENT ON COLUMN kahta.kind IS
+    'S پرسونل، M ماشینری، P بخش داخلی، C قراردادی، V فروشنده، U مشتری، X صرافی، H واسطهٔ کرایه';
+COMMENT ON COLUMN kahta.owner_type IS
+    'machine, employee, contract, customer, sarafi or project — the record the account stands for';
+COMMENT ON TABLE payroll IS
+    'A wage paid to a party of the project in a month (days for a worker, days and hours for a machine).';
