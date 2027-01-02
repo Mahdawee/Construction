@@ -171,9 +171,10 @@ public sealed class LicenseService
     /// </summary>
     public string? Renew(string id, string machineKey, string credential, long? now = null)
     {
-        if (!UuidRegex.IsMatch(id ?? string.Empty) ||
-            !MachineRegex.IsMatch(machineKey ?? string.Empty) ||
-            !CredentialRegex.IsMatch(credential ?? string.Empty))
+        if (id is null || machineKey is null || credential is null ||
+            !UuidRegex.IsMatch(id) ||
+            !MachineRegex.IsMatch(machineKey) ||
+            !CredentialRegex.IsMatch(credential))
             return null;
         LicenseRecord? record = _records.FirstOrDefault(r => r.Id == id);
         if (record is null || record.MachineKey != machineKey)

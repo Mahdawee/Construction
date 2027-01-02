@@ -52,7 +52,7 @@ public static class LicenseWire
             throw Invalid();
 
         string base64 = value.Replace('-', '+').Replace('_', '/');
-        base64 = value.Length % 4 switch
+        base64 = (value.Length % 4) switch
         {
             2 => base64 + "==",
             3 => base64 + "=",
