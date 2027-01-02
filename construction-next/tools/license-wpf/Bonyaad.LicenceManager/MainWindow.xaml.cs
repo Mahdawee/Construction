@@ -25,7 +25,6 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         RecordsGrid.ItemsSource = _rows;
-        ValidDate.Calendar = new PersianCalendar();
         KeyPathText.Text = Path.Combine(DefaultDataDirectory, "signing-key.pem");
         NewLicense();
 
@@ -354,9 +353,9 @@ public partial class MainWindow : Window
             UpdateStats();
             if (selectedId is not null)
             {
-                LicenseRow? selected = _rows.FirstOrDefault(row => row.Id == selectedId);
-                if (selected is not null)
-                    RecordsGrid.SelectedItem = selected;
+                LicenseRow? selectedRow = _rows.FirstOrDefault(row => row.Id == selectedId);
+                if (selectedRow is not null)
+                    RecordsGrid.SelectedItem = selectedRow;
             }
         }
         finally
